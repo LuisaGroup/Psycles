@@ -10,17 +10,17 @@ namespace psycles::render::sensors::film {
 // Keeping this conversion next to the corresponding sub-pixel conversion
 // makes the raster-coordinate invariant explicit:
 //
-//   2 * (cycles_y + cycles_filter_y) / height - 1
+//   2 * (film_y + film_filter_y) / height - 1
 //     == 1 - 2 * (output_y + output_filter_y) / height.
 [[nodiscard]] inline luisa::compute::UInt
-cycles_pixel_y(luisa::compute::UInt output_y,
+pixel_y(luisa::compute::UInt output_y,
                luisa::compute::UInt height) noexcept {
     return height - 1u - output_y;
 }
 
 [[nodiscard]] inline luisa::compute::Float
-output_filter_y(luisa::compute::Float cycles_filter_y) noexcept {
-    return 1.0f - cycles_filter_y;
+output_filter_y(luisa::compute::Float film_filter_y) noexcept {
+    return 1.0f - film_filter_y;
 }
 
 } // namespace psycles::render::sensors::film

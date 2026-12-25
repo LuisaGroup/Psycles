@@ -1,7 +1,7 @@
 #pragma once
 
-#include <psycles/platform/disk.h>
-#include <psycles/platform/frame.h>
+#include <psycles/core/device/disk.h>
+#include <psycles/core/device/frame.h>
 #include <psycles/render/surfaces/microfacet_math.h>
 
 namespace psycles::render::surfaces {
@@ -14,7 +14,7 @@ sample_ggx_visible_normal_local(
     luisa::compute::Float2 random) noexcept {
     using namespace luisa::compute;
 
-    const auto disk = platform::sampling::sample_uniform_disk(random);
+    const auto disk = core::sampling::sample_uniform_disk(random);
     return DeviceMicrofacet::visible_normal<DeviceMicrofacet::Domain::front>(
         local_incoming, alpha_x, alpha_y, disk.x, disk.y);
 }
@@ -25,7 +25,7 @@ sample_ggx_visible_normal_local(
 // path-by-path correlation with its sampler.
 [[nodiscard]] inline luisa::compute::Float3
 sample_ggx_visible_normal(luisa::compute::Float3 normal,
-    const platform::sampling::OrthonormalBasis &world_basis,
+    const core::sampling::OrthonormalBasis &world_basis,
     luisa::compute::Float3 incoming,
     luisa::compute::Float alpha_x,
     luisa::compute::Float alpha_y,
@@ -48,7 +48,7 @@ sample_ggx_visible_normal(luisa::compute::Float3 normal,
     luisa::compute::Float2 random) noexcept {
     return sample_ggx_visible_normal(
         normal,
-        platform::sampling::make_orthonormals(normal),
+        core::sampling::make_orthonormals(normal),
         incoming,
         alpha,
         alpha,
@@ -194,7 +194,7 @@ sample_beckmann_visible_normal_local(
 
 [[nodiscard]] inline luisa::compute::Float3
 sample_beckmann_visible_normal(luisa::compute::Float3 normal,
-    const platform::sampling::OrthonormalBasis &world_basis,
+    const core::sampling::OrthonormalBasis &world_basis,
     luisa::compute::Float3 incoming,
     luisa::compute::Float alpha_x,
     luisa::compute::Float alpha_y,
@@ -217,7 +217,7 @@ sample_beckmann_visible_normal(luisa::compute::Float3 normal,
     luisa::compute::Float2 random) noexcept {
     return sample_beckmann_visible_normal(
         normal,
-        platform::sampling::make_orthonormals(normal),
+        core::sampling::make_orthonormals(normal),
         incoming,
         alpha,
         alpha,

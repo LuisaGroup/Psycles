@@ -74,7 +74,7 @@ public:
                           sd, transforms, vertices, normals, bf, v);
                       v.inst = hit.inst;
                       v.prim = hit.prim;
-                      v.cycles_object = hit.cycles_object;
+                      v.shader_object = hit.shader_object;
 
                       Float eta_d = sel.eta_d;
                       $if(force_backfacing_from_v &
@@ -140,7 +140,7 @@ public:
             const auto h = trace_mnee_surface(
                 scene, seed_ray, skip_inst, skip_prim,
                 surfaces::ray::invalid_primitive, surfaces::ray::invalid_primitive,
-                surfaces::ray::invalid_primitive, task.light_cycles_object,
+                surfaces::ray::invalid_primitive, task.light_object_index,
                 local_ooc_ptr);
             if (local_ooc_ptr != nullptr) {
               $if(local_ooc_miss != ooc_invalid_geometry) {
@@ -194,7 +194,7 @@ public:
           const auto tail_h = trace_mnee_surface(
               scene, tail_ray, skip_inst, skip_prim,
               surfaces::ray::invalid_primitive, surfaces::ray::invalid_primitive,
-              surfaces::ray::invalid_primitive, task.light_cycles_object,
+              surfaces::ray::invalid_primitive, task.light_object_index,
               local_ooc_ptr);
           if (local_ooc_ptr != nullptr) {
             $if(local_ooc_miss != ooc_invalid_geometry) { chain_ok = false; };
@@ -312,7 +312,7 @@ public:
                                .prim = vi.prim,
                                .bary = vi.bary,
                                .t = seg_d,
-                               .cycles_object = vi.cycles_object,
+                               .shader_object = vi.shader_object,
                                .object_flags = 0u};
             CasterVertexVar unused_v{};
             Bool found_refr = false;

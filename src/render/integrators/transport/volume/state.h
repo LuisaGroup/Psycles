@@ -46,7 +46,7 @@ class PathVolumeStateComponent {
         const VolumeStackEntry &entry,
         Bool back_facing,
         Bool has_volume,
-        UInt cycles_label) const noexcept = 0;
+        UInt scatter_label) const noexcept = 0;
 };
 
 // Host-specialized disabled state. It emits no Local arrays and no ray query,

@@ -127,7 +127,7 @@ struct ResolvedTriangleIdentity {
     const TraversalCurveMetadata &curve) noexcept {
   return load_curve_control_points(
       scene, curve.primitive.instance.bindless_base,
-      curve.primitive.instance.cycles_object_index,
+      curve.primitive.instance.source_object_index,
       curve.primitive.curve_subdivision_level, curve.segment);
 }
 

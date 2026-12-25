@@ -28,7 +28,7 @@ public:
         auto &triangle = primitive.triangle;
         if (scene->indexed_quads) {
             Float3 a, b, c, ai, bi, ci;
-            $if(indexed::is_primitive(*scene, geometry.cycles_primitive_offset)) {
+            $if(indexed::is_primitive(*scene, geometry.source_primitive_offset)) {
                 a = indexed::position(*scene, triangle.i0);
                 b = indexed::position(*scene, triangle.i1);
                 c = indexed::position(*scene, triangle.i2);
@@ -51,7 +51,7 @@ public:
         const auto positions =
             scene->heap->buffer<luisa::float3>(
                 geometry.bindless_base + 1u);
-        const auto cycles_intersection_positions =
+        const auto intersection_positions =
             scene->heap->buffer<luisa::float3>(
                 geometry.bindless_base + 9u);
         return {
@@ -59,12 +59,12 @@ public:
             .p0 = positions.read(triangle.i0),
             .p1 = positions.read(triangle.i1),
             .p2 = positions.read(triangle.i2),
-            .cycles_intersection_p0 =
-                cycles_intersection_positions.read(triangle.i0),
-            .cycles_intersection_p1 =
-                cycles_intersection_positions.read(triangle.i1),
-            .cycles_intersection_p2 =
-                cycles_intersection_positions.read(triangle.i2)};
+            .intersection_p0 =
+                intersection_positions.read(triangle.i0),
+            .intersection_p1 =
+                intersection_positions.read(triangle.i1),
+            .intersection_p2 =
+                intersection_positions.read(triangle.i2)};
     }
 };
 

@@ -1,4 +1,5 @@
 #include "upload_internal.h"
+#include <psycles/core/device/pack.h>
 #include "generated_coordinates.h"
 #include <psycles/platform/device_execution.h>
 #include "../schedule/memory/geometry_residency_plan.h"
@@ -360,7 +361,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapsh
     std::uint64_t total_quads = 0;
     std::uint64_t dense_end = 0;
     for (const auto &[id, mesh] : snapshot.geometries) {
-        const auto end = std::uint64_t{state.cycles_primitive_offsets.at(id)} + mesh.triangles.size();
+        const auto end = std::uint64_t{state.source_primitive_offsets.at(id)} + mesh.triangles.size();
         dense_end = std::max(dense_end, end);
         if (!mesh.refinement) { continue; }
         const auto faces = mesh.refinement->quad_count();
@@ -641,7 +642,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapsh
         }
         if (!mesh.generated_transform) {
             const auto mapping = make_generated_coordinate_mapping(refined.positions);
-            state.geometry_gpu[index].generated_transform = to_luisa(mapping.object_to_generated);
+            state.geometry_gpu[index].generated_transform = core::device::pack(mapping.object_to_generated);
             state.uploads[index].generated_transform = state.geometry_gpu[index].generated_transform;
         }
         const auto start = static_cast<std::uint32_t>(positions.size);
@@ -673,9 +674,9 @@ void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapsh
                 texcoords.append(uv_pair);
             }
         };
-        const auto shader_index = state.cycles_primitive_offsets.at(id);
+        const auto shader_index = state.source_primitive_offsets.at(id);
         const auto first_quad = static_cast<std::uint32_t>(blocks.size() * Layout::block_size);
-        state.geometry_gpu[index].cycles_primitive_offset = out.primitive_base + first_quad * 2u;
+        state.geometry_gpu[index].source_primitive_offset = out.primitive_base + first_quad * 2u;
         if (compact) {
             quad_packing::Encoder encoder{n, start};
             quad_packing::Block packed;

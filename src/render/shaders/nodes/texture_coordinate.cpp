@@ -5,9 +5,9 @@
 #include "../context/evaluation.h"
 #include "derivatives.h"
 #include "../context/transform.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/device/transform.h>
 #include <psycles/render/lights/portal.h>
 
 #include <bit>
@@ -24,11 +24,11 @@ using namespace compiler::svm;
 
 namespace {
 
-using platform::vector_math::is_zero;
+using core::vector_math::is_zero;
 
 [[nodiscard]] Float3 safe_normalize_or(
     Expr<luisa::float3> value, Expr<luisa::float3> fallback) noexcept {
-  const auto normalized = platform::vector_math::normalize_with_length_floor(value);
+  const auto normalized = core::vector_math::normalize_with_length_floor(value);
   return select(normalized, fallback, is_zero(normalized));
 }
 
@@ -60,7 +60,7 @@ using platform::vector_math::is_zero;
   $if(shader_data.object == object_none) {
     data += camera_position(transform_state);
   };
-  return platform::transform::point(transform_state.world_to_camera, data);
+  return core::transform::point(transform_state.world_to_camera, data);
 }
 
 [[nodiscard]] Dual3 texco_camera(const TransformState &transform_state,
@@ -140,9 +140,9 @@ using platform::vector_math::is_zero;
   const auto next =
       motion_normals_at_step(kernel_globals, shader_data, step + 1, num_steps);
   return {
-      .n0 = platform::vector_math::normalize_unchecked((1.0f - t) * current.n0 + t * next.n0),
-      .n1 = platform::vector_math::normalize_unchecked((1.0f - t) * current.n1 + t * next.n1),
-      .n2 = platform::vector_math::normalize_unchecked((1.0f - t) * current.n2 + t * next.n2)};
+      .n0 = core::vector_math::normalize_unchecked((1.0f - t) * current.n0 + t * next.n0),
+      .n1 = core::vector_math::normalize_unchecked((1.0f - t) * current.n1 + t * next.n1),
+      .n2 = core::vector_math::normalize_unchecked((1.0f - t) * current.n2 + t * next.n2)};
 }
 
 [[nodiscard]] Float3 interpolate_normal(
@@ -234,7 +234,7 @@ using platform::vector_math::is_zero;
       shader_data, position);
   $if(descriptor.offset !=
       static_cast<std::int32_t>(ATTR_STD_NOT_FOUND)) {
-    result = platform::transform::point(
+    result = core::transform::point(
         generated_transform(kernel_globals, descriptor), result);
   };
   return result;
@@ -282,8 +282,8 @@ using platform::vector_math::is_zero;
   // The global proposal covers all portal directions. The actual light and
   // background evaluations below both use their own ray origins.
   if (sd.background_importance_bake) { return make_float3(1.0f); }
-  const auto origin = platform::transform::point(matrix, sd.ray_P);
-  const auto direction = platform::transform::direction(matrix, sd.P);
+  const auto origin = core::transform::point(matrix, sd.ray_P);
+  const auto direction = core::transform::direction(matrix, sd.P);
   return make_float3(select(0.0f, 1.0f,
       psycles::render::lights::environment_portal_visible(origin, direction)));
 }
@@ -300,7 +300,7 @@ using platform::vector_math::is_zero;
   case NODE_TEXCO_PORTAL_MASK:
     return portal_mask(cursor, shader_data);
   case NODE_TEXCO_OBJECT_WITH_TRANSFORM:
-    return platform::transform::point(packed_transform(cursor), shader_data.P);
+    return core::transform::point(packed_transform(cursor), shader_data.P);
   case NODE_TEXCO_NORMAL: {
     Float3 data = shader_data.N;
     object_inverse_normal_transform(data, transform_state, shader_data,

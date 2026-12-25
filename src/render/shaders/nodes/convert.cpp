@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -15,7 +15,7 @@ namespace {
 using namespace luisa::compute;
 using namespace compiler::svm;
 
-using platform::vector_math::average;
+using core::vector_math::average;
 
 [[nodiscard]] Float linear_rgb_to_gray(const KernelGlobals &kernel_globals,
                                        Expr<luisa::float3> value) noexcept {
@@ -131,7 +131,7 @@ void node_convert(Cursor &cursor, Stack &stack,
   const auto from_offset = cursor.byte(packed_offsets, 0u);
   const auto to_offset = cursor.byte(packed_offsets, 1u);
 
-  if (const auto ct = platform::try_const_uint(convert_type)) {
+  if (const auto ct = core::device::try_const_uint(convert_type)) {
     emit_convert_case(*ct, stack, kernel_globals, from_offset, to_offset,
                       use_derivatives);
     return;

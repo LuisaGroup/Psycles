@@ -9,9 +9,9 @@
 #include "subsurface_random_walk_component.h"
 
 #include <psycles/compiler/svm/closure_usage.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/surfaces/beam_diffusion.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
@@ -229,12 +229,12 @@ struct BeamIntersection {
     const auto entry=triangles.emit(scene,pending.instance,pending.primitive);
     const auto &material=entry.primitive.material_binding;
     BeamIntersection out;
-    UInt state=platform::lookup3::hash(path.rng_hash ^ local_intersection_scramble,
-                                       path.cycles_rng_offset,path.sample_index);
+    UInt state=core::device::lookup3::hash(path.rng_hash ^ local_intersection_scramble,
+                                       path.path_rng_offset,path.sample_index);
     const auto consider=[&](UInt instance,UInt triangle,Float distance,Float2 uv) {
         const auto point=triangles.emit(scene,instance,triangle);
         const auto &candidate=point.primitive.material_binding;
-        const auto matches=select(candidate.cycles_shader_index==material.cycles_shader_index,
+        const auto matches=select(candidate.source_shader_index==material.source_shader_index,
             candidate.material_identity==material.material_identity,material.material_identity!=~0u);
         $if(matches) {
             out.count+=1u;
@@ -255,7 +255,7 @@ struct BeamIntersection {
         const auto procedural=[&](auto &candidate) noexcept {
             const auto hit=candidate.hit();
             const auto instance=subsurface_primary_instance(scene,hit->inst);
-            const auto base=scene->instance_buffer->read(instance).cycles_primitive_offset;
+            const auto base=scene->instance_buffer->read(instance).source_primitive_offset;
             indexed::visit_block(*scene,candidate.object_ray(),base,hit->prim,
                 [&](Expr<luisa::uint> tri,Expr<float> t,Expr<luisa::float2> bary,Bool &) {
                     consider(instance,tri,t,bary);
@@ -274,7 +274,7 @@ struct BeamIntersection {
                                   const TriangleGeometryComponent &triangles) {
     const auto &scene=path.invocation.config.scene;
     auto &pending=path.pending_subsurface_hit;
-    const BeamReader reader{scene->cycles_bsdf_table_buffer,surfaces::bsdf_lut::total_size+pending.diffusion_table-1u};
+    const BeamReader reader{scene->bsdf_lut_buffer,surfaces::bsdf_lut::total_size+pending.diffusion_table-1u};
     const surfaces::BeamDiffusion<BeamReader> model{reader};
     const Bool invert=reader.load(unsigned(beam::from_reflectance))>0.f;
     const bool spectral=path.is_spectral();
@@ -300,7 +300,7 @@ struct BeamIntersection {
         sigma.set_lane(i,total);
     }
     const auto u=path.invocation.config.sampler->sample_2d(path.sample_index,path.rng_hash,
-        samplers::path_state_dimension(path.cycles_rng_offset,0u));
+        samplers::path_state_dimension(path.path_rng_offset,0u));
     // Hero-wavelength sampling for spectral paths. In RGB mode the channel
     // is a uniform 3-way mixture and all three proposal PDFs contribute.
     Float albedo=rho.hero(),extinction=sigma.hero(),radial_quantile=u.x;
@@ -367,7 +367,7 @@ struct BeamIntersection {
                 path.pending_subsurface_exit=true;
                 path.ray=make_ray(point+2.f*normal,-normal,0.f,1.f);
                 path.ray_dD=0.f;
-                path.cycles_rng_offset+=integrators::transport::state::bounce_dimension_count;
+                path.path_rng_offset+=integrators::transport::state::bounce_dimension_count;
                 success=true;
             };
         };
@@ -459,7 +459,7 @@ public:
                 path.sample_index,
                 path.rng_hash,
                 samplers::path_state_dimension(
-                    path.cycles_rng_offset,
+                    path.path_rng_offset,
                     psycles::render::integrators::transport::subsurface_bsdf_dimension));
             const auto entry = _random_walk.sample_entry(
                 surface.point, closure_sample, entry_random, may_have_skin);
@@ -472,7 +472,7 @@ public:
                     path.sample_index,
                     path.rng_hash,
                     samplers::path_state_dimension(
-                        path.cycles_rng_offset,
+                        path.path_rng_offset,
                         psycles::render::integrators::transport::subsurface_bsdf_dimension));
                 const auto entry = _random_walk.sample_entry(
                     surface.point, closure_sample, entry_random, may_have_skin);
@@ -487,8 +487,8 @@ public:
                             0.0f,
                             ray_maximum);
         path.ray_dD = 0.0f;
-        path.ray_source_object = surface.cycles_object_index;
-        path.ray_source_primitive = surface.cycles_primitive_index;
+        path.ray_source_object = surface.source_object_index;
+        path.ray_source_primitive = surface.source_primitive_index;
         // The canonical pending-hit storage is also Cycles' intersection
         // state. Before transport it names the entry primitive; successful
         // transport replaces it atomically with the selected exit.
@@ -533,7 +533,7 @@ public:
               const SubsurfaceTransportState &state) const noexcept override {
         const auto &scene=path.invocation.config.scene;
         if (!scene->subsurface_accel) { return false; }
-        if (!beam_enabled(*scene)) { return emit_cycles(path,state); }
+        if (!beam_enabled(*scene)) { return emit_subsurface_walk(path,state); }
         const auto mask=scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask;
         constexpr auto methods=compiler::svm::ClosureUsage::bit(shaders::closure::type_bssrdf_burley) |
             compiler::svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk) |
@@ -543,17 +543,17 @@ public:
         $if(path.pending_subsurface_hit.diffusion_table!=0u) {
             success=transport_beam(path,state,*_triangle_geometry);
         } $else {
-            if ((mask&methods)!=0ull) { success=emit_cycles(path,state); }
+            if ((mask&methods)!=0ull) { success=emit_subsurface_walk(path,state); }
         };
         return success;
     }
 
 private:
-    Bool emit_cycles(PathSampleContext &path,const SubsurfaceTransportState &state) const noexcept {
+    Bool emit_subsurface_walk(PathSampleContext &path,const SubsurfaceTransportState &state) const noexcept {
         auto &invocation = path.invocation;
         const auto &scene = invocation.config.scene;
         const auto &parameters = invocation.parameters;
-        auto &rng_offset = path.cycles_rng_offset;
+        auto &rng_offset = path.path_rng_offset;
         auto &ray = path.ray;
         auto &ray_dD = path.ray_dD;
         auto &throughput = path.throughput;
@@ -587,7 +587,7 @@ private:
                 samplers::path_state_dimension(rng_offset, 0u));
             auto disk_random_y = random_disk.y;
 
-            const auto basis = platform::sampling::make_orthonormals(
+            const auto basis = core::sampling::make_orthonormals(
                 state.normal);
             Float3 disk_normal = state.normal;
             Float3 disk_tangent = basis.tangent;
@@ -676,7 +676,7 @@ private:
             }
 
             UInt hit_count = 0u;
-            UInt lcg_state = platform::lookup3::hash(
+            UInt lcg_state = core::device::lookup3::hash(
                 path.rng_hash ^ local_intersection_scramble,
                 rng_offset,
                 path.sample_index);
@@ -775,8 +775,8 @@ private:
                                         primary_instance);
                                 const auto object = select(
                                     primary_instance,
-                                    instance.cycles_object_index,
-                                    instance.cycles_object_index !=
+                                    instance.source_object_index,
+                                    instance.source_object_index !=
                                         ~0u);
                                 Bool duplicate = false;
                                 for (auto index = 0u;

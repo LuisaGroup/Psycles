@@ -65,7 +65,7 @@ private:
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_accel_cache;
   std::shared_ptr<OocInstancePartitionCache> _ooc_instance_partition_cache;
-  platform::DeviceFeatureSet _device_features{};
+  core::device::FeatureSet _device_features{};
   std::uint32_t _capacity{};
   std::uint32_t _execution_block_size{};
   std::uint32_t _warp_size{};
@@ -242,7 +242,7 @@ public:
       std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt,
       std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
       std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {},
-      const platform::DeviceFeatureSet &device_features = {}) noexcept;
+      const core::device::FeatureSet &device_features = {}) noexcept;
 
   [[nodiscard]] luisa::string_view name() const noexcept override {
     return "direct_light_shadow";
@@ -483,7 +483,7 @@ public:
       Stream &, luisa::compute::CommandList &commands) noexcept override {
     const auto live = host_count();
     const auto extent = _host_counts[3];
-    const auto plan = cycles_shadow_compaction(extent, live);
+    const auto plan = shadow_compaction(extent, live);
     // Cycles decides whether relocation is worthwhile before testing append
     // admission. Unreclaimed holes are not available producer slots; when
     // the tail is insufficient, the generic scheduler drains this side pool.

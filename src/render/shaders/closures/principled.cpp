@@ -3,16 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled.h"
+#include "../../surfaces/fresnel.h"
 
-#include "../../surfaces/bssrdf.h"
-#include "../../surfaces/microfacet_closure.h"
-#include "../../surfaces/sheen.h"
-#include "../../surfaces/simple_closure.h"
+#include "bssrdf.h"
+#include "allocation.h"
+#include "../../surfaces/microfacet_energy.h"
+#include "microfacet.h"
+#include "sheen.h"
+#include "basic.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/fast_math.h>
-#include <psycles/platform/directions.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <bit>
 #include <cmath>
@@ -239,7 +242,7 @@ public:
     const auto encoded = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
                                       SVMNodePrincipledBsdfData::coat_base_attenuation_byte);
     // Decode literal offsets on the host to preserve direct JIT stack indexing.
-    if (const auto c = platform::try_const_uint(encoded)) {
+    if (const auto c = core::device::try_const_uint(encoded)) {
       if (*c == 0u) return make_float3(1.0f);
       return stack_load_float3(stack, *c - 1u);
     }
@@ -253,7 +256,7 @@ public:
   [[nodiscard]] Int thin_wall(Stack &stack) const noexcept {
     const auto offset =
         _cursor.byte(_cursor.word_at(thin_wall_offset_word), 0u);
-    if (const auto c = platform::try_const_uint(offset)) {
+    if (const auto c = core::device::try_const_uint(offset)) {
       if (*c == static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
         return _cursor.word_at(thin_wall_value_word).bitcast<std::int32_t>();
       }
@@ -270,11 +273,11 @@ public:
   try_const_thin_wall() const noexcept {
     const auto offset =
         _cursor.byte(_cursor.word_at(thin_wall_offset_word), 0u);
-    const auto c = platform::try_const_uint(offset);
+    const auto c = core::device::try_const_uint(offset);
     if (!c || *c != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       return std::nullopt;
     }
-    const auto v = platform::try_const_uint(_cursor.word_at(thin_wall_value_word));
+    const auto v = core::device::try_const_uint(_cursor.word_at(thin_wall_value_word));
     if (!v) {
       return std::nullopt;
     }
@@ -295,7 +298,7 @@ public:
     if (offsets && (*offsets >> 24u) != 0u) { return false; }
     const auto read_const_float =
         [&](std::uint32_t word) noexcept -> std::optional<float> {
-      const auto bits = platform::try_const_uint(_cursor.word_at(word));
+      const auto bits = core::device::try_const_uint(_cursor.word_at(word));
       if (!bits || (*bits >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
         return std::nullopt;
       }
@@ -332,7 +335,7 @@ public:
   }
 };
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 [[nodiscard]] Float3 color_power(Expr<luisa::float3> value,
                                  Expr<float> exponent) noexcept {
@@ -340,16 +343,12 @@ using platform::vector_math::square;
                      pow(value.z, exponent));
 }
 
-[[nodiscard]] Float f0_from_ior(Expr<float> ior) noexcept {
-  return square((ior - 1.0f) / (ior + 1.0f));
-}
-
 [[nodiscard]] Float ior_from_f0(Expr<float> f0) noexcept {
   const auto root = sqrt(clamp(f0, 0.0f, 0.99f));
   return (1.0f + root) / (1.0f - root);
 }
 
-using platform::vector_math::safe_divide;
+using core::vector_math::safe_divide;
 
 [[nodiscard]] Float3
 closure_layering_weight(Expr<luisa::float3> layer_albedo,
@@ -528,7 +527,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
     auto normal =
         stack_load_float3_default(stack, normal_offsets.normal, shader_data.N);
     normal =
-        platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+        core::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
 
     // Presence scales the entire stack. Optical transparency leaves
     // emission, metal, clearcoat and dielectric reflection intact. A
@@ -564,11 +563,11 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
             clamp(data.sheen_roughness(stack), 0.0f, 1.0f);
         Float3 sheen_normal = normal;
         if (has_coat_normal) {
-          const auto coat_normal = platform::vector_math::safe_normalize_nonzero_or(
+          const auto coat_normal = core::vector_math::safe_normalize_nonzero_or(
               stack_load_float3_default(stack, normal_offsets.coat_normal,
                                         normal),
               shader_data.N);
-          sheen_normal = platform::vector_math::safe_normalize_nonzero(
+          sheen_normal = core::vector_math::safe_normalize_nonzero(
               lerp(normal, coat_normal, clamp(coat_weight, 0.0f, 1.0f)));
         }
         const auto layer_albedo = principled_sheen_setup(
@@ -594,7 +593,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         const auto coat_ior = max(data.coat_ior(stack), 1.0f);
         Float3 valid_coat_normal = valid_reflection_normal;
         if (has_coat_normal) {
-          const auto coat_normal = platform::vector_math::safe_normalize_nonzero_or(
+          const auto coat_normal = core::vector_math::safe_normalize_nonzero_or(
               stack_load_float3_default(stack, normal_offsets.coat_normal,
                                         normal),
               shader_data.N);
@@ -619,7 +618,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                 const auto t = stack_load_float3_default(
                     stack, cursor.byte(closure_options, Data::coat_tangent_byte),
                     make_float3(0.0f));
-                tangent = platform::sampling::make_orthonormals_safe_tangent(
+                tangent = core::sampling::make_orthonormals_safe_tangent(
                     valid_coat_normal, t).tangent;
                 axes = open_pbr_widths(alpha, min(amount, 1.0f));
               };
@@ -683,7 +682,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                     slot_spd * emission_strength_val * layer_atten;
               };
             };
-            if (const auto c = platform::try_const_uint(em_bits)) {
+            if (const auto c = core::device::try_const_uint(em_bits)) {
               if ((*c >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
                 apply_direct(*c & 0xffu);
               }
@@ -804,7 +803,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
             using Data = SVMNodePrincipledBsdfData;
             const auto flags = data.flags();
             $if((flags & unsigned(Data::anisotropic_transmission)) != 0u) {
-              tan = platform::sampling::make_orthonormals_safe_tangent(
+              tan = core::sampling::make_orthonormals_safe_tangent(
                         valid_reflection_normal, tan).tangent;
               $if((flags & unsigned(Data::open_pbr_anisotropy)) != 0u) {
                 const auto axes = open_pbr_widths(base_alpha, anisotropic);
@@ -891,7 +890,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
               using Data = SVMNodePrincipledBsdfData;
               const auto modes = usage.principled_mask & ClosureUsage::principled_sheet_modes;
               const auto uses_model = [&](unsigned flag, unsigned option) -> Bool {
-                if (modes == 0u) { return option == Data::sheet_cycles; }
+                if (modes == 0u) { return option == Data::sheet_default; }
                 if ((modes & flag) == 0u) { return false; }
                 if (modes == flag) { return true; }
                 const auto bits = cursor.byte(closure_options, Data::options_byte);
@@ -904,7 +903,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                   transmission_weight * weight, transmission_weight * transmitted,
                   open_pbr,
                   uses_model(ClosureUsage::principled_sheet_multi, Data::sheet_multi),
-                  uses_model(ClosureUsage::principled_sheet_cycles, Data::sheet_cycles),
+                  uses_model(ClosureUsage::principled_sheet_default, Data::sheet_default),
                   valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y,
                   ior, window_ior, reflective_caustics, refractive_caustics, specular.f0_tint,
                   specular.reflectance_scale, sheet_tint,
@@ -953,7 +952,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         const auto level = specular.level;
         Float adjusted_eta = base_eta;
         $if(level != 0.5f) {
-          const auto adjusted_f0 = f0_from_ior(base_eta) * (2.0f * level);
+          const auto adjusted_f0 = surfaces::f0_from_ior(base_eta) * (2.0f * level);
           adjusted_eta = ior_from_f0(adjusted_f0);
           $if(ior < 1.0f) { adjusted_eta = 1.0f / adjusted_eta; };
         };
@@ -976,7 +975,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       $if(specular_active) {
         // Defer F0's scalar division until the specular lobe is live.
         // SpecularTint carries the authored RGB F0 in this model.
-        const auto f0 = select(f0_from_ior(eta), 1.0f, rgb_f0);
+        const auto f0 = select(surfaces::f0_from_ior(eta), 1.0f, rgb_f0);
         const auto layer_albedo = principled_specular_setup(
             kernel_globals, shader_data, weight * specular.reflectance_scale,
             valid_reflection_normal, tangent, alpha_x, alpha_y, eta, f0, specular.f0_tint,
@@ -1084,7 +1083,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
           const auto base = max(data.base_color(stack), make_float3(0.0f));
           $if (reflective_caustics) {
             const auto metal = min(base, make_float3(1.0f));
-            const auto dielectric = make_float3(f0_from_ior(
+            const auto dielectric = make_float3(surfaces::f0_from_ior(
                 max(data.ior(stack), 0.0f)));
             Float3 f0 = lerp(dielectric, metal, metallic);
             if (has_rgb_f0) {
@@ -1105,7 +1104,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
               $if (reflective_caustics & (ior != 1.0f)) {
                 const auto back = (shader_data.flag & shader_data_backfacing) != 0u;
                 const auto eta = select(ior, 1.0f / ior, back);
-                const auto albedo = dielectric_interface_albedo(
+                const auto albedo = surfaces::dielectric_interface_albedo(
                     kernel_globals, shader_data.wi, valid_reflection_normal, eta,
                     clamp(data.roughness(stack), 0.0f, 1.0f), preserve_energy);
                 remaining = closure_layering_weight(substrate * albedo, substrate);

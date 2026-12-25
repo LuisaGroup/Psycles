@@ -2,7 +2,7 @@
 #pragma once
 #include <psycles/render/surfaces/microfacet_math.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 struct DeviceScatteringOps : surfaces::MicrofacetMath {
     using UInt=luisa::compute::UInt;
@@ -28,4 +28,4 @@ struct DeviceScatteringOps : surfaces::MicrofacetMath {
         $while((i<count)&active) { body(i); i+=1u; };
     }
 };
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

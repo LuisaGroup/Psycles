@@ -64,7 +64,7 @@ void require(bool cond, std::string_view msg) {
   return c::MaterialDesc{
       .name = std::move(name),
       .shader = std::move(graph),
-      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = shader_index}};
+      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_index}};
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_quad_patch(
@@ -126,7 +126,7 @@ void require(bool cond, std::string_view msg) {
         inst_id,
         c::InstanceDesc{
             .geometry = geom_id,
-            .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = i}});
+            .source_metadata = c::InstanceSourceMetadata{.object_index = i}});
   }
   scene.lights.emplace(
       c::LightId{1u},
@@ -135,8 +135,8 @@ void require(bool cond, std::string_view msg) {
           .type = c::LightType::distant,
           .color = {1.0f, 0.98f, 0.95f},
           .power = 3.0f,
-          .cycles_compat =
-              c::CyclesLightCompatMeta{.shader_index = 4u, .object_index = 4u}});
+          .source_metadata =
+              c::LightSourceMetadata{.shader_index = 4u, .object_index = 4u}});
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 4.0f;
   scene.cameras.emplace(
@@ -552,7 +552,7 @@ void test_vt_budget_overrides() {
 
 void test_pass_budget() {
   using Scheduler = b::PathScheduler;
-  constexpr b::IntegratorCapabilities resident{.uses_cycles_stage_partition = false};
+  constexpr b::IntegratorCapabilities resident{.uses_path_stage_partition = false};
   static_assert(bd::supports_geometry_replay(Scheduler::wavefront, {}));
   static_assert(bd::supports_geometry_replay(Scheduler::wavefront_staged, {}));
   static_assert(!bd::supports_geometry_replay(Scheduler::wavefront_graph, {}));
@@ -619,7 +619,7 @@ void test_historical_telemetry_replay() {
         1004ull * mib,
         bd::StageCLedgerInputs{
             .tlas_instance_count = 12000ull,
-            .cycles_object_count = 12000ull,
+            .source_object_count = 12000ull,
             .light_count = 128ull,
             .emissive_tri_count = 4096ull,
             .light_tree_node_count = 256ull,
@@ -725,7 +725,7 @@ void test_historical_telemetry_replay() {
         1599ull * mib,
         bd::StageCLedgerInputs{
             .tlas_instance_count = 120000ull,
-            .cycles_object_count = 120000ull,
+            .source_object_count = 120000ull,
             .light_count = 2ull,
             .emissive_tri_count = 16ull,
             .light_tree_node_count = 32ull,
@@ -774,7 +774,7 @@ void test_historical_telemetry_replay() {
         5720ull * mib, 0ull, 3900ull * mib,
         bd::StageCLedgerInputs{
             .tlas_instance_count = 4000ull,
-            .cycles_object_count = 100000ull,
+            .source_object_count = 100000ull,
             .light_count = 20ull,
             .ooc_partition_enabled = true,
             .partition_slot_count = 6u,
@@ -872,7 +872,7 @@ void test_rename_invariance_and_budget_edge_cases() {
   });
   const auto ledger = bd::build_stage_lifetime_ledger(
       128ull * mib, 64ull * mib, 128ull * mib,
-      bd::StageCLedgerInputs{.tlas_instance_count = 4u, .cycles_object_count = 4u},
+      bd::StageCLedgerInputs{.tlas_instance_count = 4u, .source_object_count = 4u},
       bd::StageDLedgerInputs{.film_bytes = 32ull * mib, .wavefront = wf});
   const bd::PlannerBudgetTelemetry live{
       .device_local_total_bytes = 8192ull * mib,

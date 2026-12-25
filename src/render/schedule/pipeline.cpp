@@ -375,7 +375,7 @@ void PathKernelPipeline::emit(
           using W = OffCameraPartitionWitness;
           const auto &witness = *pipeline_config.off_camera_partition_witness;
           $if(event.surface & bounce.partition_hit->is_partitioned() & (sample.path_depth > 0u) &
-              ((sample.cycles_path_visibility & integrators::transport::state::visibility_camera) == 0u)) {
+              ((sample.path_visibility & integrators::transport::state::visibility_camera) == 0u)) {
             const auto p = sample.ray->origin() + sample.ray->direction() * bounce.hit->committed_ray_t;
             const auto clip = sample.invocation.parameters.camera_world_to_ndc * make_float4(p, 1.0f);
             // The final-render projection maps the frame to [0,1]^2. A one
@@ -471,22 +471,22 @@ void PathKernelPipeline::emit(
         }
         namespace abi = compiler::svm;
         const UInt shader_flags =
-            surface.cycles_shader_flags
-                ? *surface.cycles_shader_flags
+            surface.source_shader_flags
+                ? *surface.source_shader_flags
                 : (*scene->shader_runtime->kernel_shader_buffer)
-                      ->read(surface.cycles_surface_shader &
+                      ->read(surface.packed_surface_shader &
                              shaders::shader_mask)
                       .flags.cast<unsigned>();
         $if((shader_flags &
              static_cast<unsigned>(abi::SD_HAS_ONLY_VOLUME)) != 0u) {
           const auto next = volumes::boundary::advance(
               sample.throughput, sample.volume_bounds_bounce,
-              sample.cycles_rng_offset, sample.ray->t_min(),
+              sample.path_rng_offset, sample.ray->t_min(),
               max(sample.ray->t_min(), bounce.hit->committed_ray_t),
               sample.continuation_probability, sample.path_flags);
           sample.throughput = next.throughput;
           sample.volume_bounds_bounce = next.bounds_bounce;
-          sample.cycles_rng_offset = next.rng_offset;
+          sample.path_rng_offset = next.rng_offset;
           const auto commit_volume_continue = [&]() noexcept {
             cross_coincident_volume_boundaries(
                 scene, *sample.volume.stack, sample.ray,
@@ -495,7 +495,7 @@ void PathKernelPipeline::emit(
             sample.ray = make_ray(sample.ray->origin(), sample.ray->direction(),
                                   next.ray_tmin, sample.ray->t_max());
             sample.ray_source_object = surface.traversal_source_object();
-            sample.ray_source_primitive = surface.cycles_primitive_index;
+            sample.ray_source_primitive = surface.source_primitive_index;
             if (scene->volume_metadata.outgoing_medium) {
               assign_outgoing_medium(*sample.volume.stack, surface, sample.ray->direction());
             } else {
@@ -819,10 +819,10 @@ void PathKernelPipeline::emit(
           merged_shadow_terminator_offset =
               surface.shadow_terminator_geometry_offset;
           merged_point_time = surface.point.time;
-          merged_object_index = surface.cycles_object_index;
-          merged_primitive_index = surface.cycles_primitive_index;
+          merged_object_index = surface.source_object_index;
+          merged_primitive_index = surface.source_primitive_index;
           merged_is_curve = surface.is_curve;
-          merged_transform_applied = surface.cycles_transform_applied;
+          merged_transform_applied = surface.static_transform_applied;
           merged_triangle_smooth = surface.triangle_smooth;
           merged_back_facing = surface.point.back_facing;
           if (config.volume_state) {
@@ -880,18 +880,18 @@ void PathKernelPipeline::emit(
             .hit_position = merged_hit_position,
             .differential_radius = merged_differential_radius,
             .is_curve = merged_is_curve,
-            .cycles_transform_applied = merged_transform_applied,
+            .static_transform_applied = merged_transform_applied,
             .triangle_smooth = merged_triangle_smooth,
             .shadow_shading_normal = merged_shadow_shading_normal,
-            .cycles_object_index = merged_object_index,
-            .cycles_primitive_index = merged_primitive_index,
+            .source_object_index = merged_object_index,
+            .source_primitive_index = merged_primitive_index,
             .volume_stack_entry = merged_volume_entry,
             .surface_has_volume = merged_surface_has_volume,
             .point = std::move(post_point),
             .shadow_terminator_geometry_offset =
                 merged_shadow_terminator_offset};
         SurfaceShadingState post_shading{
-            .cycles_surface_runtime_flags = 0u,
+            .surface_runtime_flags = 0u,
             .bsdf_sample = make_float3(0.0f),
             .shading_normal = merged_shading_normal,
             .populated_surface = nullptr};

@@ -2,22 +2,24 @@
 
 #include "traversal.h"
 #include "common.h"
+#include "contribution.h"
 
 namespace psycles::render::detail::bidir {
 
 inline constexpr std::uint32_t kWfSplatFlag = 0x80000000u;
 inline constexpr std::uint32_t kWfTargetMask = 0x7fffffffu;
 
+// Luisa float3 has 16-byte alignment. Keep all vectors together so
+// the CPU layout, device record and queue memory plan have one stride.
 struct WfTraceRayGpu {
   luisa::float3 origin{};
-  float t_max{kInfDist};
   luisa::float3 dir{0.0f, 0.0f, 1.0f};
+  float t_max{kInfDist};
   luisa::uint skip_inst{kInvalidId};
   luisa::uint skip_prim{kInvalidId};
   luisa::uint history{0u};
-  luisa::uint pad1{0u};
-  luisa::uint pad2{0u};
 };
+static_assert(sizeof(WfTraceRayGpu) == 48u);
 
 struct WfTraceHitGpu {
   luisa::float2 bary{};
@@ -29,28 +31,30 @@ struct WfTraceHitGpu {
 
 struct WfShadowItemGpu {
   luisa::float3 origin{};
-  float t_max{kInfDist};
   luisa::float3 dir{0.0f, 0.0f, 1.0f};
-  luisa::uint target_and_flag{0u};
   luisa::float3 contrib{};
+  float t_max{kInfDist};
+  luisa::uint target_and_flag{0u};
   luisa::uint skip_inst0{kInvalidId};
   luisa::uint skip_prim0{kInvalidId};
   luisa::uint skip_inst1{kInvalidId};
   luisa::uint skip_prim1{kInvalidId};
   luisa::uint history{0u};
+  luisa::uint depth{0u};
 };
+static_assert(sizeof(WfShadowItemGpu) == 80u);
 
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::WfTraceRayGpu,
-             origin, t_max, dir, skip_inst, skip_prim, history, pad1, pad2){};
+             origin, dir, t_max, skip_inst, skip_prim, history){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::WfTraceHitGpu,
              bary, t, inst, prim, hit){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::WfShadowItemGpu,
-             origin, t_max, dir, target_and_flag, contrib,
-             skip_inst0, skip_prim0, skip_inst1, skip_prim1, history){};
+             origin, dir, contrib, t_max, target_and_flag,
+             skip_inst0, skip_prim0, skip_inst1, skip_prim1, history, depth){};
 
 namespace psycles::render::detail::bidir {
 
@@ -124,11 +128,12 @@ inline void set_shadow_ray(Item &item, const Float3 &p0, const Float3 &ng0,
 [[nodiscard]] inline Var<WfShadowItemGpu> make_shadow_task(
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
-    UInt target_idx, Bool is_splat, Float3 contrib, UInt history) noexcept {
+    UInt target_idx, Bool is_splat, const Contribution &contrib, UInt history) noexcept {
   Var<WfShadowItemGpu> item{};
   set_shadow_ray(item, p0, ng0, inst0, prim0, dir, dist, inst1, prim1, is_infinite_p1);
   item.target_and_flag = (target_idx & kWfTargetMask) | select(0u, kWfSplatFlag, is_splat);
-  item.contrib = max(contrib, make_float3(0.0f));
+  item.contrib = max(contrib.rgb, make_float3(0.0f));
+  item.depth = contrib.depth;
   item.history = history;
   return item;
 }
@@ -137,8 +142,8 @@ template<typename Emit>
 inline void record_shadow_direction(
     Emit &&emit, Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
-    UInt target_idx, Bool is_splat, Float3 contrib, UInt history) noexcept {
-  $if(((dist > 1.0e-6f) | is_infinite_p1) & is_finite3(contrib) & !is_black(contrib)) {
+    UInt target_idx, Bool is_splat, const Contribution &contrib, UInt history) noexcept {
+  $if(((dist > 1.0e-6f) | is_infinite_p1) & is_finite3(contrib.rgb) & !is_black(contrib.rgb)) {
     emit(make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
                           is_infinite_p1, target_idx, is_splat, contrib, history));
   };
@@ -159,10 +164,10 @@ inline void wf_enqueue_shadow(
     UInt shadow_cap,
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 p1, UInt inst1, UInt prim1, Bool is_infinite_p1,
-    UInt target_idx, Bool is_splat, Float3 contrib, UInt history) noexcept {
+    UInt target_idx, Bool is_splat, const Contribution &contrib, UInt history) noexcept {
   const Float3 d = p1 - p0;
   const Float d2 = dot(d, d);
-  $if((d2 > 1.0e-12f) & is_finite3(contrib) & !is_black(contrib)) {
+  $if((d2 > 1.0e-12f) & is_finite3(contrib.rgb) & !is_black(contrib.rgb)) {
     const Float dist = sqrt(d2);
     const Float3 dir = d / dist;
     const auto item = make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,

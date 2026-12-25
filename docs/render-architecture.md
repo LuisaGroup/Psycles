@@ -33,9 +33,13 @@ Here the engine assembles category object targets. Factories and virtual
 calls stay on the host during DSL recording. The recorded device program
 contains only selected operations and has no plugin loader or vtable.
 
-`Psycles::platform` owns the active recording and profiling contexts. It
-links Luisa DSL and portable headers directly. Its library type follows
-the engine's. When the engine is shared, the application and the engine
+`core/device` owns expression folding and the thread-local recording scope.
+Host inversion and device transforms share `core::transform`, with separate
+`core/transform.h` and `core/device/transform.h` entry points. Device math
+is compiled with the recording helpers. The object target depends only on Luisa DSL and portable
+headers. The plain `FeatureSet` describes the capabilities resolved by
+`platform`. Only `Psycles::platform` links the device core objects, alongside
+profiling and hardware probes. Its library type follows the engine's. When the engine is shared, the application and the engine
 must use the same platform library. Embedding the context in their common
 static archive would give each module a different thread-local binding.
 Run `psycles.link_graph` and `psycles.luisa_cycles_film_routing_fallback`
@@ -277,7 +281,17 @@ proposals. The bootstrap draws camera first. A proposal draws light first,
 uses no roulette, and only draws camera samples when the light prefix
 succeeds. Each cut has a unique queue name. Direct sampling, bootstrap and
 proposals share one arena. Store RNG and normalization by logical chain.
-The queued comparison remains available. Run `psycles.veach_proposals_vk`
+
+During a staged Veach mutation, each chain selects a strategy locally.
+Lens, caustic and multichain proposals suspend at retrace and reconnection.
+The manifold proposal suspends before each directional solve so the Newton
+system stays local to that continuation. The full proposal cuts before
+endpoint visibility and the two-pass density calculation. No proposal
+queue, counter or strategy tag buffer is allocated in this mode. The
+reference uses five explicit queues. Both implementations drain before
+acceptance and global normalization.
+
+Run `psycles.veach_proposals_vk`
 to force all 257 chains through the bidirectional proposal with 128 slots.
 
 Keep MLT selection, reconstruction, spatial reuse and optimization outside

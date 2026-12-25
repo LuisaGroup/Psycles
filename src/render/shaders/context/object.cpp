@@ -1,4 +1,5 @@
 #include "object.h"
+#include <psycles/core/transform.h>
 
 #include "../../world/curve.h"
 #include "../../world/scene_data.h"
@@ -80,7 +81,7 @@ void grow(ObjectBounds &bounds, Vec3f value) noexcept {
   for (const auto x : {local.minimum.x, local.maximum.x}) {
     for (const auto y : {local.minimum.y, local.maximum.y}) {
       for (const auto z : {local.minimum.z, local.maximum.z}) {
-        grow(world, cycles_transform_point(transform, {x, y, z}));
+        grow(world, core::transform::point(transform, {x, y, z}));
       }
     }
   }
@@ -101,7 +102,7 @@ void grow(ObjectBounds &bounds, Vec3f value) noexcept {
   if (transform_applied) {
     // The geometry transaction has already proved that this is the exact
     // world-space vertex image used by the accelerator and Cycles tri_verts.
-    for (const auto position : upload.cycles_intersection_positions) {
+    for (const auto position : upload.intersection_positions) {
       grow(bounds, {position.x, position.y, position.z});
     }
     return bounds;
@@ -160,7 +161,7 @@ geometry_has_volume(const scene::SceneSnapshot &snapshot,
 }
 
 [[nodiscard]] std::optional<std::uint32_t>
-cycles_visibility(std::uint32_t visibility) noexcept {
+shader_visibility(std::uint32_t visibility) noexcept {
   if (visibility == std::numeric_limits<std::uint32_t>::max()) {
     visibility = scene::all_ray_visibility;
   }
@@ -192,7 +193,7 @@ cycles_visibility(std::uint32_t visibility) noexcept {
 [[nodiscard]] std::string
 source_asset_name(const scene::SceneSnapshot &snapshot,
                   std::string_view name, std::string_view asset_name) {
-  if (!asset_name.empty() || scene::cycles_object_count_of(snapshot)) {
+  if (!asset_name.empty() || scene::source_object_count_of(snapshot)) {
     return std::string{asset_name};
   }
   return std::string{name};
@@ -247,11 +248,11 @@ instance_source(const scene::SceneSnapshot &snapshot,
   return {.transform = instance.transform,
           .name = instance.name,
           .asset_name = source_asset_name(snapshot, instance.name,
-                                          scene::cycles_asset_name_of(instance)),
+                                          scene::source_asset_name_of(instance)),
           .color = instance.object_color,
           .alpha = instance.object_alpha,
           .pass_id = instance.object_pass_id,
-          .random_id = scene::cycles_random_id_of(instance).value_or(
+          .random_id = scene::source_random_id_of(instance).value_or(
               quantize_legacy_random(instance.random)),
           .particle_index = particle,
           .dupli_generated = instance.dupli_generated,
@@ -264,7 +265,7 @@ instance_source(const scene::SceneSnapshot &snapshot,
           .shadow_terminator_geometry_offset =
               instance.shadow_terminator_geometry_offset,
           .ao_distance = instance.ambient_occlusion_distance,
-          .lightgroup = scene::cycles_light_group_of(instance),
+          .lightgroup = scene::source_light_group_of(instance),
           .visibility = visibility,
           .use_holdout = instance.use_holdout,
           .is_shadow_catcher = instance.is_shadow_catcher,
@@ -279,11 +280,11 @@ light_source(const scene::SceneSnapshot &snapshot,
   return {.transform = light.transform,
           .name = light.name,
           .asset_name = source_asset_name(
-              snapshot, light.name, scene::cycles_asset_name_of(light)),
+              snapshot, light.name, scene::source_asset_name_of(light)),
           .color = light.object_color,
           .alpha = light.object_alpha,
           .pass_id = light.object_pass_id,
-          .random_id = scene::cycles_random_id_of(light).value_or(
+          .random_id = scene::source_random_id_of(light).value_or(
               quantize_legacy_random(light.object_random)),
           .particle_index = particle,
           .dupli_generated = light.dupli_generated,
@@ -296,7 +297,7 @@ light_source(const scene::SceneSnapshot &snapshot,
           .shadow_terminator_geometry_offset =
               light.shadow_terminator_geometry_offset,
           .ao_distance = 0.0f,
-          .lightgroup = scene::cycles_light_group_of(light),
+          .lightgroup = scene::source_light_group_of(light),
           .visibility = visibility,
           .use_holdout = light.use_holdout,
           .is_shadow_catcher = light.is_shadow_catcher,
@@ -307,9 +308,9 @@ light_source(const scene::SceneSnapshot &snapshot,
 [[nodiscard]] KernelObjectSource
 background_source(const scene::SceneSnapshot &snapshot) {
   KernelObjectSource source;
-  source.asset_name = std::string{scene::cycles_background_asset_name_of(snapshot)};
+  source.asset_name = std::string{scene::source_background_asset_name_of(snapshot)};
   source.shadow_terminator_geometry_offset = 0.1f;
-  source.lightgroup = scene::cycles_background_light_group_of(snapshot);
+  source.lightgroup = scene::source_background_light_group_of(snapshot);
   source.visibility = PATH_RAY_VISIBILITY_ALL;
   source.is_shadow_catcher = true;
   return source;
@@ -354,7 +355,7 @@ ObjectSceneImage build_object_scene_image(
   if (!geometry_image.valid || !geometry_image.attributes.valid) {
     return reject("Cycles object image received an invalid geometry image");
   }
-  if (scene::cycles_uses_light_linking_of(snapshot)) {
+  if (scene::uses_light_linking(snapshot)) {
     return reject("Cycles light/shadow linking is enabled, but the scene "
                   "contract does not preserve native object link sets");
   }
@@ -496,7 +497,7 @@ ObjectSceneImage build_object_scene_image(
     }
     const auto &plan = intersection_plans[plan_index++];
     if (plan.instance != instance_id ||
-        plan.world_to_object != cycles_inverse_transform(instance.transform)) {
+        plan.world_to_object != core::transform::inverse_affine_by_division(instance.transform)) {
       return reject("Cycles object image received a permuted or inconsistent "
                     "instance intersection plan");
     }
@@ -508,7 +509,7 @@ ObjectSceneImage build_object_scene_image(
     if (!resolved_particle) {
       return reject("Cycles particle table omits an instance object");
     }
-    const auto visibility = cycles_visibility(scene::instance_ray_visibility(instance.visibility_mask));
+    const auto visibility = shader_visibility(scene::instance_ray_visibility(instance.visibility_mask));
     if (!visibility) {
       return reject("Cycles instance visibility leaves the contract domain");
     }
@@ -599,7 +600,7 @@ ObjectSceneImage build_object_scene_image(
     const auto resolved_particle = particle_index(particles, identity->second);
     const auto attributes =
         finalized_attributes(geometry_image, image_index->second);
-    const auto visibility = cycles_visibility(light.visibility_mask);
+    const auto visibility = shader_visibility(light.visibility_mask);
     if (!resolved_particle || !attributes || !visibility) {
       return reject("Cycles analytic-light object has unresolved native state");
     }

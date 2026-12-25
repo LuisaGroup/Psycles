@@ -70,7 +70,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
       g.set_input(bg, "Strength", c::SocketValue::floating(0.03f)));
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
   return c::MaterialDesc{
-      .name = "World", .shader = std::move(g), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+      .name = "World", .shader = std::move(g), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_diffuse_material(
@@ -84,7 +84,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{diff, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_glass_material(
@@ -100,7 +100,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{glass, "Closure"});
   c::MaterialDesc mat{.name = std::move(name),
                       .shader = std::move(g),
-                      .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                      .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
   mat.dispersion_abbe = abbe;
   return mat;
 }
@@ -120,7 +120,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{glossy, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_thin_film_material(
@@ -140,7 +140,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_het_blackbody_volume_material(
@@ -190,7 +190,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::volume, c::OutputRef{pv, "Volume"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_rw_sss_material(
@@ -214,7 +214,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{sss, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_receiver_plane(
@@ -428,7 +428,7 @@ struct ImageMetrics {
                                      std::string_view requested) {
   c::SceneSnapshot scene;
   scene.world_sampling = c::WorldSampling::none;
-  ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 7u;
+  ::psycles::scene::ensure_source_metadata(scene).background_object_index = 7u;
 
   const c::MaterialId world_mat{10u}, floor_mat{1u}, glass_mat{2u}, gold_mat{3u},
       thin_film_mat{4u}, vol_mat{5u}, sss_mat{6u};
@@ -473,28 +473,28 @@ struct ImageMetrics {
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = floor_geo,
                       .is_caustics_receiver = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = glass_geo,
                       .is_caustics_caster = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
   scene.instances.emplace(
       c::InstanceId{3u},
       c::InstanceDesc{.geometry = gold_geo,
                       .is_caustics_caster = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 2u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 2u}});
   scene.instances.emplace(
       c::InstanceId{4u},
-      c::InstanceDesc{.geometry = tf_geo, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 3u}});
+      c::InstanceDesc{.geometry = tf_geo, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 3u}});
   scene.instances.emplace(
       c::InstanceId{5u},
       c::InstanceDesc{.geometry = vol_geo,
                       .transform = make_translation(-1.15f, 1.15f, 0.65f),
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 4u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 4u}});
   scene.instances.emplace(
       c::InstanceId{6u},
-      c::InstanceDesc{.geometry = sss_geo, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 5u}});
+      c::InstanceDesc{.geometry = sss_geo, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 5u}});
 
   scene.cameras.emplace(
       c::CameraId{1u},
@@ -521,7 +521,7 @@ struct ImageMetrics {
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
                    .is_caustics_light = true,
-                   .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 6u}});
+                   .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 6u}});
 
   constexpr std::uint32_t kSize = 24u;
   constexpr std::uint32_t kSpp = 32u;
@@ -639,7 +639,7 @@ constexpr std::uint32_t kDefaultSpp = 16u;
 [[nodiscard]] c::SceneSnapshot make_bench_scene() {
   c::SceneSnapshot scene;
   scene.world_sampling = c::WorldSampling::none;
-  ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 7u;
+  ::psycles::scene::ensure_source_metadata(scene).background_object_index = 7u;
   const c::MaterialId world_mat{10u}, floor_mat{1u}, glass_mat{2u}, gold_mat{3u},
       thin_film_mat{4u}, vol_mat{5u}, sss_mat{6u};
   scene.materials.emplace(world_mat, make_world_material(0u));
@@ -683,28 +683,28 @@ constexpr std::uint32_t kDefaultSpp = 16u;
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = floor_geo,
                       .is_caustics_receiver = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = glass_geo,
                       .is_caustics_caster = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
   scene.instances.emplace(
       c::InstanceId{3u},
       c::InstanceDesc{.geometry = gold_geo,
                       .is_caustics_caster = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 2u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 2u}});
   scene.instances.emplace(
       c::InstanceId{4u},
-      c::InstanceDesc{.geometry = tf_geo, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 3u}});
+      c::InstanceDesc{.geometry = tf_geo, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 3u}});
   scene.instances.emplace(
       c::InstanceId{5u},
       c::InstanceDesc{.geometry = vol_geo,
                       .transform = make_translation(-1.15f, 1.15f, 0.65f),
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 4u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 4u}});
   scene.instances.emplace(
       c::InstanceId{6u},
-      c::InstanceDesc{.geometry = sss_geo, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 5u}});
+      c::InstanceDesc{.geometry = sss_geo, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 5u}});
 
   scene.cameras.emplace(
       c::CameraId{1u},
@@ -730,7 +730,7 @@ constexpr std::uint32_t kDefaultSpp = 16u;
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
                    .is_caustics_light = true,
-                   .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 6u}});
+                   .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 6u}});
   return scene;
 }
 

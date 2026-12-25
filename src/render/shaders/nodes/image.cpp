@@ -2,9 +2,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "../context/evaluation.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include "surface_image_sampling.h"
 
@@ -23,7 +23,7 @@ constexpr auto pi = 3.14159265358979323846f;
 constexpr auto inverse_pi = 1.0f / pi;
 constexpr auto inverse_two_pi = 0.5f / pi;
 
-using platform::vector_math::is_zero;
+using core::vector_math::is_zero;
 
 [[nodiscard]] Dual3 load_coordinate(Stack &stack,
                                     Expr<std::uint32_t> offset,
@@ -219,7 +219,7 @@ using platform::vector_math::is_zero;
 
 [[nodiscard]] Float2 image_mapping(Float3 coordinate,
                                    Expr<std::uint32_t> projection) noexcept {
-  if (const auto cp = platform::try_const_uint(projection)) {
+  if (const auto cp = core::device::try_const_uint(projection)) {
     if (*cp == static_cast<std::uint32_t>(NODE_IMAGE_PROJ_SPHERE)) {
       return map_to_sphere((coordinate - 0.5f) * 2.0f);
     }
@@ -241,7 +241,7 @@ using platform::vector_math::is_zero;
 
 [[nodiscard]] Dual2 image_mapping(const Dual3 &coordinate,
                                   Expr<std::uint32_t> projection) noexcept {
-  if (const auto cp = platform::try_const_uint(projection)) {
+  if (const auto cp = core::device::try_const_uint(projection)) {
     if (*cp == static_cast<std::uint32_t>(NODE_IMAGE_PROJ_SPHERE)) {
       return map_to_sphere(remap_square(coordinate));
     }
@@ -301,8 +301,8 @@ using platform::vector_math::is_zero;
 [[nodiscard]] Dual2 direction_to_equal_area(const Dual3 &d) noexcept {
   const auto uv = direction_to_equal_area(d.val);
   return {.val = uv,
-          .dx = direction_to_equal_area(platform::vector_math::normalize_with_length_floor(d.val + d.dx)) - uv,
-          .dy = direction_to_equal_area(platform::vector_math::normalize_with_length_floor(d.val + d.dy)) - uv};
+          .dx = direction_to_equal_area(core::vector_math::normalize_with_length_floor(d.val + d.dx)) - uv,
+          .dy = direction_to_equal_area(core::vector_math::normalize_with_length_floor(d.val + d.dy)) - uv};
 }
 
 [[nodiscard]] Float2 direction_to_mirrorball(Float3 direction) noexcept {
@@ -326,7 +326,7 @@ using platform::vector_math::is_zero;
 [[nodiscard]] Float4 decode_image_sample_flags(
     Float4 sampled,
     Expr<std::uint32_t> flags) noexcept {
-  if (const auto cf = platform::try_const_uint(flags)) {
+  if (const auto cf = core::device::try_const_uint(flags)) {
     const bool unassociate =
         (*cf & static_cast<std::uint32_t>(NODE_IMAGE_ALPHA_UNASSOCIATE)) != 0u;
     const bool srgb =
@@ -356,7 +356,7 @@ using platform::vector_math::is_zero;
 [[nodiscard]] UInt
 box_projection_single_axis(Expr<luisa::float3> signed_normal,
                            Expr<float> blend) noexcept {
-  const auto callable = platform::record_once([]() noexcept {
+  const auto callable = core::device::record_once([]() noexcept {
     Callable result{[](Float3 signed_n, Float b) noexcept {
       Float3 normal = abs(signed_n);
       const Float normal_sum = normal.x + normal.y + normal.z;
@@ -378,7 +378,7 @@ box_projection_single_axis(Expr<luisa::float3> signed_normal,
       $else { axis = 0u; };
       return axis;
     }};
-    result.set_name("cycles_box_proj_single_axis");
+    result.set_name("box_proj_single_axis");
     return result;
   });
   return callable(signed_normal, blend);
@@ -387,7 +387,7 @@ box_projection_single_axis(Expr<luisa::float3> signed_normal,
 [[nodiscard]] Float3
 box_projection_weights(Expr<luisa::float3> signed_normal,
                        Expr<float> blend) noexcept {
-  const auto callable = platform::record_once([]() noexcept {
+  const auto callable = core::device::record_once([]() noexcept {
     Callable result{[](Float3 signed_n, Float b) noexcept {
       Float3 normal = abs(signed_n);
       const Float normal_sum = normal.x + normal.y + normal.z;
@@ -435,7 +435,7 @@ box_projection_weights(Expr<luisa::float3> signed_normal,
       $else { weight.x = 1.0f; };
       return weight;
     }};
-    result.set_name("cycles_box_proj_weights");
+    result.set_name("box_proj_weights");
     return result;
   });
   return callable(signed_normal, blend);
@@ -444,7 +444,7 @@ box_projection_weights(Expr<luisa::float3> signed_normal,
 void store_image_sample(Stack &stack, Expr<std::uint32_t> color_offset,
                         Expr<std::uint32_t> alpha_offset,
                         Expr<luisa::float4> value) noexcept {
-  if (const auto co = platform::try_const_uint(color_offset)) {
+  if (const auto co = core::device::try_const_uint(color_offset)) {
     if (*co != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       stack_store_float3(stack, *co, value.xyz());
     }
@@ -453,7 +453,7 @@ void store_image_sample(Stack &stack, Expr<std::uint32_t> color_offset,
       stack_store_float3(stack, color_offset, value.xyz());
     };
   }
-  if (const auto ao = platform::try_const_uint(alpha_offset)) {
+  if (const auto ao = core::device::try_const_uint(alpha_offset)) {
     if (*ao != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       stack_store_float(stack, *ao, value.w);
     }
@@ -468,7 +468,7 @@ void store_image_sample(Stack &stack, Expr<std::uint32_t> color_offset,
     const Dual2 &uv, Expr<std::uint32_t> flags,
     const PathState &path_state) noexcept {
   constexpr float bump_derivative_scale = 0.25f;
-  if (const auto cf = platform::try_const_uint(flags)) {
+  if (const auto cf = core::device::try_const_uint(flags)) {
     if ((*cf & static_cast<std::uint32_t>(NODE_IMAGE_BUMP_SAMPLE)) == 0u) {
       return uv;
     }
@@ -510,7 +510,7 @@ void node_tex_image(Cursor &cursor, Stack &stack,
                   .dx = make_float2(0.0f),
                   .dy = make_float2(0.0f)};
   const auto image_id = [&]() noexcept -> Expr<std::int32_t> {
-    if (const auto cw = platform::try_const_uint(image_w)) {
+    if (const auto cw = core::device::try_const_uint(image_w)) {
       return Expr<std::int32_t>{std::bit_cast<std::int32_t>(*cw)};
     }
     return image_w.bitcast<std::int32_t>();
@@ -529,7 +529,7 @@ void node_tex_image(Cursor &cursor, Stack &stack,
     if (direct_ch_mode.has_value()) { return lookup(uv); }
     constexpr auto dx = static_cast<std::uint32_t>(NODE_IMAGE_PTEX_BUMP_DX);
     constexpr auto dy = static_cast<std::uint32_t>(NODE_IMAGE_PTEX_BUMP_DY);
-    if (const auto f = platform::try_const_uint(flags); f && !(*f & (dx | dy))) {
+    if (const auto f = core::device::try_const_uint(flags); f && !(*f & (dx | dy))) {
       return lookup(uv);
     }
 
@@ -574,7 +574,7 @@ void node_tex_image(Cursor &cursor, Stack &stack,
     return make_float4(0.5f * dir + 0.5f, 1.0f);
   };
   constexpr auto filter = static_cast<std::uint32_t>(NODE_IMAGE_HEIGHT_TO_NORMAL);
-  const auto constant = platform::try_const_uint(flags);
+  const auto constant = core::device::try_const_uint(flags);
   if (!sobel_enabled || constant) {
     const bool filtered = constant && (*constant & filter) != 0u;
     store_image_sample(stack, color_offset, alpha_offset,
@@ -595,13 +595,13 @@ void node_tex_image_box(Cursor &cursor, Stack &stack,
                         bool object_motion_enabled) noexcept {
   const auto image_w = cursor.word();
   const auto image_id = [&]() noexcept -> Expr<std::int32_t> {
-    if (const auto cw = platform::try_const_uint(image_w)) {
+    if (const auto cw = core::device::try_const_uint(image_w)) {
       return Expr<std::int32_t>{std::bit_cast<std::int32_t>(*cw)};
     }
     return image_w.bitcast<std::int32_t>();
   }();
   const auto blend_w = cursor.word();
-  const auto const_blend = platform::try_const_uint(blend_w);
+  const auto const_blend = core::device::try_const_uint(blend_w);
   const Float blend = const_blend
                           ? Float{std::bit_cast<float>(*const_blend)}
                           : blend_w.bitcast<float>();
@@ -756,7 +756,7 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
                           bool use_derivatives) noexcept {
   const auto image_w = cursor.word();
   const auto image_id = [&]() noexcept -> Expr<std::int32_t> {
-    if (const auto cw = platform::try_const_uint(image_w)) {
+    if (const auto cw = core::device::try_const_uint(image_w)) {
       return Expr<std::int32_t>{std::bit_cast<std::int32_t>(*cw)};
     }
     return image_w.bitcast<std::int32_t>();
@@ -771,7 +771,7 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
       load_coordinate(stack, coordinate_offset, use_derivatives);
 
   Dual2 uv;
-  if (const auto cp = platform::try_const_uint(projection)) {
+  if (const auto cp = core::device::try_const_uint(projection)) {
     const bool mirror_ball =
         *cp == static_cast<std::uint32_t>(NODE_ENVIRONMENT_MIRROR_BALL);
     const bool equal_area =
@@ -782,7 +782,7 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
            : mirror_ball ? direction_to_mirrorball(direction)
                          : direction_to_equirectangular(direction);
     } else {
-      const auto direction = platform::vector_math::normalize_with_length_floor(coordinate.val);
+      const auto direction = core::vector_math::normalize_with_length_floor(coordinate.val);
       uv = {.val = equal_area ? direction_to_equal_area(direction)
                   : mirror_ball ? direction_to_mirrorball(direction)
                                 : direction_to_equirectangular(direction),
@@ -801,7 +801,7 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
       uv = direction_to_equal_area(direction);
     };
   } else {
-    const auto direction = platform::vector_math::normalize_with_length_floor(coordinate.val);
+    const auto direction = core::vector_math::normalize_with_length_floor(coordinate.val);
     uv = {.val = direction_to_equirectangular(direction),
           .dx = make_float2(0.0f),
           .dy = make_float2(0.0f)};

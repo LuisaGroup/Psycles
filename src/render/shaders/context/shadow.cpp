@@ -8,7 +8,7 @@
 #include "../../schedule/memory/vt/cache.h"
 #include "shader_data.h"
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>
@@ -34,9 +34,9 @@ ShadowShaderData setup_ray_shader_data(
   if (out_instance != nullptr) {
     *out_instance = instance;
   }
-  const auto object_index = instance.cycles_object_index;
+  const auto object_index = instance.source_object_index;
   const auto primitive_index =
-      instance.cycles_primitive_offset + primitive_id;
+      instance.source_primitive_offset + primitive_id;
   const auto object =
       scene->shader_runtime->objects->read_object(object_index);
   auto transforms = ray_transforms(scene, object_index, parameters, partition_hit);
@@ -128,7 +128,7 @@ ShadowShaderData setup_shadow_shader_data(
       scene, kg, ray, intersection.instance, intersection.primitive,
       intersection.barycentric, intersection.distance, ray_dP, ray_dD,
       context.ray_time,
-      platform::lookup3::hash(context.rng_hash ^ 0xb4bc3953u,
+      core::device::lookup3::hash(context.rng_hash ^ 0xb4bc3953u,
                                context.rng_offset, context.sample_index),
       parameters);
 }

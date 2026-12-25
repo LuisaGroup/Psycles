@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 #include "../shaders/context/volume.h"
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/samplers/sobol_burley.h>
 #include <limits>
 
@@ -27,7 +27,7 @@ VolumeMajorantCellExtrema evaluate_volume_density_cell(
     const PathVolumeShader shader{
         scene, parameters, sample_minimum, make_float3(0.0f), 0.0f, 0.5f,
         entry.object, state,
-        platform::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u), false, true};
+        core::device::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u), false, true};
     const auto samples = select(volume_majorant_samples_per_cell, 1u, shader.homogeneous(entry));
     Bool transform = false;
     $if(entry.object != shaders::object_none) {

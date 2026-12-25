@@ -401,7 +401,7 @@ void test_linear_slot_invariance(Device &device, Stream &stream) {
         $if((ma != vt_invalid_page) | (mb != vt_invalid_page)) {
           count.atomic(0u).fetch_add(1u);
         };
-        const auto actual = sample_cycles_texture_2d(
+        const auto actual = sample_texture_2d(
             direct_heap, 0u, pos, encode_image_sampling_family(handles[0].interpolation),
             encode_image_sampling_extension(handles[0].extension));
         values.write(i, make_float4(ca.x, ca.y, cb.x, cb.y));
@@ -575,7 +575,7 @@ void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
           $if(miss != vt_invalid_page) { misses.atomic(0u).fetch_add(1u); };
           const auto interp = encode_image_sampling_family(handles[b].interpolation);
           const auto ext = encode_image_sampling_extension(handles[b].extension);
-          const auto dir_val = sample_cycles_texture_2d(direct_heap, b, uv, interp, ext);
+          const auto dir_val = sample_texture_2d(direct_heap, b, uv, interp, ext);
           vt_res.write(b * count + i, vt_val);
           dir_res.write(b * count + i, dir_val);
         }
@@ -776,7 +776,7 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
             const auto ext =
                 encode_image_sampling_extension(handles[b].extension);
             const auto vr =
-                sample_cycles_texture_2d(direct_heap, b, uv, interp, ext);
+                sample_texture_2d(direct_heap, b, uv, interp, ext);
             const auto out_idx = b * n_uv + u_idx;
             out_c.write(out_idx, vc);
             out_d.write(out_idx, vd);
@@ -1259,7 +1259,7 @@ void test_multistage_parity(Device &device) {
   scene.instances.emplace(InstanceId{1u},
                           InstanceDesc{.name = "Receiver",
                                        .geometry = GeometryId{1u},
-                                       .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                                       .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(InstanceId{2u},
                           InstanceDesc{.name = "TranspCaster",
                                        .geometry = GeometryId{2u},
@@ -1268,7 +1268,7 @@ void test_multistage_parity(Device &device) {
                                        .visibility_mask =
                                            all_ray_visibility &
                                            ~visibility_bit(RayVisibility::camera),
-                                       .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                                       .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
   // Area light tilted 120 deg around Y at (1.1, 0.15, 0.25) so emit_dir = (-0.866, 0, +0.5):
   // visible to primary camera rays (forward_light) AND illuminates receiver (NEE).
@@ -1288,7 +1288,7 @@ void test_multistage_parity(Device &device) {
                 .use_mis = true,
                 .cast_shadow = true,
                 .visibility_mask = all_ray_visibility,
-                .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
   scene.cameras.emplace(CameraId{1u},
                         CameraDesc{.name = "Cam",

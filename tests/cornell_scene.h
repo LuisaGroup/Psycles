@@ -125,7 +125,7 @@ namespace c = psycles::scene;
       c::MaterialId{10u},
       c::MaterialDesc{.name = "World",
                       .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
-                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 0u}});
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
   scene.world_shader = c::MaterialId{10u};
   scene.world_sampling = c::WorldSampling::automatic;
 
@@ -133,33 +133,33 @@ namespace c = psycles::scene;
       c::MaterialId{1u},
       c::MaterialDesc{.name = "White",
                       .shader = diffuse_graph({0.73f, 0.73f, 0.73f}),
-                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 1u}});
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
   scene.materials.emplace(
       c::MaterialId{2u},
       c::MaterialDesc{.name = "Red",
                       .shader = diffuse_graph({0.65f, 0.05f, 0.05f}),
-                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
   scene.materials.emplace(
       c::MaterialId{3u},
       c::MaterialDesc{.name = "Green",
                       .shader = diffuse_graph({0.12f, 0.45f, 0.15f}),
-                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 3u}});
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 3u}});
   scene.materials.emplace(
       c::MaterialId{4u},
       c::MaterialDesc{.name = "Light",
                       .shader = emission_graph({1.0f, 0.92f, 0.80f}, with_glass_sphere ? 28.0f : 14.0f),
-                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 4u}});
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 4u}});
   scene.materials.emplace(
       c::MaterialId{5u},
       c::MaterialDesc{.name = "Glass",
                       .shader = glass_graph({0.98f, 0.99f, 1.0f}, 1.5f, 0.0f),
-                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 5u}});
   scene.materials.emplace(
       c::MaterialId{6u},
       c::MaterialDesc{.name = "Floor",
                       .shader = rough_glossy_floor ? glossy_graph({0.75f, 0.72f, 0.68f}, 0.45f)
                                                    : diffuse_graph({0.73f, 0.73f, 0.73f}),
-                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 6u}});
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 6u}});
 
   std::uint32_t gid = 1u;
   auto add_mesh = [&](c::TriangleMeshDesc m) {
@@ -167,7 +167,7 @@ namespace c = psycles::scene;
     scene.instances.emplace(
         c::InstanceId{gid},
         c::InstanceDesc{.geometry = c::GeometryId{gid},
-                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = gid - 1u}});
     ++gid;
   };
 

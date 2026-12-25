@@ -86,13 +86,13 @@ class PathVolumeStateComponentImpl final
         const VolumeStackEntry &entry,
         Bool back_facing,
         Bool has_volume,
-        UInt cycles_label)
+        UInt scatter_label)
         const noexcept override {
         if (!state.enabled()) {
             return;
         }
         const auto transmitted =
-            (cycles_label &
+            (scatter_label &
              shaders::closure::label_transmit) != 0u;
         state.stack->cross_boundary(
             entry,

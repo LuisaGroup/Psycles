@@ -37,6 +37,7 @@ endfunction()
 
 # A recording can span application, DSL and engine translation units.
 # Link them to one platform owner even when the DSL is a static archive.
+add_subdirectory(src/core/device)
 add_subdirectory(src/platform)
 target_link_libraries(psycles_dsl_config INTERFACE Psycles::platform)
 

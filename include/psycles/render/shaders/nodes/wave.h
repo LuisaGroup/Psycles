@@ -4,11 +4,11 @@
 #error "Include <psycles/render/shaders/nodes/wave.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/types.h>
 
 namespace psycles::render::shaders::wave {
 
-using namespace platform::device_types;
+using namespace core::device::types;
 
 // Wave Texture uses the normalized three-dimensional Cycles fBm directly,
 // without the Noise Texture node's input clamps or coordinate distortion.

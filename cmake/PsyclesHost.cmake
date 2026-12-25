@@ -53,6 +53,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/convert_nodes.cpp
     src/compiler/svm/blender_values.cpp
     src/compiler/graph/constant_fold.cpp
+    src/compiler/graph/fold_color.cpp
     src/compiler/svm/compiler.cpp
     src/compiler/svm/ir.cpp
     src/compiler/svm/scene.cpp
@@ -148,6 +149,16 @@ endforeach()
 if(PSYCLES_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_custom_target(psycles_lint
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/lint.py"
+                --build "${CMAKE_BINARY_DIR}" "--config=$<CONFIG>"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            VERBATIM)
+        add_test(NAME psycles.lint
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/lint.py"
+                --source-only)
+        add_test(NAME psycles.lint_rules
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lint.py")
         add_test(NAME psycles_host_layers
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_layers.py")
         add_test(NAME psycles.runtime_layout
@@ -158,6 +169,10 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(psycles_core_math_tests PRIVATE Psycles::host_core)
     add_test(NAME psycles.core_math COMMAND psycles_core_math_tests)
 
+    add_executable(psycles_fold_math_tests tests/test_fold_math.cpp)
+    target_link_libraries(psycles_fold_math_tests PRIVATE Psycles::compiler)
+    add_test(NAME psycles.fold_math COMMAND psycles_fold_math_tests)
+
     add_executable(psycles_scene_link_tests tests/test_scene_link.cpp)
     target_link_libraries(psycles_scene_link_tests PRIVATE Psycles::scene)
     add_test(NAME psycles.scene_link COMMAND psycles_scene_link_tests)
@@ -165,6 +180,10 @@ if(PSYCLES_BUILD_TESTS)
     add_executable(psycles_path_scheduler_tests tests/test_path_scheduler.cpp)
     target_link_libraries(psycles_path_scheduler_tests PRIVATE psycles_host_headers)
     add_test(NAME psycles.path_scheduler COMMAND psycles_path_scheduler_tests)
+
+    add_executable(psycles_path_shift_tests tests/test_path_shift.cpp)
+    target_compile_features(psycles_path_shift_tests PRIVATE cxx_std_20)
+    add_test(NAME psycles.path_shift COMMAND psycles_path_shift_tests)
 
     add_executable(psycles_ris_tests tests/test_ris.cpp)
     target_compile_features(psycles_ris_tests PRIVATE cxx_std_20)

@@ -2,8 +2,8 @@
 #include <psycles/platform/device_execution.h>
 #include "../../../lights/light_links.h"
 #include "../../../lights/light_visibility.h"
-#include <psycles/platform/lookup3.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/lookup3.h>
+#include <psycles/core/device/directions.h>
 #include "../../../schedule/builder.h"
 #include "../volume/boundary.h"
 #include "../photon/map.h"
@@ -27,7 +27,7 @@
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/volumes/volume_boundary.h>
 #include <psycles/render/lights/distribution.h>
-#include <psycles/platform/fast_div.h>
+#include <psycles/core/device/fast_div.h>
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
@@ -65,7 +65,7 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
   if (scene.light_count != 0u) {
     $if(selected.kind == static_cast<unsigned>(Emitter::analytic_light)) {
       const Var<LightGpu> light = scene.light_buffer->read(selected.index);
-      const auto separate = uses_linked_shadows(scene, light.cycles_object_index);
+      const auto separate = uses_linked_shadows(scene, light.source_object_index);
       linked.active = separate & ((light.flags & light_flag_use_mis) != 0u);
       if (config.caustics_active()) {
         linked.active &= (light.flags & light_flag_caustics) == 0u;
@@ -73,9 +73,9 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
     };
   }
   if (scene.has_shadow_links && scene.environment_in_light_distribution &&
-      (scene.cycles_background_shader_flags & shaders::shader_use_mis) != 0u) {
+      (scene.background_shader_flags & shaders::shader_use_mis) != 0u) {
     $if(selected.kind == static_cast<unsigned>(Emitter::environment)) {
-      linked.active = uses_linked_shadows(scene, scene.cycles_background_object_index);
+      linked.active = uses_linked_shadows(scene, scene.source_background_object_index);
     };
   }
   $if(linked.active) {
@@ -131,11 +131,11 @@ DirectLightTransportState emit_direct_light_nee(
     prof->enter(MegakernelStageProfileState::stage_nee_light_and_bsdf_eval);
   }
   const auto has_evaluable_bsdf =
-      (lighting.shading.cycles_surface_runtime_flags &
+      (lighting.shading.surface_runtime_flags &
        shaders::closure::runtime_bsdf_has_eval) != 0u;
   Bool sample_lighting = has_evaluable_bsdf;
   if (config.scene->has_shadow_links) {
-    sample_lighting |= (lighting.shading.cycles_surface_runtime_flags &
+    sample_lighting |= (lighting.shading.surface_runtime_flags &
                         shaders::closure::runtime_bsdf) != 0u;
   }
   const bool use_nee_ris = config.nee_ris_table.enabled() &&
@@ -168,7 +168,7 @@ DirectLightTransportState emit_direct_light_nee(
         if (config.scene->has_receiver_links) {
           direct_light.valid &= !excludes_light_path(
               *config.scene, direct_light.light_object,
-              lighting.surface.cycles_object_index, false);
+              lighting.surface.source_object_index, false);
         }
         if (lighting.linked) {
           direct_light.valid &= has_evaluable_bsdf | lighting.linked->use_delta;
@@ -202,10 +202,10 @@ DirectLightTransportState emit_direct_light_nee(
             const auto parent = (sample.path_flags &
                                  (integrators::transport::state::flag_caustic_receiver_parent |
                                   integrators::transport::state::flag_caustic_caster_chain)) != 0u;
-            const auto flags = lighting.surface.cycles_object_flags
-                ? *lighting.surface.cycles_object_flags
+            const auto flags = lighting.surface.source_object_flags
+                ? *lighting.surface.source_object_flags
                 : config.scene->shader_runtime->objects->object_flag_buffer
-                      ->read(lighting.surface.cycles_object_index);
+                      ->read(lighting.surface.source_object_index);
             const auto caster = (flags & unsigned(
                 compiler::svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
             // Retain diffuse contributions on mixed materials.
@@ -231,10 +231,10 @@ DirectLightTransportState emit_direct_light_nee(
             const auto is_caustic_light =
                 (caustic_light.flags & light_flag_caustics) != 0u;
             const auto surface_object_flags =
-                lighting.surface.cycles_object_flags
-                    ? *lighting.surface.cycles_object_flags
+                lighting.surface.source_object_flags
+                    ? *lighting.surface.source_object_flags
                     : config.scene->shader_runtime->objects->object_flag_buffer
-                          ->read(lighting.surface.cycles_object_index);
+                          ->read(lighting.surface.source_object_index);
             const auto on_caster =
                 (surface_object_flags &
                  static_cast<std::uint32_t>(
@@ -302,19 +302,19 @@ DirectLightTransportState emit_direct_light_nee(
               caustic_task.light_uv = direct_light.light_uv;
               caustic_task.receiver_inst = lighting.surface.point.instance_id;
               caustic_task.receiver_prim = lighting.surface.point.primitive_id;
-              caustic_task.receiver_cycles_object =
-                  lighting.surface.cycles_object_index;
-              caustic_task.receiver_cycles_shader =
-                  lighting.surface.cycles_surface_shader;
+              caustic_task.receiver_object_index =
+                  lighting.surface.source_object_index;
+              caustic_task.receiver_shader_id =
+                  lighting.surface.packed_surface_shader;
               caustic_task.light_index = direct_light.emitter_index;
-              caustic_task.light_cycles_object = direct_light.light_object;
+              caustic_task.light_object_index = direct_light.light_object;
               caustic_task.light_shader_flags = direct_light.shader_flags;
               caustic_task.light_constant_shader =
                   direct_light.constant_light_shader.cast<luisa::uint>();
               caustic_task.pixel = sample.invocation.pixel;
               caustic_task.path_depth = sample.path_depth;
               caustic_task.path_flags = sample.path_flags;
-              caustic_task.path_visibility = sample.cycles_path_visibility;
+              caustic_task.path_visibility = sample.path_visibility;
               caustic_task.diffuse_depth = sample.diffuse_depth;
               caustic_task.glossy_depth = sample.glossy_depth;
               caustic_task.transmission_depth = sample.transmission_depth;
@@ -322,7 +322,7 @@ DirectLightTransportState emit_direct_light_nee(
               caustic_task.portal_depth = sample.portal_depth;
               caustic_task.sample_index = sample.sample_index;
               caustic_task.rng_hash = sample.rng_hash;
-              caustic_task.rng_offset = sample.cycles_rng_offset;
+              caustic_task.rng_offset = sample.path_rng_offset;
               caustic_task.u_lambda =
                   (config.is_spectral() &&
                    sample.spectrum_state.u_lambda.has_value())
@@ -386,7 +386,7 @@ DirectLightTransportState emit_direct_light_nee(
               const UInt visibility = path::visibility_glossy |
                   select(0u, path::visibility_transmit, transmits);
               const UInt flags = select(path::flag_reflect, 0u, transmits);
-              $if(cycles_light_shader_visible(direct_light.shader_flags, visibility, flags)) {
+              $if(light_shader_visible(direct_light.shader_flags, visibility, flags)) {
                 evaluation = picked;
               };
             }
@@ -421,12 +421,12 @@ DirectLightTransportState emit_direct_light_nee(
                   (lamp_pdf + random.selected_light.selection_pdf * bsdf_pdf);
             };
           }
-          const auto cycles_mis_weight =
+          const auto sampled_mis_weight =
               config.light_transport.nee_light_weight(
                   direct_light.pdf,
                   sample.mis_pdf(evaluation.pdf,
                                  evaluation.spectral_lane_pdf));
-          Float mis_weight = select(1.0f, cycles_mis_weight, direct_light.apply_mis);
+          Float mis_weight = select(1.0f, sampled_mis_weight, direct_light.apply_mis);
           if (direct_light_trace != nullptr) {
             direct_light_trace->record_evaluation(
                 bounce, {.distance = direct_light.distance,
@@ -621,7 +621,7 @@ DirectLightTransportState emit_direct_light_nee(
             random.selected_light = config.light_tree.surface_sample(
                 random.light_sample.z, lighting.surface.hit_position,
                 lighting.shading.shading_normal, 0.0f,
-                (lighting.shading.cycles_surface_runtime_flags &
+                (lighting.shading.surface_runtime_flags &
                  shaders::closure::runtime_bsdf_has_transmission) != 0u);
           }
           if (config.scene->has_shadow_links) {
@@ -634,7 +634,7 @@ DirectLightTransportState emit_direct_light_nee(
           const auto base_selected_light = random.selected_light;
           const auto base_terminate = random.light_terminate_sample;
           const auto has_transmissive =
-              (lighting.shading.cycles_surface_runtime_flags &
+              (lighting.shading.surface_runtime_flags &
                shaders::closure::runtime_bsdf_has_transmission) != 0u;
           const UInt m = luisa::compute::clamp(tile_m, 2u, 64u);
           const Float mf = m.cast<float>();
@@ -662,10 +662,10 @@ DirectLightTransportState emit_direct_light_nee(
               const auto u_raw = base_light_sample.z +
                                  ris_i.cast<float>() * inv_m;
               const auto uz = min(u_raw - floor(u_raw), 0.99999994f);
-              const UInt ris_key = sample.cycles_rng_offset * 977u + ris_i * 2u;
-              const auto hx = platform::lookup3::hash(
+              const UInt ris_key = sample.path_rng_offset * 977u + ris_i * 2u;
+              const auto hx = core::device::lookup3::hash(
                   sample.rng_hash, sample.sample_index, ris_key);
-              const auto hy = platform::lookup3::hash(
+              const auto hy = core::device::lookup3::hash(
                   sample.rng_hash, sample.sample_index, ris_key + 1u);
               const auto ux = (hx >> 8u).cast<float>() * 0x1p-24f;
               const auto uy = (hy >> 8u).cast<float>() * 0x1p-24f;
@@ -682,10 +682,10 @@ DirectLightTransportState emit_direct_light_nee(
             }
             Float3 xi_linked = make_float3(0.0f);
             if (config.scene->has_shadow_links) {
-              const UInt lkey = sample.cycles_rng_offset * 977u + 300u + ris_i * 3u;
-              const auto lx = (platform::lookup3::hash(sample.rng_hash, sample.sample_index, lkey) >> 8u).cast<float>() * 0x1p-24f;
-              const auto ly = (platform::lookup3::hash(sample.rng_hash, sample.sample_index, lkey + 1u) >> 8u).cast<float>() * 0x1p-24f;
-              const auto lz = (platform::lookup3::hash(sample.rng_hash, sample.sample_index, lkey + 2u) >> 8u).cast<float>() * 0x1p-24f;
+              const UInt lkey = sample.path_rng_offset * 977u + 300u + ris_i * 3u;
+              const auto lx = (core::device::lookup3::hash(sample.rng_hash, sample.sample_index, lkey) >> 8u).cast<float>() * 0x1p-24f;
+              const auto ly = (core::device::lookup3::hash(sample.rng_hash, sample.sample_index, lkey + 1u) >> 8u).cast<float>() * 0x1p-24f;
+              const auto lz = (core::device::lookup3::hash(sample.rng_hash, sample.sample_index, lkey + 2u) >> 8u).cast<float>() * 0x1p-24f;
               xi_linked = make_float3(lx, ly, lz);
               prepare_linked_direction(lighting, random, has_evaluable_bsdf, &xi_linked);
             }
@@ -693,9 +693,9 @@ DirectLightTransportState emit_direct_light_nee(
             Float cand_y = 0.0f;
             run_single_candidate(transport, false, &cand_y);
 
-            const auto h_coin = platform::lookup3::hash(
+            const auto h_coin = core::device::lookup3::hash(
                 sample.rng_hash, sample.sample_index,
-                sample.cycles_rng_offset * 977u + 900u + ris_i);
+                sample.path_rng_offset * 977u + 900u + ris_i);
             const auto u_coin = (h_coin >> 8u).cast<float>() * 0x1p-24f;
             y_sum += cand_y;
             $if(cand_y > 0.0f) {

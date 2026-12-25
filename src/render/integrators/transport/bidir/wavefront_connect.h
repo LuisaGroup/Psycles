@@ -36,7 +36,7 @@ inline void bidir_connect_wf_enqueue(
   const StridedVertices light{light_verts, light_base, vert_stride};
   const ConnectionRecorder<StridedVertices, true> connect{
       scene, surf_ctx, light_meta, params, cam, camera, light, !disable_mis};
-  const auto enqueue = [&](const ConnectionSegment &edge, const Float3 &value,
+  const auto enqueue = [&](const ConnectionSegment &edge, const Contribution &value,
                            const UInt &target, bool splat) {
     const auto &v = edge.source;
     wf_enqueue_shadow(shadow_items, shadow_count, shadow_count_off, shadow_cap,
@@ -45,8 +45,8 @@ inline void bidir_connect_wf_enqueue(
   };
   out_is_splat = false;
   $if((t == 1u) & (s >= 2u)) {
-    connect.camera(s, [&](const ConnectionSegment &edge, Float3 value, const auto &cw) {
-      $if(!is_black(value)) {
+    connect.camera(s, [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
+      $if(!is_black(value.rgb)) {
         out_splat_px = cw.px;
         out_splat_py = cw.py;
         out_is_splat = true;
@@ -59,8 +59,8 @@ inline void bidir_connect_wf_enqueue(
     const auto pt = camera[t - 1u];
     $if(s == 0u) {
       $if(has_flag(pt, kFlagEmissive)) {
-        connect.emission(pt, t, [&](Float3 value) {
-          wf_atomic_add_rgb3(out_cam_rgb, cam_target_idx, sanitize_radiance(value));
+        connect.emission(pt, t, [&](const Contribution &value) {
+          wf_atomic_add_rgb3(out_cam_rgb, cam_target_idx, value.resolve(params));
         });
       };
     }
@@ -69,12 +69,12 @@ inline void bidir_connect_wf_enqueue(
       const Float3 wi = safe_normalize(prior.p - pt.p);
       $if(s == 1u) {
         connect.light(pt, prior, wi, t, sampler,
-                      [&](const ConnectionSegment &edge, Float3 value, const auto &) {
+                      [&](const ConnectionSegment &edge, const Contribution &value, const auto &) {
                         enqueue(edge, value, cam_target_idx, false);
                       });
       }
       $else {
-        connect.surfaces(pt, prior, wi, s, t, [&](const ConnectionSegment &edge, Float3 value) {
+        connect.surfaces(pt, prior, wi, s, t, [&](const ConnectionSegment &edge, const Contribution &value) {
           enqueue(edge, value, cam_target_idx, false);
         });
       };

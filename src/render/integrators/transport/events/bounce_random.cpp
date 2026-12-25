@@ -19,7 +19,7 @@ public:
                      "PathBounceRandomStage requires a SamplerInstance.");
         const auto &sample_index = sample.sample_index;
         const auto &rng_hash = sample.rng_hash;
-        const auto &rng_offset = sample.cycles_rng_offset;
+        const auto &rng_offset = sample.path_rng_offset;
 
         const auto light_sample = config.sampler->sample_3d(
             sample_index, rng_hash,

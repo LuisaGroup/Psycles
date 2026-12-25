@@ -36,7 +36,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   static_cast<void>(g.set_input(bg, "Strength", c::SocketValue::floating(0.0f)));
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
   return c::MaterialDesc{
-      .name = "World", .shader = std::move(g), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+      .name = "World", .shader = std::move(g), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_diffuse_material(
@@ -48,7 +48,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{diff, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_glass_material(
@@ -63,7 +63,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{glass, "Closure"});
   c::MaterialDesc mat{.name = std::move(name),
                       .shader = std::move(g),
-                      .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                      .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
   mat.dispersion_abbe = abbe;
   return mat;
 }
@@ -339,12 +339,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = c::GeometryId{1u},
                       .is_caustics_receiver = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = c::GeometryId{2u},
                       .is_caustics_caster = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 0.8f; // Below slab (z=1.0), viewing floor (z=0)
@@ -377,7 +377,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                      .cast_shadow = true,
                      .visibility_mask = c::all_ray_visibility,
                      .is_caustics_light = true,
-                     .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                     .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
     const float expected = (0.8f / kPi) * 10.0f * t_slab; // 2.34684
     for (const bool spectral : {false, true}) {
@@ -444,7 +444,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                      .cast_shadow = true,
                      .visibility_mask = c::all_ray_visibility,
                      .is_caustics_light = true,
-                     .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                     .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
     const float d_app = 1.0f + 0.5f / 1.5f + 1.0f; // 7/3
     const float expected =
@@ -499,12 +499,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = c::GeometryId{1u},
                       .is_caustics_receiver = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = c::GeometryId{2u},
                       .is_caustics_caster = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 0.3f;
@@ -531,7 +531,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                      .cast_shadow = true,
                      .visibility_mask = c::all_ray_visibility,
                      .is_caustics_light = true,
-                     .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                     .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
     constexpr std::uint32_t kSize = 32u;
     constexpr std::uint32_t kSpp = 16u;
     std::array<float, 2u> focus_vals{};
@@ -603,12 +603,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
           c::InstanceId{1u},
           c::InstanceDesc{.geometry = c::GeometryId{1u},
                           .is_caustics_receiver = true,
-                          .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                          .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
       slab_scene.instances.emplace(
           c::InstanceId{2u},
           c::InstanceDesc{.geometry = c::GeometryId{2u},
                           .is_caustics_caster = true,
-                          .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                          .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
       psycles::Mat4f slab_cam;
       slab_cam.elements[14] = 0.8f;
@@ -636,7 +636,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                        .cast_shadow = true,
                        .visibility_mask = c::all_ray_visibility,
                        .is_caustics_light = true,
-                       .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                       .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
       constexpr std::uint32_t kSize = 32u;
       std::vector<float> rgba_ref, rgba_mnee;
@@ -688,12 +688,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
           c::InstanceId{1u},
           c::InstanceDesc{.geometry = c::GeometryId{1u},
                           .is_caustics_receiver = true,
-                          .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                          .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
       lens_scene.instances.emplace(
           c::InstanceId{2u},
           c::InstanceDesc{.geometry = c::GeometryId{2u},
                           .is_caustics_caster = true,
-                          .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                          .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
       psycles::Mat4f lens_cam;
       lens_cam.elements[14] = 0.6f;
@@ -721,7 +721,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                        .cast_shadow = true,
                        .visibility_mask = c::all_ray_visibility,
                        .is_caustics_light = true,
-                       .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                       .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
       constexpr std::uint32_t kSize = 32u;
       std::vector<float> rgba_ref, rgba_mnee;
@@ -777,12 +777,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = c::GeometryId{1u},
                       .is_caustics_receiver = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = c::GeometryId{2u},
                       .is_caustics_caster = true,
-                      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 0.3f;
@@ -807,7 +807,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
                    .is_caustics_light = true,
-                   .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                   .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
   constexpr std::uint32_t kSize = 32u;
   constexpr std::uint32_t kSpp = 64u;

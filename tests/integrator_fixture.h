@@ -16,6 +16,11 @@
 
 namespace psycles::test_support {
 
+struct SampleLimits {
+  float direct{};
+  float indirect{};
+};
+
 [[nodiscard]] inline bool render_with(
     render::PathScheduler scheduler,
     luisa::compute::Device &device,
@@ -27,7 +32,8 @@ namespace psycles::test_support {
     std::uint32_t max_bounces,
     std::vector<float> &out_pixels,
     std::uint32_t batch_size = 0u,
-    std::uint32_t frame_capacity = 4096u) {
+    std::uint32_t frame_capacity = 4096u,
+    SampleLimits limits = {}) {
   render::Engine renderer{
       luisa::compute::Device{device.impl_shared()},
       {.next_event_estimation = true,
@@ -40,6 +46,8 @@ namespace psycles::test_support {
   settings.integrator.integrator_config = int_cfg;
   settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = max_bounces;
+  settings.integrator.sample_clamp_direct = limits.direct;
+  settings.integrator.sample_clamp_indirect = limits.indirect;
   settings.integrator.diffuse_bounces = max_bounces;
   settings.integrator.glossy_bounces = max_bounces;
   settings.integrator.transmission_bounces = max_bounces;

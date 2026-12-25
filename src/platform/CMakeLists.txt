@@ -7,10 +7,7 @@ add_library(psycles_platform
     device_execution.cpp
     device_features.cpp
     dstorage_support.cpp
-    expression.cpp
-    recording.cpp
-    transform.cpp
-    vector_math.cpp)
+    $<TARGET_OBJECTS:psycles_device_core_objects>)
 add_library(Psycles::platform ALIAS psycles_platform)
 target_link_libraries(psycles_platform PUBLIC psycles_host_headers luisa-compute-dsl)
 target_compile_definitions(psycles_platform PUBLIC PSYCLES_WITH_LUISA=1)

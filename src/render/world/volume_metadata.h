@@ -41,10 +41,10 @@ struct VolumeSceneMetadata {
 };
 
 inline constexpr std::uint32_t
-    cycles_max_closure_allocations =
+    max_closure_allocations =
         maximum_surface_closure_capacity;
 inline constexpr std::uint32_t
-    cycles_volume_node_closure_allocations =
+    volume_node_closure_allocations =
         maximum_volume_stack_size;
 
 struct CameraVolumeBoundsQuery {

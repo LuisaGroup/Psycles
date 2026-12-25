@@ -119,7 +119,7 @@ int main() {
     auto plan = build_scene_attribute_residency_plan(snapshot, table, shaders);
     const auto &demand = plan.geometry(mesh_id).demand;
     require(!demand.all, "native finite attribute requests became conservative-all");
-    require(demand.contains(cycles_pointiness_attribute_id),
+    require(demand.contains(pointiness_attribute_id),
             "unused shader slot lost its native Pointiness request");
     require(demand.contains(attribute_id("paint")), "override lost its color request");
     require(demand.contains(uv_attribute_id("map")) &&
@@ -141,7 +141,7 @@ int main() {
             "real color name was reinterpreted as a generated tangent");
 
     mesh.color_attributes.erase("map.tangent");
-    ::psycles::scene::ensure_cycles_compat(mesh).byte_color_attributes["map.tangent"].values.resize(3u);
+    ::psycles::scene::ensure_source_metadata(mesh).byte_color_attributes["map.tangent"].values.resize(3u);
     plan = build_scene_attribute_residency_plan(snapshot, table, shaders);
     require(!plan.geometry(mesh_id).contains(uv_tangent_attribute_id("map")),
             "native byte-color name was reinterpreted as a generated tangent");

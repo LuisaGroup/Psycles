@@ -4,11 +4,11 @@
 #error "Include <psycles/render/volumes/heterogeneous_volume_guiding.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/types.h>
 
 namespace psycles::render {
 
-using namespace platform::device_types;
+using namespace core::device::types;
 
 struct HeterogeneousVolumeGuidingState {
     Float3 scattered_radiance;

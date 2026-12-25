@@ -38,6 +38,7 @@ Bool resolve_shadow_task(
         scene, params, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1,
         item.skip_prim1, SurfaceHistory{item.history});
   };
+  item.contrib = Contribution{item.contrib, item.depth}.resolve(params);
   return !is_black(item.contrib);
 }
 

@@ -108,7 +108,7 @@ void add_instance(
     GeometryId geometry,
     Mat4f matrix,
     std::vector<MaterialId> overrides = {},
-    std::optional<std::uint32_t> cycles_object =
+    std::optional<std::uint32_t> shader_object =
         std::nullopt) {
     scene.instances.emplace(
         InstanceId{id},
@@ -120,8 +120,8 @@ void add_instance(
             .transform = std::move(matrix),
             .material_overrides =
                 std::move(overrides),
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index =
-                cycles_object}});
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index =
+                shader_object}});
 }
 
 void test_scene_plan() {
@@ -228,7 +228,7 @@ void test_scene_plan() {
         collapsed_geometry,
         transform({7.0f, 8.0f, 9.0f}));
     scene.world_shader = world;
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 99u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 99u;
 
     const VolumeMajorantSceneComponent component;
     const auto plan =

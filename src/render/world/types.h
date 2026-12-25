@@ -16,8 +16,8 @@ struct GeometryGpu {
     luisa::uint material_offset{};
     luisa::uint material_count{};
     luisa::uint attribute_domains{};
-    luisa::uint cycles_primitive_offset{};
-    luisa::uint cycles_segment_offset{};
+    luisa::uint source_primitive_offset{};
+    luisa::uint source_segment_offset{};
     luisa::uint primitive_kind{};
     luisa::uint curve_shape{};
     luisa::uint curve_subdivision_level{};
@@ -76,23 +76,23 @@ struct InstanceGpu {
     float object_random{};
     luisa::uint particle_index{};
     float shadow_terminator_geometry_offset{};
-    luisa::uint cycles_object_index{};
+    luisa::uint source_object_index{};
     // Immutable denormalization of
-    // GeometryGpu::cycles_primitive_offset for this instance. Closest-hit
+    // GeometryGpu::source_primitive_offset for this instance. Closest-hit
     // candidate filtering reads object and primitive identity together from
     // one compact table location instead of chasing a second 112-byte-stride
     // geometry record. Scene construction owns the equality invariant.
-    luisa::uint cycles_primitive_offset{};
-    std::int32_t cycles_light_group{};
+    luisa::uint source_primitive_offset{};
+    std::int32_t source_light_group{};
     luisa::uint is_shadow_catcher{};
-    luisa::uint cycles_transform_applied{};
-    luisa::float4x4 cycles_world_to_object{};
+    luisa::uint static_transform_applied{};
+    luisa::float4x4 world_to_object{};
 };
 
 static_assert(sizeof(InstanceGpu) == 112u);
-static_assert(offsetof(InstanceGpu, cycles_object_index) == 28u);
-static_assert(offsetof(InstanceGpu, cycles_primitive_offset) == 32u);
-static_assert(offsetof(InstanceGpu, cycles_world_to_object) == 48u);
+static_assert(offsetof(InstanceGpu, source_object_index) == 28u);
+static_assert(offsetof(InstanceGpu, source_primitive_offset) == 32u);
+static_assert(offsetof(InstanceGpu, world_to_object) == 48u);
 
 // Immutable quotient of InstanceGpu + GeometryGpu for traversal callbacks.
 // The callback observes only identity, primitive addressing, the material
@@ -106,8 +106,8 @@ struct SceneTraversalInstanceGpu {
     luisa::uint geometry_material_count{};
     luisa::uint override_material_offset{};
     luisa::uint override_material_count{};
-    luisa::uint cycles_object_index{};
-    luisa::uint cycles_primitive_offset{};
+    luisa::uint source_object_index{};
+    luisa::uint source_primitive_offset{};
     // bit 0: primitive kind; bits [31:1]: curve subdivision level.
     luisa::uint primitive_kind_and_curve_subdivision{};
 };
@@ -131,7 +131,7 @@ pack_scene_traversal_primitive(std::uint32_t primitive_kind,
 
 static_assert(sizeof(SceneTraversalInstanceGpu) == 32u);
 static_assert(alignof(SceneTraversalInstanceGpu) == alignof(luisa::uint));
-static_assert(offsetof(SceneTraversalInstanceGpu, cycles_object_index) == 20u);
+static_assert(offsetof(SceneTraversalInstanceGpu, source_object_index) == 20u);
 
 inline constexpr std::uint32_t material_flag_has_volume =
     1u << 0u;
@@ -189,7 +189,7 @@ static_assert((material_emission_sampling_mask &
 struct MaterialBindingGpu {
     luisa::uint surface_tag{};
     luisa::uint parameter_block{};
-    luisa::uint cycles_shader_index{};
+    luisa::uint source_shader_index{};
     luisa::uint material_identity{};
     luisa::uint flags{};
     luisa::uint volume_sampling{};
@@ -205,7 +205,7 @@ inert_material_binding() noexcept {
     return {
         .surface_tag = invalid,
         .parameter_block = invalid,
-        .cycles_shader_index = invalid,
+        .source_shader_index = invalid,
         .material_identity = invalid};
 }
 
@@ -230,11 +230,11 @@ struct LightGpu {
     luisa::uint flags{};
     luisa::uint surface_tag{};
     luisa::uint parameter_block{};
-    luisa::uint cycles_object_index{};
-    std::int32_t cycles_light_group{};
-    luisa::uint cycles_shader_id{};
-    luisa::uint cycles_shader_flags{};
-    luisa::uint cycles_type{};
+    luisa::uint source_object_index{};
+    std::int32_t source_light_group{};
+    luisa::uint packed_shader_id{};
+    luisa::uint source_shader_flags{};
+    luisa::uint shader_light_type{};
     luisa::uint visibility_mask{};
     luisa::uint max_bounces{1024u};
 };
@@ -300,11 +300,11 @@ struct EmissiveTriangleGpu {
     luisa::uint emission_sampling{};
     luisa::uint emission_is_constant{};
     luisa::uint visibility_mask{};
-    luisa::uint cycles_primitive_index{};
-    luisa::uint cycles_object_index{};
-    luisa::uint cycles_shader_id{};
-    luisa::uint cycles_shader_flags{};
-    std::int32_t cycles_light_group{};
+    luisa::uint source_primitive_index{};
+    luisa::uint source_object_index{};
+    luisa::uint packed_shader_id{};
+    luisa::uint source_shader_flags{};
+    std::int32_t source_light_group{};
 };
 
 inline constexpr std::uint32_t emissive_geom_shader_mask = 0x7ffffu;
@@ -316,15 +316,15 @@ inline constexpr std::uint32_t emissive_geom_constant_bit = 1u << 29u;
 struct EmissiveTriangleGeometryGpu {
     luisa::uint4 p0_area{};          // xyz = bit_cast(world p0), w = bit_cast(area)
     luisa::uint4 p1_packed_meta{};   // xyz = bit_cast(world p1), w = packed_meta
-    luisa::uint4 p2_object{};        // xyz = bit_cast(world p2), w = cycles_object_index
-    luisa::uint4 normal_primitive{}; // xyz = bit_cast(geometric_normal), w = cycles_primitive_index
+    luisa::uint4 p2_object{};        // xyz = bit_cast(world p2), w = source_object_index
+    luisa::uint4 normal_primitive{}; // xyz = bit_cast(geometric_normal), w = source_primitive_index
 };
 static_assert(sizeof(EmissiveTriangleGeometryGpu) == 64u);
 
 struct CausticsCasterTriangleGpu {
     luisa::uint instance_id{};
     luisa::uint primitive_id{};
-    luisa::uint cycles_object_index{};
+    luisa::uint source_object_index{};
     float cdf{};
 };
 static_assert(sizeof(CausticsCasterTriangleGpu) == 16u);
@@ -334,7 +334,7 @@ struct CausticsCasterObjectGpu {
     luisa::uint tri_offset{};
     luisa::uint tri_count{};
     float area{};
-    luisa::uint cycles_object_index{};
+    luisa::uint source_object_index{};
 };
 static_assert(sizeof(CausticsCasterObjectGpu) == 32u);
 
@@ -636,8 +636,8 @@ LUISA_STRUCT(
     material_offset,
     material_count,
     attribute_domains,
-    cycles_primitive_offset,
-    cycles_segment_offset,
+    source_primitive_offset,
+    source_segment_offset,
     primitive_kind,
     curve_shape,
     curve_subdivision_level,
@@ -655,12 +655,12 @@ LUISA_STRUCT(
     object_random,
     particle_index,
     shadow_terminator_geometry_offset,
-    cycles_object_index,
-    cycles_primitive_offset,
-    cycles_light_group,
+    source_object_index,
+    source_primitive_offset,
+    source_light_group,
     is_shadow_catcher,
-    cycles_transform_applied,
-    cycles_world_to_object) {};
+    static_transform_applied,
+    world_to_object) {};
 LUISA_STRUCT(
     psycles::render::detail::SceneTraversalInstanceGpu,
     bindless_base,
@@ -668,14 +668,14 @@ LUISA_STRUCT(
     geometry_material_count,
     override_material_offset,
     override_material_count,
-    cycles_object_index,
-    cycles_primitive_offset,
+    source_object_index,
+    source_primitive_offset,
     primitive_kind_and_curve_subdivision) {};
 LUISA_STRUCT(
     psycles::render::detail::MaterialBindingGpu,
     surface_tag,
     parameter_block,
-    cycles_shader_index,
+    source_shader_index,
     material_identity,
     flags,
     volume_sampling) {};
@@ -693,11 +693,11 @@ LUISA_STRUCT(
     flags,
     surface_tag,
     parameter_block,
-    cycles_object_index,
-    cycles_light_group,
-    cycles_shader_id,
-    cycles_shader_flags,
-    cycles_type,
+    source_object_index,
+    source_light_group,
+    packed_shader_id,
+    source_shader_flags,
+    shader_light_type,
     visibility_mask,
     max_bounces) {};
 LUISA_STRUCT(
@@ -710,11 +710,11 @@ LUISA_STRUCT(
     emission_sampling,
     emission_is_constant,
     visibility_mask,
-    cycles_primitive_index,
-    cycles_object_index,
-    cycles_shader_id,
-    cycles_shader_flags,
-    cycles_light_group) {};
+    source_primitive_index,
+    source_object_index,
+    packed_shader_id,
+    source_shader_flags,
+    source_light_group) {};
 LUISA_STRUCT(
     psycles::render::detail::EmissiveTriangleGeometryGpu,
     p0_area, p1_packed_meta, p2_object, normal_primitive) {};
@@ -722,7 +722,7 @@ LUISA_STRUCT(
     psycles::render::detail::CausticsCasterTriangleGpu,
     instance_id,
     primitive_id,
-    cycles_object_index,
+    source_object_index,
     cdf) {};
 LUISA_STRUCT(
     psycles::render::detail::CausticsCasterObjectGpu,
@@ -730,7 +730,7 @@ LUISA_STRUCT(
     tri_offset,
     tri_count,
     area,
-    cycles_object_index) {};
+    source_object_index) {};
 LUISA_STRUCT(
     psycles::render::detail::LightDistributionGpu,
     cumulative,

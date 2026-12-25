@@ -1,4 +1,5 @@
 #include "lights_upload.h"
+#include <psycles/core/device/pack.h>
 
 #include "analytic_light.h"
 #include "shader_scene.h"
@@ -25,7 +26,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         return false;
     }
     mark_caustics_shadow_lights(analytic_lights, *data);
-    data->background = to_luisa(analytic_lights.background);
+    data->background = core::device::pack(analytic_lights.background);
     data->light_count = analytic_lights.regular_count;
     {
         std::uint32_t light_type_mask = 0u;
@@ -44,9 +45,9 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     data->photon_only_light_count = analytic_lights.photon_only_count;
     data->emissive_triangle_count =
         static_cast<std::uint32_t>(state.emissive_triangles.size());
-    if (data->cycles_background_shader_id != ~0u) {
+    if (data->background_shader_id != ~0u) {
         const auto &shader = data->shader_runtime->compilation.kernel_shaders.at(
-            data->cycles_background_shader_id & shaders::shader_mask);
+            data->background_shader_id & shaders::shader_mask);
         data->environment_emission_is_constant =
             (shader.flags & compiler::svm::SD_HAS_CONSTANT_EMISSION) != 0;
         if (data->environment_emission_is_constant) {
@@ -88,7 +89,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
            return links && links->exclude_world_shadow;
          }));
     const auto include_environment =
-        data->cycles_background_shader_id != ~0u &&
+        data->background_shader_id != ~0u &&
         (data->portal_count != 0u ||
          (snapshot.world_sampling != scene::WorldSampling::none &&
           (world_is_spatially_varying || linked_world)));
@@ -213,8 +214,8 @@ bool upload_scene_lights(SceneUploadBuildState &state,
                     state.uploads[g_idx].positions;
                 delta.light_tree_uploads[g_idx].triangles =
                     state.uploads[g_idx].triangles;
-                delta.light_tree_uploads[g_idx].cycles_intersection_positions =
-                    state.uploads[g_idx].cycles_intersection_positions;
+                delta.light_tree_uploads[g_idx].intersection_positions =
+                    state.uploads[g_idx].intersection_positions;
             }
         }
     }

@@ -6,17 +6,17 @@
 
 #include "bsdf.h"
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 [[nodiscard]] BsdfEvaluation bsdf_ashikhmin_shirley_eval(
-    const MicrofacetClosure &closure,
+    const shaders::MicrofacetClosure &closure,
     luisa::compute::Expr<luisa::float3> wi,
     luisa::compute::Expr<luisa::float3> wo) noexcept;
 
 [[nodiscard]] BsdfSample bsdf_ashikhmin_shirley_sample(
-    const MicrofacetClosure &closure,
+    const shaders::MicrofacetClosure &closure,
     luisa::compute::Expr<luisa::float3> Ng,
     luisa::compute::Expr<luisa::float3> wi,
     luisa::compute::Expr<luisa::float2> random) noexcept;
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

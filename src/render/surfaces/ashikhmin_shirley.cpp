@@ -6,21 +6,21 @@
 #include "ashikhmin_shirley.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
 namespace sample_mapping =
-    ::psycles::platform::sampling;
+    ::psycles::core::sampling;
 
 namespace {
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 [[nodiscard]] Float roughness_to_exponent(Expr<float> roughness) noexcept {
   return 2.0f / square(roughness) - 2.0f;
@@ -49,7 +49,7 @@ struct FirstQuadrantSample {
 } // namespace
 
 BsdfEvaluation bsdf_ashikhmin_shirley_eval(
-    const MicrofacetClosure &closure, Expr<luisa::float3> wi,
+    const shaders::MicrofacetClosure &closure, Expr<luisa::float3> wi,
     Expr<luisa::float3> wo) noexcept {
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
   const auto normal = closure.common.N;
@@ -63,7 +63,7 @@ BsdfEvaluation bsdf_ashikhmin_shirley_eval(
     cosine_incoming = max(cosine_incoming, 1.0e-6f);
     cosine_outgoing = max(cosine_outgoing, 1.0e-6f);
     const auto half_vector =
-        platform::vector_math::normalize_unchecked(wi + wo);
+        core::vector_math::normalize_unchecked(wi + wo);
     const auto cosine_half_incoming =
         max(abs(dot(half_vector, wi)), 1.0e-6f);
     const auto cosine_half_normal =
@@ -109,7 +109,7 @@ BsdfEvaluation bsdf_ashikhmin_shirley_eval(
 }
 
 BsdfSample bsdf_ashikhmin_shirley_sample(
-    const MicrofacetClosure &closure, Expr<luisa::float3> Ng,
+    const shaders::MicrofacetClosure &closure, Expr<luisa::float3> Ng,
     Expr<luisa::float3> wi, Expr<luisa::float2> input_random) noexcept {
   BsdfSample result{.value = make_float3(0.0f),
                     .wo = make_float3(0.0f),
@@ -211,4 +211,4 @@ BsdfSample bsdf_ashikhmin_shirley_sample(
   return result;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

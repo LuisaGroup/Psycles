@@ -16,7 +16,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
     std::optional<std::uint32_t> shadow_chain_max_rounds,
     std::shared_ptr<OocAccelCache> ooc_accel_cache,
     std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache,
-    const platform::DeviceFeatureSet &device_features) noexcept
+    const core::device::FeatureSet &device_features) noexcept
     : _shadow_storage{shadow_storage
                           ? std::move(shadow_storage)
                           : std::make_shared<ShadowIntersectionBatchStorage>(

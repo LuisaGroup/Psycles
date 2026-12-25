@@ -386,19 +386,19 @@ void triangle_parameters(
         -triangle_axis,
         back_only);
     const auto inverse_x =
-        (representative_instance.cycles_world_to_object *
+        (representative_instance.world_to_object *
          make_float4(1.0f, 0.0f, 0.0f, 0.0f))
             .xyz();
     const auto inverse_y =
-        (representative_instance.cycles_world_to_object *
+        (representative_instance.world_to_object *
          make_float4(0.0f, 1.0f, 0.0f, 0.0f))
             .xyz();
     const auto inverse_z =
-        (representative_instance.cycles_world_to_object *
+        (representative_instance.world_to_object *
          make_float4(0.0f, 0.0f, 1.0f, 0.0f))
             .xyz();
     const auto negative_applied_transform =
-        (representative_instance.cycles_transform_applied != 0u) &
+        (representative_instance.static_transform_applied != 0u) &
         (dot(inverse_x, cross(inverse_y, inverse_z)) < 0.0f);
     triangle_axis = select(
         triangle_axis,
@@ -702,7 +702,7 @@ void analytic_parameters(
             const auto representative_instance =
                 scene->instance_buffer->read(reference.instance_index);
             const auto transform_applied =
-                representative_instance.cycles_transform_applied != 0u;
+                representative_instance.static_transform_applied != 0u;
             const auto vertex_positions = scene->heap->buffer<luisa::float3>(
                 geometry.bindless_base + select(1u, 9u, transform_applied));
             const auto p0 = vertex_positions.read(triangle.i0);
@@ -834,7 +834,7 @@ void analytic_parameters(
 
 }// namespace
 
-Float3 cycles_light_tree_volume_projection_direction(
+Float3 light_tree_volume_projection_direction(
     Float3 centroid,
     Float3 point,
     Float3 direction,

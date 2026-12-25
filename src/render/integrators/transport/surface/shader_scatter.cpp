@@ -34,7 +34,7 @@ namespace {
     return surface.traversal_source_object();
   }
   return sample.invocation.config.scene->traversal_instance_buffer
-      ->read(surface.point.instance_id).cycles_object_index;
+      ->read(surface.point.instance_id).source_object_index;
 }
 
 [[nodiscard]] bool should_outline_simd_bsdf(const PathKernelConfig &config) noexcept {
@@ -54,10 +54,10 @@ namespace path = integrators::transport::state;
 
 namespace {
 constexpr auto classic_bssrdf_mask =
-    (native::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
-    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
-    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_legacy) |
-    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_skin);
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_legacy) |
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_skin);
 
 struct SubsurfacePick {
   Bool selected = false;
@@ -68,16 +68,16 @@ struct SubsurfacePick {
 // Reflection falls through to the ordinary BSDF. Transmission enters the
 // spatial BSSRDF and carries the sampled dielectric f*cos/pdf factor once.
 [[nodiscard]] SubsurfacePick select_subsurface(
-    SurfaceSample &out,const shaders::ShaderData &sd,const native::SurfaceShaderClosurePick &pick,
-    native::ClosureTypeMask types) noexcept {
+    SurfaceSample &out,const shaders::ShaderData &sd,const surfaces::ClosurePick &pick,
+    surfaces::ClosureTypeMask types) noexcept {
   const auto &pool=*sd.closure;
   const auto sc=pool.common(pick.index);
   SubsurfacePick result;
-  constexpr auto beam=native::ClosureTypeMask{1u}<<closure::type_scattering_subsurface;
+  constexpr auto beam=surfaces::ClosureTypeMask{1u}<<closure::type_scattering_subsurface;
   if ((types&beam)!=0u) {
     $if(sc.type==closure::type_scattering_subsurface) {
       const auto params=pool.scattering(pick.index);
-      const auto entry=native::scattering_sample(sd,sc,params,pick.random,beam,physical_radiance);
+      const auto entry=surfaces::scattering_sample(sd,sc,params,pick.random,beam,physical_radiance);
       result.selected=(entry.pdf>0.f)&((entry.label&closure::label_transmit)!=0u);
       result.entry_weight=entry.value.x/max(entry.pdf,1.e-30f);
       out.bssrdf_method=static_cast<unsigned>(SurfaceBssrdfMethod::beam_diffusion);
@@ -127,10 +127,10 @@ void update_caustic_path_flags(PathSampleContext &sample,
                                Expr<bool> sms_caster_eligible) noexcept {
   $if((label & closure::label_transparent) == 0u) {
     const auto obj_flags =
-        surface.cycles_object_flags
-            ? *surface.cycles_object_flags
+        surface.source_object_flags
+            ? *surface.source_object_flags
             : config.scene->shader_runtime->objects->object_flag_buffer->read(
-                  surface.cycles_object_index);
+                  surface.source_object_index);
     const auto on_receiver =
         (obj_flags &
          static_cast<std::uint32_t>(abi::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
@@ -276,13 +276,13 @@ PreparedSurfaceScatter sample_surface_continuation(
                      : unsigned(abi::SD_BSDF);
   $if((sd.flag & scatter_mask) != 0u) {
     const auto random = sample.surface_bsdf_sample();
-    const auto pick = native::surface_shader_bsdf_bssrdf_pick(sd, random);
+    const auto pick = surfaces::pick_closure(sd, random);
     const auto sc = pool.common(pick.index);
 
     const bool outline_bsdf = should_outline_simd_bsdf(config);
     const auto sample_ordinary_bsdf = [&] noexcept {
       $outline_when_with_name(outline_bsdf, "simd_svm_bsdf_sample") {
-        const auto bsdf = native::surface_shader_bsdf_sample_closure(
+        const auto bsdf = surfaces::sample_selected_closure(
             kg, sd, pick, population.closure_types);
         const auto non_zero_eval =
             spectral ? any_nonzero(*bsdf.evaluation.spectral_sum)
@@ -380,12 +380,12 @@ PreparedSurfaceScatter sample_surface_continuation(
       $if(choice.selected) {
         if (spectral) {
           out.throughput_weight = sample.spectrum_from_eval(
-              native::surface_shader_bssrdf_sample_weight_spectral(
+              surfaces::bssrdf_sample_weight_spectral(
                   sd, pick.index, sample.spectrum(),
                   sample.effective_wavelengths()));
         } else {
           const auto bssrdf_w =
-              native::surface_shader_bssrdf_sample_weight(sd, pick.index);
+              surfaces::bssrdf_sample_weight(sd, pick.index);
           out.throughput_weight = SampledSpectrum::from_vec3(bssrdf_w);
         }
         out.throughput_weight *= choice.entry_weight;
@@ -419,24 +419,24 @@ SurfaceScatterStage::Result commit_surface_continuation(
       .surface_reflection_limit = config.surface_reflection_limit};
   const auto path_state = [&] noexcept -> path::State {
     return {.flag = sample.path_flags,
-            .visibility = sample.cycles_path_visibility,
+            .visibility = sample.path_visibility,
             .bounce = sample.path_depth,
             .diffuse_bounce = sample.diffuse_depth,
             .glossy_bounce = sample.glossy_depth,
             .transmission_bounce = sample.transmission_depth,
             .transparent_bounce = sample.transparent_depth,
-            .rng_offset = sample.cycles_rng_offset,
+            .rng_offset = sample.path_rng_offset,
             .portal_bounce = UInt{0u}};
   };
   const auto store_path = [&](const path::State &next) noexcept {
     sample.path_flags = next.flag;
-    sample.cycles_path_visibility = next.visibility;
+    sample.path_visibility = next.visibility;
     sample.path_depth = next.bounce;
     sample.diffuse_depth = next.diffuse_bounce;
     sample.glossy_depth = next.glossy_bounce;
     sample.transmission_depth = next.transmission_bounce;
     sample.transparent_depth = next.transparent_bounce;
-    sample.cycles_rng_offset = next.rng_offset;
+    sample.path_rng_offset = next.rng_offset;
   };
 
   const auto commit_bsdf = [&] noexcept {
@@ -504,11 +504,11 @@ SurfaceScatterStage::Result commit_surface_continuation(
     }
     if (config.scene->has_receiver_links) {
       $if(!transparent) {
-        sample.light_receiver_object = context.surface.cycles_object_index;
+        sample.light_receiver_object = context.surface.source_object_index;
       };
     }
     sample.ray_source_object = continuation_source_object(context.surface);
-    sample.ray_source_primitive = context.surface.cycles_primitive_index;
+    sample.ray_source_primitive = context.surface.source_primitive_index;
     if (config.volume_state && config.scene->volume_metadata.outgoing_medium) {
       assign_outgoing_medium(*sample.volume.stack, context.surface, sample.ray->direction());
     } else if (config.volume_state) {
@@ -523,8 +523,8 @@ SurfaceScatterStage::Result commit_surface_continuation(
     if (bssrdf_enabled) {
       $if(prepared.subsurface) {
         sample.throughput *= prepared.throughput_weight;
-        sample.cycles_rng_offset += path::bounce_dimension_count;
-        sample.cycles_path_visibility &= ~path::visibility_camera;
+        sample.path_rng_offset += path::bounce_dimension_count;
+        sample.path_visibility &= ~path::visibility_camera;
         sample.ray_dP = prepared.dP;
       }
       $else { commit_bsdf(); };
@@ -564,23 +564,23 @@ SurfaceScatterStage::Result emit_surface_scatter(
     sample.trace_write_event(context.bounce.path_step, slot, value);
   };
   const auto path_state = [&] noexcept -> path::State {
-    return {.flag = sample.path_flags, .visibility = sample.cycles_path_visibility,
+    return {.flag = sample.path_flags, .visibility = sample.path_visibility,
             .bounce = sample.path_depth, .diffuse_bounce = sample.diffuse_depth,
             .glossy_bounce = sample.glossy_depth,
             .transmission_bounce = sample.transmission_depth,
             .transparent_bounce = sample.transparent_depth,
-            .rng_offset = sample.cycles_rng_offset,
+            .rng_offset = sample.path_rng_offset,
             .portal_bounce = has_portal ? sample.portal_depth : UInt{0u}};
   };
   const auto store_path = [&](const path::State &next) noexcept {
     sample.path_flags = next.flag;
-    sample.cycles_path_visibility = next.visibility;
+    sample.path_visibility = next.visibility;
     sample.path_depth = next.bounce;
     sample.diffuse_depth = next.diffuse_bounce;
     sample.glossy_depth = next.glossy_bounce;
     sample.transmission_depth = next.transmission_bounce;
     sample.transparent_depth = next.transparent_bounce;
-    sample.cycles_rng_offset = next.rng_offset;
+    sample.path_rng_offset = next.rng_offset;
     if (has_portal) sample.portal_depth = next.portal_bounce;
   };
 
@@ -589,7 +589,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
   $if((sd.flag & unsigned(abi::SD_BSDF | abi::SD_BSSRDF)) != 0u) {
     const auto random = config.path_trace_enabled
         ? context.shading.bsdf_sample : sample.surface_bsdf_sample();
-    const auto pick = native::surface_shader_bsdf_bssrdf_pick(sd, random);
+    const auto pick = surfaces::pick_closure(sd, random);
     const auto sc = pool.common(pick.index);
     if (config.path_trace_enabled) {
       trace(trace_schema::EventSlot::closure_pick,
@@ -630,7 +630,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
       Float bsdf_eta = 0.0f;
       UInt bsdf_label = closure::label_none;
       $outline_when_with_name(outline_bsdf, "simd_svm_bsdf_sample") {
-        const auto bsdf = native::surface_shader_bsdf_sample_closure(
+        const auto bsdf = surfaces::sample_selected_closure(
             kg, sd, pick, population.closure_types);
         bsdf_wo = bsdf.wo;
         bsdf_sum = bsdf.evaluation.sum;
@@ -755,15 +755,15 @@ SurfaceScatterStage::Result emit_surface_scatter(
         // split source-identity representation commits that same identity here.
         if (config.scene->has_receiver_links) {
           $if(!transparent) {
-            sample.light_receiver_object = context.surface.cycles_object_index;
+            sample.light_receiver_object = context.surface.source_object_index;
           };
         }
         sample.ray_source_object = continuation_source_object(context.surface);
-        sample.ray_source_primitive = context.surface.cycles_primitive_index;
+        sample.ray_source_primitive = context.surface.source_primitive_index;
         if (config.path_trace_enabled) {
           trace(trace_schema::EventSlot::post_depth,
                 make_float3(sample.path_depth.cast<float>(), sample.transparent_depth.cast<float>(),
-                            sample.cycles_rng_offset.cast<float>()));
+                            sample.path_rng_offset.cast<float>()));
           trace(trace_schema::EventSlot::post_throughput,
                 spectral ? sample.reflectance_to_rgb(sample.throughput)
                          : sample.throughput.vec3());
@@ -772,7 +772,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
           trace(trace_schema::EventSlot::post_flags, sample.trace_uint32(sample.path_flags));
           trace(trace_schema::EventSlot::post_mis,
                 make_float3(sample.previous_bsdf_pdf, sample.minimum_bsdf_pdf, sample.continuation_probability));
-          trace(trace_schema::EventSlot::post_visibility, sample.trace_uint32(sample.cycles_path_visibility));
+          trace(trace_schema::EventSlot::post_visibility, sample.trace_uint32(sample.path_visibility));
         }
       };
     };
@@ -787,7 +787,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
               .dP = sample.ray_dP,
               .throughput =
                   spectral ? make_float3(1.0f) : sample.throughput.vec3(),
-              .isect_object = context.surface.cycles_object_index,
+              .isect_object = context.surface.source_object_index,
               .path = path_state()};
           label = native::integrate_surface_ray_portal(
               kg, sd, pick.index, context.surface.fetch_world_to_object(), state, limits);
@@ -806,7 +806,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
                              context.surface.traversal_source_object(),
                              context.surface.bounce.partition_hit->is_partitioned())
                     : state.isect_object;
-            sample.ray_source_primitive = context.surface.cycles_primitive_index;
+            sample.ray_source_primitive = context.surface.source_primitive_index;
             store_path(state.path);
           };
         }
@@ -816,7 +816,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
       }
     };
     constexpr auto bssrdf_mask = classic_bssrdf_mask |
-        (native::ClosureTypeMask{1u} << closure::type_scattering_subsurface);
+        (surfaces::ClosureTypeMask{1u} << closure::type_scattering_subsurface);
     const bool has_subsurface =
         ((features & shaders::kernel_feature_subsurface) != 0u) &&
         ((population.closure_types & bssrdf_mask) != 0ull);
@@ -825,17 +825,17 @@ SurfaceScatterStage::Result emit_surface_scatter(
       $if(choice.selected) {
         if (spectral) {
           sample.throughput *= sample.spectrum_from_eval(
-              native::surface_shader_bssrdf_sample_weight_spectral(
+              surfaces::bssrdf_sample_weight_spectral(
                   sd, pick.index, sample.spectrum(),
                   sample.effective_wavelengths()));
         } else {
           const auto bssrdf_w =
-              native::surface_shader_bssrdf_sample_weight(sd, pick.index);
+              surfaces::bssrdf_sample_weight(sd, pick.index);
           sample.throughput *= SampledSpectrum::from_vec3(bssrdf_w);
         }
         sample.throughput *= choice.entry_weight;
-        sample.cycles_rng_offset += path::bounce_dimension_count;
-        sample.cycles_path_visibility &= ~path::visibility_camera;
+        sample.path_rng_offset += path::bounce_dimension_count;
+        sample.path_visibility &= ~path::visibility_camera;
         sample.ray_dP = sd.dP;
         subsurface = true;
         valid = true;

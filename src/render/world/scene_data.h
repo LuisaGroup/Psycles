@@ -42,7 +42,7 @@ struct SceneData {
     luisa::compute::Device device;
     RenderTuningConfig tuning{};
     // Resolved once at scene compile; every host/JIT branch reads this object.
-    platform::DeviceFeatureSet device_features{};
+    core::device::FeatureSet device_features{};
     // Shared lazy DirectStorage transport runtime (no streams created when Off).
     std::shared_ptr<platform::DStorageRuntime> dstorage_runtime;
     std::uint64_t ooc_post_geometry_reserve{0ull};
@@ -55,7 +55,7 @@ struct SceneData {
     std::uint64_t blas_build_count{0u};
     std::uint64_t tlas_build_count{0u};
     std::uint64_t structural_generation{1u};
-    bool has_cycles_compat{false};
+    bool has_source_metadata{false};
     std::unique_ptr<ShaderRuntime> shader_runtime;
     bool has_subsurface{};
     std::uint32_t subsurface_instance_count{};
@@ -65,17 +65,17 @@ struct SceneData {
     std::map<scene::MaterialId, MaterialBinding>
         material_bindings;
     std::optional<MaterialBinding> world_surface;
-    std::uint32_t cycles_background_object_index{
+    std::uint32_t source_background_object_index{
         ~std::uint32_t{0u}};
-    std::uint32_t cycles_background_shader_id{
+    std::uint32_t background_shader_id{
         ~std::uint32_t{0u}};
-    std::uint32_t cycles_background_shader_flags{};
-    std::int32_t cycles_background_light_group{-1};
+    std::uint32_t background_shader_flags{};
+    std::int32_t source_background_light_group{-1};
     std::uint32_t world_visibility_mask{
         scene::all_ray_visibility};
     std::uint32_t world_max_bounces{1024u};
-          Buffer<float> cycles_bsdf_table_buffer;
-      Buffer<luisa::float4> cycles_color_nodes_table;
+          Buffer<float> bsdf_lut_buffer;
+      Buffer<luisa::float4> color_nodes_lut;
     std::shared_ptr<SpectrumCache> spectrum_cache;
     bool has_dispersive_materials{false};
     [[nodiscard]] std::uint32_t kernel_shader_count() const noexcept {

@@ -55,7 +55,7 @@ public:
         _refractive_caustics{refractive_caustics} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 
@@ -217,7 +217,7 @@ inline constexpr std::uint32_t meta_stride = 13u;
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           psycles::scene::ShaderColorSpace{});
   auto singular_words = principled_thin_wall_words;
   singular_words[roughness_word] = 0u;
@@ -532,7 +532,7 @@ inline constexpr std::uint32_t meta_stride = 13u;
       };
       const auto multi = response(Data::sheet_multi);
       const auto single = response(Data::sheet_single);
-      const auto legacy = response(Data::sheet_cycles);
+      const auto legacy = response(Data::sheet_default);
       const auto same_weights = [&](const auto &other) {
         return is_near(multi[1u].xyz(), other[1u].xyz()) &&
                is_near(multi[2u].xyz(), other[2u].xyz());

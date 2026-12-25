@@ -316,12 +316,12 @@ SampledSpectrum PathKernelInvocation::constant_environment_spectral(
 
 UInt PathSampleContext::traversal_ray_visibility() const noexcept {
     return integrators::transport::state::to_contract_traversal_visibility(
-        cycles_path_visibility);
+        path_visibility);
 }
 
 UInt PathSampleContext::shader_ray_visibility() const noexcept {
     return integrators::transport::state::to_contract_shader_visibility(
-        cycles_path_visibility);
+        path_visibility);
 }
 
 Bool PathSampleContext::single_pass_recorded() const noexcept {
@@ -350,7 +350,7 @@ Float PathSampleContext::continuation_terminate_sample() const noexcept {
         sample_index,
         rng_hash,
         samplers::path_state_dimension(
-            cycles_rng_offset,
+            path_rng_offset,
             psycles::render::integrators::transport::terminate_dimension));
     value.set_name("path_continuation_terminate_sample");
     return value;
@@ -363,7 +363,7 @@ Float3 PathSampleContext::surface_bsdf_sample() const noexcept {
     return sampler->sample_3d(
         sample_index, rng_hash,
         samplers::path_state_dimension(
-            cycles_rng_offset, psycles::render::integrators::transport::surface_bsdf_dimension));
+            path_rng_offset, psycles::render::integrators::transport::surface_bsdf_dimension));
 }
 
 Float3 PathSampleContext::trace_uint32(UInt value) const noexcept {
@@ -531,7 +531,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     UInt sample_index = sample_first + sample_offset;
     const auto camera_dimensions = sample_camera_dimensions(
         config.camera, config.sampler.get(), kernel_parameters, full_x, full_y, sample_index);
-    UInt cycles_y = camera_dimensions.cycles_y;
+    UInt film_y = camera_dimensions.film_y;
     UInt rng_hash = camera_dimensions.rng_hash;
     Float2 filter_sample = camera_dimensions.filter_sample;
     Float3 lens_time_sample = camera_dimensions.lens_time_sample;
@@ -540,7 +540,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
         path_trace_active =
             (kernel_parameters.path_trace_enabled != 0u) &
             (full_x == kernel_parameters.path_trace_pixel_x) &
-            (cycles_y == kernel_parameters.path_trace_pixel_y) &
+            (film_y == kernel_parameters.path_trace_pixel_y) &
             (sample_index == kernel_parameters.path_trace_sample);
     }
     auto trace_write = [&](UInt slot, Float3 value) noexcept {
@@ -556,9 +556,9 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     };
     auto throughput = SampledSpectrum::one(config.spectral_dimension());
     WavefrontSpectrumState spectrum_state{};
-    const auto initial_cycles_path_state = initial_camera_path_state(
+    const auto initial_path_state = initial_camera_path_state(
         kernel_parameters.max_bounces);
-    UInt path_flags = initial_cycles_path_state.flag;
+    UInt path_flags = initial_path_state.flag;
     const auto optical_wavelength = initialize_camera_spectrum(
         invocation, sample_index, rng_hash, throughput, spectrum_state, path_flags);
     auto camera_ray = construct_camera_ray(
@@ -572,7 +572,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             trace_schema::GlobalSlot::header,
             make_float3(static_cast<float>(trace_schema::version),
                         cast<float>(full_x),
-                        cast<float>(cycles_y)));
+                        cast<float>(film_y)));
         trace_write_global(trace_schema::GlobalSlot::rng,
                            make_float3(cast<float>(sample_index),
                                        cast<float>(rng_hash & 0xffffu),
@@ -631,8 +631,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     // Cycles sets it only when a surface actually passes the film alpha
     // threshold and writes the first single-value data passes.
     apply_camera_transmission(throughput, camera_ray.transmission);
-    UInt cycles_path_visibility = initial_cycles_path_state.visibility;
-    UInt cycles_rng_offset = initial_cycles_path_state.rng_offset;
+    UInt path_visibility = initial_path_state.visibility;
+    UInt path_rng_offset = initial_path_state.rng_offset;
     auto volume =
         make_disabled_path_volume_state();
     if (config.volume_state) {
@@ -656,7 +656,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
         .committed_ray_t = 0.0f};
     return {invocation,
             std::move(sample_index),
-            std::move(cycles_y),
+            std::move(film_y),
             std::move(rng_hash),
             std::move(filter_sample),
             std::move(lens_time_sample),
@@ -704,8 +704,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             std::move(portal_depth),
             std::move(path_depth),
             std::move(path_flags),
-            std::move(cycles_path_visibility),
-            std::move(cycles_rng_offset),
+            std::move(path_visibility),
+            std::move(path_rng_offset),
             std::move(volume),
             std::move(volume_bounce),
             std::move(volume_bounds_bounce),
@@ -730,7 +730,7 @@ void reset_path_sample(PathSampleContext &sample,
     sample.sample_index = sample_first + sample_offset;
     const auto camera_dimensions = sample_camera_dimensions(
         config.camera, config.sampler.get(), kernel_parameters, full_x, full_y, sample.sample_index);
-    sample.cycles_y = camera_dimensions.cycles_y;
+    sample.film_y = camera_dimensions.film_y;
     sample.rng_hash = camera_dimensions.rng_hash;
     sample.filter_sample = camera_dimensions.filter_sample;
     sample.lens_time_sample = camera_dimensions.lens_time_sample;
@@ -739,12 +739,12 @@ void reset_path_sample(PathSampleContext &sample,
         sample.path_trace_active =
             (kernel_parameters.path_trace_enabled != 0u) &
             (full_x == kernel_parameters.path_trace_pixel_x) &
-            (sample.cycles_y == kernel_parameters.path_trace_pixel_y) &
+            (sample.film_y == kernel_parameters.path_trace_pixel_y) &
             (sample.sample_index == kernel_parameters.path_trace_sample);
     }
-    const auto initial_cycles_path_state = initial_camera_path_state(
+    const auto initial_path_state = initial_camera_path_state(
         kernel_parameters.max_bounces);
-    sample.path_flags = initial_cycles_path_state.flag;
+    sample.path_flags = initial_path_state.flag;
     const auto optical_wavelength = initialize_camera_spectrum(
         invocation, sample.sample_index, sample.rng_hash, sample.throughput, sample.spectrum_state, sample.path_flags);
     auto camera_ray = construct_camera_ray(
@@ -767,7 +767,7 @@ void reset_path_sample(PathSampleContext &sample,
             trace_schema::GlobalSlot::header,
             make_float3(static_cast<float>(trace_schema::version),
                         cast<float>(full_x),
-                        cast<float>(sample.cycles_y)));
+                        cast<float>(sample.film_y)));
         trace_write_global(trace_schema::GlobalSlot::rng,
                            make_float3(cast<float>(sample.sample_index),
                                        cast<float>(sample.rng_hash & 0xffffu),
@@ -823,8 +823,8 @@ void reset_path_sample(PathSampleContext &sample,
     sample.portal_depth = 0u;
     sample.path_depth = 0u;
     apply_camera_transmission(sample.throughput, camera_ray.transmission);
-    sample.cycles_path_visibility = initial_cycles_path_state.visibility;
-    sample.cycles_rng_offset = initial_cycles_path_state.rng_offset;
+    sample.path_visibility = initial_path_state.visibility;
+    sample.path_rng_offset = initial_path_state.rng_offset;
     if (config.volume_state) {
         config.volume_state->reset(
             sample.volume,
@@ -1000,7 +1000,7 @@ PathSampleContext::analytic_light_constant_shader(
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
         const auto constant = lookup_constant_emission(
-            *invocation.config.scene, light.cycles_shader_id, result);
+            *invocation.config.scene, light.packed_shader_id, result);
         assume(constant);
     };
     return result;
@@ -1021,7 +1021,7 @@ PathSampleContext::analytic_light_shader(Var<LightGpu> light,
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
         result = evaluate_lamp_emission(
             invocation.config.scene, invocation.parameters,
-            light.cycles_shader_id, light.cycles_object_index, light_index,
+            light.packed_shader_id, light.source_object_index, light_index,
             light_position, light_normal, incoming, light_uv, light_distance,
             0.0f, state, vt_miss_page);
     };
@@ -1039,7 +1039,7 @@ PathSampleContext::analytic_light_constant_shader_spectrum(
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
         const auto constant = lookup_constant_emission(
-            *invocation.config.scene, light.cycles_shader_id, result);
+            *invocation.config.scene, light.packed_shader_id, result);
         assume(constant);
     };
     return spectrum().from_eval_order(
@@ -1066,7 +1066,7 @@ PathSampleContext::analytic_light_shader_spectrum(
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
         result = evaluate_lamp_emission_spectral(
             invocation.config.scene, invocation.parameters,
-            light.cycles_shader_id, light.cycles_object_index, light_index,
+            light.packed_shader_id, light.source_object_index, light_index,
             light_position, light_normal, incoming, light_uv, light_distance,
             0.0f, state, spec, swl, vt_miss_page);
     };

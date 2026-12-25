@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/platform/fast_div.h>
+#include <psycles/core/device/fast_div.h>
 #include <luisa/dsl/operators.h>
 #include <luisa/dsl/struct.h>
 
@@ -30,7 +30,7 @@ struct RasterLayout {
 template<typename Parameters>
 [[nodiscard]] inline luisa::compute::UInt full_raster_pixel(
     const Parameters &p, luisa::compute::UInt local) noexcept {
-  const auto row = platform::fast_div_u32(
+  const auto row = core::device::fast_div_u32(
       local, p.window_width_div_mul, p.window_width_div_shift);
   const luisa::compute::UInt column = local - row * p.window_width;
   return full_raster_pixel(p, column, row);

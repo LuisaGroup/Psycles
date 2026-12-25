@@ -7,13 +7,13 @@
 
 namespace psycles::render::detail {
 
-[[nodiscard]] MaterialBindingGpu to_luisa(
+[[nodiscard]] MaterialBindingGpu pack_material_binding(
     MaterialBinding binding) noexcept {
     return {
         .surface_tag = binding.surface_tag,
         .parameter_block = binding.parameter_block,
-        .cycles_shader_index =
-            binding.cycles_shader_index,
+        .source_shader_index =
+            binding.source_shader_index,
         .material_identity =
             binding.material_identity,
         .flags =
@@ -41,41 +41,6 @@ pack_shader_evaluation_state(
     result.transmission_depth = state.transmission_depth;
     result.portal_depth = state.portal_depth;
     return result;
-}
-
-[[nodiscard]] luisa::float3 to_luisa(Vec3f value) noexcept {
-    return luisa::make_float3(value.x, value.y, value.z);
-}
-
-[[nodiscard]] luisa::float2 to_luisa(Vec2f value) noexcept {
-    return luisa::make_float2(value.x, value.y);
-}
-
-[[nodiscard]] luisa::float4x4 to_luisa(Mat4f value) noexcept {
-    const auto &e = value.elements;
-    return make_float4x4(
-        luisa::make_float4(e[0u], e[1u], e[2u], e[3u]),
-        luisa::make_float4(e[4u], e[5u], e[6u], e[7u]),
-        luisa::make_float4(e[8u], e[9u], e[10u], e[11u]),
-        luisa::make_float4(e[12u], e[13u], e[14u], e[15u]));
-}
-
-[[nodiscard]] Vec3f matrix_axis(
-    const Mat4f &matrix,
-    std::size_t column) noexcept {
-    const auto offset = column * 4u;
-    return {
-        matrix.elements[offset],
-        matrix.elements[offset + 1u],
-        matrix.elements[offset + 2u]};
-}
-
-[[nodiscard]] Vec3f matrix_translation(
-    const Mat4f &matrix) noexcept {
-    return {
-        matrix.elements[12u],
-        matrix.elements[13u],
-        matrix.elements[14u]};
 }
 
 [[nodiscard]] float scalar_parameter_value(

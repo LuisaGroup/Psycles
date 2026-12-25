@@ -40,10 +40,10 @@ namespace {
 
 enum class ConstantFoldStage : std::uint8_t {
   blender_inline,
-  cycles_graph,
+  lowered_graph,
 };
 
-void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
+void run_constant_fold_stage(LoweredGraph &graph, ConstantFoldStage stage) {
   GraphNodeSet done;
   GraphNodeSet scheduled;
   std::queue<GraphNode *> traverse_queue;
@@ -469,7 +469,7 @@ graph_socket_type(scene::SocketType type) noexcept {
   return std::nullopt;
 }
 
-GraphOutput *CyclesGraph::root(GraphDomain domain) const noexcept {
+GraphOutput *LoweredGraph::root(GraphDomain domain) const noexcept {
   const auto *node = output_node();
   if (node == nullptr) {
     return nullptr;
@@ -487,7 +487,7 @@ GraphOutput *CyclesGraph::root(GraphDomain domain) const noexcept {
   return input != nullptr ? input->link : nullptr;
 }
 
-GraphNode *CyclesGraph::add_node(
+GraphNode *LoweredGraph::add_node(
     std::string type, std::string label, std::vector<GraphInput> inputs,
     std::vector<GraphOutput> outputs, GraphNodeSpecialType node_special_type,
     std::map<std::string, scene::SocketValue, std::less<>> properties) {
@@ -510,7 +510,7 @@ GraphNode *CyclesGraph::add_node(
   return result;
 }
 
-bool CyclesGraph::connect(GraphOutput *output, GraphInput *input) noexcept {
+bool LoweredGraph::connect(GraphOutput *output, GraphInput *input) noexcept {
   if (output == nullptr || input == nullptr || output->type != input->type ||
       input->link != nullptr) {
     return false;
@@ -520,7 +520,7 @@ bool CyclesGraph::connect(GraphOutput *output, GraphInput *input) noexcept {
   return true;
 }
 
-bool CyclesGraph::connect_with_autoconvert(GraphOutput *output,
+bool LoweredGraph::connect_with_autoconvert(GraphOutput *output,
                                            GraphInput *input) {
   if (output == nullptr || input == nullptr || input->link != nullptr) {
     return false;
@@ -541,7 +541,7 @@ bool CyclesGraph::connect_with_autoconvert(GraphOutput *output,
   const auto from_name = conversion_socket_name(output->type);
   const auto to_name = conversion_socket_name(input->type);
   auto *convert = add_node(
-      cycles_synthetic_float3_autoconvert,
+      lowered_node::auto_convert,
       "Convert " + std::string{from_name} + " to " + std::string{to_name},
       {{.name = "value_" + std::string{from_name},
         .type = output->type,
@@ -554,7 +554,7 @@ bool CyclesGraph::connect_with_autoconvert(GraphOutput *output,
          connect(&convert->outputs.front(), input);
 }
 
-void CyclesGraph::compose_float3_autoconverts() {
+void LoweredGraph::compose_float3_autoconverts() {
   // The contract boundary canonicalizes Blender float3-family links through
   // VECTOR. Once a precise Cycles target type is restored, a path
   //
@@ -612,7 +612,7 @@ void CyclesGraph::compose_float3_autoconverts() {
   }
 }
 
-void CyclesGraph::disconnect(GraphInput *input) noexcept {
+void LoweredGraph::disconnect(GraphInput *input) noexcept {
   if (input == nullptr || input->link == nullptr) {
     return;
   }
@@ -621,7 +621,7 @@ void CyclesGraph::disconnect(GraphInput *input) noexcept {
   input->link = nullptr;
 }
 
-void CyclesGraph::disconnect(GraphOutput *output) noexcept {
+void LoweredGraph::disconnect(GraphOutput *output) noexcept {
   if (output == nullptr) {
     return;
   }
@@ -631,23 +631,23 @@ void CyclesGraph::disconnect(GraphOutput *output) noexcept {
   output->links.clear();
 }
 
-void CyclesGraph::reject(std::string diagnostic) {
+void LoweredGraph::reject(std::string diagnostic) {
   if (_diagnostic.empty()) {
     _diagnostic = std::move(diagnostic);
   }
 }
 
-CyclesGraph CyclesGraph::project(
+LoweredGraph LoweredGraph::project(
     const ShaderProgram &shader,
     const scene::ShaderColorSpace &color_space,
     bool enable_texture_derivatives) {
-  CyclesGraph graph;
+  LoweredGraph graph;
   graph._color_space = color_space;
   const auto registry = make_core_node_registry();
   std::unordered_map<std::uint32_t, GraphNode *> nodes;
 
   // ShaderGraph constructs OutputNode first, before every authored node.
-  auto *output_node = graph.add_node("cycles.synthetic.output", "Output",
+  auto *output_node = graph.add_node(lowered_node::output, "Output",
                                      output_inputs(), {},
                                      GraphNodeSpecialType::output);
 
@@ -669,10 +669,10 @@ CyclesGraph CyclesGraph::project(
       if (!type || (*type != "FLOAT" && *type != "FLOAT_VECTOR")) {
         graph.reject("Cycles Map Range data type is invalid"); return graph;
       }
-      if (*type == "FLOAT_VECTOR") { target_type = cycles_synthetic_vector_map_range; }
+      if (*type == "FLOAT_VECTOR") { target_type = lowered_node::vector_map_range; }
     }
     const auto map_range = source.type == node_type::map_range;
-    const auto vector_range = target_type == cycles_synthetic_vector_map_range;
+    const auto vector_range = target_type == lowered_node::vector_map_range;
 
     std::vector<GraphInput> inputs;
     std::vector<GraphOutput> outputs;
@@ -984,7 +984,7 @@ CyclesGraph CyclesGraph::project(
       // writes ShaderData::N before the BUMP stream falls through to SURFACE;
       // OutputNode itself never performs that transition.
       auto *set_normal = graph.add_node(
-          cycles_synthetic_set_normal, "Set Normal",
+          lowered_node::set_normal, "Set Normal",
           {{.name = "Direction",
             .type = GraphSocketType::vector,
             .value = scene::SocketValue::vector({0.0f, 0.0f, 0.0f})}},
@@ -1041,7 +1041,7 @@ CyclesGraph CyclesGraph::project(
   return graph;
 }
 
-void CyclesGraph::project_socket_types() {
+void LoweredGraph::project_socket_types() {
   // Blender primitive propagation and the contract's TextureMapping helper
   // belong to the import boundary. Restore Cycles-only POINT declarations
   // after those steps: a new ConvertNode must neither block Blender folding
@@ -1077,7 +1077,7 @@ void CyclesGraph::project_socket_types() {
   }
 }
 
-Vec3f CyclesGraph::rec709_to_scene_linear(Vec3f value) const noexcept {
+Vec3f LoweredGraph::rec709_to_scene_linear(Vec3f value) const noexcept {
   return {
       _color_space.rec709_to_r.x * value.x +
           _color_space.rec709_to_r.y * value.y +
@@ -1091,7 +1091,7 @@ Vec3f CyclesGraph::rec709_to_scene_linear(Vec3f value) const noexcept {
   };
 }
 
-float CyclesGraph::linear_rgb_to_gray(Vec3f value) const noexcept {
+float LoweredGraph::linear_rgb_to_gray(Vec3f value) const noexcept {
   // Cycles ShaderManager::rgb_to_y is row Y of RGB -> XYZ, i.e. row one of
   // the inverse of the serialized XYZ -> scene-linear RGB transform. Use
   // double intermediates as the runtime KernelGlobals path does; only the
@@ -1119,7 +1119,7 @@ float CyclesGraph::linear_rgb_to_gray(Vec3f value) const noexcept {
          value.z * rgb_to_y.z;
 }
 
-void CyclesGraph::find_dependencies(GraphNodeSet &dependencies,
+void LoweredGraph::find_dependencies(GraphNodeSet &dependencies,
                                     GraphInput *input) {
   auto *node = input != nullptr && input->link != nullptr ? input->link->parent
                                                           : nullptr;
@@ -1131,7 +1131,7 @@ void CyclesGraph::find_dependencies(GraphNodeSet &dependencies,
   }
 }
 
-void CyclesGraph::copy_nodes(
+void LoweredGraph::copy_nodes(
     GraphNodeSet &nodes,
     std::map<GraphNode *, GraphNode *, GraphNodeIdComparator> &node_map) {
   for (auto *node : nodes) {
@@ -1173,7 +1173,7 @@ void CyclesGraph::copy_nodes(
   }
 }
 
-void CyclesGraph::project_texture_mappings() {
+void LoweredGraph::project_texture_mappings() {
   for (const auto &node_owner : _nodes) {
     auto *mapping_node = node_owner.get();
     if (mapping_node->type != node_type::mapping) {
@@ -1230,7 +1230,7 @@ void CyclesGraph::project_texture_mappings() {
   }
 }
 
-void CyclesGraph::refine_bump_nodes() {
+void LoweredGraph::refine_bump_nodes() {
   for (auto index = std::size_t{}; index < _nodes.size(); ++index) {
     auto *node = _nodes[index].get();
     auto *height = node->input("Height");
@@ -1454,7 +1454,7 @@ void CyclesGraph::refine_bump_nodes() {
   }
 }
 
-void CyclesGraph::default_inputs() {
+void LoweredGraph::default_inputs() {
   GraphNode *geometry = nullptr;
   GraphNode *texture_coordinate = nullptr;
   GraphNode *incoming_transform = nullptr;
@@ -1484,7 +1484,7 @@ void CyclesGraph::default_inputs() {
                           graph_socket_link_texture_uv)) != 0u) {
         if (texture_coordinate == nullptr) {
           texture_coordinate = add_node(
-              cycles_synthetic_texture_coordinate, "Texture Coordinate",
+              lowered_node::default_coordinates, "Texture Coordinate",
               texture_coordinate_inputs(), texture_coordinate_outputs(),
               GraphNodeSpecialType::none,
               texture_coordinate_properties());
@@ -1558,13 +1558,13 @@ void CyclesGraph::default_inputs() {
   }
 }
 
-void CyclesGraph::expand() {
+void LoweredGraph::expand() {
   for (auto index = std::size_t{}; index < _nodes.size(); ++index) {
     _nodes[index]->expand(*this);
   }
 }
 
-void CyclesGraph::inline_blender_functions() {
+void LoweredGraph::inline_blender_functions() {
   // Blender's shader-node inliner evaluates a node only when it has a
   // multi-function and every available input is primitive. Individual node
   // implementations encode socket availability and field-valued defaults;
@@ -1572,7 +1572,7 @@ void CyclesGraph::inline_blender_functions() {
   run_constant_fold_stage(*this, ConstantFoldStage::blender_inline);
 }
 
-void CyclesGraph::collect_attribute_requests() {
+void LoweredGraph::collect_attribute_requests() {
   AttributeRequestSet requests;
   const GraphAttributeContext context{
       .has_surface = root(GraphDomain::surface) != nullptr,
@@ -1586,10 +1586,10 @@ void CyclesGraph::collect_attribute_requests() {
                              requests.requests().end());
 }
 
-void CyclesGraph::constant_fold() {
+void LoweredGraph::constant_fold() {
   const auto has_displacement =
       root(GraphDomain::displacement) != nullptr;
-  run_constant_fold_stage(*this, ConstantFoldStage::cycles_graph);
+  run_constant_fold_stage(*this, ConstantFoldStage::lowered_graph);
 
   // Cycles restores a ColorNode when folding removes the displacement root.
   // Until ColorNode plus the exact automatic Color-to-Vector ConvertNode are
@@ -1599,13 +1599,13 @@ void CyclesGraph::constant_fold() {
   }
 }
 
-void CyclesGraph::simplify_settings() {
+void LoweredGraph::simplify_settings() {
   for (const auto &node : _nodes) {
     node->simplify_settings();
   }
 }
 
-void CyclesGraph::deduplicate_nodes() {
+void LoweredGraph::deduplicate_nodes() {
   GraphNodeSet scheduled;
   GraphNodeSet done;
   std::map<std::string, GraphNodeSet, std::less<>> candidates;
@@ -1657,7 +1657,7 @@ void CyclesGraph::deduplicate_nodes() {
   }
 }
 
-void CyclesGraph::optimize_volume_output() {
+void LoweredGraph::optimize_volume_output() {
   auto *node = output_node();
   auto *volume = node != nullptr ? node->input("Volume") : nullptr;
   if (volume == nullptr || volume->link == nullptr) {
@@ -1704,7 +1704,7 @@ void CyclesGraph::optimize_volume_output() {
   }
 }
 
-void CyclesGraph::relink(GraphNode *node, GraphOutput *from,
+void LoweredGraph::relink(GraphNode *node, GraphOutput *from,
                          GraphOutput *to) {
   if (node == nullptr || from == nullptr || to == nullptr) {
     std::abort();
@@ -1723,7 +1723,7 @@ void CyclesGraph::relink(GraphNode *node, GraphOutput *from,
   }
 }
 
-void CyclesGraph::break_cycles(GraphNode *node, std::vector<bool> &visited,
+void LoweredGraph::break_cycles(GraphNode *node, std::vector<bool> &visited,
                                std::vector<bool> &on_stack) {
   visited[node->id] = true;
   on_stack[node->id] = true;
@@ -1741,7 +1741,7 @@ void CyclesGraph::break_cycles(GraphNode *node, std::vector<bool> &visited,
   on_stack[node->id] = false;
 }
 
-void CyclesGraph::clean() {
+void LoweredGraph::clean() {
   constant_fold();
   simplify_settings();
   deduplicate_nodes();
@@ -1779,7 +1779,7 @@ void CyclesGraph::clean() {
   _nodes = std::move(new_nodes);
 }
 
-void CyclesGraph::transform_multi_closure(GraphNode *node,
+void LoweredGraph::transform_multi_closure(GraphNode *node,
                                           GraphOutput *weight_output,
                                           bool volume) {
   if (node == nullptr) {
@@ -1797,7 +1797,7 @@ void CyclesGraph::transform_multi_closure(GraphNode *node,
     GraphOutput *weight1 = weight_output;
     GraphOutput *weight2 = weight_output;
     if (factor != nullptr) {
-      auto *mix = add_node(cycles_synthetic_mix_closure_weight,
+      auto *mix = add_node(lowered_node::mix_weights,
                            "Mix Closure Weight", mix_weight_inputs(),
                            mix_weight_outputs());
       if (factor->link != nullptr) {
@@ -1838,7 +1838,7 @@ void CyclesGraph::transform_multi_closure(GraphNode *node,
     // incoming closure edge. Its default MathNode is NODE_MATH_ADD; branch
     // attenuation was already applied by MixClosureWeightNode above.
     auto *add = add_node(
-        cycles_synthetic_math, "Closure Weight Add", closure_weight_add_inputs(),
+        lowered_node::weight_add, "Closure Weight Add", closure_weight_add_inputs(),
         closure_weight_add_outputs(), GraphNodeSpecialType::none,
         {{"Operation", scene::SocketValue::string("ADD")}});
     if (weight->link != nullptr) {

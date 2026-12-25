@@ -1,13 +1,14 @@
 #include "measured_closure.h"
+#include <psycles/render/shaders/context/shader.h>
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/render/surfaces/measured.h>
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 using namespace luisa::compute;
 
 namespace {
@@ -17,11 +18,11 @@ struct DeviceTable {
     using Float=luisa::compute::Float;
     using UInt=luisa::compute::UInt;
 
-    const KernelGlobals &globals;
+    const shaders::KernelGlobals &globals;
     UInt base;
 
     [[nodiscard]] Float load(UInt index) const noexcept {
-        return globals.cycles_bsdf_data(surfaces::bsdf_lut::total_size+base+index);
+        return globals.bsdf_lut_data(surfaces::bsdf_lut::total_size+base+index);
     }
     [[nodiscard]] UInt index(Float v) const noexcept { return cast<std::uint32_t>(v); }
     [[nodiscard]] Float scalar(UInt v) const noexcept { return cast<float>(v); }
@@ -68,9 +69,9 @@ struct Frame {
     Table::Point view;
 };
 [[nodiscard]] Frame view_frame(Float3 n,Float3 wi,Float cos_view,Float3 t,Bool back) noexcept {
-    const auto fallback=platform::sampling::make_orthonormals(n);
+    const auto fallback=core::sampling::make_orthonormals(n);
     const Bool oriented=dot(t,t)>0.f;
-    const Float3 b=platform::vector_math::safe_normalize_nonzero_or(
+    const Float3 b=core::vector_math::safe_normalize_nonzero_or(
         cross(n,select(wi,t,oriented)),fallback.bitangent);
     // PBRT negates all three local components on a back hit. The
     // face-forwarded N already reversed B, leaving T to reverse here.
@@ -84,7 +85,7 @@ struct Frame {
 }
 } // namespace
 
-BsdfEvaluation bsdf_measured_eval(const KernelGlobals &globals, const MeasuredClosure &closure,
+BsdfEvaluation bsdf_measured_eval(const shaders::KernelGlobals &globals, const shaders::MeasuredClosure &closure,
                                   Expr<luisa::float3> wi, Expr<luisa::float3> wo,Expr<bool> back,
                                   const MeasuredSpectralOutput *output) noexcept {
     Float3 value=make_float3(0.f);
@@ -113,7 +114,7 @@ BsdfEvaluation bsdf_measured_eval(const KernelGlobals &globals, const MeasuredCl
     return {.value=value,.pdf=pdf};
 }
 
-BsdfSample bsdf_measured_sample(const KernelGlobals &globals,const MeasuredClosure &closure,
+BsdfSample bsdf_measured_sample(const shaders::KernelGlobals &globals,const shaders::MeasuredClosure &closure,
                                 Expr<luisa::float3> ng,Expr<luisa::float3> wi,
                                 Expr<luisa::float2> random,Expr<bool> back,
                                 const MeasuredSpectralOutput *output) noexcept {
@@ -145,4 +146,4 @@ BsdfSample bsdf_measured_sample(const KernelGlobals &globals,const MeasuredClosu
     return {.value=value,.wo=wo,.pdf=pdf,.sampled_roughness=make_float2(1.f),.eta=1.f,.label=label};
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

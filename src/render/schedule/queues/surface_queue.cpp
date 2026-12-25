@@ -28,7 +28,7 @@
 namespace psycles::render::detail {
 namespace {
 
-constexpr auto surface_sort_schema = "org.psycles.cycles.surface_sort";
+constexpr auto surface_sort_schema = "org.psycles.wavefront.surface_sort";
 constexpr auto main_ray_sort_schema = "org.psycles.wavefront.main_ray_sort";
 constexpr unsigned main_ray_sort_min_frames = 1024u;
 
@@ -39,7 +39,7 @@ struct ResumeSortDomain {
   const char *profile;
 };
 constexpr ResumeSortDomain material_sort_domain{
-    surface_sort_schema, "org.psycles.cycles.surface_sort.batch.v1", "shader", "psycles_surface_sort"};
+    surface_sort_schema, "org.psycles.wavefront.surface_sort.batch.v1", "shader", "psycles_surface_sort"};
 constexpr ResumeSortDomain main_ray_sort_domain{
     main_ray_sort_schema, "org.psycles.wavefront.main_ray_sort.batch.v1",
     "spatial_key", "psycles_main_spatial_ray_sort"};
@@ -1289,7 +1289,7 @@ public:
     UInt shader = 0u;
     const auto triangle_shader = [&] noexcept {
       shader = indexed::shader(*scene,
-          instance.cycles_primitive_offset + hit->prim);
+          instance.source_primitive_offset + hit->prim);
     };
     const auto curve_shader = [&] noexcept {
       Var<GeometryGpu> geometry =
@@ -1297,7 +1297,7 @@ public:
       const auto segment =
           scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base).read(hit->prim);
       shader = native.curve_buffer
-                   .read(geometry.cycles_primitive_offset +
+                   .read(geometry.source_primitive_offset +
                          curve_segment_curve_index(segment))
                    .shader_id.cast<std::uint32_t>();
     };
@@ -1333,7 +1333,7 @@ make_surface_sort_handler_with_cache(
     if (attribute.name == "shader_count") {
       range = luisa::get<std::uint64_t>(attribute.value);
     }
-    if (attribute.name == "native_cycles") {
+    if (attribute.name == "native_path") {
       native = luisa::get<bool>(attribute.value);
       has_native = true;
     }
@@ -1349,7 +1349,7 @@ make_surface_sort_handler_with_cache(
                "Invalid Psycles surface-sort typed binding or attributes.");
   auto shader_count = static_cast<unsigned>(range);
   auto partition =
-      native ? cycles_surface_sort_partition_size(context.frame_capacity, shader_count)
+      native ? surface_sort_partition_size(context.frame_capacity, shader_count)
              : 0u;
   auto partitions = partition == 0u
                         ? 1u
@@ -1415,12 +1415,12 @@ make_main_ray_sort_handler(
 
 luisa::compute::CoroSuspendExtensionPtr
 make_surface_sort_annotation(
-    UInt shader, std::uint32_t shader_count, bool native_cycles,
+    UInt shader, std::uint32_t shader_count, bool native_path,
     std::optional<std::uint32_t> min_sort_frames) noexcept {
   auto annotation = luisa::compute::coro_annotation(surface_sort_schema, 1u);
   annotation.read("shader", shader)
       .attribute("shader_count", shader_count)
-      .attribute("native_cycles", native_cycles);
+      .attribute("native_path", native_path);
   if (min_sort_frames.has_value()) {
     annotation.attribute("min_sort_frames",
                          static_cast<std::uint64_t>(*min_sort_frames));

@@ -4,7 +4,7 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/render/shaders/nodes/noise.h>
 
 #include <type_traits>
@@ -35,7 +35,7 @@ static_assert(static_cast<std::uint32_t>(NODE_NOISE_HETERO_TERRAIN) ==
 // admitted noise types and, for texture calls, the optional output work.
 template<typename Body>
 [[nodiscard]] auto noise_callable(std::uint32_t key, Body body) noexcept {
-  return platform::record_variant(key, [&] { return Callable{body}; });
+  return core::device::record_variant(key, [&] { return Callable{body}; });
 }
 
 template<typename Coordinate>
@@ -306,7 +306,7 @@ void node_tex_white_noise(Cursor &cursor, Stack &stack) noexcept {
 
   const auto emit_white_color = [&](Expr<std::uint32_t> co) noexcept {
     Float3 color = make_float3(1.0f, 0.0f, 1.0f);
-    if (const auto cd = platform::try_const_uint(dimensions)) {
+    if (const auto cd = core::device::try_const_uint(dimensions)) {
       switch (*cd) {
         case 1u: color = shaders::noise::hash_float_to_color(w); break;
         case 2u: color = shaders::noise::hash_float2_to_color(vector.xy()); break;
@@ -330,7 +330,7 @@ void node_tex_white_noise(Cursor &cursor, Stack &stack) noexcept {
     }
     stack_store_float3(stack, co, color);
   };
-  if (const auto cco = platform::try_const_uint(color_offset)) {
+  if (const auto cco = core::device::try_const_uint(color_offset)) {
     if (*cco != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_white_color(*cco);
     }
@@ -342,7 +342,7 @@ void node_tex_white_noise(Cursor &cursor, Stack &stack) noexcept {
 
   const auto emit_white_value = [&](Expr<std::uint32_t> vo) noexcept {
     Float value = 0.0f;
-    if (const auto cd = platform::try_const_uint(dimensions)) {
+    if (const auto cd = core::device::try_const_uint(dimensions)) {
       switch (*cd) {
         case 1u: value = shaders::noise::hash_float(w); break;
         case 2u: value = shaders::noise::hash_float2(vector.xy()); break;
@@ -364,7 +364,7 @@ void node_tex_white_noise(Cursor &cursor, Stack &stack) noexcept {
     }
     stack_store_float(stack, vo, value);
   };
-  if (const auto cvo = platform::try_const_uint(value_offset)) {
+  if (const auto cvo = core::device::try_const_uint(value_offset)) {
     if (*cvo != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_white_value(*cvo);
     }
@@ -384,7 +384,7 @@ void node_tex_gradient(Cursor &cursor, Stack &stack) noexcept {
   const auto point = stack_load_float3(stack, coordinate_offset);
 
   Float factor = 0.0f;
-  if (const auto cg = platform::try_const_uint(gradient_type)) {
+  if (const auto cg = core::device::try_const_uint(gradient_type)) {
     switch (*cg) {
       case NODE_BLEND_LINEAR:
         factor = point.x;

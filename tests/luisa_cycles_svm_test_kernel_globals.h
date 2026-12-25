@@ -16,7 +16,7 @@ using namespace luisa::compute;
 // state belongs to the node family under test.
 class DefaultKernelGlobals : public shaders::KernelGlobals {
 public:
-  [[nodiscard]] Float cycles_bsdf_data(
+  [[nodiscard]] Float bsdf_lut_data(
       Expr<std::uint32_t>) const noexcept override {
     // Focused node tests which need a table override this neutral reader and
     // bind the exact Cycles payload. Unrelated families never record a read.

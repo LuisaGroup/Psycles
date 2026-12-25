@@ -3,7 +3,7 @@
 #include "../src/render/shaders/context/evaluation.h"
 #include "../src/render/surfaces/microfacet_scattering.h"
 #include "../src/render/shaders/closures/principled.h"
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/surfaces/diffuse.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 #include "psycles_kernel_bench_support.h"
@@ -25,6 +25,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
+namespace surfaces = psycles::render::surfaces;
 
 /* Complete compact surface image from the unmodified Cycles 5.2.1
  * `principled_svm_oracle` default material. Only the global shader jump was
@@ -55,7 +56,7 @@ public:
       : _table{&table} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 };
@@ -181,7 +182,7 @@ make_shader_data(shaders::ClosurePool *closure) noexcept {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =
@@ -291,7 +292,7 @@ public:
       : _table{&table} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 
@@ -435,9 +436,9 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
                                        microfacet.param.alpha_y,
                                        microfacet.param.ior,
                                        microfacet.param.energy_scale));
-              const auto ev = shader_detail::bsdf_microfacet_ggx_eval(
+              const auto ev = surfaces::bsdf_microfacet_ggx_eval(
                   kernel_globals, microfacet, shader_data.wi, wo);
-              const auto sm = shader_detail::bsdf_microfacet_ggx_sample(
+              const auto sm = surfaces::bsdf_microfacet_ggx_sample(
                   kernel_globals, microfacet, shader_data.Ng, shader_data.wi,
                   random);
               eval_value = ev.value;
@@ -456,9 +457,9 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
                          make_float4(closure1.weight, closure1.sample_weight));
             $if((closure1.type == closure_type::type_diffuse) &
                 (sample_label == closure_type::label_none)) {
-              const auto ev = shader_detail::bsdf_diffuse_eval(
+              const auto ev = surfaces::bsdf_diffuse_eval(
                   closure1, shader_data.wi, wo);
-              const auto sm = shader_detail::bsdf_diffuse_sample(
+              const auto sm = surfaces::bsdf_diffuse_sample(
                   closure1, shader_data.Ng, shader_data.wi, random.xy());
               eval_value = ev.value;
               eval_pdf = ev.pdf;
@@ -571,7 +572,7 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =

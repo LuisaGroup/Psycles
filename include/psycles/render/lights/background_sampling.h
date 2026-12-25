@@ -9,7 +9,7 @@
 
 #include <psycles/core/constants.h>
 #include <psycles/platform/fast_math.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/lights/equal_area.h>
 #include <psycles/render/lights/spherical_geometry.h>
 
@@ -276,8 +276,8 @@ sample_sun(luisa::compute::Float3 axis,
     axis = lights::spherical::normalize_or(
         axis, luisa::compute::make_float3(0.0f, 0.0f, 1.0f));
     const auto one_minus_cosine =
-        platform::sampling::one_minus_cosine_from_angle(angular_radius);
-    const auto sample = platform::sampling::sample_uniform_cone(
+        core::sampling::one_minus_cosine_from_angle(angular_radius);
+    const auto sample = core::sampling::sample_uniform_cone(
         axis, one_minus_cosine, random);
     // Cycles keeps the selected sampler's PDF. Re-evaluating the rounded
     // direction can reject a cone-edge sample and drop its mixture density.
@@ -297,7 +297,7 @@ sun_pdf(luisa::compute::Float3 axis,
     const auto inside =
         lights::spherical::precise_angle(axis, direction) < angular_radius;
     const auto one_minus_cosine =
-        platform::sampling::one_minus_cosine_from_angle(angular_radius);
+        core::sampling::one_minus_cosine_from_angle(angular_radius);
     return luisa::compute::select(
         0.0f,
         core::inverse_two_pi / one_minus_cosine,

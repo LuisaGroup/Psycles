@@ -40,7 +40,7 @@ align_up(std::size_t value, std::size_t alignment) noexcept {
 } // namespace
 
 DStorageRuntime::DStorageRuntime(luisa::compute::Device &device,
-                                 const DeviceFeatureSet &features) noexcept
+                                 const core::device::FeatureSet &features) noexcept
     : _device{device ? luisa::compute::Device{device.impl_shared()}
                      : luisa::compute::Device{}},
       _features{features} {}

@@ -1,4 +1,5 @@
 #include "cycles_camera_projection_test_support.h"
+#include <psycles/core/device/pack.h>
 #include "../src/render/sensors/camera.h"
 #include "../src/render/shaders/context/kernel_globals.h"
 
@@ -154,16 +155,16 @@ bool run(const char *program, const char *backend_name) {
     p.full_width = c.width; p.full_height = c.height;
     const auto setup = psycles::render::sensors::make_projection(
         camera_projection_description(c), c.width, c.height);
-    p.camera_raster_to_camera = to_luisa(setup.raster_to_camera);
-    p.camera_world_to_ndc = to_luisa(setup.world_to_ndc);
-    p.camera_dx = to_luisa(setup.dx); p.camera_dy = to_luisa(setup.dy);
+    p.camera_raster_to_camera = psycles::core::device::pack(setup.raster_to_camera);
+    p.camera_world_to_ndc = psycles::core::device::pack(setup.world_to_ndc);
+    p.camera_dx = psycles::core::device::pack(setup.dx); p.camera_dy = psycles::core::device::pack(setup.dy);
     p.camera_inv_aperture_ratio = 1.0f / c.aperture_ratio;
     p.camera_near = c.near_clip; p.camera_far = c.far_clip;
     p.camera_aperture_radius = c.aperture; p.camera_focal_distance = c.focus;
     p.camera_aperture_ratio = c.aperture_ratio;
-    p.camera_transform = to_luisa(c.transform);
-    p.camera_inverse_transform = to_luisa(
-        psycles::core::inverse_affine_transform(c.transform));
+    p.camera_transform = psycles::core::device::pack(c.transform);
+    p.camera_inverse_transform = psycles::core::device::pack(
+        psycles::core::transform::inverse_affine(c.transform));
     Kernel1D<RenderKernelParameters, luisa::float2, Buffer<float>, Buffer<luisa::float4>>
         kernel = [c, scene](Var<RenderKernelParameters> parameters, Float2 raster,
                             BufferFloat filter_table, BufferFloat4 out) {
@@ -253,8 +254,8 @@ bool run(const char *program, const char *backend_name) {
   RenderKernelParameters p{};
   p.full_width = c.width;
   p.full_height = c.height;
-  p.camera_raster_to_camera = to_luisa(setup.raster_to_camera);
-  p.camera_transform = to_luisa(c.transform);
+  p.camera_raster_to_camera = psycles::core::device::pack(setup.raster_to_camera);
+  p.camera_transform = psycles::core::device::pack(c.transform);
   p.camera_near = c.near_clip;
   p.camera_far = 100.0f;
   p.camera_focal_distance = 3.0f;

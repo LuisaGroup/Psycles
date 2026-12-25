@@ -1,4 +1,5 @@
 #include "ambient_occlusion.h"
+#include <psycles/core/device/pack.h>
 #include "../schedule/memory/ooc/accel_cache.h"
 
 #include <psycles/compiler/svm/node_types.h>
@@ -165,14 +166,14 @@ void AmbientOcclusionSceneComponent::append_triangle_instance(
         if (scene->ooc_accel_cache->is_geometry_resident_host(geometry_index)) {
             scene->ambient_occlusion_local_accel->emplace_back(
                 scene->geometries[geometry_index].mesh,
-                to_luisa(transform),
+                core::device::pack(transform),
                 std::uint8_t{0xffu},
                 false,
                 primary_instance);
         } else {
             scene->ambient_occlusion_local_accel->emplace_back(
                 scene->ooc_accel_cache->proxy_primitive(geometry_index),
-                to_luisa(transform),
+                core::device::pack(transform),
                 std::uint8_t{0x00u},
                 primary_instance);
         }
@@ -180,7 +181,7 @@ void AmbientOcclusionSceneComponent::append_triangle_instance(
     }
     scene->ambient_occlusion_local_accel->emplace_back(
         scene->geometries[geometry_index].mesh,
-        to_luisa(transform),
+        core::device::pack(transform),
         std::uint8_t{0xffu},
         false,
         primary_instance);

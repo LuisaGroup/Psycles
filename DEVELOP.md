@@ -19,7 +19,8 @@ A private integrator needs no installed headers.
 | Host data, snapshots, deltas and validation | `scene` |
 | Image and lens files, color management | `io` |
 | Shader graphs, bytecode, direct lowering, OSL translation | `compiler` |
-| Device capabilities, math intrinsics, storage and recording support | `platform` |
+| Device expressions, recording, bindings, transforms, vector and sampling math | `core/device` |
+| Capability probing, native intrinsics, storage and OS support | `platform` |
 | Geometry, bindings, acceleration and device scene updates | `render/world` |
 | Kernel execution, Coro, queues, tiling, OOC and VT budgets | `render/schedule` |
 | Estimator math and global algorithm phases | `render/integrators/<name>` |
@@ -100,8 +101,8 @@ register-backed representations.
 Keep per-engine options in `EngineConfig`. Read environment overrides at
 the application boundary via `apply_psycles_env_overrides`. Never capture the
 first device, scene or environment in a function-local static. Use
-`platform::record_once` for a stateless recording and
-`platform::record_variant` for an explicit structural key. Keep immutable
+`core::device::record_once` for a stateless recording and
+`core::device::record_variant` for an explicit structural key. Keep immutable
 LUTs and compiled resources at the narrowest owner that supports reuse.
 Cache data by all inputs that can change its meaning. Include content edits
 and removal in reload tests. Invalidate a compiled program only when its
@@ -153,16 +154,25 @@ Keep captured artifacts and reference data separate from scripts.
 
 ## Verification
 
-Run these fast checks from the repository root.
+Run the checks from the repository root.
 
 ```sh
-python -B tools/check_source_size.py
-python -B tests/test_host_layers.py
-python -B tests/test_luisa_shader_performance_policy.py
-python -B tests/test_cycles_path_trace_schema.py
-python -B -m unittest discover -s tests -p "test_cycles_binding_oracle.py"
+python -B tools/lint.py
 git diff --check
 ```
+
+The lint command checks module ownership, public headers, source size,
+recording lifetimes, shader policy, path schema and the binding oracle.
+Use `--source-only src/render` to narrow the local C++ checks while editing.
+Use `--format json` for machine-readable diagnostics. Adapter names are
+allowed at the external boundary. Legacy namespaces, forwarding headers,
+device includes in portable core and captured device state in static
+storage are errors. These lexical checks complement compilation and tests.
+
+For a configured test build, run `cmake --build <build> --target psycles_lint`
+or `python -B tools/lint.py --build <build> --config Release`. This also
+checks the actual CMake link graph for this checkout. Add positive and
+negative examples to `tests/test_lint.py` when extending a rule.
 
 Use [the build configurations](BUILD.md#common-configure-presets) and run
 the affected tests with `ctest --test-dir <build> --output-on-failure`.

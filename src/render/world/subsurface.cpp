@@ -1,4 +1,5 @@
 #include "geometry/indexed_quads.h"
+#include <psycles/core/device/pack.h>
 #include "subsurface.h"
 
 #include "geometry.h"
@@ -75,13 +76,13 @@ void SubsurfaceSceneComponent::append_triangle_instance(
     // primary instance ordinal through its user id.
     if (scene->indexed_quads && scene->indexed_quads->primitives.at(geometry_index)) {
         scene->subsurface_accel->emplace_back(
-            scene->indexed_quads->primitives[geometry_index], to_luisa(transform),
+            scene->indexed_quads->primitives[geometry_index], core::device::pack(transform),
             static_cast<std::uint8_t>(1u << (local_instance & 7u)), primary_instance);
         return;
     }
     scene->subsurface_accel->emplace_back(
         scene->geometries[geometry_index].mesh,
-        to_luisa(transform),
+        core::device::pack(transform),
         static_cast<std::uint8_t>(1u << (local_instance & 7u)),
         false,
         primary_instance);

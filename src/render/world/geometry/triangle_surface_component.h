@@ -1,14 +1,14 @@
 #pragma once
 
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/types.h>
 
 #include <memory>
 
 namespace psycles::render::detail {
 
-using namespace platform::device_types;
+using namespace core::device::types;
 
-struct CyclesTriangleSurfaceInput {
+struct TriangleSurfaceInput {
   luisa::compute::Float4x4 object_to_world;
   luisa::compute::Float4x4 normal_to_world;
   Bool transform_applied;
@@ -31,7 +31,7 @@ struct CyclesTriangleSurfaceInput {
 // construction. Once that happens, hit reconstruction and Ng must consume
 // those same final vertices instead of re-evaluating an algebraically
 // equivalent object-space interpolation through the instance matrix.
-struct CyclesTriangleSurface {
+struct TriangleSurface {
   Float3 p0;
   Float3 p1;
   Float3 p2;
@@ -50,7 +50,7 @@ struct CyclesTriangleSurface {
   Bool back_facing;
 };
 
-struct CyclesTriangleSurfaceDerivatives {
+struct TriangleSurfaceDerivatives {
   Float3 dpdu;
   Float3 dpdv;
 };
@@ -64,20 +64,20 @@ struct CyclesTriangleSurfaceDerivatives {
 // vectors change sign on a back face. Keeping this projection beside the
 // support resolver prevents an unrelated UV tangent frame from being
 // substituted for the geometric derivative contract.
-[[nodiscard]] CyclesTriangleSurfaceDerivatives
-cycles_triangle_surface_derivatives(
-    const CyclesTriangleSurface &surface) noexcept;
+[[nodiscard]] TriangleSurfaceDerivatives
+triangle_surface_derivatives(
+    const TriangleSurface &surface) noexcept;
 
-class CyclesTriangleSurfaceComponent {
+class TriangleSurfaceComponent {
 
 public:
-  virtual ~CyclesTriangleSurfaceComponent() noexcept = default;
+  virtual ~TriangleSurfaceComponent() noexcept = default;
 
-  [[nodiscard]] virtual CyclesTriangleSurface
-  resolve(const CyclesTriangleSurfaceInput &input) const noexcept = 0;
+  [[nodiscard]] virtual TriangleSurface
+  resolve(const TriangleSurfaceInput &input) const noexcept = 0;
 };
 
-[[nodiscard]] std::shared_ptr<const CyclesTriangleSurfaceComponent>
-make_cycles_triangle_surface_component();
+[[nodiscard]] std::shared_ptr<const TriangleSurfaceComponent>
+make_triangle_surface_component();
 
 } // namespace psycles::render::detail

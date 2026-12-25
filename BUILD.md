@@ -142,7 +142,16 @@ cmake -S . -B build -G Ninja \
 
 ## Build Targets & Module Layout
 
-The full host test suite exercises SMS scene import and needs a yyjson CMake package. Set `yyjson_DIR` to its config directory when building without Luisa. The scene and compiler checks above work without it. With CMake 3.26, create an empty `.cmake/api/v1/query/codemodel-v2` file inside the build directory before configure to enable the link graph check. Newer versions request the model automatically.
+The Blender JSON importer and SMS curve settings use a private static yyjson
+library. CMake accepts a static `yyjson::yyjson` package from `yyjson_DIR`.
+It can also compile `yyjson.c` from the checked-out LuisaCompute dependencies
+without configuring a device backend. Set `PSYCLES_YYJSON_SOURCE_DIR` to a
+standalone yyjson source tree to select it explicitly, including for
+`BUILD_SHARED_LIBS=ON`. A source-only host checkout needs one of these
+providers for the complete SMS test suite. Scene and compiler checks can run
+without either.
+
+With CMake 3.26, create an empty `.cmake/api/v1/query/codemodel-v2` file inside the build directory before configure to enable the link graph check. Newer versions request the model automatically.
 
 - `Psycles::scene` provides the scene database and shader graph contracts. `Psycles::compiler` adds shader translation, IR, bytecode and color IO. Neither target requires a renderer or DCC.
 - `Psycles::contract` preserves the combined archive for existing clients, including sampling and IO. `Psycles::core` adds normalized Cycles graph adaptation through `Psycles::cycles_graph`.

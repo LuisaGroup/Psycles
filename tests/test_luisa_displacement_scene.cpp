@@ -1,4 +1,5 @@
 #include "../src/render/schedule/svm_compilation_policy.h"
+#include <psycles/core/device/pack.h>
 #include "../src/render/shaders/context/kernel_globals.h"
 #include "../src/render/world/shader_scene.h"
 #include "../src/render/shaders/context/shader_data.h"
@@ -274,7 +275,7 @@ public:
        camera_world_to_ndc, strategy](
           luisa::compute::BufferVar<luisa::uint4> records,
           luisa::compute::BufferVar<luisa::float3> output_values,
-          luisa::compute::UInt cycles_object_index,
+          luisa::compute::UInt source_object_index,
           luisa::compute::UInt primitive_offset,
           luisa::compute::Float4x4 object_to_world) noexcept {
         set_block_size(64u, 1u, 1u);
@@ -298,10 +299,10 @@ public:
             camera_transform, camera_inverse_transform, object_to_world,
             world_to_object};
 
-        const UInt cycles_prim = primitive_offset + primitive;
+        const UInt source_prim = primitive_offset + primitive;
         const UInt object_flags =
             scene->shader_runtime->objects->object_flag_buffer->read(
-                cycles_object_index);
+                source_object_index);
         const Expr<Buffer<svm_abi::KernelShader>> kernel_shaders{
             *scene->shader_runtime->kernel_shader_buffer};
         const UInt shader_flags =
@@ -318,12 +319,12 @@ public:
         shaders::ShaderData sd{
             zero, zero, zero, zero, shaders::primitive_triangle,
             shader_index | shaders::shader_smooth_normal, shader_flags,
-            object_flags, cycles_prim, barycentric.x, barycentric.y,
-            cycles_object_index, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+            object_flags, source_prim, barycentric.x, barycentric.y,
+            source_object_index, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
             1.0f, zero, zero, identity, identity, 0u, nullptr};
 
         setup_triangle_shader_data(
-            kg, transforms, kg.triangle_vertices(cycles_object_index, cycles_prim),
+            kg, transforms, kg.triangle_vertices(source_object_index, source_prim),
             sd);
         sd.wi = sd.N;
         sd.ray_P = sd.P;
@@ -405,10 +406,10 @@ public:
   upload.positions.reserve(mesh.positions.size());
   upload.normals.reserve(mesh.normals.values.size());
   for (const auto &p : mesh.positions) {
-    upload.positions.emplace_back(to_luisa(p));
+    upload.positions.emplace_back(psycles::core::device::pack(p));
   }
   for (const auto &n : mesh.normals.values) {
-    upload.normals.emplace_back(to_luisa(n));
+    upload.normals.emplace_back(psycles::core::device::pack(n));
   }
   upload.uv.assign(mesh.positions.size(), make_float2(0.0f));
   upload.uv_tangents.assign(mesh.positions.size(), make_float4(0.0f));
@@ -420,8 +421,8 @@ public:
   upload.triangle_material_slots.assign(mesh.triangles.size(), 0u);
   upload.triangle_smooth.assign(mesh.triangles.size(), 1u);
   upload.triangle_random_per_island.assign(mesh.triangles.size(), 0.0f);
-  recompute_cycles_tangent_space(upload);
-  initialize_cycles_undisplaced_tangent_space(upload);
+  recompute_tangent_space(upload);
+  initialize_undisplaced_tangent_space(upload);
   const auto original_positions = upload.positions;
   const auto original_normals = upload.normals;
 
@@ -441,7 +442,7 @@ public:
          << resource.triangle_smooth.copy_from(luisa::span{upload.triangle_smooth})
          << synchronize();
 
-  const auto plans = build_cycles_instance_intersection_plan(snapshot, {});
+  const auto plans = build_instance_intersection_plan(snapshot, {});
   const std::map<GeometryId, std::uint32_t> geometry_indices{{geometry_id, 0u}};
   const std::map<GeometryId, std::uint32_t> triangle_offsets{{geometry_id, 0u}};
 
@@ -482,7 +483,7 @@ public:
   upload_shader_scene(stream, *scene->shader_runtime);
   stream << synchronize();
 
-  const auto plan = make_cycles_mesh_displacement_plan(mesh, snapshot.materials);
+  const auto plan = make_mesh_displacement_plan(mesh, snapshot.materials);
   luisa::vector<luisa::uint4> evaluations;
   evaluations.reserve(plan.evaluations.size());
   std::vector<std::uint8_t> active_shader_mask(
@@ -494,10 +495,10 @@ public:
         make_uint4(e.vertex_index, e.primitive_index, e.corner_index, shader_index));
   }
 
-  const auto camera_transform = to_luisa(scene->camera.transform);
-  const auto camera_inverse_transform = to_luisa(
-      psycles::core::inverse_affine_transform(scene->camera.transform));
-  const auto camera_world_to_ndc = to_luisa(
+  const auto camera_transform = psycles::core::device::pack(scene->camera.transform);
+  const auto camera_inverse_transform = psycles::core::device::pack(
+      psycles::core::transform::inverse_affine(scene->camera.transform));
+  const auto camera_world_to_ndc = psycles::core::device::pack(
       psycles::render::sensors::make_projection(scene->camera, 1u, 1u)
           .world_to_ndc);
   const auto strategy = svm_compilation_policy(scene->device).strategy;
@@ -514,10 +515,10 @@ public:
 #endif
   auto shader = psycles_bench::compile_bench_kernel(
       device, "displacement_eval", std::move(bench_kernel));
-  const auto cycles_object_index =
+  const auto source_object_index =
       scene->shader_runtime->object_identities.instance_indices.find(instance_id)->second;
   auto dispatch_once = [&]() noexcept {
-    stream << shader(evaluation_buffer, output_buffer, cycles_object_index, 0u,
+    stream << shader(evaluation_buffer, output_buffer, source_object_index, 0u,
                      make_float4x4(1.0f))
                   .dispatch(static_cast<std::uint32_t>(evaluations.size()));
   };

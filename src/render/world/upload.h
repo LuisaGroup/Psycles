@@ -11,8 +11,6 @@ namespace psycles::render::detail {
 [[nodiscard]] std::uint32_t encode_attribute_domain(
     scene::MeshAttributeDomain domain) noexcept;
 
-[[nodiscard]] Vec3f from_luisa(luisa::float3 value) noexcept;
-
 struct SceneTraversalTableBuildInput {
     std::span<const GeometryGpu> geometries;
     std::span<const InstanceGpu> instances;

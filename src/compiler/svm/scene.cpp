@@ -136,7 +136,7 @@ static_assert(jump_node_word_count == 4u);
 make_kernel_shader(const ShaderImage &image,
                    const ShaderTableCompileUnit &unit) noexcept {
   const auto &metadata = image.metadata;
-  const auto effective_emission_sampling = resolve_cycles_emission_sampling(
+  const auto effective_emission_sampling = resolve_emission_sampling(
       unit.kernel.emission_sampling, metadata.emission_estimate,
       metadata.emission_from_auto_conversion);
   auto flags = std::uint32_t{};
@@ -197,7 +197,7 @@ make_kernel_shader(const ShaderImage &image,
       .constant_emission =
           {metadata.emission_estimate.x, metadata.emission_estimate.y,
            metadata.emission_estimate.z},
-      .cryptomatte_id = cycles_cryptomatte_hash(unit.kernel.name),
+      .cryptomatte_id = cryptomatte_hash(unit.kernel.name),
       .flags = std::bit_cast<std::int32_t>(flags),
       .pass_id = unit.kernel.pass_id,
       .pad2 = 0,

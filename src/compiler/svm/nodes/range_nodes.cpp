@@ -55,7 +55,7 @@ public:
     return NODE_MAP_RANGE;
   }
 
-  void expand(CyclesGraph &graph) override {
+  void expand(LoweredGraph &graph) override {
     const auto clamp = use_clamp(*this);
     if (!clamp) {
       graph.reject("Cycles Map Range Clamp property is invalid");
@@ -79,7 +79,7 @@ public:
         {{.name = "Result", .type = GraphSocketType::floating, .links = {}}},
         GraphNodeSpecialType::none,
         {{"Mode", scene::SocketValue::string("RANGE")}});
-    // Both nodes survive. CyclesGraph::relink also disconnects the replaced
+    // Both nodes survive. LoweredGraph::relink also disconnects the replaced
     // node's inputs, so it is not the ShaderGraph output-only relink needed
     // here.
     const auto consumers = result->links;
@@ -174,7 +174,7 @@ std::unique_ptr<GraphNode> make_range_graph_node(std::string_view type) {
   if (type == node_type::map_range) {
     return std::make_unique<MapRangeNode>();
   }
-  if (type == cycles_synthetic_vector_map_range) {
+  if (type == lowered_node::vector_map_range) {
     return std::make_unique<VectorMapRangeNode>();
   }
   return nullptr;

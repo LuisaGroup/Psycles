@@ -141,7 +141,7 @@ private:
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_cache;
   std::shared_ptr<OocInstancePartitionCache> _partition_cache;
-  platform::DeviceFeatureSet _device_features{};
+  core::device::FeatureSet _device_features{};
   std::uint32_t _capacity{};
   luisa::uint _warp_size{};
   std::uint32_t _spectral_columns{};
@@ -188,7 +188,7 @@ public:
                     std::uint32_t capacity, std::uint32_t execution_block_size,
                     const ShaderOption &shader_option,
                     std::span<const std::string_view> producer_continuations,
-                    const platform::DeviceFeatureSet &device_features) noexcept
+                    const core::device::FeatureSet &device_features) noexcept
       : _evaluator{std::move(evaluator)},
         _vt_cache{std::move(vt_cache)},
         _ooc_cache{std::move(ooc_cache)},
@@ -350,10 +350,10 @@ public:
             task.light_uv = bary_uv.zw();
             task.receiver_inst = c_receiver_ids.x;
             task.receiver_prim = c_receiver_ids.y;
-            task.receiver_cycles_object = c_receiver_ids.z;
-            task.receiver_cycles_shader = c_receiver_ids.w;
+            task.receiver_object_index = c_receiver_ids.z;
+            task.receiver_shader_id = c_receiver_ids.w;
             task.light_index = c_light_ids.x;
-            task.light_cycles_object = c_light_ids.y;
+            task.light_object_index = c_light_ids.y;
             task.light_shader_flags = c_light_ids.z;
             task.light_constant_shader = c_light_ids.w;
             task.pixel = c_path_meta.x;
@@ -479,9 +479,9 @@ public:
           as<luisa::uint4>(make_float4(task.receiver_bary, task.light_uv));
       const auto c_receiver_ids = make_uint4(
           task.receiver_inst, task.receiver_prim,
-          task.receiver_cycles_object, task.receiver_cycles_shader);
+          task.receiver_object_index, task.receiver_shader_id);
       const auto c_light_ids = make_uint4(
-          task.light_index, task.light_cycles_object,
+          task.light_index, task.light_object_index,
           task.light_shader_flags, task.light_constant_shader);
       const auto c_path_meta = make_uint4(
           task.pixel, task.path_depth, task.path_flags, task.path_visibility);

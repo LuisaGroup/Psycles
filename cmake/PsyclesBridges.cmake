@@ -116,12 +116,6 @@ add_library(Psycles::bridge_sms ALIAS psycles_frontend_sms)
 add_library(Psycles::frontend_sms ALIAS psycles_frontend_sms)
 target_compile_features(psycles_frontend_sms PUBLIC cxx_std_20)
 target_link_libraries(psycles_frontend_sms PUBLIC Psycles::contract)
-if(NOT PSYCLES_ENABLE_LUISA)
-    if(TARGET yyjson::yyjson)
-        target_link_libraries(psycles_frontend_sms PRIVATE yyjson::yyjson)
-        target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_HAS_YYJSON=1)
-    endif()
-endif()
 # The reader can inspect ordinary polygon and curve scenes without OpenSubdiv.
 # Refined surfaces require the CPU evaluator. Do not silently load the cage.
 option(PSYCLES_SMS_OPENSUBDIV "Evaluate authored SMS subdivision with OpenSubdiv" ON)

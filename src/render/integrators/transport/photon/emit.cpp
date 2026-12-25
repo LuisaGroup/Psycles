@@ -23,9 +23,9 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/lights/light.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::render::detail {
@@ -41,7 +41,7 @@ struct PhotonSampler {
     UInt dimension{0u};
 
     [[nodiscard]] UInt bits() noexcept {
-        UInt value = platform::lookup3::hash(key, dimension, 0x5ce85b11u);
+        UInt value = core::device::lookup3::hash(key, dimension, 0x5ce85b11u);
         dimension += 1u;
         return value;
     }
@@ -64,8 +64,8 @@ struct PhotonSampler {
     const Float4 &r0, const Float4 &r1, const Float4 &r2) noexcept {
     const auto instance = scene.instance_buffer->read(hit.inst);
     const auto indices = kg.triangle_vertex_indices(
-        instance.cycles_primitive_offset + hit.prim);
-    const auto obj = scene.shader_runtime->objects->read_object(hit.cycles_object);
+        instance.source_primitive_offset + hit.prim);
+    const auto obj = scene.shader_runtime->objects->read_object(hit.shader_object);
     const auto base = obj.position_offset.cast<unsigned>();
     shaders::TriangleVertices v{
         indexed::position(scene, base + indices.x),
@@ -75,9 +75,9 @@ struct PhotonSampler {
         const auto buf_m = shaders::detail::unpack_transform(obj.tfm);
         const auto m = partition_select_float4x4(
             buf_m, partition_o2w_from_rows(r0, r1, r2), is_part);
-        v.v0 = platform::transform::point(m, v.v0);
-        v.v1 = platform::transform::point(m, v.v1);
-        v.v2 = platform::transform::point(m, v.v2);
+        v.v0 = core::transform::point(m, v.v0);
+        v.v1 = core::transform::point(m, v.v1);
+        v.v2 = core::transform::point(m, v.v2);
     };
     return v;
 }
@@ -87,8 +87,8 @@ struct PhotonSampler {
     const MnTraceHit &hit) noexcept {
     const auto instance = scene.instance_buffer->read(hit.inst);
     const auto indices = kg.triangle_vertex_indices(
-        instance.cycles_primitive_offset + hit.prim);
-    const auto obj = scene.shader_runtime->objects->read_object(hit.cycles_object);
+        instance.source_primitive_offset + hit.prim);
+    const auto obj = scene.shader_runtime->objects->read_object(hit.shader_object);
     const auto base = obj.position_offset.cast<unsigned>();
     shaders::TriangleVertices v{
         indexed::position(scene, base + indices.x),
@@ -96,9 +96,9 @@ struct PhotonSampler {
         indexed::position(scene, base + indices.z)};
     $if((hit.object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
         const auto m = shaders::detail::unpack_transform(obj.tfm);
-        v.v0 = platform::transform::point(m, v.v0);
-        v.v1 = platform::transform::point(m, v.v1);
-        v.v2 = platform::transform::point(m, v.v2);
+        v.v0 = core::transform::point(m, v.v0);
+        v.v1 = core::transform::point(m, v.v1);
+        v.v2 = core::transform::point(m, v.v2);
     };
     return v;
 }
@@ -108,9 +108,9 @@ struct PhotonSampler {
     UInt &object_flags) noexcept {
     const auto instance = scene.instance_buffer->read(tri.instance_id);
     const auto indices = indexed::triangle(
-        scene, instance.cycles_primitive_offset + tri.primitive_id);
-    const auto obj = scene.shader_runtime->objects->read_object(tri.cycles_object_index);
-    object_flags = scene.shader_runtime->objects->object_flag_buffer->read(tri.cycles_object_index);
+        scene, instance.source_primitive_offset + tri.primitive_id);
+    const auto obj = scene.shader_runtime->objects->read_object(tri.source_object_index);
+    object_flags = scene.shader_runtime->objects->object_flag_buffer->read(tri.source_object_index);
     const auto base = obj.position_offset.cast<unsigned>();
     shaders::TriangleVertices v{
         indexed::position(scene, base + indices.x),
@@ -118,9 +118,9 @@ struct PhotonSampler {
         indexed::position(scene, base + indices.z)};
     $if((object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
         const auto m = shaders::detail::unpack_transform(obj.tfm);
-        v.v0 = platform::transform::point(m, v.v0);
-        v.v1 = platform::transform::point(m, v.v1);
-        v.v2 = platform::transform::point(m, v.v2);
+        v.v0 = core::transform::point(m, v.v0);
+        v.v1 = core::transform::point(m, v.v1);
+        v.v2 = core::transform::point(m, v.v2);
     };
     return v;
 }
@@ -381,7 +381,7 @@ struct CasterChoice {
     Float3 emission = make_float3(1.f);
     $if(light.surface_tag != ~0u) {
         const auto constant = lookup_constant_emission(
-            *path.scene, light.cycles_shader_id, emission);
+            *path.scene, light.packed_shader_id, emission);
         assume(constant);
     };
     if (ctx.swl) {
@@ -407,7 +407,6 @@ struct CasterChoice {
         [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
             const shaders::TransformState &, const shaders::TriangleVertices &,
             const shaders::TriangleNormals &) noexcept {
-            namespace bsdf = shaders::detail;
             namespace cc = shaders::closure;
             using Usage = compiler::svm::ClosureUsage;
             constexpr auto types =
@@ -423,7 +422,7 @@ struct CasterChoice {
                 Usage::bit(cc::type_scattering_conductor) |
                 Usage::bit(cc::type_transparent);
             $if(pool.count() > 0u) {
-                const auto pick = bsdf::surface_shader_bsdf_bssrdf_pick(
+                const auto pick = surfaces::pick_closure(
                     sd, xi, photon_importance.domain);
                 const auto type = pool.closure_type(pick.index);
                 const auto eligible = cc::is_glass_microfacet(type) |
@@ -433,7 +432,7 @@ struct CasterChoice {
                     (type == cc::type_scattering_conductor) |
                     (type == cc::type_thin_glass_transmission) | (type == cc::type_transparent);
                 $if(eligible & (pool.closure_sample_weight(pick.index) > 0.f)) {
-                    const auto sample = bsdf::surface_shader_bsdf_sample_closure(
+                    const auto sample = surfaces::sample_selected_closure(
                         ctx.kg_caster, sd, pick,
                         types & ctx.kg_caster.closure_usage().surface_closure_mask,
                         photon_importance);
@@ -481,11 +480,11 @@ struct CasterChoice {
         d.transparent_depth = task.transparent_depth.cast<std::uint16_t>();
         d.sample_index = task.sample_index;
         d.source_object = select(
-            select(instance.cycles_object_index,
+            select(instance.source_object_index,
                    ooc_part_source_object_bit | part_gid, is_part),
             ~0u, in_medium);
-        d.source_primitive = select(instance.cycles_primitive_offset + prim, ~0u, in_medium);
-        d.light_object = task.light_cycles_object;
+        d.source_primitive = select(instance.source_primitive_offset + prim, ~0u, in_medium);
+        d.light_object = task.light_object_index;
         d.light_primitive = task.light_index;
         d.shader_flags = task.light_shader_flags;
         d.path_depth = i;
@@ -1026,14 +1025,14 @@ void CausticPhotonMap::compile_emitter(
             const auto h = trace_mnee_surface(scene, ray, inst, prim, ~0u, ~0u,
                                               target, light, &miss);
             uvt = make_float3(h.bary, h.t);
-            return make_uint4(h.inst, h.prim, h.cycles_object, h.object_flags);
+            return make_uint4(h.inst, h.prim, h.shader_object, h.object_flags);
         };
     const auto trace = [&](const Var<luisa::compute::Ray> &ray, const MnTraceHit &source,
                            UInt target, UInt light, UInt &miss) noexcept {
         Float3 uvt = make_float3(0.f);
         const auto h = intersect(ray, source.inst, source.prim, target, light, uvt, miss);
         return MnTraceHit{.hit = h.x != surfaces::ray::invalid_primitive, .inst = h.x, .prim = h.y,
-                          .bary = uvt.xy(), .t = uvt.z, .cycles_object = h.z, .object_flags = h.w};
+                          .bary = uvt.xy(), .t = uvt.z, .shader_object = h.z, .object_flags = h.w};
     };
     auto eval = make_caustics_task_evaluator(path);
     eval.refractive_caustics = true;
@@ -1060,7 +1059,7 @@ void CausticPhotonMap::compile_emitter(
                             UInt id, UInt domain, UInt ris_candidates) noexcept {
         const auto volume = _buffers.volume_records ? (domain != 0u) : def(false);
         const auto salt = select(0x79c58a1bu, 0x36bd712fu, volume);
-        PhotonSampler random{platform::lookup3::hash(id, iteration, parameters.seed ^ salt)};
+        PhotonSampler random{core::device::lookup3::hash(id, iteration, parameters.seed ^ salt)};
         Var<CausticTaskCall> task{};
         task.rng_hash = random.key;
         task.sample_index = iteration;
@@ -1104,24 +1103,24 @@ void CausticPhotonMap::compile_emitter(
             Float inv_tri_pdf = float(triangle_count);
             if (_settings.environment_only) {
                 task.light_index = ~0u;
-                task.light_cycles_object = _scene->cycles_background_object_index;
-                task.light_shader_flags = _scene->cycles_background_shader_flags;
+                task.light_object_index = _scene->source_background_object_index;
+                task.light_shader_flags = _scene->background_shader_flags;
                 const auto selected = choose_world_caster(*_scene, random);
                 tri = selected.index;
                 inv_tri_pdf = selected.inverse_probability;
             } else {
                 task.light_index = lights.read(random.index(light_count));
                 l = _scene->light_buffer->read(task.light_index);
-                task.light_cycles_object = l.cycles_object_index;
-                task.light_shader_flags = l.cycles_shader_flags;
+                task.light_object_index = l.source_object_index;
+                task.light_shader_flags = l.source_shader_flags;
                 tri = random.index(triangle_count);
             }
             const auto t = (*_scene->caustics_caster_triangles)->read(tri);
             caster.hit = true;
-            caster.cycles_object = t.cycles_object_index;
+            caster.shader_object = t.source_object_index;
             caster.inst = t.instance_id;
             caster.prim = t.primitive_id;
-            caster.object_flags = _scene->shader_runtime->objects->object_flag_buffer->read(t.cycles_object_index);
+            caster.object_flags = _scene->shader_runtime->objects->object_flag_buffer->read(t.source_object_index);
             v = world_triangle(*_scene, ctx.kg_caster, caster);
             const auto a = v.v1 - v.v0;
             const auto b = v.v2 - v.v0;
@@ -1161,7 +1160,7 @@ void CausticPhotonMap::compile_emitter(
             };
 
             $for(cand, n_cand) {
-                PhotonSampler cand_rng{platform::lookup3::hash(random.key, cand, 0x9e3779b9u)};
+                PhotonSampler cand_rng{core::device::lookup3::hash(random.key, cand, 0x9e3779b9u)};
                 const auto light_slot = cand_rng.index(light_count);
                 const auto cand_light_idx = lights.read(light_slot);
                 const auto l_c = _scene->light_buffer->read(cand_light_idx);
@@ -1215,7 +1214,7 @@ void CausticPhotonMap::compile_emitter(
                 if (loaded_tri_desc) {
                     tri_c = (*_scene->caustics_caster_triangles)->read(cand_tri_idx);
                     link_ok = !excludes_light_path(
-                        *_scene, l_c.cycles_object_index, tri_c.cycles_object_index, false);
+                        *_scene, l_c.source_object_index, tri_c.source_object_index, false);
                 }
                 Float2 tri_uv_c = make_float2(0.f);
                 Float2 light_uv_c = make_float2(0.f);
@@ -1291,11 +1290,11 @@ void CausticPhotonMap::compile_emitter(
             $if(has_win & (w_sum > 0.f) & (win_p_hat > 0.f)) {
                 task.light_index = win_light_index;
                 l = _scene->light_buffer->read(task.light_index);
-                task.light_cycles_object = l.cycles_object_index;
-                task.light_shader_flags = l.cycles_shader_flags;
+                task.light_object_index = l.source_object_index;
+                task.light_shader_flags = l.source_shader_flags;
                 const auto t = (*_scene->caustics_caster_triangles)->read(win_tri_idx);
                 caster.hit = true;
-                caster.cycles_object = t.cycles_object_index;
+                caster.shader_object = t.source_object_index;
                 caster.inst = t.instance_id;
                 caster.prim = t.primitive_id;
                 UInt flags = 0u;
@@ -1328,7 +1327,7 @@ void CausticPhotonMap::compile_emitter(
             const auto start = offset_ray_origin(p, normalize(toward_light));
             const auto incident = make_ray(start, light.wi, 0.f, light.distance);
             const auto previous = trace(incident, caster, kTargetAnyCausticsCaster,
-                                        task.light_cycles_object, attempt.geometry);
+                                        task.light_object_index, attempt.geometry);
             valid &= !previous.hit & !attempt.missed();
 
             const auto emission = _settings.environment_only
@@ -1394,7 +1393,7 @@ void CausticPhotonMap::compile_emitter(
                         Var<SurfacePhotonPayload> photon{};
                         const auto bucket = hash_cell(cell(hit_p));
                         _buffers.unsorted_hot->write(
-                            id, make_float4(hit_p, caster.cycles_object.bitcast<float>()));
+                            id, make_float4(hit_p, caster.shader_object.bitcast<float>()));
                         _buffers.unsorted_cell->write(id, bucket);
                         warp_atomic_histogram_add(
                             luisa::compute::Expr<
@@ -1436,7 +1435,7 @@ void CausticPhotonMap::compile_emitter(
                     $else {
                         if (_scene->has_receiver_links) {
                             $if(!attempt.through & excludes_light_path(
-                                    *_scene, task.light_cycles_object, caster.cycles_object, false)) { $break; };
+                                    *_scene, task.light_object_index, caster.shader_object, false)) { $break; };
                         }
                         task.path_depth += 1u;
                         task.transmission_depth += select(0u, 1u, transmission);
@@ -1459,7 +1458,7 @@ void CausticPhotonMap::compile_emitter(
                     incoming = make_ray(origin, wo, 0.f, ray_maximum);
                     const auto target = select(kTargetAnyCausticsCaster, kTargetCausticsVertex, attempt.through);
                     auto vertex = trace(incoming, caster, target,
-                                        task.light_cycles_object, attempt.geometry);
+                                        task.light_object_index, attempt.geometry);
                     $if(attempt.missed()) { $break; };
                     Bool vertex_is_part = false;
                     UInt vertex_part_gid = ooc_part_invalid_id;
@@ -1477,10 +1476,10 @@ void CausticPhotonMap::compile_emitter(
                             Float2 part_bary = make_float2(0.f);
                             const auto caster_cinst = _scene->instance_buffer->read(caster.inst);
                             const auto src_obj = select(
-                                caster.cycles_object,
+                                caster.shader_object,
                                 ooc_part_source_object_bit | caster_part_gid,
                                 caster_part_gid != ooc_part_invalid_id);
-                            const auto src_prim = caster_cinst.cycles_primitive_offset + caster.prim;
+                            const auto src_prim = caster_cinst.source_primitive_offset + caster.prim;
                             _scene->ooc_instance_partition_cache->emit_trace_caustics_receiver_step(
                                 *_scene, incoming, 0xffu, src_obj, src_prim,
                                 tested_lo, tested_hi, part_best_t, vertex_is_part,
@@ -1494,10 +1493,10 @@ void CausticPhotonMap::compile_emitter(
                                 vertex.bary = part_bary;
                                 vertex.t = part_best_t;
                                 const auto pinst = _scene->instance_buffer->read(part_tpl_inst);
-                                vertex.cycles_object = pinst.cycles_object_index;
+                                vertex.shader_object = pinst.source_object_index;
                                 vertex.object_flags =
                                     _scene->shader_runtime->objects->object_flag_buffer->read(
-                                        vertex.cycles_object);
+                                        vertex.shader_object);
                             };
                         };
                     }

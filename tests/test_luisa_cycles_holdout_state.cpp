@@ -1,4 +1,6 @@
 #include "cycles_holdout_state_fixture.h"
+#include <psycles/render/shaders/context/shader.h>
+#include "../src/render/shaders/closures/prepare.h"
 #include "../src/render/shaders/context/evaluation.h"
 #include "../src/render/surfaces/mixture.h"
 
@@ -135,7 +137,7 @@ bool run(char **argv) {
           inputs.read(i * input_float_rows + 6u).xyz(), sd);
     };
     snapshot(sd, make_float3(0.0f), output, metadata, i, 1u);
-    const auto holdout = native::surface_shader_apply_holdout(sd);
+    const auto holdout = shaders::closure::apply_holdout(sd);
     snapshot(sd, holdout, output, metadata, i, 2u);
     cursors.write(i, offset);
   };

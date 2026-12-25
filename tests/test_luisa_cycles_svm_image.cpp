@@ -132,7 +132,7 @@ constexpr auto projection_scene_binding =
     make_scene_image_bindings(projection_binding);
 
 [[nodiscard]] bool test_particle_projection() {
-  const psycles::scene::CyclesParticleSource source{
+  const psycles::scene::ParticleSource source{
       .system = 9u,
       .source_index = 17u,
       .age = 1.25f,
@@ -204,7 +204,7 @@ public:
 
   [[nodiscard]] Float4 sample(Expr<std::uint32_t> texture_handle,
                               Float2 uv) const noexcept {
-    return surface_detail::sample_cycles_texture_2d(
+    return surface_detail::sample_texture_2d(
         _textures, texture_handle, uv, 1u, 0u);
   }
 };
@@ -376,7 +376,7 @@ make_sampling_kernel() {
           const auto case_index =
               interpolation * source_extensions.size() + extension;
           $if(index == static_cast<std::uint32_t>(case_index)) {
-            expected = surface_detail::sample_cycles_texture_2d(
+            expected = surface_detail::sample_texture_2d(
                 textures, 0u,
                 make_float2(coordinate.x, 1.0f - coordinate.y),
                 canonical_interpolations[interpolation],
@@ -519,7 +519,7 @@ make_projection_kernel() {
             sampler);
       }
       $else {
-        expected = surface_detail::sample_cycles_texture_2d(
+        expected = surface_detail::sample_texture_2d(
             textures, 0u, expected_uvs.read(index), 1u, 0u);
         expected = surface_detail::decode_surface_image_sample(
             expected,

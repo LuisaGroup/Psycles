@@ -15,7 +15,7 @@ namespace {
 
 [[nodiscard]] Float vector_component(Expr<luisa::float3> value,
                                      Expr<std::uint32_t> index) noexcept {
-  if (const auto ci = platform::try_const_uint(index)) {
+  if (const auto ci = core::device::try_const_uint(index)) {
     if (*ci == 0u) {
       return value.x;
     }
@@ -62,7 +62,7 @@ void node_separate_vector(Cursor &cursor, Stack &stack,
                         vector_component(value, vector_index));
     }
   };
-  if (const auto co = platform::try_const_uint(output_offset)) {
+  if (const auto co = core::device::try_const_uint(output_offset)) {
     if (*co != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_sep(*co);
     }
@@ -92,7 +92,7 @@ void node_combine_vector(Cursor &cursor, Stack &stack,
       stack_store_float(stack, slot_off, value);
     }
   };
-  if (const auto co = platform::try_const_uint(output_offset)) {
+  if (const auto co = core::device::try_const_uint(output_offset)) {
     if (*co != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_comb(*co);
     }

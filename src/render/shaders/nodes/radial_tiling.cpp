@@ -660,7 +660,7 @@ void node_radial_tiling(Cursor &cursor, Stack &stack) noexcept {
                                out_variables.w);
   };
 
-  if (const auto const_norm = platform::try_const_uint(normalize_word)) {
+  if (const auto const_norm = core::device::try_const_uint(normalize_word)) {
     run_variables(*const_norm != 0u);
   } else {
     $if(normalize_word != 0u) { run_variables(true); }

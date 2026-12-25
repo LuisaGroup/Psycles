@@ -1,5 +1,6 @@
 #include <psycles/render/spectra/cache.h>
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/pack.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/platform/device_execution.h>
 #include "../integrators/transport/photon/memory.h"
 #include "../integrators/transport/photon/map.h"
@@ -299,7 +300,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto render_window = _window;
     const auto count = std::max<std::size_t>(pixel_count(), 1u);
     const auto integrator = settings.integrator;
-    const auto bounce_limits = cycles_kernel_bounce_limits(
+    const auto bounce_limits = kernel_bounce_limits(
         {.maximum = integrator.max_bounces,
          .minimum = integrator.min_bounces,
          .maximum_diffuse = integrator.diffuse_bounces,
@@ -328,7 +329,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
             ? integrator.sample_clamp_indirect * 3.0f
             : 0.0f;
     const auto filter_glossy =
-        cycles_filter_glossy_device_scale(integrator.filter_glossy);
+        filter_glossy_device_scale(integrator.filter_glossy);
     const auto light_inv_rr_threshold =
         !integrator.use_light_tree && integrator.light_sampling_threshold > 0.0f
             ? integrator.film_exposure / integrator.light_sampling_threshold
@@ -380,7 +381,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         nee_ris_bands.any() &&
         (!integrator.nee_ris_adaptive || nee_emitter_count > 1u ||
          nee_has_textured_env);
-    const auto camera_transform = to_luisa(_camera.transform);
+    const auto camera_transform = core::device::pack(_camera.transform);
     const auto camera_projection = _camera.projection;
     const auto camera = bind_camera(_camera,
         settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian);
@@ -489,12 +490,12 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         .background = background,
         .background_guided_sun_axis = scene->background_guided_sun_axis,
         .camera_transform = camera_transform,
-        .camera_inverse_transform = to_luisa(
-            core::inverse_affine_transform(_camera.transform)),
-        .camera_raster_to_camera = to_luisa(camera_setup.raster_to_camera),
-        .camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc),
-        .camera_dx = to_luisa(camera_setup.dx),
-        .camera_dy = to_luisa(camera_setup.dy),
+        .camera_inverse_transform = core::device::pack(
+            core::transform::inverse_affine(_camera.transform)),
+        .camera_raster_to_camera = core::device::pack(camera_setup.raster_to_camera),
+        .camera_world_to_ndc = core::device::pack(camera_setup.world_to_ndc),
+        .camera_dx = core::device::pack(camera_setup.dx),
+        .camera_dy = core::device::pack(camera_setup.dy),
         .camera_inv_aperture_ratio = 1.0f / camera_aperture_ratio,
         .camera_distortion = {calibration.distortion, calibration.quartic,
                               calibration.curvature_x, calibration.curvature_y},
@@ -599,8 +600,8 @@ void DeviceSession::initialize_executor(
         _scene && _scene->device &&
         platform::execution_policy(_scene->device).properties.timeline_active;
     const auto session_device_features =
-        _scene ? _scene->device_features : platform::DeviceFeatureSet{};
-    const platform::RecordingScope recording{
+        _scene ? _scene->device_features : core::device::FeatureSet{};
+    const core::device::RecordingScope recording{
         session_device_features, _options.tuning.native_sfu_fast_math,
         _options.tuning.recording};
     auto light_transport = make_light_transport_callables(

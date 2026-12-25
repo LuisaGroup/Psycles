@@ -206,7 +206,7 @@ inline void restir_compile_shift_kernels(
         }
         $else {
           // Pure Lambertian rough partition: ZERO SVM, ZERO global atomics, direct hardware RT!
-          const UInt py = psycles::platform::fast_div_u32(pix, w_mul, w_shift);
+          const UInt py = psycles::core::device::fast_div_u32(pix, w_mul, w_shift);
           const UInt px = pix - py * w;
           const Float4 ng_d_dst = prim_ng_depth.read(pix);
           const Float3 y_p = prim_p_flags.read(pix).xyz();
@@ -241,8 +241,8 @@ inline void restir_compile_shift_kernels(
                   Float3 ro = make_float3(0.0f);
                   Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
                   Float rtmax = 0.0f;
-                  restir_eval_di_prefix_factor(
-                      y_p, ng_d_dst.xyz(), y_beta, f_r, pdf_r, sdi_g,
+                  shifted_prefix<RestirDiGeomGpu>(
+                      y_p, ng_d_dst.xyz(), y_beta, f_r, pdf_r, sdi_g, 0.0f,
                       v_ok, A_val, ro, rd, rtmax);
                   $if(v_ok) {
                     Bool vis = true;
@@ -277,7 +277,7 @@ inline void restir_compile_shift_kernels(
                     Float3 ro = make_float3(0.0f);
                     Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
                     Float rtmax = 0.0f;
-                    restir_eval_rc_prefix_factor(
+                    shifted_prefix<RestirGiGeomGpu>(
                         y_p, ng_d_dst.xyz(), y_beta, f_r, pdf_r, sgi_g, d_min,
                         v_ok, A_val, ro, rd, rtmax);
                     $if(v_ok) {

@@ -1,7 +1,7 @@
 #include "pass_accessor.h"
 #include "light_pass.h"
 #include "optional_light_passes.h"
-#include "../../../platform/device_bindings.h"
+#include "../../../core/device/bindings.h"
 
 #include <psycles/core/parallel.h>
 #include <psycles/platform/cost_model.h>
@@ -15,7 +15,7 @@
 
 namespace psycles::render::detail {
 
-using namespace platform::bindings;
+using namespace core::device::bindings;
 using scene::PassKind;
 
 namespace {
@@ -503,8 +503,8 @@ compile_film_pass_accessor(luisa::compute::Device &device,
 
 std::shared_ptr<const FilmPassAccessorGpu> FilmPassCache::get() {
   std::call_once(_ready, [&] {
-    const platform::DeviceFeatureSet features{};
-    const platform::RecordingScope recording{features, true, _recording};
+    const core::device::FeatureSet features{};
+    const core::device::RecordingScope recording{features, true, _recording};
     _accessor = compile_film_pass_accessor(_device, _enable_shader_cache);
   });
   return _accessor;

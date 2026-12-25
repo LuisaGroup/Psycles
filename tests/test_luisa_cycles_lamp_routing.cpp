@@ -72,7 +72,7 @@ scene::SceneSnapshot fixture() {
   scene.geometries.emplace(geometry, std::move(mesh));
   scene.instances.emplace(
       scene::InstanceId{1},
-      scene::InstanceDesc{.geometry = geometry, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0}});
+      scene::InstanceDesc{.geometry = geometry, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0}});
   for (unsigned i = 0; i < f::light_count; ++i) {
     psycles::Mat4f transform;
     transform.elements[0] = transform.elements[10] = f::axis;
@@ -92,7 +92,7 @@ scene::SceneSnapshot fixture() {
                             .normalize = true,
                             .is_sphere = true,
                             .use_mis = true,
-                            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = f::first_light_object + i}});
+                            .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = f::first_light_object + i}});
   }
   return scene;
 }
@@ -182,12 +182,12 @@ bool run(const char *program, const char *backend) {
     sample.ray_source_object = f::initial_object;
     sample.ray_source_primitive = f::initial_primitive;
     sample.path_flags = path::flag_mis_skip | path::flag_reflect;
-    sample.cycles_path_visibility =
+    sample.path_visibility =
         select(path::visibility_diffuse, path::visibility_camera, mode == 0);
-    sample.cycles_rng_offset = f::rng_offset;
+    sample.path_rng_offset = f::rng_offset;
     pipeline.emit(sample, policy);
     out.write(dispatch_x(),
-              make_uint4(sample.transparent_depth, sample.cycles_rng_offset,
+              make_uint4(sample.transparent_depth, sample.path_rng_offset,
                          sample.ray_source_object,
                          sample.ray_source_primitive));
     floats.write(dispatch_x(),

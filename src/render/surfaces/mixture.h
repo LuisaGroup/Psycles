@@ -10,12 +10,12 @@
 
 #include <optional>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 /* Direct Luisa projection of Cycles 5.2.1 film/light_passes.h::BsdfEval.
  * Reflection, transmission and volume are mutually exclusive at one bounce,
  * so Cycles retains only diffuse/glossy components in addition to the sum. */
-struct SurfaceShaderBsdfEval {
+struct MixtureEvaluation {
   luisa::compute::Float3 diffuse;
   luisa::compute::Float3 glossy;
   luisa::compute::Float3 sum;
@@ -31,7 +31,7 @@ struct SurfaceShaderBsdfEval {
  * exact z-coordinate rescaling used to preserve stratification. Cycles returns
  * only the selected closure pointer and mutates random; the pool index is the
  * corresponding pointer-free representation here. */
-struct SurfaceShaderClosurePick {
+struct ClosurePick {
   luisa::compute::UInt index;
   luisa::compute::Float3 random;
 };
@@ -39,8 +39,8 @@ struct SurfaceShaderClosurePick {
 /* Exact non-guided result of surface_shader_bsdf_sample_closure(). Selection
  * state remains with SurfaceShaderClosurePick instead of being duplicated
  * across a bounce boundary. */
-struct SurfaceShaderBsdfSample {
-  SurfaceShaderBsdfEval evaluation;
+struct MixtureSample {
+  MixtureEvaluation evaluation;
   luisa::compute::Float3 wo;
   luisa::compute::Float2 sampled_roughness;
   luisa::compute::Float eta;
@@ -48,57 +48,34 @@ struct SurfaceShaderBsdfSample {
   std::optional<luisa::compute::Bool> spectral_terminated_secondary{};
 };
 
-/* Exact closure-capacity initialization at the start of Cycles 5.2.1
- * surface_shader_eval(). A terminating, emission-only, or shadow evaluation
- * starts with num_closure_left == 0; bsdf_transparent_setup may temporarily
- * reopen one slot only for a terminating path. */
-void surface_shader_initialize_closures(
-    ClosurePool &pool,
-    luisa::compute::Expr<std::uint32_t> path_visibility,
-    luisa::compute::Expr<std::uint32_t> path_flag) noexcept;
-
-/* Cycles 5.2.1 surface_shader_prepare_closures() enters the Filter Glossy
- * closure traversal only for the blur_pdf < 1 path. Surface geometry has
- * already projected that predicate to a strictly-positive blur roughness;
- * zero therefore means that the whole traversal must remain unreachable. */
-void surface_shader_prepare_closures(
-    ShaderData &shader_data,
-    luisa::compute::Expr<float> blur_roughness,
-    ClosureTypeMask closure_types = all_closure_types) noexcept;
-
-// Native surface_shader_apply_holdout: mutate the retained closure types and
-// flags in place. Counts, payloads, emission and transparent extinction remain
-// untouched. The integrator owns eligibility, the film write and termination.
-[[nodiscard]] luisa::compute::Float3 surface_shader_apply_holdout(ShaderData &shader_data) noexcept;
-
-[[nodiscard]] SurfaceShaderBsdfEval surface_shader_bsdf_eval(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+[[nodiscard]] MixtureEvaluation evaluate_mixture(
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     luisa::compute::Expr<luisa::float3> wo,
     luisa::compute::Expr<std::uint32_t> light_shader_flags,
     ClosureTypeMask closure_types = all_closure_types,
-    BsdfTransport transport = cycles_radiance,
+    BsdfTransport transport = reduced_radiance,
     luisa::compute::UInt *contributing_sides = nullptr) noexcept;
 
-[[nodiscard]] SurfaceShaderClosurePick surface_shader_bsdf_bssrdf_pick(
-    const ShaderData &shader_data,
+[[nodiscard]] ClosurePick pick_closure(
+    const shaders::ShaderData &shader_data,
     luisa::compute::Expr<luisa::float3> random,
     ClosureDomain domain = ClosureDomain::All) noexcept;
 
-[[nodiscard]] luisa::compute::Float3 surface_shader_bssrdf_sample_weight(
-    const ShaderData &shader_data,
+[[nodiscard]] luisa::compute::Float3 bssrdf_sample_weight(
+    const shaders::ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index) noexcept;
 
-[[nodiscard]] SampledSpectrum surface_shader_bssrdf_sample_weight_spectral(
-    const ShaderData &shader_data,
+[[nodiscard]] SampledSpectrum bssrdf_sample_weight_spectral(
+    const shaders::ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl) noexcept;
 
-[[nodiscard]] SurfaceShaderBsdfSample surface_shader_bsdf_sample_closure(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
-    const SurfaceShaderClosurePick &pick,
+[[nodiscard]] MixtureSample sample_selected_closure(
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
+    const ClosurePick &pick,
     ClosureTypeMask closure_types = all_closure_types,
-    BsdfTransport transport = cycles_radiance) noexcept;
+    BsdfTransport transport = reduced_radiance) noexcept;
 
 // Evaluate both shader data sets at the same vertex, from opposite ends
 // of the path (including the IOR flip when crossing an interface). This
@@ -110,8 +87,8 @@ struct BsdfPdfPair {
   luisa::compute::Float reverse;
 };
 
-[[nodiscard]] BsdfPdfPair surface_shader_bsdf_pdf_pair(
-    const KernelGlobals &kg, ShaderData &forward, ShaderData &reverse,
+[[nodiscard]] BsdfPdfPair mixture_pdf_pair(
+    const shaders::KernelGlobals &kg, shaders::ShaderData &forward, shaders::ShaderData &reverse,
     ClosureTypeMask types = all_closure_types,
     ClosureDomain domain = ClosureDomain::All) noexcept;
 
@@ -119,10 +96,10 @@ struct BsdfPdfPair {
 // identifies corresponding slots separately because the reverse shader
 // can reorder or remove closures. Pass an invalid slot for a missing one.
 // These numbers are not solid-angle densities.
-[[nodiscard]] BsdfPdfPair surface_shader_bsdf_atom_pair(
-    const KernelGlobals &kg, ShaderData &forward, ShaderData &reverse,
+[[nodiscard]] BsdfPdfPair mixture_atom_pair(
+    const shaders::KernelGlobals &kg, shaders::ShaderData &forward, shaders::ShaderData &reverse,
     luisa::compute::Expr<unsigned> forward_index, luisa::compute::Expr<unsigned> reverse_index,
     ClosureTypeMask types = all_closure_types,
     ClosureDomain domain = ClosureDomain::All) noexcept;
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../types.h"
-#include "../../../platform/device_bindings.h"
+#include "../../../core/device/bindings.h"
 
 #include <cstdint>
 #include <optional>
@@ -9,7 +9,7 @@
 
 namespace psycles::render::detail {
 
-using namespace platform::bindings;
+using namespace core::device::bindings;
 
 [[nodiscard]] inline constexpr luisa::compute::AccelOption
 static_scene_accel_option() noexcept {
@@ -41,7 +41,7 @@ struct GeometryResource {
     Buffer<luisa::uint> triangle_material_slots;
     Buffer<luisa::uint> triangle_smooth;
     std::optional<Buffer<luisa::float3>>
-        cycles_intersection_positions;
+        intersection_positions;
     Mesh mesh;
 };
 
@@ -71,7 +71,7 @@ struct GeometryUpload {
     bool default_uv_available{};
     luisa::float4x4 generated_transform{};
     luisa::vector<luisa::float3> positions;
-    luisa::vector<luisa::float3> cycles_intersection_positions;
+    luisa::vector<luisa::float3> intersection_positions;
     luisa::vector<luisa::float3> normals;
     luisa::vector<luisa::float2> uv;
     luisa::vector<luisa::float4> uv_tangents;

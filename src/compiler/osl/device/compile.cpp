@@ -1,6 +1,6 @@
 #include "compile.h"
 #include <psycles/core/lookup3.h>
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 
 #include <psycles/scene/abi.h>
 
@@ -251,7 +251,7 @@ struct CompiledParamArgs {
   xir::Argument *dy_arg{nullptr};
 };
 
-class CyclesOslTranslator final : public lc_osl::OSLTranslator {
+class ClosureTranslator final : public lc_osl::OSLTranslator {
 private:
   const ScriptBinding &_script;
   xir::CallableFunction *_fn{nullptr};
@@ -486,7 +486,7 @@ private:
   }
 
 public:
-  CyclesOslTranslator(
+  ClosureTranslator(
       const ScriptBinding &script, xir::CallableFunction *fn,
       std::uint32_t max_closures_bound = max_closures) noexcept
       : _script{script},
@@ -1343,7 +1343,7 @@ protected:
                   arg_float(5u), arg_float(8u, 5.0f), tf_t, tf_i)};
     }
     report_error(
-        luisa::format("CyclesOslTranslator: unsupported closure '{}'.", name));
+        luisa::format("ClosureTranslator: unsupported closure '{}'.", name));
     return {};
   }
 
@@ -1797,7 +1797,7 @@ protected:
     }
   }
   fn->set_name(xir_name);
-  CyclesOslTranslator translator{script, fn, bounds.translator_bound};
+  ClosureTranslator translator{script, fn, bounds.translator_bound};
   lc_osl::TranslatorOptions opts;
   opts.verify_xir = true;
   opts.run_xir_passes = true;
@@ -1835,7 +1835,7 @@ protected:
 } // namespace
 
 CompiledScript compile_callable(const ScriptBinding &script) {
-  return platform::record_variant(script_cache_key(script), [&] { return compile_script(script); });
+  return core::device::record_variant(script_cache_key(script), [&] { return compile_script(script); });
 }
 
 } // namespace psycles::compiler::osl

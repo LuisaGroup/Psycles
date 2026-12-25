@@ -285,7 +285,7 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
                 if (auto *byte_section = member(attribute, "byte_values");
                     byte_section != nullptr && !yyjson_is_null(byte_section)) {
                     auto &raw =
-                        scene::ensure_cycles_compat(mesh).byte_color_attributes[name];
+                        scene::ensure_source_metadata(mesh).byte_color_attributes[name];
                     raw.domain = domain;
                     raw.values = read_packed_values<std::array<std::uint8_t, 4u>>(
                         geometry_bin,
@@ -371,7 +371,7 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
 
     if (auto prim_off = optional_unsigned_number(
             member(member(geometry, "cycles_sync"), "primitive_offset"))) {
-        scene::ensure_cycles_compat(mesh).primitive_offset = prim_off;
+        scene::ensure_source_metadata(mesh).primitive_offset = prim_off;
     }
     mesh.uses_adaptive_subdivision = boolean(
         member(geometry, "uses_adaptive_subdivision"), false);
@@ -481,11 +481,11 @@ scene::CurveGeometryDesc parse_blender_curve_geometry(
         geometry_bin, section_offset(geometry, "random"), curve_count);
     if (auto curve_off = optional_unsigned_number(
             member(member(geometry, "cycles_sync"), "curve_offset"))) {
-        scene::ensure_cycles_compat(curves).curve_offset = curve_off;
+        scene::ensure_source_metadata(curves).curve_offset = curve_off;
     }
     if (auto seg_off = optional_unsigned_number(
             member(member(geometry, "cycles_sync"), "segment_offset"))) {
-        scene::ensure_cycles_compat(curves).segment_offset = seg_off;
+        scene::ensure_source_metadata(curves).segment_offset = seg_off;
     }
 
     auto *slots = member(geometry, "material_slots");

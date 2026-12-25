@@ -123,11 +123,11 @@ class MeshVolumeLightProvider final
                 _result.light_object =
                     light.geometry
                         .emitter
-                        .cycles_object_index;
+                        .source_object_index;
                 _result.light_primitive =
                     light.geometry
                         .emitter
-                        .cycles_primitive_index;
+                        .source_primitive_index;
                 _result.light_instance =
                     light.geometry
                         .emitter
@@ -137,7 +137,7 @@ class MeshVolumeLightProvider final
                         .emitter
                         .primitive_index;
                 _result.use_mis =
-                    (light.geometry.emitter.cycles_shader_flags &
+                    (light.geometry.emitter.source_shader_flags &
                      shaders::identity::use_mis) != 0u;
                 _result.emission_is_constant = _emission_is_constant;
                 _result.valid = true;

@@ -23,26 +23,24 @@ namespace psycles::compiler::svm {
 
 class SVMCompiler;
 class ConstantFolder;
-class CyclesGraph;
+class LoweredGraph;
 class TextureMapping;
 
-inline constexpr auto cycles_synthetic_texture_coordinate =
-    "cycles.synthetic.texture_coordinate";
-inline constexpr auto cycles_synthetic_mix_closure_weight =
-    "cycles.synthetic.mix_closure_weight";
-inline constexpr auto cycles_synthetic_math = "cycles.synthetic.math";
-inline constexpr auto cycles_synthetic_float3_autoconvert =
-    "cycles.synthetic.float3_autoconvert";
-inline constexpr auto cycles_synthetic_set_normal =
-    "cycles.synthetic.set_normal";
-inline constexpr auto cycles_synthetic_vector_map_range =
-    "cycles.synthetic.vector_map_range";
+// These private tags identify nodes created during lowering. Equality and
+// deduplication distinguish default coordinates and weight additions from
+// authored nodes even when they use the same implementation.
+namespace lowered_node {
+inline constexpr auto output = "output";
+inline constexpr auto default_coordinates = "default_coordinates";
+inline constexpr auto mix_weights = "mix_weights";
+inline constexpr auto weight_add = "weight_add";
+inline constexpr auto auto_convert = "auto_convert";
+inline constexpr auto set_normal = "set_normal";
+inline constexpr auto vector_map_range = "vector_map_range";
+} // namespace lowered_node
 
-// This is the host graph consumed by the Cycles 5.2 SVM compiler. Its
-// topology and mutable compiler fields correspond to ShaderInput,
-// ShaderOutput, ShaderNode, and ShaderGraph in scene/shader_graph.h. The
-// contract graph remains the serialization boundary; no Psycles execution IR
-// is introduced between it and this Cycles graph.
+// The mutable graph follows the Cycles 5.2 ShaderGraph topology. Only the
+// source graph in ShaderProgram crosses the scene serialization boundary.
 
 enum class GraphSocketType : std::uint8_t {
   floating,
@@ -155,7 +153,7 @@ struct GraphNode {
   virtual void compile(SVMCompiler &compiler) = 0;
   virtual void attributes(const GraphAttributeContext &context,
                           AttributeRequestSet &requests) const;
-  virtual void expand(CyclesGraph &graph);
+  virtual void expand(LoweredGraph &graph);
   // Blender evaluates nodes backed by a multi-function before Cycles builds
   // its ShaderGraph. Keep that fold stage distinct from Cycles' own
   // ShaderNode::constant_fold pass: a value produced only by the latter must
@@ -209,7 +207,7 @@ struct GraphNodeIdComparator {
 
 using GraphNodeSet = std::set<GraphNode *, GraphNodeIdComparator>;
 
-class CyclesGraph {
+class LoweredGraph {
 private:
   std::vector<std::unique_ptr<GraphNode>> _nodes;
   std::uint32_t _next_node_id{};
@@ -218,7 +216,7 @@ private:
   std::vector<AttributeRequest> _attribute_requests;
 
 public:
-  [[nodiscard]] static CyclesGraph
+  [[nodiscard]] static LoweredGraph
   project(const ShaderProgram &shader,
           const scene::ShaderColorSpace &color_space = {},
           bool enable_texture_derivatives = false);

@@ -50,7 +50,7 @@ bool test_capability_gating_and_fail_closed(luisa::compute::Device &device) {
   // supports_download=false. D1 must fail closed without creating a Download
   // stream.
   {
-    psycles::platform::DeviceFeatureSet upload_only{};
+    psycles::core::device::FeatureSet upload_only{};
     upload_only.dstorage_upload = true;
     upload_only.dstorage_download = false;
     upload_only.dstorage_host_allocation = true;
@@ -81,7 +81,7 @@ bool test_capability_gating_and_fail_closed(luisa::compute::Device &device) {
   // No-DStorage simulation (fallback/simd/hip): every helper falls back cleanly
   // and `upload_buffer_span_maybe_dstorage` still uploads bitwise identically.
   {
-    psycles::platform::DeviceFeatureSet no_ds{};
+    psycles::core::device::FeatureSet no_ds{};
     psycles::platform::DStorageRuntime rt{device, no_ds};
     if (!check(!rt.can_upload_file() && !rt.can_upload_memory() &&
                    !rt.can_download(),
@@ -113,7 +113,7 @@ bool test_capability_gating_and_fail_closed(luisa::compute::Device &device) {
 
 bool test_u1_file_slices_and_windows_rewrite(
     luisa::compute::Device &device,
-    const psycles::platform::DeviceFeatureSet &features,
+    const psycles::core::device::FeatureSet &features,
     const std::string &backend) {
   if (!features.dstorage_upload || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] U1 file slice test: backend reports no DStorage upload\n";
@@ -245,7 +245,7 @@ bool test_u1_file_slices_and_windows_rewrite(
 
 bool test_u1_path_alias_eviction_and_bypass_cache(
     luisa::compute::Device &device,
-    const psycles::platform::DeviceFeatureSet &features,
+    const psycles::core::device::FeatureSet &features,
     const std::string &backend) {
   if (!features.dstorage_upload || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] U1 path-alias eviction test: backend reports no DStorage upload\n";
@@ -352,7 +352,7 @@ bool test_u1_path_alias_eviction_and_bypass_cache(
 
 bool test_u2_large_buffer_upload_equivalence(
     luisa::compute::Device &device,
-    const psycles::platform::DeviceFeatureSet &features) {
+    const psycles::core::device::FeatureSet &features) {
   if (!features.dstorage_upload || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] U2 upload test: backend reports no DStorage upload\n";
     return true;
@@ -414,7 +414,7 @@ bool test_u2_large_buffer_upload_equivalence(
 
 bool test_d1_download_ring_equivalence(
     luisa::compute::Device &device,
-    const psycles::platform::DeviceFeatureSet &features) {
+    const psycles::core::device::FeatureSet &features) {
   if (!features.dstorage_download || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] D1 download test: backend reports no DStorage download\n";
     return true;
@@ -491,7 +491,7 @@ bool test_d1_download_ring_equivalence(
 
 bool test_d1_download_offset_alignment_and_ring_slot_preservation(
     luisa::compute::Device &device,
-    const psycles::platform::DeviceFeatureSet &features) {
+    const psycles::core::device::FeatureSet &features) {
   if (!features.dstorage_download || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] D1 alignment test: backend reports no DStorage download\n";
     return true;

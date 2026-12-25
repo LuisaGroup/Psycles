@@ -17,7 +17,7 @@ def check(build, config, engine, headless, osl=True):
     by_id = {t["id"]: t for t in targets}
     by_name = {t["name"]: t for t in targets}
 
-    def verify(name, required, allowed, device=False, json_reader=False):
+    def verify(name, required, allowed, device=False):
         work = [by_name[name]]
         seen = set()
         links = set()
@@ -38,11 +38,6 @@ def check(build, config, engine, headless, osl=True):
         extra = local - allowed - {name}
         if not device:
             luisa = {n for n in closure if n.lower().startswith("luisa")}
-            if engine and json_reader:
-                # The Luisa build exports yyjson through core. A standalone
-                # build instead resolves the system yyjson target.
-                luisa -= {"luisa-compute-include", "luisa-compute-core", "luisa-core"}
-                luisa = {n for n in luisa if not n.startswith("luisa-compute-ext-")}
             extra |= luisa
         if not osl and "luisa-compute-osl" in closure:
             extra.add("luisa-compute-osl")
@@ -77,14 +72,24 @@ def check(build, config, engine, headless, osl=True):
     graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
     verify("psycles_shader_frontends_tests", graph, shared | graph)
     verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)
+    # Imported targets are absent from the file API. CMake checks their
+    # static type. A locally compiled yyjson must be an actual static archive.
+    json_lib = {"psycles_yyjson"} & by_name.keys()
+    if json_lib:
+        model = json.loads((reply / by_name["psycles_yyjson"]["jsonFile"]).read_text())
+        if model["type"] != "STATIC_LIBRARY":
+            raise ValueError("Psycles yyjson must be static")
+        verify("psycles_yyjson", set(), set())
+    sms = {"psycles_frontend_sms"} | json_lib
+    verify("psycles_frontend_sms_tests", sms, shared | sms)
     if "psycles_frontend_blender" in by_name:
-        importer = {"psycles_frontend_blender", "psycles_cycles_graph_objects"}
+        importer = {"psycles_frontend_blender", "psycles_cycles_graph_objects"} | json_lib
         adapters = {n for n in by_name if n.startswith("psycles_blender_")
                     and n.endswith("_import_tests")}
         adapters.update({"psycles_blender_import_tests", "psycles_blender_muted_node_tests",
                          "psycles_blender_attribute_import_tests", "psycles_blender_curve_import_tests"})
         for name in sorted(adapters):
-            verify(name, importer, shared | importer, json_reader=True)
+            verify(name, importer, shared | importer)
     if "psycles_usd_import_objects" in by_name:
         usd = shared | {"psycles_usd_import_objects"}
         verify("psycles_usd_import_objects", {"psycles_contract"}, usd)
@@ -97,8 +102,10 @@ def check(build, config, engine, headless, osl=True):
                    usd | {"psycles_bridge_hydra"})
     if engine:
         # Both consumers of the DSL archive must share one recording owner.
-        platform = {"psycles_platform"}
-        verify("psycles_platform", set(), set(), True)
+        device_core = {"psycles_device_core_objects"}
+        verify("psycles_device_core_objects", set(), set(), True)
+        platform = {"psycles_platform"} | device_core
+        verify("psycles_platform", device_core, device_core, True)
 
         def library_type(name):
             return json.loads((reply / by_name[name]["jsonFile"]).read_text())["type"]
@@ -161,7 +168,7 @@ def check(build, config, engine, headless, osl=True):
         if "psycles_pbrt_inspect" in by_name:
             app = runtime | {"psycles_engine"}
             for name in ("pbrt", "sms"):
-                bridge = {f"psycles_frontend_{name}"}
+                bridge = sms if name == "sms" else {"psycles_frontend_pbrt"}
                 verify(f"psycles_render_{name}_scene", bridge | {"psycles_engine"},
                        app | bridge, True)
             if "psycles_frontend_blender" in by_name:
@@ -173,7 +180,7 @@ def check(build, config, engine, headless, osl=True):
         if headless:
             compat = {"psycles_engine"} | graph
             verify("psycles_runtime_link_tests", compat, runtime | compat, True)
-    elif {"psycles_platform", "psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
+    elif {"psycles_platform", "psycles_device_core_objects", "psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
         raise ValueError("Device targets in a host-only configuration")
     if headless:
         unexpected = {"psycles_frontend_blender", "psycles_frontend_usd", "psycles_blender",

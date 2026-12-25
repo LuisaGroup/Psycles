@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "surface_image_sampling.h"
 
 #include "surface_color_encoding.h"
@@ -19,12 +19,12 @@ template <typename T>
 
 [[nodiscard]] luisa::compute::Callable<luisa::float3(luisa::float3)>
 srgb_to_linear_float3_callable() noexcept {
-    return platform::record_once([]() noexcept {
+    return core::device::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float3 value) noexcept {
                 return srgb_to_linear_exact(value);
             }};
-        result.set_name("cycles_srgb_to_linear_float3");
+        result.set_name("srgb_to_linear_float3");
         return result;
     });
 }

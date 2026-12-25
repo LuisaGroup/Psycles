@@ -13,7 +13,7 @@ namespace psycles::render::detail::veach_mlt {
 using namespace bidir;
 
 // Direct-only renders bind no indirect storage. Otherwise direct sampling,
-// bootstrap and bidirectional mutation reuse the same continuation arena.
+// bootstrap and all five proposal strategies reuse one continuation arena.
 // All three launches drain before their outputs are consumed.
 class Traversal {
   using Direct = scheduler::SubpathProgram<
@@ -23,7 +23,7 @@ class Traversal {
   using Indirect = scheduler::SubpathProgram<
       Buffer<luisa::float4>, Buffer<float>, Buffer<VeachPathHeaderGpu>,
       Buffer<VeachVertexGpu>, Buffer<BidirVertexGpu>, Buffer<BidirVertexGpu>,
-      Buffer<VeachPathHeaderGpu>, Buffer<luisa::uint>, Buffer<luisa::uint>, Buffer<luisa::uint>,
+      Buffer<VeachPathHeaderGpu>, Buffer<luisa::uint>, Buffer<VeachVertexGpu>,
       Buffer<luisa::float2>, Buffer<luisa::uint>,
       RenderKernelParameters, BidirCameraParams, luisa::uint, luisa::uint, luisa::uint,
       luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
@@ -57,8 +57,8 @@ class Traversal {
                  BufferFloat4 combined, BufferFloat weights, BufferVar<VeachPathHeaderGpu> headers,
                  BufferVar<VeachVertexGpu> vertices,
                  BufferVar<BidirVertexGpu> camera_scratch, BufferVar<BidirVertexGpu> light_scratch,
-                 BufferVar<VeachPathHeaderGpu> current, BufferUInt rng, BufferUInt queues,
-                 BufferUInt counts, BufferFloat2 norm_sum, BufferUInt norm_count,
+                 BufferVar<VeachPathHeaderGpu> current, BufferUInt rng,
+                 BufferVar<VeachVertexGpu> work, BufferFloat2 norm_sum, BufferUInt norm_count,
                  Var<RenderKernelParameters> params, Var<BidirCameraParams> cam, UInt count,
                  UInt first, UInt samples, UInt depth, UInt phase, UInt offset, UInt seed) noexcept {
         const UInt lane = dispatch_x();
@@ -75,14 +75,16 @@ class Traversal {
                                  params, cam, offset + lane, seed, depth, max_vertices, cuts);
         }
         $else {
-          propose_bidir(scene, proj, lights, cfg, current, headers, weights, vertices,
-                        camera_scratch, light_scratch, rng, queues, counts, norm_sum,
+          propose_chain(scene, proj, lights, cfg, current, headers, weights, vertices,
+                        camera_scratch, light_scratch, rng, work, norm_sum,
                         norm_count, params, cam, count, depth + 2u, lane, cuts);
         };
       };
     }, "veach_subpaths", _execution,
        {path_transition::intersect_closest, path_transition::intersect_camera_subpath,
-        path_transition::intersect_proposal_light, path_transition::intersect_proposal_camera});
+        path_transition::intersect_proposal_light, path_transition::intersect_proposal_camera,
+        path_transition::veach_lens_ray, path_transition::veach_caustic_ray,
+        path_transition::veach_multichain_ray, path_transition::veach_manifold_ray});
   }
 
   void launch(Stream &stream, const PathKernelDispatch &dispatch, const BidirCameraParams &cam,
@@ -97,7 +99,7 @@ class Traversal {
         proposal ? storage.prop_headers : storage.boot_headers,
         proposal ? storage.chain_verts : storage.boot_verts,
         storage.bidir_cam, storage.bidir_light, storage.cur_headers,
-        storage.chain_rng_state, storage.mut_queues, storage.mut_counts,
+        storage.chain_rng_state, storage.work_verts,
         storage.chain_norm_sum, storage.chain_norm_cnt, dispatch.parameters, cam,
         lanes, dispatch.sample_first, std::max(dispatch.samples, 1u), shape.batch.depth,
         static_cast<luisa::uint>(phase), offset, seed);

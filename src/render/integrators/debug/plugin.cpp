@@ -4,7 +4,7 @@
 #include "../transport/traversal/scene.h"
 #include "../transport/events/primary_closest.h"
 
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/samplers/address.h>
 
 #include <luisa/dsl/func.h>
@@ -80,18 +80,18 @@ public:
               $for(k, ao_samples) {
                 const auto dim =
                     samplers::path_state_dimension(
-                        sample.cycles_rng_offset,
+                        sample.path_rng_offset,
                         psycles::render::integrators::transport::surface_ao_dimension) +
                     k * 2u;
                 const auto u2 = config.sampler->sample_2d(
                     sample.sample_index, sample.rng_hash, dim);
                 const auto hemi =
-                    platform::sampling::sample_cosine_hemisphere(safe_n, u2);
+                    core::sampling::sample_cosine_hemisphere(safe_n, u2);
                 const auto ao_ray = make_ray(surface.hit_position,
                                              hemi.direction, 0.0f, ao_distance);
                 const auto occluded = (*ao_query_callable)(
-                    ao_ray, surface.cycles_object_index,
-                    surface.cycles_primitive_index);
+                    ao_ray, surface.source_object_index,
+                    surface.source_primitive_index);
                 visible_sum += select(1.0f, 0.0f, occluded);
               };
               sample.accumulate_radiance(make_float3(

@@ -110,15 +110,15 @@ int main(int argc, char **argv) {
         const auto sample = samples.read(index);
         const auto output_y = cast<uint>(sample.x);
         constexpr auto height = 8u;
-        const auto cycles_y = film::cycles_pixel_y(output_y, height);
+        const auto film_y = film::pixel_y(output_y, height);
         const auto output_filter = film::output_filter_y(sample.y);
-        const auto cycles_raster = 2.0f * (cast<float>(cycles_y) + sample.y) /
+        const auto cycles_raster = 2.0f * (cast<float>(film_y) + sample.y) /
                                        static_cast<float>(height) -
                                    1.0f;
         const auto output_raster = 1.0f - 2.0f * (sample.x + output_filter) /
                                               static_cast<float>(height);
         results.write(index,
-                      make_float4(cast<float>(cycles_y),
+                      make_float4(cast<float>(film_y),
                                   output_filter,
                                   cycles_raster,
                                   output_raster));

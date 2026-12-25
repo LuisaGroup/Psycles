@@ -110,7 +110,7 @@ inline constexpr auto two_pi = 6.28318530717958647692f;
   return factor;
 }
 
-[[nodiscard]] Float smoothstep_cycles(Float value) noexcept {
+[[nodiscard]] Float mortar_smoothstep(Float value) noexcept {
   Float result = 0.0f;
   $if(value >= 1.0f) { result = 1.0f; }
   $elif(value > 0.0f) {
@@ -163,7 +163,7 @@ evaluate_brick(Float3 point, Float mortar_size, Float mortar_smooth, Float bias,
     $if(mortar_smooth == 0.0f) { mortar = 1.0f; }
     $else {
       minimum_distance = 1.0f - minimum_distance / mortar_size;
-      mortar = smoothstep_cycles(minimum_distance / mortar_smooth);
+      mortar = mortar_smoothstep(minimum_distance / mortar_smooth);
     };
   };
   return {.tint = tint, .mortar = mortar};
@@ -254,7 +254,7 @@ void node_tex_checker(Cursor &cursor, Stack &stack) noexcept {
         stack_load_input_float3(stack, color2_x, color2_y, color2_z);
     stack_store_float3(stack, co, select(color2, color1, first));
   };
-  if (const auto cco = platform::try_const_uint(color_offset)) {
+  if (const auto cco = core::device::try_const_uint(color_offset)) {
     if (*cco != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_checker_color(*cco);
     }
@@ -315,7 +315,7 @@ void node_tex_brick(Cursor &cursor, Stack &stack) noexcept {
                        color1 * (1.0f - evaluated.mortar) +
                            mortar * evaluated.mortar);
   };
-  if (const auto cco = platform::try_const_uint(color_offset)) {
+  if (const auto cco = core::device::try_const_uint(color_offset)) {
     if (*cco != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_brick_color(*cco);
     }

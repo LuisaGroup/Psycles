@@ -147,7 +147,7 @@ public:
       : _table{table} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table.read(index);
   }
 };
@@ -393,7 +393,7 @@ end
   const auto compiled = compile_graph(graph);
   const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_SURFACE);
   const auto bsdf_host =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           scene::ShaderColorSpace{});
   auto table_buf = device.create_buffer<float>(bsdf_host.size());
   auto words_buf = device.create_buffer<std::uint32_t>(compiled.table.words.size());

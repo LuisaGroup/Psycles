@@ -322,7 +322,7 @@ private:
     std::uint32_t node_feature_mask{};
   };
 
-  CyclesGraph _graph;
+  LoweredGraph _graph;
   AttributeIDMap &_attribute_ids;
   ImageIDMap &_image_ids;
   IESIDMap &_ies_ids;
@@ -1583,7 +1583,7 @@ public:
   Compiler(const ShaderProgram &shader, AttributeIDMap &attribute_ids,
            ImageIDMap &image_ids, IESIDMap &ies_ids,
            ShaderCompileContext context)
-      : _graph{CyclesGraph::project(shader, context.color_space,
+      : _graph{LoweredGraph::project(shader, context.color_space,
                                     context.enable_texture_derivatives)},
         _attribute_ids{attribute_ids},
         _image_ids{image_ids},

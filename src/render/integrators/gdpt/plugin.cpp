@@ -12,7 +12,6 @@
 #include "program.h"
 #include "types.h"
 
-#include "reconnection.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 #include "../../schedule/host_profiler_hook.h"

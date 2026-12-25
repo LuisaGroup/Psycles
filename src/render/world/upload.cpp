@@ -205,8 +205,8 @@ build_scene_traversal_tables(SceneTraversalTableBuildInput input) {
                 "Scene traversal instance override range is out of bounds.";
             return result;
         }
-        if (instance.cycles_primitive_offset !=
-            geometry.cycles_primitive_offset) {
+        if (instance.source_primitive_offset !=
+            geometry.source_primitive_offset) {
             result.diagnostic =
                 "Scene traversal instance and geometry primitive offsets "
                 "disagree.";
@@ -221,10 +221,10 @@ build_scene_traversal_tables(SceneTraversalTableBuildInput input) {
             return result;
         }
 
-        const auto cycles_object_index =
-            instance.cycles_object_index !=
+        const auto source_object_index =
+            instance.source_object_index !=
                     shaders::identity::invalid_index
-                ? instance.cycles_object_index
+                ? instance.source_object_index
                 : static_cast<std::uint32_t>(instance_index);
         result.instances.emplace_back(SceneTraversalInstanceGpu{
             .bindless_base = geometry.bindless_base,
@@ -233,8 +233,8 @@ build_scene_traversal_tables(SceneTraversalTableBuildInput input) {
             .override_material_offset =
                 base_material_count + instance.override_offset,
             .override_material_count = instance.override_count,
-            .cycles_object_index = cycles_object_index,
-            .cycles_primitive_offset = instance.cycles_primitive_offset,
+            .source_object_index = source_object_index,
+            .source_primitive_offset = instance.source_primitive_offset,
             .primitive_kind_and_curve_subdivision =
                 pack_scene_traversal_primitive(
                     geometry.primitive_kind,
@@ -246,12 +246,12 @@ build_scene_traversal_tables(SceneTraversalTableBuildInput input) {
         bool within_object_table_limit = true;
         constexpr std::uint32_t max_dense_object_table_index = 16'777'215u;
         for (const auto &inst : result.instances) {
-            if (inst.cycles_object_index > max_dense_object_table_index) {
+            if (inst.source_object_index > max_dense_object_table_index) {
                 within_object_table_limit = false;
                 break;
             }
             max_object_index =
-                std::max(max_object_index, inst.cycles_object_index);
+                std::max(max_object_index, inst.source_object_index);
         }
         if (within_object_table_limit) {
             result.object_to_instance.assign(
@@ -259,14 +259,14 @@ build_scene_traversal_tables(SceneTraversalTableBuildInput input) {
                 luisa::make_uint2(~luisa::uint{0u}, 0u));
             bool injective = true;
             for (std::size_t i = 0u; i < result.instances.size(); ++i) {
-                const auto obj = result.instances[i].cycles_object_index;
+                const auto obj = result.instances[i].source_object_index;
                 if (result.object_to_instance[obj].x != ~luisa::uint{0u}) {
                     injective = false;
                     break;
                 }
                 result.object_to_instance[obj] = luisa::make_uint2(
                     static_cast<luisa::uint>(i),
-                    result.instances[i].cycles_primitive_offset);
+                    result.instances[i].source_primitive_offset);
             }
             if (!injective) {
                 result.object_to_instance.clear();
@@ -405,10 +405,6 @@ std::uint32_t encode_attribute_domain(
             return attribute_domain_face;
     }
     return attribute_domain_point;
-}
-
-Vec3f from_luisa(luisa::float3 value) noexcept {
-    return {value.x, value.y, value.z};
 }
 
 namespace {

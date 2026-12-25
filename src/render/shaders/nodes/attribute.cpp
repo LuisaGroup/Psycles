@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <bit>
-#include <psycles/platform/transform.h>
+#include <psycles/core/device/transform.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -28,7 +28,7 @@ struct AttributeNode {
 [[nodiscard]] AttributeNode read_attribute_node(Cursor &cursor) noexcept {
   const auto attr_w = cursor.word();
   const auto attr = [&]() noexcept -> Expr<std::int32_t> {
-    if (const auto cw = platform::try_const_uint(attr_w)) {
+    if (const auto cw = core::device::try_const_uint(attr_w)) {
       return Expr<std::int32_t>{std::bit_cast<std::int32_t>(*cw)};
     }
     return attr_w.bitcast<std::int32_t>();
@@ -77,7 +77,7 @@ is_attribute_found(const AttributeDescriptor &descriptor) noexcept {
     return descriptor;
   }
   const Expr<luisa::ulong> attr_id = [&]() noexcept -> Expr<luisa::ulong> {
-    if (const auto ca = platform::try_const_int(node.attr)) {
+    if (const auto ca = core::device::try_const_int(node.attr)) {
       return Expr<luisa::ulong>{
           static_cast<luisa::ulong>(static_cast<std::int64_t>(*ca))};
     }
@@ -89,7 +89,7 @@ is_attribute_found(const AttributeDescriptor &descriptor) noexcept {
   return descriptor;
 }
 
-using platform::vector_math::average;
+using core::vector_math::average;
 
 [[nodiscard]] Dual1 average(const Dual3 &value) noexcept {
   return {.val = average(value.val),
@@ -138,7 +138,7 @@ using platform::vector_math::average;
 
 [[nodiscard]] Float3 convert_surface_float(Expr<std::uint32_t> output_type,
                                            Float value) noexcept {
-  if (const auto cot = platform::try_const_uint(output_type)) {
+  if (const auto cot = core::device::try_const_uint(output_type)) {
     return *cot == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT_ALPHA)
                ? make_float3(1.0f)
                : make_float3(value);
@@ -150,7 +150,7 @@ using platform::vector_math::average;
 
 [[nodiscard]] Float3 convert_surface_float2(Expr<std::uint32_t> output_type,
                                             Float2 value) noexcept {
-  if (const auto cot = platform::try_const_uint(output_type)) {
+  if (const auto cot = core::device::try_const_uint(output_type)) {
     if (*cot == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT)) {
       return make_float3(value.x);
     }
@@ -172,7 +172,7 @@ using platform::vector_math::average;
 
 [[nodiscard]] Float3 convert_surface_float3(Expr<std::uint32_t> output_type,
                                             Float3 value) noexcept {
-  if (const auto cot = platform::try_const_uint(output_type)) {
+  if (const auto cot = core::device::try_const_uint(output_type)) {
     if (*cot == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT)) {
       return make_float3(average(value));
     }
@@ -194,7 +194,7 @@ using platform::vector_math::average;
 
 [[nodiscard]] Float3 convert_surface_float4(Expr<std::uint32_t> output_type,
                                             Float4 value) noexcept {
-  if (const auto cot = platform::try_const_uint(output_type)) {
+  if (const auto cot = core::device::try_const_uint(output_type)) {
     if (*cot == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT)) {
       return make_float3(average(value.xyz()));
     }
@@ -216,7 +216,7 @@ using platform::vector_math::average;
 
 [[nodiscard]] Dual3 convert_dual_float(Expr<std::uint32_t> output_type,
                                        const Dual1 &value) noexcept {
-  if (const auto cot = platform::try_const_uint(output_type)) {
+  if (const auto cot = core::device::try_const_uint(output_type)) {
     return *cot == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT_ALPHA)
                ? dual3_one()
                : dual3_from_dual1(value);
@@ -231,7 +231,7 @@ using platform::vector_math::average;
 
 [[nodiscard]] Dual3 convert_dual_float2(Expr<std::uint32_t> output_type,
                                         const Dual2 &value) noexcept {
-  if (const auto cot = platform::try_const_uint(output_type)) {
+  if (const auto cot = core::device::try_const_uint(output_type)) {
     if (*cot == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT)) {
       return {.val = make_float3(value.val.x),
               .dx = make_float3(value.dx.x),
@@ -257,7 +257,7 @@ using platform::vector_math::average;
 
 [[nodiscard]] Dual3 convert_dual_float3(Expr<std::uint32_t> output_type,
                                         const Dual3 &value) noexcept {
-  if (const auto cot = platform::try_const_uint(output_type)) {
+  if (const auto cot = core::device::try_const_uint(output_type)) {
     if (*cot == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT)) {
       return dual3_from_dual1(average(value));
     }
@@ -279,7 +279,7 @@ using platform::vector_math::average;
 
 [[nodiscard]] Dual3 convert_dual_float4(Expr<std::uint32_t> output_type,
                                         const Dual4 &value) noexcept {
-  if (const auto cot = platform::try_const_uint(output_type)) {
+  if (const auto cot = core::device::try_const_uint(output_type)) {
     if (*cot == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT)) {
       return dual3_from_dual1(average(dual3_from_dual4(value)));
     }
@@ -311,8 +311,8 @@ using platform::vector_math::average;
   const bool may_float3 = (type_mask & (1u << NODE_ATTR_FLOAT3)) != 0u;
   const bool may_float4_or_rgba =
       (type_mask & ((1u << NODE_ATTR_FLOAT4) | (1u << NODE_ATTR_RGBA))) != 0u;
-  const auto const_attr = platform::try_const_int(node.attr);
-  const auto const_out = platform::try_const_uint(node.output_type);
+  const auto const_attr = core::device::try_const_int(node.attr);
+  const auto const_out = core::device::try_const_uint(node.output_type);
   const bool may_be_uv =
       !const_attr.has_value() ||
       *const_attr == static_cast<std::int32_t>(ATTR_STD_UV);
@@ -489,8 +489,8 @@ using platform::vector_math::average;
   const bool may_float3 = (type_mask & (1u << NODE_ATTR_FLOAT3)) != 0u;
   const bool may_float4_or_rgba =
       (type_mask & ((1u << NODE_ATTR_FLOAT4) | (1u << NODE_ATTR_RGBA))) != 0u;
-  const auto const_attr = platform::try_const_int(node.attr);
-  const auto const_out = platform::try_const_uint(node.output_type);
+  const auto const_attr = core::device::try_const_int(node.attr);
+  const auto const_out = core::device::try_const_uint(node.output_type);
   const bool may_be_uv =
       !const_attr.has_value() ||
       *const_attr == static_cast<std::int32_t>(ATTR_STD_UV);
@@ -670,7 +670,7 @@ using platform::vector_math::average;
 void node_attr_store(Expr<std::uint32_t> type, Stack &stack,
                      Expr<std::uint32_t> output_offset,
                      Expr<luisa::float3> value) noexcept {
-  if (const auto ct = platform::try_const_uint(type)) {
+  if (const auto ct = core::device::try_const_uint(type)) {
     if (*ct == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT3)) {
       stack_store_float3(stack, output_offset, value);
     } else {
@@ -687,7 +687,7 @@ void node_attr_store(Expr<std::uint32_t> type, Stack &stack,
 void node_attr_store(Expr<std::uint32_t> type, Stack &stack,
                      Expr<std::uint32_t> output_offset,
                      const Dual3 &value) noexcept {
-  if (const auto ct = platform::try_const_uint(type)) {
+  if (const auto ct = core::device::try_const_uint(type)) {
     if (*ct == static_cast<std::uint32_t>(NODE_ATTR_OUTPUT_FLOAT3)) {
       stack_store_dual3(stack, output_offset, value);
     } else {
@@ -707,8 +707,8 @@ void node_attr_surface(Cursor &cursor, Stack &stack,
                        const KernelGlobals &kernel_globals,
                        const ShaderData &shader_data) noexcept {
   const auto node = read_attribute_node(cursor);
-  const auto ca = platform::try_const_int(node.attr);
-  const auto cot = platform::try_const_uint(node.output_type);
+  const auto ca = core::device::try_const_int(node.attr);
+  const auto cot = core::device::try_const_uint(node.output_type);
   const bool cacheable =
       ca.has_value() && *ca >= 0 &&
       *ca != static_cast<std::int32_t>(ATTR_STD_GENERATED) &&
@@ -784,14 +784,14 @@ namespace {
         $if ((sd.object_flag & shader_data_object_transform_applied) == 0u) {
           if (motion) {
             $if ((sd.object_flag & shader_data_object_motion) != 0u) {
-              result = platform::transform::direction_transposed(sd.ob_itfm_motion, result);
+              result = core::transform::direction_transposed(sd.ob_itfm_motion, result);
             }
             $else {
-              result = platform::transform::direction_transposed(
+              result = core::transform::direction_transposed(
                   transforms.fetch_world_to_object(), result);
             };
           } else {
-            result = platform::transform::direction_transposed(
+            result = core::transform::direction_transposed(
                 transforms.fetch_world_to_object(), result);
           }
         };
@@ -822,8 +822,8 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
                           const TransformState &transforms,
                           bool object_motion_enabled) noexcept {
   const auto node = read_attribute_node(cursor);
-  const auto cbo = platform::try_const_uint(node.bump_offset);
-  const auto csd = platform::try_const_uint(node.store_derivatives);
+  const auto cbo = core::device::try_const_uint(node.bump_offset);
+  const auto csd = core::device::try_const_uint(node.store_derivatives);
   const auto partial = [&] {
     return parameter_partial(kernel_globals, shader_data, transforms, node,
                              object_motion_enabled);
@@ -849,8 +849,8 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
     }
     return;
   }
-  const auto ca = platform::try_const_int(node.attr);
-  const auto cot = platform::try_const_uint(node.output_type);
+  const auto ca = core::device::try_const_int(node.attr);
+  const auto cot = core::device::try_const_uint(node.output_type);
   const bool cacheable =
       ca.has_value() && *ca >= 0 &&
       *ca != static_cast<std::int32_t>(ATTR_STD_GENERATED) &&

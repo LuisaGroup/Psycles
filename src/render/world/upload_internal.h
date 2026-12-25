@@ -42,7 +42,7 @@ struct InstanceDeltaRecord {
     bool in_volume{false};
     std::uint32_t accel_index{0u};
     std::uint32_t instance_index{0u};
-    std::uint32_t cycles_object_index{0u};
+    std::uint32_t source_object_index{0u};
 };
 
 struct SceneDeltaHostState {
@@ -85,8 +85,8 @@ struct SceneUploadBuildState {
     SubsurfaceScenePlan subsurface_scene_plan{};
     std::optional<AmbientOcclusionSceneComponent> ambient_occlusion_scene;
     std::vector<std::uint8_t> ao_local_pin_instance_mask;
-    std::vector<InstanceIntersectionPlan> cycles_instance_intersection_plan;
-    std::map<scene::GeometryId, Mat4f> cycles_static_transform_by_geometry;
+    std::vector<InstanceIntersectionPlan> instance_intersection_plan;
+    std::map<scene::GeometryId, Mat4f> static_transform_by_geometry;
     std::set<scene::InstanceId> volume_object_instances;
     SceneAttributeResidencyPlan attribute_residency{};
     std::uint32_t next_attribute_slot{0u};
@@ -95,7 +95,7 @@ struct SceneUploadBuildState {
 
     std::vector<GeometryUpload> uploads;
     std::map<scene::GeometryId, std::uint32_t> geometry_indices;
-    std::map<scene::GeometryId, std::uint32_t> cycles_primitive_offsets;
+    std::map<scene::GeometryId, std::uint32_t> source_primitive_offsets;
     CurveSceneUploadResult curve_upload{};
     luisa::vector<GeometryGpu> geometry_gpu;
     luisa::vector<MaterialBindingGpu> geometry_materials;

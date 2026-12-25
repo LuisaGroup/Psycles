@@ -242,8 +242,8 @@ void test_native_curve_bundle_round_trip(bool binary) {
   expect_near(curves.intercept[1u], 0.45f, "middle Intercept");
   expect_near(curves.length[0u], 2.0311289f, "curve Length");
   expect_near(curves.random[0u], 0.86031276f, "curve Random");
-  expect(::psycles::scene::cycles_curve_offset_of(curves) == 7u &&
-             ::psycles::scene::cycles_segment_offset_of(curves) == 19u,
+  expect(::psycles::scene::source_curve_offset_of(curves) == 7u &&
+             ::psycles::scene::source_segment_offset_of(curves) == 19u,
          "Cycles curve primitive offsets mismatch");
   expect(imported.scene->instances.size() == (binary ? 2u : 1u), "curve instance is missing");
   const auto manifest = temporary.path() / "scene.json";
@@ -264,8 +264,8 @@ void test_native_curve_bundle_round_trip(bool binary) {
   if (binary) {
     const auto &second = imported.scene->instances.rbegin()->second;
     expect(second.transform.elements[14] == 5.0f && second.random == 1.0f &&
-           second.particle_index == 1u && second.cycles_compat->object_index == 12u &&
-           second.cycles_compat->random_id == 0xffffffffu, "placement identity mismatch");
+           second.particle_index == 1u && second.source_metadata->object_index == 12u &&
+           second.source_metadata->random_id == 0xffffffffu, "placement identity mismatch");
     const auto path = temporary.path() / "geometry.bin";
     std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1u);
     expect(!load_blender_scene_bundle(temporary.path()).ok(),
@@ -274,7 +274,7 @@ void test_native_curve_bundle_round_trip(bool binary) {
   const auto &instance = imported.scene->instances.begin()->second;
   expect(instance.geometry == GeometryId{1u},
          "curve-local geometry index was not resolved");
-  expect(::psycles::scene::cycles_object_index_of(instance) == 11u, "hair object identity mismatch");
+  expect(::psycles::scene::source_object_index_of(instance) == 11u, "hair object identity mismatch");
   expect(::psycles::scene::is_blender_instance_of(instance),
          "dependency-graph instance representation was dropped");
   expect(instance.object_color == psycles::Vec3f{0.2f, 0.4f, 0.6f} &&
@@ -289,7 +289,7 @@ void test_native_curve_bundle_round_trip(bool binary) {
               "curve shading terminator source offset");
   expect_near(instance.shadow_terminator_geometry_offset, 0.7f,
               "curve geometry terminator source offset");
-  const auto &particle = ::psycles::scene::cycles_particle_source_of(instance);
+  const auto &particle = ::psycles::scene::particle_source_of(instance);
   expect(particle && particle->system == 4u &&
              particle->source_index == 7u &&
              particle->location == psycles::Vec3f{1.0f, 2.0f, 3.0f} &&

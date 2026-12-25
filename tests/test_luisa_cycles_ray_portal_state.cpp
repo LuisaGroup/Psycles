@@ -1,4 +1,5 @@
 #include "cycles_ray_portal_fixture.h"
+#include <psycles/render/shaders/context/shader.h>
 #include "../src/render/integrators/transport/surface/ray_portal.h"
 #include "../src/render/surfaces/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
@@ -15,6 +16,7 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::ray_portal;
+namespace surfaces = psycles::render::surfaces;
 namespace shaders = psycles::render::shaders;
 namespace native = shaders::detail;
 namespace path = psycles::render::integrators::transport::state;
@@ -90,9 +92,9 @@ public:
     const path::Limits limits{.maximum = 4u, .maximum_diffuse = 2u,
                              .maximum_glossy = 4u, .maximum_transmission = 5u,
                              .maximum_transparent = transition.x};
-    native::SurfaceShaderClosurePick pick{0u, make_float3(0.125f, 0.25f, point.w)};
+    surfaces::ClosurePick pick{0u, make_float3(0.125f, 0.25f, point.w)};
     $if(types.w == 0u) {
-      pick = native::surface_shader_bsdf_bssrdf_pick(sd, pick.random);
+      pick = surfaces::pick_closure(sd, pick.random);
     };
     UInt label = transition.w;
     $if(label != 0u) {

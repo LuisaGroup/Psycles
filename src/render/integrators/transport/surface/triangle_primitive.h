@@ -21,9 +21,9 @@ struct TrianglePrimitiveContext {
     UInt material_slot;
     Bool smooth;
     Var<MaterialBindingGpu> material_binding;
-    UInt cycles_surface_shader;
-    UInt cycles_object_index;
-    UInt cycles_primitive_index;
+    UInt packed_surface_shader;
+    UInt source_object_index;
+    UInt source_primitive_index;
     Bool has_volume;
     Bool may_emit;
     Bool has_transparent_shadow;
@@ -52,10 +52,10 @@ class TrianglePrimitiveComponent {
     Expr<std::uint32_t> instance_id,
     const Var<InstanceGpu> &instance) noexcept {
     // Compiled scenes always populate
-    // InstanceGpu::cycles_world_to_object with
-    // cycles_inverse_transform(instance.transform) during upload and delta
-    // sync, regardless of cycles_transform_applied (see
-    // path_tracer_scene_geometry.cpp build_cycles_instance_intersection_plan,
+    // InstanceGpu::world_to_object with
+    // core::transform::inverse_affine_by_division(instance.transform) during upload and delta
+    // sync, regardless of static_transform_applied (see
+    // path_tracer_scene_geometry.cpp build_instance_intersection_plan,
     // scene_instances_upload.cpp and scene_delta_sync.cpp). Non-partitioned
     // scenes therefore consume the stored inverse directly instead of
     // re-reading the TLAS transform and evaluating a 4x4 inverse on the GPU.
@@ -65,12 +65,12 @@ class TrianglePrimitiveComponent {
     // leave the record at its identity default while authoring transforms
     // only on the accelerator; keep the legacy branch for those scenes.
     if (scene->ooc_instance_partition_cache == nullptr && scene->device) {
-        return transpose(instance.cycles_world_to_object);
+        return transpose(instance.world_to_object);
     }
     luisa::compute::Float4x4 normal_to_world =
         luisa::compute::make_float4x4(1.0f);
-    $if(instance.cycles_transform_applied != 0u) {
-        normal_to_world = transpose(instance.cycles_world_to_object);
+    $if(instance.static_transform_applied != 0u) {
+        normal_to_world = transpose(instance.world_to_object);
     }
     $else {
         normal_to_world = transpose(

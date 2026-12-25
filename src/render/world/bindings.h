@@ -1,7 +1,7 @@
 #pragma once
 
 #include "types.h"
-#include "../../platform/device_bindings.h"
+#include "../../core/device/bindings.h"
 
 #include <psycles/scene/render.h>
 #include <psycles/render/integrators/transport/state.h>
@@ -14,7 +14,7 @@
 
 namespace psycles::render::detail {
 
-using namespace platform::bindings;
+using namespace core::device::bindings;
 
 using scene::CameraDesc;
 using scene::CameraProjection;
@@ -103,7 +103,7 @@ constexpr std::uint32_t light_flag_two_sided = 1u << 10u;
 struct MaterialBinding {
     std::uint32_t surface_tag{};
     std::uint32_t parameter_block{};
-    std::uint32_t cycles_shader_index{
+    std::uint32_t source_shader_index{
         ~std::uint32_t{0u}};
     // Stable path-stack fallback for renderer-neutral scenes which do not
     // carry Blender's exact Cycles shader index.
@@ -120,19 +120,11 @@ struct MaterialBinding {
             multiple_importance};
 };
 
-[[nodiscard]] MaterialBindingGpu to_luisa(
+[[nodiscard]] MaterialBindingGpu pack_material_binding(
     MaterialBinding binding) noexcept;
 [[nodiscard]] Var<ShaderEvaluationStateCall>
 pack_shader_evaluation_state(
     const integrators::transport::state::ShaderEvaluationState &state) noexcept;
-[[nodiscard]] luisa::float3 to_luisa(Vec3f value) noexcept;
-[[nodiscard]] luisa::float2 to_luisa(Vec2f value) noexcept;
-[[nodiscard]] luisa::float4x4 to_luisa(Mat4f value) noexcept;
-[[nodiscard]] Vec3f matrix_axis(
-    const Mat4f &matrix,
-    std::size_t column) noexcept;
-[[nodiscard]] Vec3f matrix_translation(
-    const Mat4f &matrix) noexcept;
 [[nodiscard]] float scalar_parameter_value(
     const scene::SocketValue &value) noexcept;
 [[nodiscard]] luisa::float3 vector_parameter_value(

@@ -9,7 +9,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
@@ -17,7 +17,7 @@
 #include "../src/render/surfaces/bsdf.h"
 #include "../src/render/surfaces/microfacet_scattering.h"
 #include "../src/render/surfaces/principled_hair_huang.h"
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/surfaces/diffuse.h"
 #include "../src/render/surfaces/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
@@ -38,12 +38,12 @@ namespace {
 
 using namespace luisa::compute;
 namespace b = psycles::render;
+namespace surfaces = psycles::render::surfaces;
 namespace c = psycles::scene;
 namespace closure = psycles::render::shaders::closure;
-namespace detail = psycles::render::shaders::detail;
-namespace mapping = psycles::platform::sampling;
+namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
-namespace tables = psycles::render::surfaces::bsdf_lut;
+namespace tables = surfaces::bsdf_lut;
 namespace table_detail = psycles::render::detail;
 using Usage = psycles::compiler::svm::ClosureUsage;
 
@@ -51,7 +51,7 @@ inline constexpr float half_pi = 1.57079632679489661923f;
 inline constexpr float two_pi = 6.28318530717958647692f;
 inline constexpr float pi = 3.14159265358979323846f;
 
-constexpr Usage make_usage(detail::ClosureTypeMask mask,
+constexpr Usage make_usage(surfaces::ClosureTypeMask mask,
                            std::uint32_t fresnel_mask) noexcept {
   Usage u = Usage::none();
   u.surface_closure_mask = mask;
@@ -85,7 +85,7 @@ public:
   }
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 
@@ -153,9 +153,9 @@ void setup_sheen(const TableKernelGlobals &kg, shaders::ClosurePool &pool,
                  Expr<float> sample_weight) noexcept {
   const auto cos_ni = dot(N, wi);
   const auto sb = mapping::make_orthonormals_safe_tangent(N, wi);
-  const auto a = table_detail::cycles_table_2d(
+  const auto a = table_detail::sample_lut_2d(
       kg, cos_ni, roughness, UInt{tables::sheen_ltc_offset}, 32u, 32u);
-  const auto b = table_detail::cycles_table_2d(
+  const auto b = table_detail::sample_lut_2d(
       kg, cos_ni, roughness, UInt{tables::sheen_ltc_offset + 32u * 32u}, 32u,
       32u);
   const auto slot = pool.allocate(closure::type_sheen, make_float3(weight));
@@ -212,7 +212,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
         pool.set_normal(s.index, N);
         pool.set_sample_weight(s.index, 1.0f);
         pool.set_oren_nayar_param(
-            s.index, detail::oren_nayar_param(make_float3(0.75f, 0.45f, 0.25f),
+            s.index, surfaces::oren_nayar_param(make_float3(0.75f, 0.45f, 0.25f),
                                               dot(N, wi), 0.25f));
       };
       $case(3u) { // oren_nayar_0.85
@@ -220,7 +220,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
         pool.set_normal(s.index, N);
         pool.set_sample_weight(s.index, 1.0f);
         pool.set_oren_nayar_param(
-            s.index, detail::oren_nayar_param(make_float3(0.85f, 0.65f, 0.35f),
+            s.index, surfaces::oren_nayar_param(make_float3(0.85f, 0.65f, 0.35f),
                                               dot(N, wi), 0.85f));
       };
       $case(4u) { // rough_translucent
@@ -228,7 +228,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
         pool.set_normal(s.index, -N);
         pool.set_sample_weight(s.index, 1.0f);
         pool.set_oren_nayar_param(
-            s.index, detail::oren_nayar_param(make_float3(0.7f, 0.5f, 0.3f),
+            s.index, surfaces::oren_nayar_param(make_float3(0.7f, 0.5f, 0.3f),
                                               dot(N, wi), 0.60f));
       };
       $case(5u) { // sheen_microfiber
@@ -505,7 +505,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
 template <RgbFamily Fam>
 [[nodiscard]] bool run_rgb_family(
     Device &device, Stream &stream, const Buffer<float> &table_buf,
-    std::span<const RgbCaseInfo> cases, detail::ClosureTypeMask mask,
+    std::span<const RgbCaseInfo> cases, surfaces::ClosureTypeMask mask,
     Usage usage, bool thin_film, std::uint32_t seed_salt) {
   constexpr std::uint32_t spc = 512u;
   const std::uint32_t n_cases = static_cast<std::uint32_t>(cases.size());
@@ -549,9 +549,9 @@ template <RgbFamily Fam>
         Float2 s_rough = make_float2(0.0f);
         UInt s_label = closure::label_none;
         if constexpr (Fam == RgbFamily::mixture) {
-          const auto pick = detail::surface_shader_bsdf_bssrdf_pick(sd, u);
+          const auto pick = surfaces::pick_closure(sd, u);
           const auto s =
-              detail::surface_shader_bsdf_sample_closure(kg, sd, pick, mask);
+              surfaces::sample_selected_closure(kg, sd, pick, mask);
           s_val = s.evaluation.sum;
           s_wo = s.wo;
           s_pdf = s.evaluation.pdf;
@@ -559,7 +559,7 @@ template <RgbFamily Fam>
           s_rough = s.sampled_roughness;
           s_label = s.label;
         } else {
-          const auto s = detail::bsdf_sample(kg, sd, 0u, u, mask);
+          const auto s = surfaces::bsdf_sample(kg, sd, 0u, u, mask);
           s_val = s.value;
           s_wo = s.wo;
           s_pdf = s.pdf;
@@ -613,12 +613,12 @@ template <RgbFamily Fam>
             Float3 e_val = make_float3(0.0f);
             Float e_pdf = 0.0f;
             if constexpr (Fam == RgbFamily::mixture) {
-              const auto ev = detail::surface_shader_bsdf_eval(
+              const auto ev = surfaces::evaluate_mixture(
                   kg, sd, s_wo, shaders::shader_use_mis, mask);
               e_val = ev.sum;
               e_pdf = ev.pdf;
             } else {
-              const auto ev = detail::bsdf_eval(kg, sd, 0u, s_wo, mask);
+              const auto ev = surfaces::bsdf_eval(kg, sd, 0u, s_wo, mask);
               e_val = ev.value;
               e_pdf = ev.pdf;
             }
@@ -656,7 +656,7 @@ template <RgbFamily Fam>
                     make_base_sd(&rpool, base_N, s_wo, T, B);
                 populate_rgb_family<Fam>(cid, kg, rpool, rsd, base_N, T, B,
                                          s_wo, true, crossed);
-                const auto rev = detail::bsdf_eval(kg, rsd, 0u, wi, mask);
+                const auto rev = surfaces::bsdf_eval(kg, rsd, 0u, wi, mask);
                 const Float cos_i_abs = abs(cos_i);
                 const Float cos_o_abs = abs(cos_o);
                 Float3 lhs = e_val * cos_i_abs;
@@ -671,9 +671,9 @@ template <RgbFamily Fam>
 
                 if constexpr (Fam == RgbFamily::microfacet_transmit_glass) {
                   $if(is_refractive & (cos_o < 0.0f)) {
-                    const auto phys_fwd = detail::bsdf_eval(
+                    const auto phys_fwd = surfaces::bsdf_eval(
                         kg, sd, 0u, s_wo, mask, b::physical_radiance);
-                    const auto adj_rev = detail::bsdf_eval(
+                    const auto adj_rev = surfaces::bsdf_eval(
                         kg, rsd, 0u, wi, mask, b::adjoint_importance);
                     const Float pa_err = rel_diff3(phys_fwd.value * cos_i_abs,
                                                    adj_rev.value * cos_o_abs);
@@ -738,7 +738,7 @@ template <RgbFamily Fam>
       {"sheen_microfiber", false}, {"ashikhmin_velvet", true},
       {"diffuse_toon", false}, {"glossy_toon", false},
   }};
-  constexpr detail::ClosureTypeMask simple_mask =
+  constexpr surfaces::ClosureTypeMask simple_mask =
       Usage::bit(closure::type_diffuse) | Usage::bit(closure::type_translucent) |
       Usage::bit(closure::type_oren_nayar) |
       Usage::bit(closure::type_rough_translucent) |
@@ -757,7 +757,7 @@ template <RgbFamily Fam>
       {"beckmann_refl_aniso", true}, {"ashikhmin_shirley_iso", true},
       {"ashikhmin_shirley_aniso", true},
   }};
-  constexpr detail::ClosureTypeMask refl_mask =
+  constexpr surfaces::ClosureTypeMask refl_mask =
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_microfacet_beckmann) |
       Usage::bit(closure::type_ashikhmin_shirley);
@@ -775,7 +775,7 @@ template <RgbFamily Fam>
       {"ggx_glass_exit", true}, {"beckmann_glass_enter", true},
       {"thin_glass_transmission", true},
   }};
-  constexpr detail::ClosureTypeMask trans_mask =
+  constexpr surfaces::ClosureTypeMask trans_mask =
       Usage::bit(closure::type_microfacet_ggx_refraction) |
       Usage::bit(closure::type_microfacet_ggx_glass) |
       Usage::bit(closure::type_microfacet_beckmann_glass) |
@@ -791,7 +791,7 @@ template <RgbFamily Fam>
       {"hair_reflection", false}, {"hair_transmission", false},
       {"hair_chiang_nocoat", false}, {"hair_chiang_coat", false},
   }};
-  constexpr detail::ClosureTypeMask hair_mask =
+  constexpr surfaces::ClosureTypeMask hair_mask =
       Usage::bit(closure::type_hair_reflection) |
       Usage::bit(closure::type_hair_transmission) |
       Usage::bit(closure::type_hair_chiang);
@@ -802,7 +802,7 @@ template <RgbFamily Fam>
   constexpr std::array<RgbCaseInfo, 1u> mix_cases{{
       {"surface_shader_mixture", false},
   }};
-  constexpr detail::ClosureTypeMask mix_mask =
+  constexpr surfaces::ClosureTypeMask mix_mask =
       Usage::bit(closure::type_diffuse) |
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_sheen);
@@ -827,7 +827,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
   const c::ShaderColorSpace cs{};
   b::SpectrumCache spec_cache{device, stream, cs};
   constexpr std::uint32_t samples_per_case = 256u;
-  constexpr detail::ClosureTypeMask spec_mask =
+  constexpr surfaces::ClosureTypeMask spec_mask =
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_microfacet_ggx_glass) |
       Usage::bit(closure::type_microfacet_beckmann_glass) |
@@ -970,7 +970,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
             };
 
             $if((cid == 1u) == dispersive) {
-              const auto s = detail::bsdf_sample_spectral(
+              const auto s = surfaces::bsdf_sample_spectral(
                   kg, sd, 0u, u, *spec_inst, swl, spec_mask);
               Bool failed = luisa::compute::dsl::isnan(s.pdf) | luisa::compute::dsl::isinf(s.pdf) | (s.pdf < -1.0e-7f);
               Float err = 0.0f;
@@ -982,7 +982,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                   ((s.label & closure::label_singular) == 0u) &
                   (abs(dot(N, s.wo)) > 2.0e-3f)) {
                 checked_counts.atomic(cid).fetch_add(1u);
-                const auto ev = detail::bsdf_eval_spectral(
+                const auto ev = surfaces::bsdf_eval_spectral(
                     kg, sd, 0u, s.wo, *spec_inst, swl, spec_mask);
                 failed |= luisa::compute::dsl::isnan(ev.pdf) | luisa::compute::dsl::isinf(ev.pdf) | (ev.pdf < -1.0e-7f);
                 err = max(err, rel_diff(s.pdf, ev.pdf));
@@ -1086,7 +1086,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
 [[nodiscard]] bool run_part_c(Device &device, Stream &stream,
                               const Buffer<float> &table_buf,
                               std::string_view backend) {
-  constexpr detail::ClosureTypeMask alb_mask =
+  constexpr surfaces::ClosureTypeMask alb_mask =
       Usage::bit(closure::type_diffuse) | Usage::bit(closure::type_translucent) |
       Usage::bit(closure::type_oren_nayar) |
       Usage::bit(closure::type_rough_translucent) |
@@ -1155,18 +1155,18 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
             pool.set_normal(s.index, N);
             pool.set_sample_weight(s.index, 1.0f);
             pool.set_oren_nayar_param(
-                s.index, detail::oren_nayar_param(make_float3(1.0f), dot(N, wi), 0.70f));
+                s.index, surfaces::oren_nayar_param(make_float3(1.0f), dot(N, wi), 0.70f));
           };
           $case(3u) {
             const auto s = pool.allocate(closure::type_rough_translucent, make_float3(1.0f));
             pool.set_normal(s.index, -N);
             pool.set_sample_weight(s.index, 1.0f);
             pool.set_oren_nayar_param(
-                s.index, detail::oren_nayar_param(make_float3(1.0f), dot(N, wi), 0.70f));
+                s.index, surfaces::oren_nayar_param(make_float3(1.0f), dot(N, wi), 0.70f));
           };
           $case(4u) {
             constexpr float alpha = 0.36f;
-            const Float e = table_detail::cycles_table_2d(
+            const Float e = table_detail::sample_lut_2d(
                 kg, sqrt(alpha), dot(wi, N), UInt{tables::ggx_e_offset}, 32u, 32u);
             const auto s = pool.allocate(closure::type_microfacet_ggx, make_float3(1.0f));
             pool.set_normal(s.index, N);
@@ -1182,7 +1182,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
             constexpr float alpha = 0.36f;
             constexpr float ior = 1.5f;
             const Float z = sqrt(abs((ior - 1.0f) / (ior + 1.0f)));
-            const Float e = table_detail::cycles_table_3d(
+            const Float e = table_detail::sample_lut_3d(
                 kg, sqrt(alpha), dot(wi, N), z, UInt{tables::ggx_glass_e_offset},
                 16u, 16u, 16u);
             const auto s = pool.allocate(closure::type_microfacet_ggx_glass, make_float3(1.0f));
@@ -1223,7 +1223,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                 .extra = {.R = 1.0f, .TT = 1.0f, .TRT = 1.0f, .Y = hy, .Z = hz,
                           .wi = make_float3(0.0f, dot(wi, hy), dot(wi, hz)),
                           .radius = 0.5f, .e2 = 0.0f, .pixel_coverage = 1.0f}};
-            const auto s = detail::bsdf_hair_huang_sample(kg, hc, sd, u);
+            const auto s = surfaces::bsdf_hair_huang_sample(kg, hc, sd, u);
             $if((s.label != closure::label_none) & (s.pdf > 0.0f)) {
               contrib = s.value / s.pdf;
             };
@@ -1262,7 +1262,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                           .T = basis.tangent});
           };
           $case(11u) {
-            const auto alb = table_detail::cycles_table_2d(
+            const auto alb = table_detail::sample_lut_2d(
                 kg, dot(N, wi), 0.5f,
                 UInt{tables::sheen_ltc_offset + 2u * 32u * 32u}, 32u, 32u);
             weight = make_float3(alb);
@@ -1303,7 +1303,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
         };
 
         $if(!is_huang) {
-          const auto s = detail::bsdf_sample(kg, sd, 0u, u, alb_mask);
+          const auto s = surfaces::bsdf_sample(kg, sd, 0u, u, alb_mask);
           $if((s.label != closure::label_none) & (s.pdf > 0.0f)) {
             contrib = weight * (s.value / s.pdf);
           };
@@ -1392,7 +1392,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                       .wi = make_float3(0.0f, dot(wi, Y), dot(wi, Z)),
                       .radius = 0.5f, .e2 = 0.0f, .pixel_coverage = 1.0f}};
 
-        const auto s = detail::bsdf_hair_huang_sample(kg, hc, sd_s, u);
+        const auto s = surfaces::bsdf_hair_huang_sample(kg, hc, sd_s, u);
         Float3 sv = make_float3(0.0f);
         $if((s.label != closure::label_none) & (s.pdf > 0.0f)) {
           sv = s.value / s.pdf;
@@ -1402,7 +1402,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
         const Float phi = two_pi * u2.y;
         const Float3 wo_unif = make_float3(r * cos(phi), r * sin(phi), z);
         const Float3 ev_c =
-            detail::bsdf_hair_huang_eval(kg, hc, sd_e, wo_unif).value *
+            surfaces::bsdf_hair_huang_eval(kg, hc, sd_e, wo_unif).value *
             (4.0f * pi);
         hsums.atomic(0u).fetch_add(sv.x);
         hsums.atomic(1u).fetch_add(sv.y);
@@ -1448,7 +1448,7 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
     const auto table_values =
-        table_detail::make_cycles_bsdf_table_values(c::ShaderColorSpace{});
+        table_detail::make_bsdf_lut(c::ShaderColorSpace{});
     auto table_buf = device.create_buffer<float>(table_values.size());
     stream << table_buf.copy_from(table_values.data()) << synchronize();
 

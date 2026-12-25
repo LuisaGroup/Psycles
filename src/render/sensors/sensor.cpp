@@ -27,19 +27,19 @@ CameraDimensionSample RasterSensor::sample(
     const SensorAddress &address, const SamplerInstance *sampler) const noexcept {
     using namespace luisa::compute;
     const auto &[full_x, full_y, full_height, seed, sample_index] = address;
-    UInt cycles_y = sensors::film::cycles_pixel_y(
+    UInt film_y = sensors::film::pixel_y(
         full_y, full_height);
     if (sampler == nullptr) {
         return {
-            .cycles_y = cycles_y,
+            .film_y = film_y,
             .rng_hash = samplers::pixel_hash(
-                full_x, cycles_y, seed),
+                full_x, film_y, seed),
             .filter_sample = make_float2(0.5f),
             .lens_time_sample = make_float3(0.5f)};
     }
     UInt rng_hash = sampler->pixel_hash(
         full_x,
-        cycles_y,
+        film_y,
         seed);
     Float2 filter_sample =
         sampler->sample_2d(
@@ -56,7 +56,7 @@ CameraDimensionSample RasterSensor::sample(
             rng_hash,
             UInt{sensors::lens_time_dimension});
     return {
-        .cycles_y = cycles_y,
+        .film_y = film_y,
         .rng_hash = rng_hash,
         .filter_sample = filter_sample,
         .lens_time_sample = lens_time_sample};

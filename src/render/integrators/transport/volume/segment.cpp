@@ -8,7 +8,7 @@
 #include "direct_light.h"
 #include "../../../shaders/context/volume.h"
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
@@ -172,10 +172,10 @@ class PathVolumeSegmentStageImpl final
             sample.transparent_depth;
         auto &transmission_depth =
             sample.transmission_depth;
-        auto &cycles_path_visibility =
-            sample.cycles_path_visibility;
-        auto &cycles_rng_offset =
-            sample.cycles_rng_offset;
+        auto &path_visibility =
+            sample.path_visibility;
+        auto &path_rng_offset =
+            sample.path_rng_offset;
         auto &ray_events = sample.ray_events;
         auto &volume_bounce =
             sample.volume_bounce;
@@ -315,13 +315,13 @@ class PathVolumeSegmentStageImpl final
         }
 
         const shaders::PathState volume_state{
-            cycles_path_visibility, path_flags, path_depth, transparent_depth,
+            path_visibility, path_flags, path_depth, transparent_depth,
             diffuse_depth, glossy_depth, transmission_depth, sample.portal_depth};
         const PathVolumeShader volume_shader{
             _scene, parameters, ray->origin(), ray->direction(), segment_start,
             0.5f, stack.entry(0u).object, volume_state,
-            platform::lookup3::hash(
-                sample.rng_hash ^ 0x15b4f88du, cycles_rng_offset, sample.sample_index),
+            core::device::lookup3::hash(
+                sample.rng_hash ^ 0x15b4f88du, path_rng_offset, sample.sample_index),
             false, false, sample.is_spectral() ? &sample.spectrum() : nullptr,
             sample.sampled_wavelengths(), _scratch.closures};
         const auto phase_random =
@@ -330,7 +330,7 @@ class PathVolumeSegmentStageImpl final
                 sample.rng_hash,
                 samplers::
                     path_state_dimension(
-                        cycles_rng_offset,
+                        path_rng_offset,
                         psycles::render::integrators::transport::volume_phase_dimension));
         const auto channel_random =
             sampler->sample_1d(
@@ -338,7 +338,7 @@ class PathVolumeSegmentStageImpl final
                 sample.rng_hash,
                 samplers::
                     path_state_dimension(
-                        cycles_rng_offset,
+                        path_rng_offset,
                         psycles::render::integrators::transport::volume_reservoir_dimension));
         const auto scatter_random =
             sampler->sample_1d(
@@ -346,7 +346,7 @@ class PathVolumeSegmentStageImpl final
                 sample.rng_hash,
                 samplers::
                     path_state_dimension(
-                        cycles_rng_offset,
+                        path_rng_offset,
                         psycles::render::integrators::transport::volume_scatter_distance_dimension));
         const auto heterogeneous =
             _heterogeneous
@@ -446,7 +446,7 @@ class PathVolumeSegmentStageImpl final
                              .sampler = sampler.get(),
                              .sample_index = sample.sample_index,
                              .rng_hash = sample.rng_hash,
-                             .path_rng_offset = cycles_rng_offset,
+                             .path_rng_offset = path_rng_offset,
                              .ray_origin = ray->origin(),
                              .ray_direction = ray->direction(),
                              .ray_minimum = segment_start,
@@ -626,7 +626,7 @@ class PathVolumeSegmentStageImpl final
                                  .rng_hash =
                                      sample.rng_hash,
                                  .path_rng_offset =
-                                     cycles_rng_offset,
+                                     path_rng_offset,
                                  .ray_origin =
                                      ray->origin(),
                                  .ray_direction =
@@ -838,7 +838,7 @@ class PathVolumeSegmentStageImpl final
                         {.flag =
                              path_flags,
                          .visibility =
-                             cycles_path_visibility,
+                             path_visibility,
                          .bounce =
                              path_depth,
                          .diffuse_bounce =
@@ -850,7 +850,7 @@ class PathVolumeSegmentStageImpl final
                          .transparent_bounce =
                              transparent_depth,
                          .rng_offset =
-                             cycles_rng_offset},
+                             path_rng_offset},
                         volume_bounce,
                         parameters
                             .max_volume_bounces,
@@ -858,7 +858,7 @@ class PathVolumeSegmentStageImpl final
                             .max_bounces);
             path_flags =
                 next.state.flag;
-            cycles_path_visibility =
+            path_visibility =
                 next.state.visibility;
             path_depth =
                 next.state.bounce;
@@ -872,7 +872,7 @@ class PathVolumeSegmentStageImpl final
             transparent_depth =
                 next.state
                     .transparent_bounce;
-            cycles_rng_offset =
+            path_rng_offset =
                 next.state.rng_offset;
             volume_bounce =
                 next.volume_bounce;

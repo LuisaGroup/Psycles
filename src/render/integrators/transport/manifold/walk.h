@@ -50,7 +50,7 @@ struct CasterVertexVar {
   luisa::compute::Float eta{1.0f};
   luisa::compute::UInt inst{surfaces::ray::invalid_primitive};
   luisa::compute::UInt prim{surfaces::ray::invalid_primitive};
-  luisa::compute::UInt cycles_object{0u};
+  luisa::compute::UInt shader_object{0u};
   luisa::compute::Bool backfacing{false};
   // SMS fields (unused by MNEE).
   luisa::compute::Bool is_reflection{false};
@@ -123,7 +123,7 @@ struct MnTraceHit {
   luisa::compute::UInt prim{surfaces::ray::invalid_primitive};
   luisa::compute::Float2 bary{luisa::compute::make_float2(0.0f)};
   luisa::compute::Float t{0.0f};
-  luisa::compute::UInt cycles_object{0u};
+  luisa::compute::UInt shader_object{0u};
   luisa::compute::UInt object_flags{0u};
 };
 
@@ -172,7 +172,7 @@ struct CausticsSpectralContext {
   std::optional<SampledWavelengths> swl;
   luisa::compute::UInt *vt_miss_page{nullptr};
   SceneKernelGlobals kg_caster;
-  shaders::detail::ClosureTypeMask caster_closure_types{};
+  surfaces::ClosureTypeMask caster_closure_types{};
   shaders::ClosurePool::Options caster_pool_opts{};
   std::size_t closure_cap{2u};
 };
@@ -321,8 +321,8 @@ void build_caster_geometry_frame(
     luisa::compute::Expr<std::uint32_t> skip_prim0,
     luisa::compute::Expr<std::uint32_t> skip_inst1,
     luisa::compute::Expr<std::uint32_t> skip_prim1,
-    luisa::compute::Expr<std::uint32_t> target_cycles_object,
-    luisa::compute::Expr<std::uint32_t> ignore_light_cycles_object,
+    luisa::compute::Expr<std::uint32_t> target_object_index,
+    luisa::compute::Expr<std::uint32_t> ignore_light_object,
     luisa::compute::UInt *ooc_miss_geom = nullptr) noexcept;
 
 [[nodiscard]] SampledSpectrum eval_caster_transmission(

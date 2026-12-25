@@ -166,7 +166,7 @@ class SceneKernelGlobals final
     [[nodiscard]] std::span<const compiler::osl::ScriptBinding>
     osl_scripts() const noexcept override;
 
-      [[nodiscard]] Float cycles_bsdf_data(
+      [[nodiscard]] Float bsdf_lut_data(
           Expr<std::uint32_t> index) const noexcept override;
       [[nodiscard]] const luisa::compute::Buffer<luisa::float4> *
       color_nodes_table() const noexcept override;
@@ -352,7 +352,7 @@ with_shader_tuning(const SceneData &scene,
   request.outline_chunk_groups_override = t.svm_outline_chunk_groups;
   request.outline_chunk_weight_override = t.svm_outline_chunk_weight;
   request.dynamic_material_parameters =
-      (!scene.has_cycles_compat || t.dynamic_material_parameters);
+      (!scene.has_source_metadata || t.dynamic_material_parameters);
   return request;
 }
 

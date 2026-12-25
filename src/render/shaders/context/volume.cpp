@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "volume.h"
+#include "../closures/phase_set.h"
 #include "transform.h"
 #include "../../schedule/svm_compilation_policy.h"
 #include "kernel_globals.h"
@@ -229,7 +230,7 @@ VolumeCoefficients PathVolumeShader::evaluate(
     const VolumeStack &stack, Float3 position, VolumePhaseSet *phases) const noexcept {
   _sd.P = position;
   evaluate_volume_stack(_scene, _parameters, stack, _sd, _state, _shadow);
-  if (phases != nullptr) { phases->copy_from(_closures); }
+  if (phases != nullptr) { shaders::copy_phases(*phases, _closures); }
   return extract_volume_coefficients(_sd);
 }
 

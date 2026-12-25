@@ -7,6 +7,8 @@
 #include "nodes/closure_nodes.h"
 #include "compiler_internal.h"
 #include "../graph/constant_fold.h"
+#include "../graph/fold_color.h"
+#include "../graph/fold_math.h"
 #include "nodes/convert_nodes.h"
 #include "nodes/fresnel_nodes.h"
 #include "nodes/geometry_nodes.h"
@@ -88,52 +90,52 @@ math_type(const GraphNode *node) noexcept {
   if (!operation) {
     return std::nullopt;
   }
-#define PSYCLES_CYCLES_MATH_TYPE(name, value) \
+#define PSYCLES_MATH_TYPE(name, value) \
   if (*operation == name) {                   \
     return value;                             \
   }
-  PSYCLES_CYCLES_MATH_TYPE("ADD", NODE_MATH_ADD)
-  PSYCLES_CYCLES_MATH_TYPE("SUBTRACT", NODE_MATH_SUBTRACT)
-  PSYCLES_CYCLES_MATH_TYPE("MULTIPLY", NODE_MATH_MULTIPLY)
-  PSYCLES_CYCLES_MATH_TYPE("DIVIDE", NODE_MATH_DIVIDE)
-  PSYCLES_CYCLES_MATH_TYPE("MULTIPLY_ADD", NODE_MATH_MULTIPLY_ADD)
-  PSYCLES_CYCLES_MATH_TYPE("POWER", NODE_MATH_POWER)
-  PSYCLES_CYCLES_MATH_TYPE("LOGARITHM", NODE_MATH_LOGARITHM)
-  PSYCLES_CYCLES_MATH_TYPE("SQRT", NODE_MATH_SQRT)
-  PSYCLES_CYCLES_MATH_TYPE("INVERSE_SQRT", NODE_MATH_INV_SQRT)
-  PSYCLES_CYCLES_MATH_TYPE("ABSOLUTE", NODE_MATH_ABSOLUTE)
-  PSYCLES_CYCLES_MATH_TYPE("EXPONENT", NODE_MATH_EXPONENT)
-  PSYCLES_CYCLES_MATH_TYPE("MINIMUM", NODE_MATH_MINIMUM)
-  PSYCLES_CYCLES_MATH_TYPE("MAXIMUM", NODE_MATH_MAXIMUM)
-  PSYCLES_CYCLES_MATH_TYPE("LESS_THAN", NODE_MATH_LESS_THAN)
-  PSYCLES_CYCLES_MATH_TYPE("GREATER_THAN", NODE_MATH_GREATER_THAN)
-  PSYCLES_CYCLES_MATH_TYPE("SIGN", NODE_MATH_SIGN)
-  PSYCLES_CYCLES_MATH_TYPE("COMPARE", NODE_MATH_COMPARE)
-  PSYCLES_CYCLES_MATH_TYPE("SMOOTH_MIN", NODE_MATH_SMOOTH_MIN)
-  PSYCLES_CYCLES_MATH_TYPE("SMOOTH_MAX", NODE_MATH_SMOOTH_MAX)
-  PSYCLES_CYCLES_MATH_TYPE("ROUND", NODE_MATH_ROUND)
-  PSYCLES_CYCLES_MATH_TYPE("FLOOR", NODE_MATH_FLOOR)
-  PSYCLES_CYCLES_MATH_TYPE("CEIL", NODE_MATH_CEIL)
-  PSYCLES_CYCLES_MATH_TYPE("TRUNC", NODE_MATH_TRUNC)
-  PSYCLES_CYCLES_MATH_TYPE("FRACT", NODE_MATH_FRACTION)
-  PSYCLES_CYCLES_MATH_TYPE("MODULO", NODE_MATH_MODULO)
-  PSYCLES_CYCLES_MATH_TYPE("FLOORED_MODULO", NODE_MATH_FLOORED_MODULO)
-  PSYCLES_CYCLES_MATH_TYPE("WRAP", NODE_MATH_WRAP)
-  PSYCLES_CYCLES_MATH_TYPE("SNAP", NODE_MATH_SNAP)
-  PSYCLES_CYCLES_MATH_TYPE("PINGPONG", NODE_MATH_PINGPONG)
-  PSYCLES_CYCLES_MATH_TYPE("SINE", NODE_MATH_SINE)
-  PSYCLES_CYCLES_MATH_TYPE("COSINE", NODE_MATH_COSINE)
-  PSYCLES_CYCLES_MATH_TYPE("TANGENT", NODE_MATH_TANGENT)
-  PSYCLES_CYCLES_MATH_TYPE("ARCSINE", NODE_MATH_ARCSINE)
-  PSYCLES_CYCLES_MATH_TYPE("ARCCOSINE", NODE_MATH_ARCCOSINE)
-  PSYCLES_CYCLES_MATH_TYPE("ARCTANGENT", NODE_MATH_ARCTANGENT)
-  PSYCLES_CYCLES_MATH_TYPE("ARCTAN2", NODE_MATH_ARCTAN2)
-  PSYCLES_CYCLES_MATH_TYPE("SINH", NODE_MATH_SINH)
-  PSYCLES_CYCLES_MATH_TYPE("COSH", NODE_MATH_COSH)
-  PSYCLES_CYCLES_MATH_TYPE("TANH", NODE_MATH_TANH)
-  PSYCLES_CYCLES_MATH_TYPE("RADIANS", NODE_MATH_RADIANS)
-  PSYCLES_CYCLES_MATH_TYPE("DEGREES", NODE_MATH_DEGREES)
-#undef PSYCLES_CYCLES_MATH_TYPE
+  PSYCLES_MATH_TYPE("ADD", NODE_MATH_ADD)
+  PSYCLES_MATH_TYPE("SUBTRACT", NODE_MATH_SUBTRACT)
+  PSYCLES_MATH_TYPE("MULTIPLY", NODE_MATH_MULTIPLY)
+  PSYCLES_MATH_TYPE("DIVIDE", NODE_MATH_DIVIDE)
+  PSYCLES_MATH_TYPE("MULTIPLY_ADD", NODE_MATH_MULTIPLY_ADD)
+  PSYCLES_MATH_TYPE("POWER", NODE_MATH_POWER)
+  PSYCLES_MATH_TYPE("LOGARITHM", NODE_MATH_LOGARITHM)
+  PSYCLES_MATH_TYPE("SQRT", NODE_MATH_SQRT)
+  PSYCLES_MATH_TYPE("INVERSE_SQRT", NODE_MATH_INV_SQRT)
+  PSYCLES_MATH_TYPE("ABSOLUTE", NODE_MATH_ABSOLUTE)
+  PSYCLES_MATH_TYPE("EXPONENT", NODE_MATH_EXPONENT)
+  PSYCLES_MATH_TYPE("MINIMUM", NODE_MATH_MINIMUM)
+  PSYCLES_MATH_TYPE("MAXIMUM", NODE_MATH_MAXIMUM)
+  PSYCLES_MATH_TYPE("LESS_THAN", NODE_MATH_LESS_THAN)
+  PSYCLES_MATH_TYPE("GREATER_THAN", NODE_MATH_GREATER_THAN)
+  PSYCLES_MATH_TYPE("SIGN", NODE_MATH_SIGN)
+  PSYCLES_MATH_TYPE("COMPARE", NODE_MATH_COMPARE)
+  PSYCLES_MATH_TYPE("SMOOTH_MIN", NODE_MATH_SMOOTH_MIN)
+  PSYCLES_MATH_TYPE("SMOOTH_MAX", NODE_MATH_SMOOTH_MAX)
+  PSYCLES_MATH_TYPE("ROUND", NODE_MATH_ROUND)
+  PSYCLES_MATH_TYPE("FLOOR", NODE_MATH_FLOOR)
+  PSYCLES_MATH_TYPE("CEIL", NODE_MATH_CEIL)
+  PSYCLES_MATH_TYPE("TRUNC", NODE_MATH_TRUNC)
+  PSYCLES_MATH_TYPE("FRACT", NODE_MATH_FRACTION)
+  PSYCLES_MATH_TYPE("MODULO", NODE_MATH_MODULO)
+  PSYCLES_MATH_TYPE("FLOORED_MODULO", NODE_MATH_FLOORED_MODULO)
+  PSYCLES_MATH_TYPE("WRAP", NODE_MATH_WRAP)
+  PSYCLES_MATH_TYPE("SNAP", NODE_MATH_SNAP)
+  PSYCLES_MATH_TYPE("PINGPONG", NODE_MATH_PINGPONG)
+  PSYCLES_MATH_TYPE("SINE", NODE_MATH_SINE)
+  PSYCLES_MATH_TYPE("COSINE", NODE_MATH_COSINE)
+  PSYCLES_MATH_TYPE("TANGENT", NODE_MATH_TANGENT)
+  PSYCLES_MATH_TYPE("ARCSINE", NODE_MATH_ARCSINE)
+  PSYCLES_MATH_TYPE("ARCCOSINE", NODE_MATH_ARCCOSINE)
+  PSYCLES_MATH_TYPE("ARCTANGENT", NODE_MATH_ARCTANGENT)
+  PSYCLES_MATH_TYPE("ARCTAN2", NODE_MATH_ARCTAN2)
+  PSYCLES_MATH_TYPE("SINH", NODE_MATH_SINH)
+  PSYCLES_MATH_TYPE("COSH", NODE_MATH_COSH)
+  PSYCLES_MATH_TYPE("TANH", NODE_MATH_TANH)
+  PSYCLES_MATH_TYPE("RADIANS", NODE_MATH_RADIANS)
+  PSYCLES_MATH_TYPE("DEGREES", NODE_MATH_DEGREES)
+#undef PSYCLES_MATH_TYPE
   return std::nullopt;
 }
 
@@ -225,472 +227,6 @@ mix_type(const GraphNode *node) noexcept {
     return NODE_MIX_EXCLUSION;
   }
   return std::nullopt;
-}
-
-[[nodiscard]] float cycles_max(float a, float b) noexcept {
-  return a > b ? a : b;
-}
-
-[[nodiscard]] float cycles_min(float a, float b) noexcept {
-  return a < b ? a : b;
-}
-
-[[nodiscard]] float cycles_clamp(float value, float minimum,
-                                 float maximum) noexcept {
-  return cycles_min(cycles_max(value, minimum), maximum);
-}
-
-[[nodiscard]] Vec3f cycles_gamma(Vec3f color, float gamma) noexcept {
-  if (gamma == 0.0f) {
-    return {1.0f, 1.0f, 1.0f};
-  }
-  if (color.x > 0.0f) {
-    color.x = std::pow(color.x, gamma);
-  }
-  if (color.y > 0.0f) {
-    color.y = std::pow(color.y, gamma);
-  }
-  if (color.z > 0.0f) {
-    color.z = std::pow(color.z, gamma);
-  }
-  return color;
-}
-
-[[nodiscard]] Vec3f cycles_brightness_contrast(Vec3f color,
-                                                float brightness,
-                                                float contrast) noexcept {
-  const auto a = 1.0f + contrast;
-  const auto b = brightness - contrast * 0.5f;
-  color.x = cycles_max(a * color.x + b, 0.0f);
-  color.y = cycles_max(a * color.y + b, 0.0f);
-  color.z = cycles_max(a * color.z + b, 0.0f);
-  return color;
-}
-
-[[nodiscard]] Vec3f cycles_invert(Vec3f color, float factor) noexcept {
-  const Vec3f inverse{1.0f - color.x, 1.0f - color.y, 1.0f - color.z};
-  return {color.x + factor * (inverse.x - color.x),
-          color.y + factor * (inverse.y - color.y),
-          color.z + factor * (inverse.z - color.z)};
-}
-
-[[nodiscard]] Vec3f cycles_rgb_to_hsv(Vec3f rgb) noexcept {
-  const auto cmax = std::fmax(rgb.x, std::fmax(rgb.y, rgb.z));
-  const auto cmin = cycles_min(rgb.x, cycles_min(rgb.y, rgb.z));
-  const auto cdelta = cmax - cmin;
-  auto h = 0.0f;
-  auto s = 0.0f;
-  const auto v = cmax;
-
-  if (cmax != 0.0f) {
-    s = cdelta / cmax;
-  }
-  if (s != 0.0f) {
-    const Vec3f c{(cmax - rgb.x) / cdelta, (cmax - rgb.y) / cdelta,
-                  (cmax - rgb.z) / cdelta};
-    if (rgb.x == cmax) {
-      h = c.z - c.y;
-    } else if (rgb.y == cmax) {
-      h = 2.0f + c.x - c.z;
-    } else {
-      h = 4.0f + c.y - c.x;
-    }
-    h /= 6.0f;
-    if (h < 0.0f) {
-      h += 1.0f;
-    }
-  }
-  return {h, s, v};
-}
-
-[[nodiscard]] Vec3f cycles_hsv_to_rgb(Vec3f hsv) noexcept {
-  auto h = hsv.x;
-  const auto s = hsv.y;
-  const auto v = hsv.z;
-  if (s == 0.0f) {
-    return {v, v, v};
-  }
-  if (h == 1.0f) {
-    h = 0.0f;
-  }
-  h *= 6.0f;
-  const auto i = std::floor(h);
-  const auto f = h - i;
-  const auto p = v * (1.0f - s);
-  const auto q = v * (1.0f - s * f);
-  const auto t = v * (1.0f - s * (1.0f - f));
-  if (i == 0.0f) {
-    return {v, t, p};
-  }
-  if (i == 1.0f) {
-    return {q, v, p};
-  }
-  if (i == 2.0f) {
-    return {p, v, t};
-  }
-  if (i == 3.0f) {
-    return {p, q, v};
-  }
-  if (i == 4.0f) {
-    return {t, p, v};
-  }
-  return {v, p, q};
-}
-
-[[nodiscard]] Vec3f cycles_rgb_to_hsl(Vec3f rgb) noexcept {
-  const auto cmax = std::fmax(rgb.x, std::fmax(rgb.y, rgb.z));
-  const auto cmin = cycles_min(rgb.x, cycles_min(rgb.y, rgb.z));
-  auto h = 0.0f;
-  auto s = 0.0f;
-  const auto l = cycles_min(1.0f, (cmax + cmin) / 2.0f);
-  if (cmax != cmin) {
-    const auto cdelta = cmax - cmin;
-    s = l > 0.5f ? cdelta / (2.0f - cmax - cmin) : cdelta / (cmax + cmin);
-    if (cmax == rgb.x) {
-      h = (rgb.y - rgb.z) / cdelta + (rgb.y < rgb.z ? 6.0f : 0.0f);
-    } else if (cmax == rgb.y) {
-      h = (rgb.z - rgb.x) / cdelta + 2.0f;
-    } else {
-      h = (rgb.x - rgb.y) / cdelta + 4.0f;
-    }
-  }
-  h /= 6.0f;
-  return {h, s, l};
-}
-
-[[nodiscard]] Vec3f cycles_hsl_to_rgb(Vec3f hsl) noexcept {
-  auto nr = std::fabs(hsl.x * 6.0f - 3.0f) - 1.0f;
-  auto ng = 2.0f - std::fabs(hsl.x * 6.0f - 2.0f);
-  auto nb = 2.0f - std::fabs(hsl.x * 6.0f - 4.0f);
-  nr = cycles_clamp(nr, 0.0f, 1.0f);
-  nb = cycles_clamp(nb, 0.0f, 1.0f);
-  ng = cycles_clamp(ng, 0.0f, 1.0f);
-  const auto chroma = (1.0f - std::fabs(2.0f * hsl.z - 1.0f)) * hsl.y;
-  return {(nr - 0.5f) * chroma + hsl.z, (ng - 0.5f) * chroma + hsl.z,
-          (nb - 0.5f) * chroma + hsl.z};
-}
-
-[[nodiscard]] Vec3f cycles_combine_color(NodeCombSepColorType type,
-                                         Vec3f color) noexcept {
-  switch (type) {
-  case NODE_COMBSEP_COLOR_HSV:
-    return cycles_hsv_to_rgb(color);
-  case NODE_COMBSEP_COLOR_HSL:
-    return cycles_hsl_to_rgb(color);
-  case NODE_COMBSEP_COLOR_RGB:
-  default:
-    return color;
-  }
-}
-
-[[nodiscard]] Vec3f cycles_separate_color(NodeCombSepColorType type,
-                                          Vec3f color) noexcept {
-  switch (type) {
-  case NODE_COMBSEP_COLOR_HSV:
-    return cycles_rgb_to_hsv(color);
-  case NODE_COMBSEP_COLOR_HSL:
-    return cycles_rgb_to_hsl(color);
-  case NODE_COMBSEP_COLOR_RGB:
-  default:
-    return color;
-  }
-}
-
-[[nodiscard]] Vec3f cycles_interp(Vec3f a, Vec3f b, float t) noexcept {
-  return {a.x + t * (b.x - a.x), a.y + t * (b.y - a.y),
-          a.z + t * (b.z - a.z)};
-}
-
-[[nodiscard]] Vec3f cycles_mix_blend(float t, Vec3f color1,
-                                     Vec3f color2) noexcept {
-  return cycles_interp(color1, color2, t);
-}
-
-[[nodiscard]] Vec3f cycles_mix_add(float t, Vec3f color1,
-                                   Vec3f color2) noexcept {
-  return cycles_interp(color1,
-                       {color1.x + color2.x, color1.y + color2.y,
-                        color1.z + color2.z},
-                       t);
-}
-
-[[nodiscard]] Vec3f cycles_mix_multiply(float t, Vec3f color1,
-                                        Vec3f color2) noexcept {
-  return cycles_interp(color1,
-                       {color1.x * color2.x, color1.y * color2.y,
-                        color1.z * color2.z},
-                       t);
-}
-
-[[nodiscard]] Vec3f cycles_mix_screen(float t, Vec3f color1,
-                                      Vec3f color2) noexcept {
-  const auto tm = 1.0f - t;
-  return {1.0f - (tm + t * (1.0f - color2.x)) * (1.0f - color1.x),
-          1.0f - (tm + t * (1.0f - color2.y)) * (1.0f - color1.y),
-          1.0f - (tm + t * (1.0f - color2.z)) * (1.0f - color1.z)};
-}
-
-[[nodiscard]] Vec3f cycles_mix_overlay(float t, Vec3f color1,
-                                       Vec3f color2) noexcept {
-  const auto tm = 1.0f - t;
-  auto result = color1;
-  if (result.x < 0.5f) {
-    result.x *= tm + 2.0f * t * color2.x;
-  } else {
-    result.x =
-        1.0f - (tm + 2.0f * t * (1.0f - color2.x)) * (1.0f - result.x);
-  }
-  if (result.y < 0.5f) {
-    result.y *= tm + 2.0f * t * color2.y;
-  } else {
-    result.y =
-        1.0f - (tm + 2.0f * t * (1.0f - color2.y)) * (1.0f - result.y);
-  }
-  if (result.z < 0.5f) {
-    result.z *= tm + 2.0f * t * color2.z;
-  } else {
-    result.z =
-        1.0f - (tm + 2.0f * t * (1.0f - color2.z)) * (1.0f - result.z);
-  }
-  return result;
-}
-
-[[nodiscard]] Vec3f cycles_mix_subtract(float t, Vec3f color1,
-                                        Vec3f color2) noexcept {
-  return cycles_interp(color1,
-                       {color1.x - color2.x, color1.y - color2.y,
-                        color1.z - color2.z},
-                       t);
-}
-
-[[nodiscard]] Vec3f cycles_mix_divide(float t, Vec3f color1,
-                                      Vec3f color2) noexcept {
-  const auto tm = 1.0f - t;
-  auto result = color1;
-  if (color2.x != 0.0f) {
-    result.x = tm * result.x + t * result.x / color2.x;
-  }
-  if (color2.y != 0.0f) {
-    result.y = tm * result.y + t * result.y / color2.y;
-  }
-  if (color2.z != 0.0f) {
-    result.z = tm * result.z + t * result.z / color2.z;
-  }
-  return result;
-}
-
-[[nodiscard]] Vec3f cycles_mix_difference(float t, Vec3f color1,
-                                          Vec3f color2) noexcept {
-  return cycles_interp(color1,
-                       {std::fabs(color1.x - color2.x),
-                        std::fabs(color1.y - color2.y),
-                        std::fabs(color1.z - color2.z)},
-                       t);
-}
-
-[[nodiscard]] Vec3f cycles_mix_exclusion(float t, Vec3f color1,
-                                         Vec3f color2) noexcept {
-  const auto result = cycles_interp(
-      color1,
-      {color1.x + color2.x - 2.0f * color1.x * color2.x,
-       color1.y + color2.y - 2.0f * color1.y * color2.y,
-       color1.z + color2.z - 2.0f * color1.z * color2.z},
-      t);
-  return {cycles_max(result.x, 0.0f), cycles_max(result.y, 0.0f),
-          cycles_max(result.z, 0.0f)};
-}
-
-[[nodiscard]] Vec3f cycles_mix_darken(float t, Vec3f color1,
-                                      Vec3f color2) noexcept {
-  return cycles_interp(color1,
-                       {cycles_min(color1.x, color2.x),
-                        cycles_min(color1.y, color2.y),
-                        cycles_min(color1.z, color2.z)},
-                       t);
-}
-
-[[nodiscard]] Vec3f cycles_mix_lighten(float t, Vec3f color1,
-                                       Vec3f color2) noexcept {
-  return cycles_interp(color1,
-                       {cycles_max(color1.x, color2.x),
-                        cycles_max(color1.y, color2.y),
-                        cycles_max(color1.z, color2.z)},
-                       t);
-}
-
-[[nodiscard]] float cycles_mix_dodge_component(float t, float color1,
-                                               float color2) noexcept {
-  if (color1 != 0.0f) {
-    auto value = 1.0f - t * color2;
-    if (value <= 0.0f) {
-      return 1.0f;
-    }
-    value = color1 / value;
-    return value > 1.0f ? 1.0f : value;
-  }
-  return color1;
-}
-
-[[nodiscard]] Vec3f cycles_mix_dodge(float t, Vec3f color1,
-                                     Vec3f color2) noexcept {
-  return {cycles_mix_dodge_component(t, color1.x, color2.x),
-          cycles_mix_dodge_component(t, color1.y, color2.y),
-          cycles_mix_dodge_component(t, color1.z, color2.z)};
-}
-
-[[nodiscard]] float cycles_mix_burn_component(float t, float color1,
-                                              float color2) noexcept {
-  auto value = 1.0f - t + t * color2;
-  if (value <= 0.0f) {
-    return 0.0f;
-  }
-  value = 1.0f - (1.0f - color1) / value;
-  if (value < 0.0f) {
-    return 0.0f;
-  }
-  if (value > 1.0f) {
-    return 1.0f;
-  }
-  return value;
-}
-
-[[nodiscard]] Vec3f cycles_mix_burn(float t, Vec3f color1,
-                                    Vec3f color2) noexcept {
-  return {cycles_mix_burn_component(t, color1.x, color2.x),
-          cycles_mix_burn_component(t, color1.y, color2.y),
-          cycles_mix_burn_component(t, color1.z, color2.z)};
-}
-
-[[nodiscard]] Vec3f cycles_mix_hue(float t, Vec3f color1,
-                                   Vec3f color2) noexcept {
-  auto result = color1;
-  const auto hsv2 = cycles_rgb_to_hsv(color2);
-  if (hsv2.y != 0.0f) {
-    auto hsv = cycles_rgb_to_hsv(result);
-    hsv.x = hsv2.x;
-    result = cycles_interp(result, cycles_hsv_to_rgb(hsv), t);
-  }
-  return result;
-}
-
-[[nodiscard]] Vec3f cycles_mix_saturation(float t, Vec3f color1,
-                                          Vec3f color2) noexcept {
-  const auto tm = 1.0f - t;
-  auto result = color1;
-  auto hsv = cycles_rgb_to_hsv(result);
-  if (hsv.y != 0.0f) {
-    const auto hsv2 = cycles_rgb_to_hsv(color2);
-    hsv.y = tm * hsv.y + t * hsv2.y;
-    result = cycles_hsv_to_rgb(hsv);
-  }
-  return result;
-}
-
-[[nodiscard]] Vec3f cycles_mix_value(float t, Vec3f color1,
-                                     Vec3f color2) noexcept {
-  const auto tm = 1.0f - t;
-  auto hsv = cycles_rgb_to_hsv(color1);
-  const auto hsv2 = cycles_rgb_to_hsv(color2);
-  hsv.z = tm * hsv.z + t * hsv2.z;
-  return cycles_hsv_to_rgb(hsv);
-}
-
-[[nodiscard]] Vec3f cycles_mix_color(float t, Vec3f color1,
-                                     Vec3f color2) noexcept {
-  auto result = color1;
-  const auto hsv2 = cycles_rgb_to_hsv(color2);
-  if (hsv2.y != 0.0f) {
-    auto hsv = cycles_rgb_to_hsv(result);
-    hsv.x = hsv2.x;
-    hsv.y = hsv2.y;
-    result = cycles_interp(result, cycles_hsv_to_rgb(hsv), t);
-  }
-  return result;
-}
-
-[[nodiscard]] Vec3f cycles_mix_soft_light(float t, Vec3f color1,
-                                          Vec3f color2) noexcept {
-  const auto tm = 1.0f - t;
-  const Vec3f screen{
-      1.0f - (1.0f - color2.x) * (1.0f - color1.x),
-      1.0f - (1.0f - color2.y) * (1.0f - color1.y),
-      1.0f - (1.0f - color2.z) * (1.0f - color1.z)};
-  return {
-      tm * color1.x +
-          t * ((1.0f - color1.x) * color2.x * color1.x +
-               color1.x * screen.x),
-      tm * color1.y +
-          t * ((1.0f - color1.y) * color2.y * color1.y +
-               color1.y * screen.y),
-      tm * color1.z +
-          t * ((1.0f - color1.z) * color2.z * color1.z +
-               color1.z * screen.z)};
-}
-
-[[nodiscard]] Vec3f cycles_mix_linear_light(float t, Vec3f color1,
-                                            Vec3f color2) noexcept {
-  return {color1.x + t * (2.0f * color2.x - 1.0f),
-          color1.y + t * (2.0f * color2.y - 1.0f),
-          color1.z + t * (2.0f * color2.z - 1.0f)};
-}
-
-[[nodiscard]] Vec3f cycles_saturate(Vec3f color) noexcept {
-  return {cycles_clamp(color.x, 0.0f, 1.0f),
-          cycles_clamp(color.y, 0.0f, 1.0f),
-          cycles_clamp(color.z, 0.0f, 1.0f)};
-}
-
-[[nodiscard]] Vec3f fold_color_mix(NodeMix type, float t, Vec3f color1,
-                                   Vec3f color2) noexcept {
-  switch (type) {
-  case NODE_MIX_BLEND:
-    return cycles_mix_blend(t, color1, color2);
-  case NODE_MIX_ADD:
-    return cycles_mix_add(t, color1, color2);
-  case NODE_MIX_MUL:
-    return cycles_mix_multiply(t, color1, color2);
-  case NODE_MIX_SCREEN:
-    return cycles_mix_screen(t, color1, color2);
-  case NODE_MIX_OVERLAY:
-    return cycles_mix_overlay(t, color1, color2);
-  case NODE_MIX_SUB:
-    return cycles_mix_subtract(t, color1, color2);
-  case NODE_MIX_DIV:
-    return cycles_mix_divide(t, color1, color2);
-  case NODE_MIX_DIFF:
-    return cycles_mix_difference(t, color1, color2);
-  case NODE_MIX_EXCLUSION:
-    return cycles_mix_exclusion(t, color1, color2);
-  case NODE_MIX_DARK:
-    return cycles_mix_darken(t, color1, color2);
-  case NODE_MIX_LIGHT:
-    return cycles_mix_lighten(t, color1, color2);
-  case NODE_MIX_DODGE:
-    return cycles_mix_dodge(t, color1, color2);
-  case NODE_MIX_BURN:
-    return cycles_mix_burn(t, color1, color2);
-  case NODE_MIX_HUE:
-    return cycles_mix_hue(t, color1, color2);
-  case NODE_MIX_SAT:
-    return cycles_mix_saturation(t, color1, color2);
-  case NODE_MIX_VAL:
-    return cycles_mix_value(t, color1, color2);
-  case NODE_MIX_COL:
-    return cycles_mix_color(t, color1, color2);
-  case NODE_MIX_SOFT:
-    return cycles_mix_soft_light(t, color1, color2);
-  case NODE_MIX_LINEAR:
-    return cycles_mix_linear_light(t, color1, color2);
-  case NODE_MIX_CLAMP:
-    return cycles_saturate(color1);
-  }
-  return {};
-}
-
-[[nodiscard]] Vec3f fold_color_mix_clamped_factor(NodeMix type, float t,
-                                                  Vec3f color1,
-                                                  Vec3f color2) noexcept {
-  return fold_color_mix(type, cycles_clamp(t, 0.0f, 1.0f), color1, color2);
 }
 
 class UnsupportedNode final : public GraphNode {
@@ -957,7 +493,7 @@ public:
 
 class MathNode final : public GraphNode {
 public:
-  void expand(CyclesGraph &graph) override {
+  void expand(LoweredGraph &graph) override {
     auto *result = output("Value");
     if (!boolean_property(this, "Clamp").value_or(false) ||
         result == nullptr || result->links.empty()) {
@@ -1067,7 +603,7 @@ public:
       const auto color_value =
           literal<Vec3f>(color, scene::SocketType::color);
       if (color_value) {
-        folder.make_constant(cycles_invert(*color_value, *factor_value));
+        folder.make_constant(fold::invert_color(*color_value, *factor_value));
       }
     } else if (*factor_value == 0.0f) {
       folder.bypass(color->link);
@@ -1101,7 +637,7 @@ public:
           literal<Vec3f>(input("Color2"), scene::SocketType::color);
       if (factor && color1 && color2) {
         folder.make_constant_clamp(
-            fold_color_mix_clamped_factor(*type, *factor, *color1, *color2),
+            fold::color_mix_clamped_factor(*type, *factor, *color1, *color2),
             *use_clamp);
       }
     } else {
@@ -1196,9 +732,9 @@ public:
       const auto b = literal<Vec3f>(input("B"), scene::SocketType::color);
       if (factor && a && b) {
         const auto t = *use_clamp
-                           ? cycles_clamp(*factor, 0.0f, 1.0f)
+                           ? fold::clamp(*factor, 0.0f, 1.0f)
                            : *factor;
-        folder.make_constant_clamp(fold_color_mix(*type, t, *a, *b),
+        folder.make_constant_clamp(fold::color_mix(*type, t, *a, *b),
                                    *use_clamp_result);
       }
     } else {
@@ -1260,7 +796,7 @@ public:
           literal<float>(input("B"), scene::SocketType::floating);
       if (factor && a && b) {
         const auto t = *use_clamp
-                           ? cycles_clamp(*factor, 0.0f, 1.0f)
+                           ? fold::clamp(*factor, 0.0f, 1.0f)
                            : *factor;
         folder.make_constant(*a * (1.0f - t) + *b * t);
       }
@@ -1307,7 +843,7 @@ public:
       const auto b = literal<Vec3f>(input("B"), scene::SocketType::vector);
       if (factor && a && b) {
         const auto t = *use_clamp
-                           ? cycles_clamp(*factor, 0.0f, 1.0f)
+                           ? fold::clamp(*factor, 0.0f, 1.0f)
                            : *factor;
         folder.make_constant(
             {a->x * (1.0f - t) + b->x * t,
@@ -1357,7 +893,7 @@ public:
     const auto a = literal<Vec3f>(input("A"), scene::SocketType::vector);
     const auto b = literal<Vec3f>(input("B"), scene::SocketType::vector);
     if (factor && a && b) {
-      const auto t = *use_clamp ? cycles_saturate(*factor) : *factor;
+      const auto t = *use_clamp ? fold::saturate(*factor) : *factor;
       folder.make_constant(
           {a->x * (1.0f - t.x) + b->x * t.x,
            a->y * (1.0f - t.y) + b->y * t.y,
@@ -1398,7 +934,7 @@ public:
       const auto gamma_value =
           literal<float>(gamma, scene::SocketType::floating);
       if (color_value && gamma_value) {
-        folder.make_constant(cycles_gamma(*color_value, *gamma_value));
+        folder.make_constant(fold::apply_gamma(*color_value, *gamma_value));
       }
     } else if (folder.is_one(color) || folder.is_zero(gamma)) {
       folder.make_one();
@@ -1431,7 +967,7 @@ public:
         literal<float>(input("Contrast"), scene::SocketType::floating);
     if (color && bright && contrast) {
       folder.make_constant(
-          cycles_brightness_contrast(*color, *bright, *contrast));
+          fold::brightness_contrast(*color, *bright, *contrast));
     }
   }
 
@@ -1478,9 +1014,9 @@ public:
       return;
     }
     if (*type == NODE_CLAMP_RANGE && *minimum > *maximum) {
-      folder.make_constant(cycles_clamp(*value, *maximum, *minimum));
+      folder.make_constant(fold::clamp(*value, *maximum, *minimum));
     } else {
-      folder.make_constant(cycles_clamp(*value, *minimum, *maximum));
+      folder.make_constant(fold::clamp(*value, *minimum, *maximum));
     }
   }
 
@@ -1513,7 +1049,7 @@ public:
     if (!type || !color) {
       return;
     }
-    const auto separated = cycles_separate_color(*type, *color);
+    const auto separated = fold::separate_color(*type, *color);
     if (folder.output == output("Red")) {
       folder.make_constant(separated.x);
     } else if (folder.output == output("Green")) {
@@ -1554,7 +1090,7 @@ public:
     const auto blue =
         literal<float>(input("Blue"), scene::SocketType::floating);
     if (type && red && green && blue) {
-      folder.make_constant(cycles_combine_color(*type, {*red, *green, *blue}));
+      folder.make_constant(fold::combine_color(*type, {*red, *green, *blue}));
     }
   }
 
@@ -1669,7 +1205,7 @@ public:
 
 } // namespace
 
-void GraphNode::expand(CyclesGraph &) {}
+void GraphNode::expand(LoweredGraph &) {}
 
 void GraphNode::attributes(const GraphAttributeContext &context,
                            AttributeRequestSet &requests) const {
@@ -1757,10 +1293,10 @@ bool GraphNode::has_attribute_dependency() const noexcept { return false; }
 bool GraphNode::is_linear_operation() const noexcept { return false; }
 
 std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
-  if (type == "cycles.synthetic.output") {
+  if (type == lowered_node::output) {
     return std::make_unique<OutputNode>();
   }
-  if (type == cycles_synthetic_mix_closure_weight) {
+  if (type == lowered_node::mix_weights) {
     return std::make_unique<MixClosureWeightNode>();
   }
   if (type == node_type::displacement) {
@@ -1772,7 +1308,7 @@ std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
   if (auto node = make_convert_graph_node(type)) {
     return node;
   }
-  if (type == cycles_synthetic_math || type == node_type::math) {
+  if (type == lowered_node::weight_add || type == node_type::math) {
     return std::make_unique<MathNode>();
   }
   if (type == node_type::invert_color) {

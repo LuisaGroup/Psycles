@@ -12,19 +12,19 @@ class BsdfTableReader {
 public:
     virtual ~BsdfTableReader() noexcept = default;
 
-    [[nodiscard]] virtual luisa::compute::Float cycles_bsdf_data(
+    [[nodiscard]] virtual luisa::compute::Float bsdf_lut_data(
         luisa::compute::Expr<std::uint32_t> index) const noexcept = 0;
 };
 
 namespace detail {
 
-[[nodiscard]] luisa::compute::Float cycles_table_1d(
+[[nodiscard]] luisa::compute::Float sample_lut_1d(
     const BsdfTableReader &reader,
     luisa::compute::Float x,
     luisa::compute::Expr<std::uint32_t> offset,
     std::uint32_t size) noexcept;
 
-[[nodiscard]] luisa::compute::Float cycles_table_2d(
+[[nodiscard]] luisa::compute::Float sample_lut_2d(
     const BsdfTableReader &reader,
     luisa::compute::Float x,
     luisa::compute::Float y,
@@ -32,7 +32,7 @@ namespace detail {
     std::uint32_t x_size,
     std::uint32_t y_size) noexcept;
 
-[[nodiscard]] luisa::compute::Float cycles_table_3d(
+[[nodiscard]] luisa::compute::Float sample_lut_3d(
     const BsdfTableReader &reader,
     luisa::compute::Float x,
     luisa::compute::Float y,

@@ -22,7 +22,7 @@
 //
 // Run with: test_luisa_fallback_parity cuda | dx | vk
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/compiler/svm/types.h>
@@ -102,9 +102,9 @@ plan_2b_on_overrides() noexcept {
 [[nodiscard]] std::vector<float>
 run_cyclic_trig(Device &device, Stream &stream,
                 const std::vector<float> &inputs,
-                const psycles::platform::DeviceFeatureSet &features,
+                const psycles::core::device::FeatureSet &features,
                 std::string_view label) {
-  psycles::platform::RecordingScope recording{features, true};
+  psycles::core::device::RecordingScope recording{features, true};
   Kernel1D kernel = [](BufferFloat in, BufferFloat out) noexcept {
     const auto i = dispatch_x();
     const auto x = in.read(i);
@@ -131,10 +131,10 @@ run_cyclic_trig(Device &device, Stream &stream,
 }
 
 void test_recording_lifetime(Device &device, Stream &stream,
-                             const psycles::platform::DeviceFeatureSet &features) {
-  using psycles::platform::RecordingScope;
+                             const psycles::core::device::FeatureSet &features) {
+  using psycles::core::device::RecordingScope;
   const auto make_probe = [] {
-    return psycles::platform::record_once([] {
+    return psycles::core::device::record_once([] {
       return Callable{[](Float x) noexcept {
         const float mode = RecordingScope::native_sfu() ? 1.0f : 0.0f;
         return make_float2(psycles::platform::fast_math::sine(x), mode);
@@ -178,8 +178,8 @@ void test_recording_lifetime(Device &device, Stream &stream,
 }
 
 void test_cyclic_trig(Device &device, Stream &stream,
-                      const psycles::platform::DeviceFeatureSet &off_features,
-                      const psycles::platform::DeviceFeatureSet &on_features,
+                      const psycles::core::device::FeatureSet &off_features,
+                      const psycles::core::device::FeatureSet &on_features,
                       std::string_view backend) {
   std::vector<float> inputs{0.0f,   0.25f,  0.5f,    -0.25f,
                             100.25f, -37.125f, 1000.375f,
@@ -478,8 +478,8 @@ void test_warp_aggregation(Device &device, Stream &stream,
 // ---------------------------------------------------------------------------
 
 void test_prefetch_l2(Device &device, Stream &stream,
-                      const psycles::platform::DeviceFeatureSet &off_features,
-                      const psycles::platform::DeviceFeatureSet &on_features,
+                      const psycles::core::device::FeatureSet &off_features,
+                      const psycles::core::device::FeatureSet &on_features,
                       std::string_view backend) {
   constexpr std::uint32_t kCount = 256u;
   std::vector<std::uint32_t> input(4096u);
@@ -491,8 +491,8 @@ void test_prefetch_l2(Device &device, Stream &stream,
     order[i] = (i * 167u + 13u) % static_cast<std::uint32_t>(input.size());
   }
 
-  auto run = [&](const psycles::platform::DeviceFeatureSet &features, const char *variant) {
-    psycles::platform::RecordingScope recording{features, true};
+  auto run = [&](const psycles::core::device::FeatureSet &features, const char *variant) {
+    psycles::core::device::RecordingScope recording{features, true};
     Kernel1D kernel = [](BufferUInt input, BufferUInt order,
                          BufferUInt output) noexcept {
       set_block_size(64u);
@@ -553,8 +553,8 @@ void test_prefetch_l2(Device &device, Stream &stream,
 // ---------------------------------------------------------------------------
 
 void test_stream_mem_op(Device &device, Stream &stream,
-                        const psycles::platform::DeviceFeatureSet &off_features,
-                        const psycles::platform::DeviceFeatureSet &on_features,
+                        const psycles::core::device::FeatureSet &off_features,
+                        const psycles::core::device::FeatureSet &on_features,
                         std::string_view backend) {
   constexpr std::uint32_t kSlotCount = 16u;
   std::vector<std::uint32_t> initial(kSlotCount);
@@ -879,8 +879,8 @@ struct DistributionReadback {
 // a separate `current_recording` TLS slot; `RecordingScope`
 // here only affects the DSL recorded inside this function.
 [[nodiscard]] DistributionReadback run_gabor_reference_distribution(
-    Device &device, Stream &stream, const psycles::platform::DeviceFeatureSet &features) {
-  psycles::platform::RecordingScope recording{features, true};
+    Device &device, Stream &stream, const psycles::core::device::FeatureSet &features) {
+  psycles::core::device::RecordingScope recording{features, true};
   constexpr auto pixel_count =
       static_cast<std::size_t>(kBackgroundImportanceMapWidth) *
       kBackgroundImportanceMapHeight;
@@ -945,8 +945,8 @@ struct DistributionReadback {
 
 void test_background_importance_uses_device_features(
     Device &device, Stream &stream,
-    const psycles::platform::DeviceFeatureSet &off_features,
-    const psycles::platform::DeviceFeatureSet &on_features, std::string_view backend) {
+    const psycles::core::device::FeatureSet &off_features,
+    const psycles::core::device::FeatureSet &on_features, std::string_view backend) {
   const auto snapshot = make_background_importance_scene();
   const auto data_off = compile_background_importance_scene(
       device, snapshot, psycles::platform::FeatureToggle::Off,
@@ -962,8 +962,8 @@ void test_background_importance_uses_device_features(
              on_features.shader_sin_2pi,
          std::string{backend} +
              ": On override must match the probed feature policy");
-  expect(data_off->cycles_background_shader_id != ~std::uint32_t{0u} &&
-             data_on->cycles_background_shader_id != ~std::uint32_t{0u},
+  expect(data_off->background_shader_id != ~std::uint32_t{0u} &&
+             data_on->background_shader_id != ~std::uint32_t{0u},
          std::string{backend} +
              ": world shader must be installed as the background closure");
 

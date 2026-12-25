@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "volume.h"
+#include "phase_set.h"
 #include "closure_layout.h"
-#include "../../surfaces/microfacet_closure.h"
+#include "allocation.h"
 #include "../../surfaces/scattering_ops.h"
 
 #include <psycles/compiler/svm/volume_emission.h>
@@ -11,6 +12,7 @@
 
 #include <psycles/render/shaders/nodes/color_nodes.h>
 #include <psycles/render/volumes/volume_phase.h>
+#include <psycles/render/volumes/volume_phase_set.h>
 
 #include <cstddef>
 
@@ -56,6 +58,18 @@ Float3 ClosurePool::volume_fournier_forand_coefficients(
   return make_float3(load_float(index, vl::fournier_forand_c1),
                      load_float(index, vl::fournier_forand_c2),
                      load_float(index, vl::fournier_forand_c3));
+}
+
+void copy_phases(VolumePhaseSet &phases, const ClosurePool &closures) noexcept {
+  phases.assign(closures.count(), [&](const UInt &i, auto append) {
+    const auto from = closures.volume_common(i);
+    const auto scatter =
+        (from.type >= static_cast<unsigned>(CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID)) &
+        (from.type <= static_cast<unsigned>(CLOSURE_VOLUME_DRAINE_ID));
+    $if(scatter) {
+      append(from.type, closures.volume_phase_parameters(i), from.weight, from.sample_weight);
+    };
+  });
 }
 
 namespace detail {
@@ -396,7 +410,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                       const Bool found = stack.try_load_spectral_slot(off, slot_spd);
                       em_spd = spec_select(em_spd, slot_spd, found);
                     };
-                    if (const auto ex = platform::try_const_uint(em_x)) {
+                    if (const auto ex = core::device::try_const_uint(em_x)) {
                       if ((*ex >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
                         try_slot(*ex & 0xffu);
                       }
@@ -418,7 +432,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
               const Float scale = node.scalar(volume_emission::scale);
               $if((scale > 0.f) & (temperature > 0.f) & any(absorption > make_float3(0.f))) {
                 const auto radiance = [&](Float nm) {
-                  return psycles::render::spectra::peak_normalized_planck<DeviceScatteringOps>(nm, temperature);
+                  return psycles::render::spectra::peak_normalized_planck<surfaces::DeviceScatteringOps>(nm, temperature);
                 };
                 // A three-wavelength proxy is retained for the RGB field.
                 // Spectral transport consumes the separate per-lane source.
@@ -440,7 +454,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
               };
             };
             const auto packed = node.word(volume_emission::tag_offset);
-            if (const auto tag = platform::try_const_uint(packed)) {
+            if (const auto tag = core::device::try_const_uint(packed)) {
               if (((*tag >> volume_emission::tag_shift) & 0xffu) ==
                   volume_emission::peak_blackbody) {
                 thermal();
@@ -553,7 +567,7 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                     const Bool found = stack.try_load_spectral_slot(off, slot_spd);
                     em_spd = spec_select(em_spd, slot_spd, found);
                   };
-                  if (const auto ex = platform::try_const_uint(em_x)) {
+                  if (const auto ex = core::device::try_const_uint(em_x)) {
                     if ((*ex >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
                       try_slot(*ex & 0xffu);
                     }

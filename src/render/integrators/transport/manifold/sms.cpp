@@ -5,7 +5,7 @@
 #include "../../../samplers/pcg.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>
@@ -48,7 +48,7 @@ public:
 
     $outline_with_name(outline_name) {
       // Per-task 32-bit PCG PRNG.
-      UInt rng_state = platform::lookup3::hash(
+      UInt rng_state = core::device::lookup3::hash(
           task.rng_hash ^ (task.pixel * 0x9e3779b1u + 0x517cc1b7u),
           task.rng_offset ^ (task.path_depth * 0x85ebca6bu),
           task.sample_index ^ 0x27d4eb2fu) | 1u;
@@ -116,7 +116,7 @@ public:
                       sd, transforms, vertices, normals, bf, v);
                   v.inst = hit.inst;
                   v.prim = hit.prim;
-                  v.cycles_object = hit.cycles_object;
+                  v.shader_object = hit.shader_object;
 
                   const auto is_refl = want_fixed_refl;
                   Float eta_d = select(sel.refr_eta_d, 1.0f, is_refl);
@@ -256,9 +256,9 @@ public:
               $else { hi = mid; };
             };
             const auto rec = caster_tris->read(lo);
-            out_cobj = rec.cycles_object_index;
+            out_cobj = rec.source_object_index;
             const auto inst = scene->instance_buffer->read(rec.instance_id);
-            const auto cprim = inst.cycles_primitive_offset + rec.primitive_id;
+            const auto cprim = inst.source_primitive_offset + rec.primitive_id;
             const auto indices = ctx.kg_caster.triangle_vertex_indices(cprim);
             const auto obj =
                 scene->shader_runtime->objects->read_object(out_cobj);
@@ -277,9 +277,9 @@ public:
                  static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED)) != 0u;
             $if(!tfm_applied) {
               const auto o2w = shaders::detail::unpack_transform(obj.tfm);
-              p0 = platform::transform::point(o2w, p0);
-              p1 = platform::transform::point(o2w, p1);
-              p2 = platform::transform::point(o2w, p2);
+              p0 = core::transform::point(o2w, p0);
+              p1 = core::transform::point(o2w, p1);
+              p2 = core::transform::point(o2w, p2);
             };
             const auto s_b = sqrt(ub0);
             const auto b0 = 1.0f - s_b;
@@ -428,7 +428,7 @@ public:
                   scene, seed_ray, skip_inst, skip_prim,
                   surfaces::ray::invalid_primitive,
                   surfaces::ray::invalid_primitive, cur_target_cobj,
-                  task.light_cycles_object, local_ooc_ptr);
+                  task.light_object_index, local_ooc_ptr);
               cur_target_cobj = surfaces::ray::invalid_primitive;
               if (local_ooc_ptr != nullptr) {
                 $if(local_ooc_miss != ooc_invalid_geometry) {
@@ -705,7 +705,7 @@ public:
                                      .prim = vi.prim,
                                      .bary = vi.bary,
                                      .t = seg_d,
-                                     .cycles_object = vi.cycles_object,
+                                     .shader_object = vi.shader_object,
                                      .object_flags = 0u};
                   CasterVertexVar unused_v{};
                   SampledSpectrum vert_w = SampledSpectrum::zero(ctx.spec_dim);

@@ -117,7 +117,7 @@ bool run(const char *program, const char *backend) {
                                     .parameters = parameters};
     PathSampleContext sample{.invocation = invocation};
     sample.ray = make_ray(origin, direction, minimum, f::maximum);
-    sample.cycles_path_visibility = visibility;
+    sample.path_visibility = visibility;
     sample.previous_mis_origin_normal = make_float3(0, 0, 1);
     UInt step = 0u;
     Var<CommittedHit> hit;
@@ -150,7 +150,7 @@ bool run(const char *program, const char *backend) {
     UInt mask = 0u;
     $for(visibility, 32u) {
       const auto flag = select(0u, path::flag_reflect, i >= 32u);
-      $if(cycles_light_shader_visible(shader_flags, visibility, flag)) {
+      $if(light_shader_visible(shader_flags, visibility, flag)) {
         mask |= 1u << visibility;
       };
     };
@@ -392,7 +392,7 @@ bool run(const char *program, const char *backend) {
                                       .parameters = parameters};
       PathSampleContext sample{.invocation = invocation};
       sample.ray = make_ray(o.xyz(), d.xyz(), o.w, f::maximum);
-      sample.cycles_path_visibility = path::visibility_camera;
+      sample.path_visibility = path::visibility_camera;
       sample.previous_mis_origin_normal = make_float3(0.0f, 0.0f, 1.0f);
       UInt step = 0u;
       Var<CommittedHit> hit;

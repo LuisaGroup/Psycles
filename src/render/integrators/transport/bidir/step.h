@@ -55,6 +55,7 @@ struct SubpathEdge {
     v.emission = hit.Le;
     v.wo = -direction;
     v.beta = beta;
+    v.incident_history = previous.scattered_history;
     v.pdf_fwd = forward_density(v);
     v.pdf_rev = 0.0f;
     v.spec_eta = 1.0f;
@@ -74,6 +75,7 @@ struct SubpathEdge {
     v.ns = -direction;
     v.wo = -direction;
     v.beta = beta;
+    v.incident_history = previous.scattered_history;
     v.pdf_fwd = pdf;
     v.pdf_rev = 0.0f;
     v.spec_eta = 1.0f;

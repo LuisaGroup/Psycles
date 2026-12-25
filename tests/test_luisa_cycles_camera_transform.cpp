@@ -1,4 +1,5 @@
 #include "cycles_camera_transform_fixture.h"
+#include <psycles/core/device/pack.h>
 #include "../src/render/shaders/context/kernel_globals.h"
 #include "../src/render/shaders/context/light.h"
 
@@ -28,8 +29,8 @@ bool run(const char *program, const char *backend) {
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   scene->shader_runtime->geometry = std::make_unique<GeometryRuntime>();
   scene->shader_runtime->objects = std::make_unique<ObjectRuntime>();
-  scene->cycles_background_shader_id = 0u;
-  scene->cycles_background_object_index = 0u;
+  scene->background_shader_id = 0u;
+  scene->source_background_object_index = 0u;
   scene->shader_runtime->kernel_shader_buffer =
       device.create_buffer<abi::KernelShader>(1u);
   // The production setup records both sides of its runtime background branch.
@@ -91,9 +92,9 @@ bool run(const char *program, const char *backend) {
   for (auto i = 0u; i < camera_transform_cases.size(); ++i) {
     const auto &input = camera_transform_cases[i];
     RenderKernelParameters parameters{};
-    parameters.camera_transform = to_luisa(input.camera_to_world);
-    parameters.camera_inverse_transform = to_luisa(
-        psycles::core::inverse_affine_transform(input.camera_to_world));
+    parameters.camera_transform = psycles::core::device::pack(input.camera_to_world);
+    parameters.camera_inverse_transform = psycles::core::device::pack(
+        psycles::core::transform::inverse_affine(input.camera_to_world));
     parameters.full_width = parameters.full_height = 1u;
     parameters.camera_ortho_vertical_span = 2.0f;
     // The oracle supplies a unit-aspect orthographic worldtondc. Production
@@ -106,7 +107,7 @@ bool run(const char *program, const char *backend) {
     parameters.camera_world_to_ndc[3].x += 0.5f;
     parameters.camera_world_to_ndc[3].y += 0.5f;
     std::array<luisa::float4, 5u> actual{};
-    stream << shader(parameters, to_luisa(input.position), output).dispatch(1u)
+    stream << shader(parameters, psycles::core::device::pack(input.position), output).dispatch(1u)
            << output.copy_to(actual.data()) << synchronize();
     unsigned scenario{};
     oracle >> scenario;

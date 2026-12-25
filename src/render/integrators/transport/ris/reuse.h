@@ -151,7 +151,7 @@ inline void restir_compile_reuse_kernels(
       Float3 ro = make_float3(0.0f);
       Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
       Float rtmax = 0.0f;
-      restir_eval_di_prefix_factor(y_p, y_ng, y_beta, f_r, pdf_r, sdi, v_ok, A_val, ro, rd, rtmax);
+      shifted_prefix<RestirDiGeomGpu>(y_p, y_ng, y_beta, f_r, pdf_r, sdi, 0.0f, v_ok, A_val, ro, rd, rtmax);
       $if(v_ok) {
         const UInt vslot = counters.atomic(0u).fetch_add(1u);
         $if(vslot < vis_cap) {
@@ -182,7 +182,7 @@ inline void restir_compile_reuse_kernels(
         Float3 ro = make_float3(0.0f);
         Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
         Float rtmax = 0.0f;
-        restir_eval_rc_prefix_factor(y_p, y_ng, y_beta, f_r, pdf_r, sgi, d_min, v_ok, A_val, ro, rd, rtmax);
+        shifted_prefix<RestirGiGeomGpu>(y_p, y_ng, y_beta, f_r, pdf_r, sgi, d_min, v_ok, A_val, ro, rd, rtmax);
         $if(v_ok) {
           const UInt vslot = counters.atomic(0u).fetch_add(1u);
           $if(vslot < vis_cap) {
@@ -235,7 +235,7 @@ inline void restir_compile_reuse_kernels(
       UInt tid = dispatch_x();
       $while(tid < n) {
         const UInt pix = nonlamb_queue.read(tid);
-        const UInt py = psycles::platform::fast_div_u32(pix, w_mul, w_shift);
+        const UInt py = psycles::core::device::fast_div_u32(pix, w_mul, w_shift);
         const UInt px = pix - py * w;
         const Float4 ng_d_dst = prim_ng_depth.read(pix);
         const UInt fb_dst = prim_fb.read(pix);
@@ -344,7 +344,7 @@ inline void restir_compile_reuse_kernels(
           m_pair_out.write(pix, mp_q);
         }
         $else {
-          const UInt py = platform::fast_div_u32(
+          const UInt py = core::device::fast_div_u32(
               pix, layout.window_width_div_mul, layout.window_width_div_shift);
           const UInt px = pix - py * w;
           const UInt raster = sensors::full_raster_pixel(layout, px, py);

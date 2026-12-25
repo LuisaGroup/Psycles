@@ -875,7 +875,7 @@ struct OocInstancePartitionCache::Impl {
         // Non-opaque candidates run the exact global primitive self-exclusion test.
         mod.set_opaque(false);
         mod.set_user_id(tpl.template_object_index);
-        slot.scratch_instance_meta[i] = luisa::make_uint2(rec.global_id, tpl.cycles_primitive_offset);
+        slot.scratch_instance_meta[i] = luisa::make_uint2(rec.global_id, tpl.source_primitive_offset);
       }
     }
     // Slot state belongs to this cache. Submit the dense descriptors directly,
@@ -918,7 +918,7 @@ struct OocInstancePartitionCache::Impl {
               mod.set_user_id(tpl.template_object_index);
               primitive_changed = true;
             }
-            bank.scratch_instance_meta[base + i] = luisa::make_uint2(rec.global_id, tpl.cycles_primitive_offset);
+            bank.scratch_instance_meta[base + i] = luisa::make_uint2(rec.global_id, tpl.source_primitive_offset);
           } else {
             if (first) {
               mod.set_primitive(templates[0].mesh_handle);
@@ -1245,7 +1245,7 @@ struct OocInstancePartitionCache::Impl {
       partition_storage::for_each_bank_record(set, host_page_order, starts[b], count, [&](std::uint32_t i, const auto &rec) {
         LUISA_ASSERT(rec.template_index < templates.size(), "Invalid mapped template index.");
         const auto &tpl = templates[rec.template_index];
-        out[4u * i] = luisa::make_uint4(rec.global_id, tpl.cycles_primitive_offset,
+        out[4u * i] = luisa::make_uint4(rec.global_id, tpl.source_primitive_offset,
                                         tpl.template_object_index, 0u);
         const auto &m = rec.transform_3x4;
         const auto transform = luisa::make_float4x4(

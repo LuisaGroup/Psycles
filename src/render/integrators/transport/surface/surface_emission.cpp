@@ -16,8 +16,8 @@ void emit_surface_emission(
   auto &point = surface.point;
   auto &ray = sample.ray;
   auto &hit_position = surface.hit_position;
-  auto &cycles_object_index = surface.cycles_object_index;
-  auto &cycles_primitive_index = surface.cycles_primitive_index;
+  auto &source_object_index = surface.source_object_index;
+  auto &source_primitive_index = surface.source_primitive_index;
   auto &path_step = bounce.path_step;
   auto &throughput = sample.throughput;
   auto &path_depth = sample.path_depth;
@@ -25,7 +25,7 @@ void emit_surface_emission(
   auto &previous_bsdf_pdf = sample.previous_bsdf_pdf;
   auto &previous_mis_origin_normal = sample.previous_mis_origin_normal;
   auto &previous_light_tree_dt = sample.previous_light_tree_dt;
-  auto &cycles_path_visibility = sample.cycles_path_visibility;
+  auto &path_visibility = sample.path_visibility;
   auto &path_flags = sample.path_flags;
   const auto &forward_light_weight =
       config.light_transport.forward_light_weight;
@@ -103,10 +103,10 @@ void emit_surface_emission(
                                   scene->triangle_area_pdf;
           if (config.use_light_tree) {
             const auto emitter_id = config.light_tree.triangle_emitter(
-                cycles_object_index, cycles_primitive_index);
+                source_object_index, source_primitive_index);
             forward_selection_pdf = config.light_tree.forward_pdf(
                 emitter_id, ray->origin(), previous_mis_origin_normal,
-                previous_light_tree_dt, cycles_path_visibility, path_flags);
+                previous_light_tree_dt, path_visibility, path_flags);
           }
           const auto light_pdf = emissive_triangle.from_intersection(
               forward_selection_pdf, surface.emission_sampling, ray->origin(),

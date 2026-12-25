@@ -1,12 +1,12 @@
 #pragma once
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/render/schedule/recording_options.h>
 
 namespace psycles::render {
 
 [[nodiscard]] inline RecordingOptions recording_options() noexcept {
-  if (const auto *options = platform::RecordingScope::policy<RecordingOptions>()) {
+  if (const auto *options = core::device::RecordingScope::policy<RecordingOptions>()) {
     return *options;
   }
   return {};

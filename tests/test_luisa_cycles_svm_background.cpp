@@ -71,8 +71,8 @@ bool run(const char *program, const char *backend) {
   records[1].flags = records[2].flags = svm_abi::SD_HAS_CONSTANT_EMISSION;
   records[2].constant_emission = {0.25f, -0.5f, 2.0f};
   r.kernel_shader_buffer = upload(device, stream, records);
-  scene->cycles_background_shader_id = background_shader;
-  scene->cycles_background_object_index = 13u;
+  scene->background_shader_id = background_shader;
+  scene->source_background_object_index = 13u;
   scene->background_map_weight = 1.0f;
   scene->background_map_width = background_width;
   scene->background_map_height = background_height;
@@ -129,7 +129,7 @@ bool run(const char *program, const char *backend) {
           *scene, origin, direction, differential, time, state.visibility, evaluation);
       if (mode == 1u) {
         Var<DirectLightTaskCall> task;
-        task.light_object = scene->cycles_background_object_index;
+        task.light_object = scene->source_background_object_index;
         task.ray_origin = origin; task.ray_direction = direction;
         task.ray_dD = differential; task.ray_time = time;
         sd = setup_light_shader_data(scene, kg, task, params).shader_data;
@@ -253,7 +253,7 @@ bool run(const char *program, const char *backend) {
   // These shader IDs have no jump entries. Even constant black must take the
   // KernelShader fast path, not execute an out-of-range SVM stream.
   for (unsigned constant = 1u; constant <= 2u; ++constant) {
-    scene->cycles_background_shader_id = constant | background_shader;
+    scene->background_shader_id = constant | background_shader;
     scene->background_guided_sun_weight = 0.0f;
     Kernel1D kernel = [scene](BufferFloat4 out) {
       Var<RenderKernelParameters> params;
@@ -425,8 +425,8 @@ bool run(const char *program, const char *backend) {
   r.word_buffer = upload(device, stream, table.table.words);
   r.kernel_shader_buffer = upload(device, stream, table.kernel_shaders);
   r.compilation = std::move(table);
-  scene->cycles_background_shader_id = background_shader;
-  scene->cycles_background_object_index = 13u;
+  scene->background_shader_id = background_shader;
+  scene->source_background_object_index = 13u;
   scene->background_map_weight = 1.0f;
   scene->background_map_width = width;
   scene->background_map_height = height;

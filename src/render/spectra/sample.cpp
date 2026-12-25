@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/render/spectra/sample.h>
 
 #include <algorithm>
@@ -33,7 +33,7 @@ namespace {
 
 [[nodiscard]] Callable<luisa::float4(luisa::float4)>
 visible_wavelength_pdfs_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Float4 lambdas) noexcept {
       constexpr float a = static_cast<float>(wavelength_sample_a);
       constexpr float center = static_cast<float>(wavelength_sample_center);
@@ -44,14 +44,14 @@ visible_wavelength_pdfs_callable() noexcept {
                          (lambdas <= spectral_lambda_max);
       return select(make_float4(0.0f), pdf, valid);
     }};
-    result.set_name("cycles_visible_wavelength_pdfs");
+    result.set_name("visible_wavelength_pdfs");
     return result;
   });
 }
 
 [[nodiscard]] Callable<luisa::float4(float)>
 sample_visible_wavelengths_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Float u_lambda) noexcept {
       const auto u = wrap_fract_stratified(u_lambda);
       constexpr float inv_a = static_cast<float>(1.0 / wavelength_sample_a);
@@ -73,7 +73,7 @@ sample_visible_wavelengths_callable() noexcept {
                 spectral_lambda_min, spectral_lambda_max);
       return make_float4(l0, l1, l2, l3);
     }};
-    result.set_name("cycles_sample_visible_wavelengths");
+    result.set_name("sample_visible_wavelengths");
     return result;
   });
 }
@@ -81,7 +81,7 @@ sample_visible_wavelengths_callable() noexcept {
 [[nodiscard]] Callable<luisa::float3(
     Buffer<luisa::float4>, float)>
 sample_xyz3_lambdas_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cdfinv_buf, Float u) noexcept {
       constexpr float max_idx = static_cast<float>(xyz3_cdfinv_lut_count - 1u);
       const auto pos = clamp(u, 0.0f, 1.0f) * max_idx;
@@ -93,7 +93,7 @@ sample_xyz3_lambdas_callable() noexcept {
                    make_float3(spectral_lambda_min),
                    make_float3(spectral_lambda_max));
     }};
-    result.set_name("cycles_sample_xyz3_lambdas");
+    result.set_name("sample_xyz3_lambdas");
     return result;
   });
 }
@@ -101,7 +101,7 @@ sample_xyz3_lambdas_callable() noexcept {
 [[nodiscard]] Callable<luisa::float3(
     Buffer<luisa::float4>, float)>
 xyz3_collapse_weight_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> collapse_buf,
                        Float lambda_nm) noexcept {
       constexpr float max_idx =
@@ -117,7 +117,7 @@ xyz3_collapse_weight_callable() noexcept {
       const auto b = collapse_buf.read(i0 + 1u).xyz();
       return max(lerp(a, b, frac), make_float3(0.0f));
     }};
-    result.set_name("cycles_xyz3_collapse_weight");
+    result.set_name("xyz3_collapse_weight");
     return result;
   });
 }

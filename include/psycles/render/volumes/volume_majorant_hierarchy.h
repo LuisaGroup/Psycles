@@ -29,7 +29,7 @@ inline constexpr float
 // Current Cycles ShaderFlag ABI. Keeping the mask beside the root contract
 // makes host planning and device lookup share one authoritative identity.
 inline constexpr std::uint32_t
-    volume_majorant_cycles_shader_mask =
+    volume_majorant_shader_mask =
         scene::abi::shader_mask;
 
 struct VolumeMajorantExtrema {

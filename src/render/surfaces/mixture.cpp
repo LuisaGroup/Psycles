@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "mixture.h"
+#include <psycles/render/shaders/context/shader.h>
 
 #include <psycles/render/shaders/closures/closure.h>
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 namespace closure = ::psycles::render::shaders::closure;
@@ -30,47 +31,12 @@ namespace closure = ::psycles::render::shaders::closure;
   return closure::is_bsdf_or_bssrdf(type);
 }
 
-Float3 surface_shader_apply_holdout(ShaderData &sd) noexcept {
-  namespace abi = compiler::svm;
-  Float3 weight = make_float3(0.0f);
-  $if((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u) {
-    $if(((sd.flag & unsigned(abi::SD_TRANSPARENT)) != 0u) &
-        ((sd.flag & unsigned(abi::SD_HAS_ONLY_VOLUME)) == 0u)) {
-      weight = make_float3(1.0f) - sd.closure_transparent_extinction;
-      if (sd.closure != nullptr) {
-        UInt index = 0u;
-        $while(index < sd.closure->count()) {
-          $if(sd.closure->common(index).type != unsigned(abi::CLOSURE_BSDF_TRANSPARENT_ID)) {
-            sd.closure->set_type(index, unsigned(abi::NBUILTIN_CLOSURES));
-          };
-          index += 1u;
-        };
-      }
-      // Keep the original integer subtraction, not a set-difference rewrite.
-      // Cycles 5.2.1 SD_CLOSURE_FLAGS does not include SD_TRANSPARENT.
-      sd.flag &= ~unsigned(abi::SD_CLOSURE_FLAGS - (abi::SD_TRANSPARENT | abi::SD_BSDF));
-    }
-    $else { weight = make_float3(1.0f); };
-  }
-  $else {
-    if (sd.closure != nullptr) {
-      UInt index = 0u;
-      $while(index < sd.closure->count()) {
-        const auto sc = sd.closure->common(index);
-        $if(sc.type == unsigned(abi::CLOSURE_HOLDOUT_ID)) { weight += sc.weight; };
-        index += 1u;
-      };
-    }
-  };
-  return weight;
-}
-
 namespace {
 
-[[nodiscard]] SurfaceShaderBsdfEval zero_evaluation(
+[[nodiscard]] MixtureEvaluation zero_evaluation(
     std::uint32_t spectral_dim = 0u, bool spectral = false,
     bool lane_pdf = false) noexcept {
-  SurfaceShaderBsdfEval out{.diffuse = make_float3(0.0f),
+  MixtureEvaluation out{.diffuse = make_float3(0.0f),
                             .glossy = make_float3(0.0f),
                             .sum = make_float3(0.0f),
                             .pdf = 0.0f,
@@ -87,8 +53,8 @@ namespace {
 }
 
 template <typename Vec>
-void bsdf_eval_accum(SurfaceShaderBsdfEval &result,
-                     const ShaderClosureCommon &common, Expr<luisa::float3> wo,
+void bsdf_eval_accum(MixtureEvaluation &result,
+                     const shaders::ShaderClosureCommon &common, Expr<luisa::float3> wo,
                      const Vec &value) noexcept {
   if constexpr (std::is_same_v<Vec, SampledSpectrum>) {
     $if(closure::is_bsdf_diffuse(common.type)) { *result.spectral_diffuse += value; }
@@ -108,8 +74,8 @@ void bsdf_eval_accum(SurfaceShaderBsdfEval &result,
 }
 
 [[nodiscard]] SampledSpectrum closure_spectral_weight(
-    const ClosurePool &pool, Expr<std::uint32_t> index,
-    const ShaderClosureCommon &common, const SpectrumInstance &spectrum,
+    const shaders::ClosurePool &pool, Expr<std::uint32_t> index,
+    const shaders::ShaderClosureCommon &common, const SpectrumInstance &spectrum,
     const SampledWavelengths &swl) noexcept {
   const auto upsampled = spectrum.decode_reflectance_eval(common.weight, swl);
   if (!pool.is_spectral()) {
@@ -120,24 +86,24 @@ void bsdf_eval_accum(SurfaceShaderBsdfEval &result,
 }
 
 [[nodiscard]] Bool
-surface_shader_exclude(Expr<std::uint32_t> type,
+excluded_by_light(Expr<std::uint32_t> type,
                        Expr<std::uint32_t> light_shader_flags) noexcept {
   Bool result = false;
-  $if((light_shader_flags & shader_exclude_any) != 0u) {
-    $if(((light_shader_flags & shader_exclude_diffuse) != 0u) &
+  $if((light_shader_flags & shaders::shader_exclude_any) != 0u) {
+    $if(((light_shader_flags & shaders::shader_exclude_diffuse) != 0u) &
         closure::is_bsdf_diffuse(type)) {
       result = true;
     };
-    $if(((light_shader_flags & shader_exclude_glossy) != 0u) &
+    $if(((light_shader_flags & shaders::shader_exclude_glossy) != 0u) &
         closure::is_bsdf_glossy(type)) {
       result = true;
     };
-    $if(((light_shader_flags & shader_exclude_transmit) != 0u) &
+    $if(((light_shader_flags & shaders::shader_exclude_transmit) != 0u) &
         closure::is_bsdf_transmission(type)) {
       result = true;
     };
     constexpr auto exclude_glass =
-        shader_exclude_transmit | shader_exclude_glossy;
+        shaders::shader_exclude_transmit | shaders::shader_exclude_glossy;
     $if(((light_shader_flags & exclude_glass) == exclude_glass) &
         (closure::is_glass(type) | closure::is_scattering_glass(type))) {
       result = true;
@@ -157,10 +123,10 @@ surface_shader_exclude(Expr<std::uint32_t> type,
  * latter seeds all four sums with the selected closure and skips its index.
  * That algebraic identity is the reason this helper accepts explicit seeds
  * instead of maintaining two nearly-identical implementations. */
-[[nodiscard]] SurfaceShaderBsdfEval surface_shader_bsdf_eval_mis(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+[[nodiscard]] MixtureEvaluation evaluate_mixture_mis(
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     Expr<luisa::float3> wo, Expr<std::uint32_t> skip_index, Expr<bool> has_skip,
-    Expr<std::uint32_t> light_shader_flags, SurfaceShaderBsdfEval result,
+    Expr<std::uint32_t> light_shader_flags, MixtureEvaluation result,
     Expr<float> sum_pdf, Expr<float> sum_sample_weight,
     Expr<float> sum_pdf_roughness_squared,
     ClosureTypeMask closure_types, BsdfTransport transport,
@@ -210,7 +176,7 @@ surface_shader_exclude(Expr<std::uint32_t> type,
           const auto evaluation = bsdf_eval_spectral(
               kernel_globals, shader_data, index, wo, spec, swl, closure_types, transport);
           $if(evaluation.pdf != 0.0f) {
-            $if(!surface_shader_exclude(common.type, light_shader_flags)) {
+            $if(!excluded_by_light(common.type, light_shader_flags)) {
               add(evaluation.value *
                   closure_spectral_weight(pool, index, common, spec, swl));
             };
@@ -229,7 +195,7 @@ surface_shader_exclude(Expr<std::uint32_t> type,
           const auto evaluation =
               bsdf_eval(kernel_globals, shader_data, index, wo, closure_types, transport);
           $if(evaluation.pdf != 0.0f) {
-            $if(!surface_shader_exclude(common.type, light_shader_flags)) {
+            $if(!excluded_by_light(common.type, light_shader_flags)) {
               add(evaluation.value * common.weight);
             };
             const auto weighted_pdf = evaluation.pdf * common.sample_weight;
@@ -268,48 +234,9 @@ surface_shader_exclude(Expr<std::uint32_t> type,
 
 } // namespace
 
-void surface_shader_initialize_closures(
-    ClosurePool &pool, Expr<std::uint32_t> path_visibility,
-    Expr<std::uint32_t> path_flag) noexcept {
-  const auto stores_closures =
-      ((path_visibility & path_ray_visibility_shadow) == 0u) &
-      ((path_flag & (path_ray_terminate | path_ray_emission)) == 0u);
-  pool.set_left(select(
-      0u, static_cast<std::uint32_t>(pool.capacity()), stores_closures));
-}
-
-void surface_shader_prepare_closures(
-    ShaderData &shader_data, Expr<float> blur_roughness,
-    ClosureTypeMask closure_types) noexcept {
-  $if(blur_roughness > 0.0f) {
-    auto &pool = *shader_data.closure;
-    if (pool.capacity() <= 1u) {
-      $if(pool.count() != 0u) {
-        const auto t = pool.closure_type(0u);
-        $if(closure::is_bsdf(t)) {
-          bsdf_blur(pool, 0u, blur_roughness, closure_types);
-        };
-      };
-    } else {
-      UInt index = 0u;
-      $while(index < pool.count()) {
-        const auto t = pool.closure_type(index);
-        $if(closure::is_bsdf(t)) {
-          bsdf_blur(pool, index, blur_roughness, closure_types);
-        };
-        index += 1u;
-      };
-    }
-    shader_data.flag |= select(
-        0u, shader_data_bsdf_has_eval,
-        blur_roughness * blur_roughness >
-            closure::microfacet_singular_alpha_product);
-  };
-}
-
-SurfaceShaderBsdfEval
-surface_shader_bsdf_eval(const KernelGlobals &kernel_globals,
-                         ShaderData &shader_data, Expr<luisa::float3> wo,
+MixtureEvaluation
+evaluate_mixture(const shaders::KernelGlobals &kernel_globals,
+                         shaders::ShaderData &shader_data, Expr<luisa::float3> wo,
                          Expr<std::uint32_t> light_shader_flags,
                          ClosureTypeMask closure_types, BsdfTransport transport,
                          UInt *contributing_sides) noexcept {
@@ -317,23 +244,23 @@ surface_shader_bsdf_eval(const KernelGlobals &kernel_globals,
   const std::uint32_t spectral_dim =
       spectral ? shader_data.spectrum->dimension() : 0u;
   const bool lane_pdf = spectral && kernel_globals.xyz3_rough_dispersion();
-  auto result = surface_shader_bsdf_eval_mis(
+  auto result = evaluate_mixture_mis(
       kernel_globals, shader_data, wo, 0u, false, light_shader_flags,
       zero_evaluation(spectral_dim, spectral, lane_pdf), 0.0f, 0.0f, 0.0f,
       closure_types, transport, false, std::nullopt, contributing_sides);
   result.pdf =
-      select(0.0f, result.pdf, (light_shader_flags & shader_use_mis) != 0u);
+      select(0.0f, result.pdf, (light_shader_flags & shaders::shader_use_mis) != 0u);
   if (result.spectral_lane_pdf.has_value()) {
     *result.spectral_lane_pdf =
         spec_select(SampledSpectrum::zero(spectral_dim),
                     *result.spectral_lane_pdf,
-                    (light_shader_flags & shader_use_mis) != 0u);
+                    (light_shader_flags & shaders::shader_use_mis) != 0u);
   }
   return result;
 }
 
-SurfaceShaderClosurePick
-surface_shader_bsdf_bssrdf_pick(const ShaderData &shader_data,
+ClosurePick
+pick_closure(const shaders::ShaderData &shader_data,
                                 Expr<luisa::float3> random, ClosureDomain domain) noexcept {
   const auto &pool = *shader_data.closure;
   if (pool.capacity() <= 1u) {
@@ -399,7 +326,7 @@ surface_shader_bsdf_bssrdf_pick(const ShaderData &shader_data,
 
 template <typename WeightT>
 [[nodiscard]] WeightT scale_bssrdf_sample_weight(
-    const ClosurePool &pool, WeightT weight,
+    const shaders::ClosurePool &pool, WeightT weight,
     Expr<float> selected_sample_weight) noexcept {
   if (pool.capacity() <= 1u) {
     return weight;
@@ -419,16 +346,16 @@ template <typename WeightT>
   return weight;
 }
 
-Float3 surface_shader_bssrdf_sample_weight(
-    const ShaderData &shader_data, Expr<std::uint32_t> closure_index) noexcept {
+Float3 bssrdf_sample_weight(
+    const shaders::ShaderData &shader_data, Expr<std::uint32_t> closure_index) noexcept {
   const auto &pool = *shader_data.closure;
   const auto selected = pool.common(closure_index);
   return scale_bssrdf_sample_weight(pool, selected.weight,
                                     selected.sample_weight);
 }
 
-SampledSpectrum surface_shader_bssrdf_sample_weight_spectral(
-    const ShaderData &shader_data, Expr<std::uint32_t> closure_index,
+SampledSpectrum bssrdf_sample_weight_spectral(
+    const shaders::ShaderData &shader_data, Expr<std::uint32_t> closure_index,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl) noexcept {
   const auto &pool = *shader_data.closure;
@@ -438,10 +365,10 @@ SampledSpectrum surface_shader_bssrdf_sample_weight_spectral(
   return scale_bssrdf_sample_weight(pool, base, selected.sample_weight);
 }
 
-SurfaceShaderBsdfSample
-surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
-                                   ShaderData &shader_data,
-                                   const SurfaceShaderClosurePick &pick,
+MixtureSample
+sample_selected_closure(const shaders::KernelGlobals &kernel_globals,
+                                   shaders::ShaderData &shader_data,
+                                   const ClosurePick &pick,
                                    ClosureTypeMask closure_types, BsdfTransport transport) noexcept {
   const auto &pool = *shader_data.closure;
   const auto common = pool.common(pick.index);
@@ -453,7 +380,7 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
         kernel_globals, shader_data, pick.index, pick.random, spec, swl,
         closure_types, transport);
     const bool track_lane_pdf = kernel_globals.xyz3_rough_dispersion();
-    auto result = SurfaceShaderBsdfSample{
+    auto result = MixtureSample{
         .evaluation =
             zero_evaluation(spec.dimension(), true, track_lane_pdf),
         .wo = sampled.wo,
@@ -484,7 +411,7 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
               shader_data.wavelengths->secondary_terminated;
           shader_data.wavelengths->secondary_terminated =
               saved_terminated | sampled.terminated_secondary;
-          const Bool is_atom = transport.legacy() ? Bool{closure::is_scattering(common.type) &
+          const Bool is_atom = transport.uses_reduced_radiance() ? Bool{closure::is_scattering(common.type) &
             ((sampled.label & closure::label_singular) != 0u)} :
               Bool{(sampled.label & (closure::label_singular | closure::label_transparent)) != 0u};
           const auto weighted_pdf = sampled.pdf * common.sample_weight;
@@ -496,7 +423,7 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
                              : spec.constant(sampled.pdf)) *
                         common.sample_weight}
                   : std::nullopt;
-          result.evaluation = surface_shader_bsdf_eval_mis(
+          result.evaluation = evaluate_mixture_mis(
               kernel_globals, shader_data, sampled.wo, pick.index, true, 0u,
               result.evaluation, weighted_pdf, common.sample_weight,
               weighted_pdf * roughness_squared, closure_types, transport, is_atom,
@@ -528,7 +455,7 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
   const auto sampled = bsdf_sample(kernel_globals, shader_data, pick.index,
                                    pick.random, closure_types, transport);
   auto result =
-      SurfaceShaderBsdfSample{.evaluation = zero_evaluation(),
+      MixtureSample{.evaluation = zero_evaluation(),
                               .wo = sampled.wo,
                               .sampled_roughness = sampled.sampled_roughness,
                               .eta = sampled.eta,
@@ -544,11 +471,11 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
       result.evaluation.average_roughness_squared = roughness_squared;
     } else {
       $if(pool.count() > 1u) {
-        const Bool is_atom = transport.legacy() ? Bool{closure::is_scattering(common.type) &
+        const Bool is_atom = transport.uses_reduced_radiance() ? Bool{closure::is_scattering(common.type) &
             ((sampled.label & closure::label_singular) != 0u)} :
             Bool{(sampled.label & (closure::label_singular | closure::label_transparent)) != 0u};
         const auto weighted_pdf = sampled.pdf * common.sample_weight;
-        result.evaluation = surface_shader_bsdf_eval_mis(
+        result.evaluation = evaluate_mixture_mis(
             kernel_globals, shader_data, sampled.wo, pick.index, true, 0u,
             result.evaluation, weighted_pdf, common.sample_weight,
             weighted_pdf * roughness_squared, closure_types, transport, is_atom);
@@ -562,26 +489,26 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
   return result;
 }
 
-BsdfPdfPair surface_shader_bsdf_pdf_pair(const KernelGlobals &kg,
-                                           ShaderData &forward,
-                                           ShaderData &reverse,
+BsdfPdfPair mixture_pdf_pair(const shaders::KernelGlobals &kg,
+                                           shaders::ShaderData &forward,
+                                           shaders::ShaderData &reverse,
                                            ClosureTypeMask types,
                                            ClosureDomain domain) noexcept {
   auto fwd = physical_radiance;
   auto rev = adjoint_importance;
   fwd.domain = rev.domain = domain;
-  const auto p = surface_shader_bsdf_eval(kg, forward, reverse.wi,
-                                          shader_use_mis, types, fwd);
-  const auto q = surface_shader_bsdf_eval(kg, reverse, forward.wi,
-                                          shader_use_mis, types, rev);
+  const auto p = evaluate_mixture(kg, forward, reverse.wi,
+                                          shaders::shader_use_mis, types, fwd);
+  const auto q = evaluate_mixture(kg, reverse, forward.wi,
+                                          shaders::shader_use_mis, types, rev);
   return {.forward = p.pdf, .reverse = q.pdf};
 }
 
-BsdfPdfPair surface_shader_bsdf_atom_pair(
-    const KernelGlobals &kg, ShaderData &forward, ShaderData &reverse,
+BsdfPdfPair mixture_atom_pair(
+    const shaders::KernelGlobals &kg, shaders::ShaderData &forward, shaders::ShaderData &reverse,
     Expr<unsigned> forward_index, Expr<unsigned> reverse_index,
     ClosureTypeMask types, ClosureDomain domain) noexcept {
-  const auto mass = [&](ShaderData &sd, Expr<unsigned> index, Expr<luisa::float3> wo,
+  const auto mass = [&](shaders::ShaderData &sd, Expr<unsigned> index, Expr<luisa::float3> wo,
                         BsdfTransport transport) {
     transport.domain = domain;
     Float result = 0.f;
@@ -595,7 +522,7 @@ BsdfPdfPair surface_shader_bsdf_atom_pair(
         // An unsupported reverse direction (e.g. TIR) has zero probability.
         const auto transmit = dot(sd.Ng, sd.wi) * dot(sd.Ng, wo) < 0.f;
         const auto branch = select(0.f, 1.f - 0x1p-24f, transmit);
-        const auto sample = surface_shader_bsdf_sample_closure(
+        const auto sample = sample_selected_closure(
             kg, sd, {.index = index, .random = make_float3(.5f, .5f, branch)}, types, transport);
         const auto diff = sample.wo - wo;
         const auto delta = (sample.label & (closure::label_singular | closure::label_transparent)) != 0u;
@@ -611,4 +538,4 @@ BsdfPdfPair surface_shader_bsdf_atom_pair(
           .reverse = mass(reverse, reverse_index, forward.wi, adjoint_importance)};
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

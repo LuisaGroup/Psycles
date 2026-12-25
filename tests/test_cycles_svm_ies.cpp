@@ -216,7 +216,7 @@ void require_slice(std::span<const std::uint32_t> actual,
   return *shader.program;
 }
 
-[[nodiscard]] const GraphNode *find_node(const CyclesGraph &graph,
+[[nodiscard]] const GraphNode *find_node(const LoweredGraph &graph,
                                          std::string_view type) {
   const auto iter = std::find_if(
       graph.nodes().begin(), graph.nodes().end(), [&](const auto &node) {
@@ -274,8 +274,15 @@ void test_schema_and_external_records() {
           "IES host node is not the Cycles opcode node");
 
   const auto immediate_program = make_program(type_c, false);
-  const auto projected = CyclesGraph::project(immediate_program);
+  const auto projected = LoweredGraph::project(immediate_program);
   require(projected.valid(), "unlinked IES graph projection failed");
+  const auto *output = find_node(projected, lowered_node::output);
+  require(output && output->special_type == GraphNodeSpecialType::output,
+          "projection must create an internal output node");
+  for (const auto &source : immediate_program.graph().nodes()) {
+    require(registry.find(source.type) != nullptr,
+            "lowering changed the source graph's node types");
+  }
   const auto *projected_ies = find_node(projected, node_type::ies_light);
   const auto *vector = projected_ies == nullptr
                            ? nullptr
@@ -288,7 +295,7 @@ void test_schema_and_external_records() {
               vector->value &&
               vector->value->type == SocketType::point &&
               autoconvert != nullptr &&
-              autoconvert->type == cycles_synthetic_float3_autoconvert &&
+              autoconvert->type == lowered_node::auto_convert &&
               autoconvert->special_type ==
                   GraphNodeSpecialType::autoconvert &&
               autoconvert->shader_node_type() == NODE_CONVERT &&
@@ -310,7 +317,7 @@ void test_schema_and_external_records() {
           "IES default Incoming transform topology differs from Cycles");
 
   const auto point_program = make_point_link_program(type_c);
-  const auto point_projected = CyclesGraph::project(point_program);
+  const auto point_projected = LoweredGraph::project(point_program);
   const auto *point_ies = find_node(point_projected, node_type::ies_light);
   const auto *point_vector =
       point_ies == nullptr ? nullptr : point_ies->input("Vector");
@@ -322,11 +329,11 @@ void test_schema_and_external_records() {
               find_node(point_projected, node_type::point_to_vector) ==
                   nullptr &&
               find_node(point_projected,
-                        cycles_synthetic_float3_autoconvert) == nullptr,
+                        lowered_node::auto_convert) == nullptr,
           "inverse POINT/VECTOR conversions were not removed like Cycles");
 
   const auto normal_program = make_normal_link_program(type_c);
-  const auto normal_projected = CyclesGraph::project(normal_program);
+  const auto normal_projected = LoweredGraph::project(normal_program);
   const auto *normal_ies = find_node(normal_projected, node_type::ies_light);
   const auto *normal_vector =
       normal_ies == nullptr ? nullptr : normal_ies->input("Vector");
@@ -336,7 +343,7 @@ void test_schema_and_external_records() {
           : nullptr;
   require(normal_projected.valid() && normal_convert != nullptr &&
               normal_convert->type ==
-                  cycles_synthetic_float3_autoconvert &&
+                  lowered_node::auto_convert &&
               normal_convert->inputs.size() == 1u &&
               normal_convert->inputs[0u].type == GraphSocketType::normal &&
               normal_convert->inputs[0u].link != nullptr &&

@@ -1,5 +1,6 @@
 #include "thin_film_fresnel.h"
-#include <psycles/platform/vector_math.h>
+#include "fresnel.h"
+#include <psycles/core/device/vector_math.h>
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/platform/fast_math.h>
@@ -41,12 +42,7 @@ struct PolarizedConductorFresnel {
   return {.real = value.real * scale, .imaginary = value.imaginary * scale};
 }
 
-using platform::vector_math::square;
-
-[[nodiscard]] Float f0_from_ior(Float ior) noexcept {
-  const auto ratio = (ior - 1.0f) / (ior + 1.0f);
-  return ratio * ratio;
-}
+using core::vector_math::square;
 
 [[nodiscard]] Float fresnel_f82_scalar(Float cosine, Float f0,
                                        Float b) noexcept {
@@ -175,10 +171,10 @@ lookup_sensitivity(const BsdfTableReader &services,
   constexpr float two_pi = 6.28318530717958647692f;
   constexpr auto size = surfaces::bsdf_lut::thin_film_table_size;
   const auto coordinate = two_pi * optical_path_difference / 60000.0f;
-  return {.real = cycles_table_1d(
+  return {.real = sample_lut_1d(
               services, coordinate,
               UInt{surfaces::bsdf_lut::thin_film_offset + Channel * size}, size),
-          .imaginary = cycles_table_1d(
+          .imaginary = sample_lut_1d(
               services, coordinate,
               UInt{surfaces::bsdf_lut::thin_film_offset + (Channel + 3u) * size},
               size)};
@@ -403,7 +399,7 @@ thin_film_dielectric_fresnel(const BsdfTableReader &services, Float thickness,
       services, thickness, film_ior, 1.0f, substrate_ior, 0.0f, -1.0f,
       cosine_incoming, ignored_cosine);
   Float3 reflectance = make_float3(red, green, blue);
-  const auto real_f0 = f0_from_ior(substrate_ior);
+  const auto real_f0 = surfaces::f0_from_ior(substrate_ior);
   $if((real_f0 > 1.0e-5f) & !all(reflectance == make_float3(1.0f))) {
     const auto interpolation =
         clamp((reflectance - make_float3(1.0f)) / (real_f0 - 1.0f),
@@ -449,7 +445,7 @@ ThinFilmDielectricFresnelScalar thin_film_dielectric_fresnel_monochromatic(
   auto r_c = iridescence_monochromatic<false>(
       thickness, film_ior, 1.0f, substrate_ior, 0.0f, -1.0f,
       cosine_incoming, wavelength_nm, cos_t);
-  const auto real_f0 = f0_from_ior(substrate_ior);
+  const auto real_f0 = surfaces::f0_from_ior(substrate_ior);
   $if((real_f0 > 1.0e-5f) & (abs(1.0f - real_f0) > 1.0e-6f) & (r_c != 1.0f)) {
     const auto interpolation =
         clamp((r_c - 1.0f) / (real_f0 - 1.0f), 0.0f, 1.0f);

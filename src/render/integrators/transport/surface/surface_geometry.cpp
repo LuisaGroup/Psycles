@@ -5,7 +5,7 @@
 #include "surface_primitive.h"
 #include "../../../shaders/context/evaluation.h"
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/device/transform.h>
 
 #include <tuple>
 #include <utility>
@@ -95,7 +95,7 @@ public:
 
     UInt path_lobe_mask = surface_query.lobe_mask;
     const Bool previous_ray_was_diffuse =
-        (sample.cycles_path_visibility & integrators::transport::state::visibility_diffuse) != 0u;
+        (sample.path_visibility & integrators::transport::state::visibility_diffuse) != 0u;
     const auto path_reflective_caustics =
         Bool{reflective_caustics} | !previous_ray_was_diffuse;
     const auto path_refractive_caustics =
@@ -143,19 +143,19 @@ public:
             .hit_position = std::move(primitive.hit_position),
             .differential_radius = primitive.differential_radius,
             .is_curve = primitive.is_curve,
-            .cycles_primitive_type = primitive.cycles_primitive_type,
-            .cycles_transform_applied =
-                primitive.cycles_transform_applied,
+            .shader_primitive_type = primitive.shader_primitive_type,
+            .static_transform_applied =
+                primitive.static_transform_applied,
             .triangle_smooth = std::move(primitive.triangle_smooth),
             .shadow_shading_normal = std::move(shadow_shading_normal),
             .surface_tag = std::move(primitive.surface_tag),
-            .cycles_surface_shader =
-                std::move(primitive.cycles_surface_shader),
-            .cycles_object_index = std::move(primitive.cycles_object_index),
-            .cycles_primitive_index =
-                std::move(primitive.cycles_primitive_index),
-            .cycles_shader_flags = std::move(primitive.cycles_shader_flags),
-            .cycles_object_flags = std::move(primitive.cycles_object_flags),
+            .packed_surface_shader =
+                std::move(primitive.packed_surface_shader),
+            .source_object_index = std::move(primitive.source_object_index),
+            .source_primitive_index =
+                std::move(primitive.source_primitive_index),
+            .source_shader_flags = std::move(primitive.source_shader_flags),
+            .source_object_flags = std::move(primitive.source_object_flags),
             .volume_stack_entry = std::move(primitive.volume_stack_entry),
             .surface_has_volume = std::move(primitive.surface_has_volume),
             .point = std::move(point),
@@ -165,7 +165,7 @@ public:
   }
 };
 
-[[nodiscard]] std::tuple<Float3, Float3, Float3> fetch_cycles_triangle_vertices(
+[[nodiscard]] std::tuple<Float3, Float3, Float3> fetch_triangle_vertices(
     const SceneData &scene, Expr<std::uint32_t> object_index,
     Expr<std::uint32_t> prim_index) noexcept {
   const auto object =
@@ -184,7 +184,7 @@ public:
   }
   const auto &objects = scene.shader_runtime->objects->image.objects;
   for (std::size_t i = 0u; i < objects.size(); ++i) {
-    if (i == static_cast<std::size_t>(scene.cycles_background_object_index)) {
+    if (i == static_cast<std::size_t>(scene.source_background_object_index)) {
       continue;
     }
     const float offset = objects[i].shadow_terminator_geometry_offset;
@@ -204,13 +204,13 @@ SurfaceGeometryContext::resolve_world_triangle_vertices() noexcept {
       !scene.shader_runtime->geometry) {
     return {wp0, wp1, wp2};
   }
-  auto [v0, v1, v2] = fetch_cycles_triangle_vertices(
-      scene, cycles_object_index, cycles_primitive_index);
-  $if(!cycles_transform_applied) {
+  auto [v0, v1, v2] = fetch_triangle_vertices(
+      scene, source_object_index, source_primitive_index);
+  $if(!static_transform_applied) {
     const auto o2w = fetch_object_to_world();
-    v0 = platform::transform::point(o2w, v0);
-    v1 = platform::transform::point(o2w, v1);
-    v2 = platform::transform::point(o2w, v2);
+    v0 = core::transform::point(o2w, v0);
+    v1 = core::transform::point(o2w, v1);
+    v2 = core::transform::point(o2w, v2);
   };
   return {std::move(v0), std::move(v1), std::move(v2)};
 }
@@ -219,7 +219,7 @@ luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_object_to_world() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
   const auto buf_o2w = shaders::detail::unpack_transform(
-      scene.shader_runtime->objects->read_object(cycles_object_index).tfm);
+      scene.shader_runtime->objects->read_object(source_object_index).tfm);
   if (bounce.partition_hit.has_value()) {
     return partition_select_float4x4(
         buf_o2w,
@@ -235,7 +235,7 @@ luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_world_to_object() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
   const auto buf_w2o = shaders::detail::unpack_transform(
-      scene.shader_runtime->objects->read_object(cycles_object_index).itfm);
+      scene.shader_runtime->objects->read_object(source_object_index).itfm);
   if (bounce.partition_hit.has_value()) {
     const auto part_inv = partition_w2o_and_neg_scale(
         bounce.partition_hit->o2w_r0, bounce.partition_hit->o2w_r1,
@@ -273,17 +273,17 @@ Float3 SurfaceGeometryContext::make_ray_origin(Float3 direction) const noexcept 
   Float3 origin = hit_position;
   const auto resolve_triangle_origin = [&] {
     const auto &scene = *bounce.sample.invocation.config.scene;
-    const auto [v0, v1, v2] = fetch_cycles_triangle_vertices(
-        scene, cycles_object_index, cycles_primitive_index);
-    Float3 cycles_origin = hit_position;
-    Float3 cycles_direction = direction;
-    $if(!cycles_transform_applied) {
+    const auto [v0, v1, v2] = fetch_triangle_vertices(
+        scene, source_object_index, source_primitive_index);
+    Float3 object_origin = hit_position;
+    Float3 object_direction = direction;
+    $if(!static_transform_applied) {
       const auto w2o = fetch_world_to_object();
-      cycles_origin = platform::transform::point(w2o, hit_position);
-      cycles_direction = platform::transform::direction(w2o, direction);
+      object_origin = core::transform::point(w2o, hit_position);
+      object_direction = core::transform::direction(w2o, direction);
     };
     origin = surfaces::ray::origin_with_explicit_self_exclusion(
-        hit_position, geometric_normal, cycles_origin, cycles_direction,
+        hit_position, geometric_normal, object_origin, object_direction,
         v0, v1, v2);
   };
   if (primitive_plan.triangles) {
@@ -337,26 +337,26 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
         const auto &scene = *bounce.sample.invocation.config.scene;
         const auto object =
             scene.shader_runtime->objects->read_object(
-                cycles_object_index);
-        const auto tri = indexed::triangle(scene, cycles_primitive_index);
+                source_object_index);
+        const auto tri = indexed::triangle(scene, source_primitive_index);
         const auto base = object.position_offset.cast<std::uint32_t>();
         const auto v0 = indexed::position(scene, base + tri.x);
         const auto v1 = indexed::position(scene, base + tri.y);
         const auto v2 = indexed::position(scene, base + tri.z);
         const UInt obj_flags =
-            cycles_object_flags
-                ? UInt{*cycles_object_flags}
+            source_object_flags
+                ? UInt{*source_object_flags}
                 : scene.shader_runtime->objects->object_flag_buffer->read(
-                      cycles_object_index);
+                      source_object_index);
         const Bool corner_normals =
             (obj_flags &
              shaders::shader_data_object_has_corner_normals) != 0u;
         const UInt ni0 =
-            select(tri.x, cycles_primitive_index * 3u, corner_normals);
+            select(tri.x, source_primitive_index * 3u, corner_normals);
         const UInt ni1 =
-            select(tri.y, cycles_primitive_index * 3u + 1u, corner_normals);
+            select(tri.y, source_primitive_index * 3u + 1u, corner_normals);
         const UInt ni2 =
-            select(tri.z, cycles_primitive_index * 3u + 2u, corner_normals);
+            select(tri.z, source_primitive_index * 3u + 2u, corner_normals);
         const auto norm_base = object.normal_offset;
         const auto vn0 = shaders::decode_packed_normal(
             indexed::normal(scene,
@@ -368,11 +368,11 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
             indexed::normal(scene,
                 (norm_base + ni2.cast<std::int32_t>()).cast<std::uint32_t>()));
         luisa::compute::Float4x4 o2w = make_float4x4(1.0f);
-        $if(!cycles_transform_applied) {
+        $if(!static_transform_applied) {
           o2w = fetch_object_to_world();
         };
         const auto offset = surfaces::ray::smooth_surface_offset(
-            o2w, cycles_transform_applied, bounce.hit->bary,
+            o2w, static_transform_applied, bounce.hit->bary,
             v0, v1, v2, vn0, vn1, vn2, offset_normal);
         position = hit_position + offset * amount;
         skip_self = geometric_light > 0.0f;
@@ -395,14 +395,14 @@ Float3 SurfaceGeometryContext::apply_shadow_certificate(
   const auto resolve_triangle_certificate = [&] {
     $if(skip_self) {
       const auto &scene = *bounce.sample.invocation.config.scene;
-      const auto [v0, v1, v2] = fetch_cycles_triangle_vertices(
-          scene, cycles_object_index, cycles_primitive_index);
+      const auto [v0, v1, v2] = fetch_triangle_vertices(
+          scene, source_object_index, source_primitive_index);
       Float3 object_origin = position;
       Float3 object_direction = direction;
-      $if(!cycles_transform_applied) {
+      $if(!static_transform_applied) {
         const auto w2o = fetch_world_to_object();
-        object_origin = platform::transform::point(w2o, position);
-        object_direction = platform::transform::direction(w2o, direction);
+        object_origin = core::transform::point(w2o, position);
+        object_direction = core::transform::direction(w2o, direction);
       };
       result = surfaces::ray::origin_with_explicit_self_exclusion(
           position, geometric_normal, object_origin, object_direction,

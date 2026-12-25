@@ -4,7 +4,7 @@
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/platform/device_feature_dsl.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <utility>
 
@@ -14,7 +14,7 @@ namespace {
 [[nodiscard]] Float3 normalize_or(
     Float3 value,
     Float3 fallback) noexcept {
-    return platform::vector_math::normalize_above_or(
+    return core::vector_math::normalize_above_or(
         value, fallback, 1.0e-20f);
 }
 
@@ -91,7 +91,7 @@ class PathEmissiveTriangleComponent final
                 emitter.instance_index,
                 emitter.primitive_index);
         const auto transform_applied =
-            triangle.primitive.instance.cycles_transform_applied != 0u;
+            triangle.primitive.instance.static_transform_applied != 0u;
         const auto normal_to_world = instance_normal_to_world(
             scene,
             emitter.instance_index,
@@ -102,9 +102,9 @@ class PathEmissiveTriangleComponent final
             triangle.p1;
         const auto local_p2 =
             triangle.p2;
-        Float3 p0 = triangle.cycles_intersection_p0;
-        Float3 p1 = triangle.cycles_intersection_p1;
-        Float3 p2 = triangle.cycles_intersection_p2;
+        Float3 p0 = triangle.intersection_p0;
+        Float3 p1 = triangle.intersection_p1;
+        Float3 p2 = triangle.intersection_p2;
         $if(!transform_applied) {
             const auto object_to_world =
                 scene->accel->instance_transform(
@@ -349,12 +349,12 @@ class PathEmissiveTriangleComponent final
                 scene->emissive_triangle_geometry_has_packed_meta) {
                 emitter.emission_sampling = emission_sampling;
                 emitter.emission_is_constant = (packed_meta >> 29u) & 1u;
-                emitter.cycles_object_index = geom.p2_object.w;
-                emitter.cycles_primitive_index = geom.normal_primitive.w;
+                emitter.source_object_index = geom.p2_object.w;
+                emitter.source_primitive_index = geom.normal_primitive.w;
                 const auto shader_flags =
                     packed_meta & (~shaders::identity::shader_mask);
-                emitter.cycles_shader_flags = shader_flags;
-                emitter.cycles_shader_id =
+                emitter.source_shader_flags = shader_flags;
+                emitter.packed_shader_id =
                     (packed_meta & emissive_geom_shader_mask) | shader_flags;
             } else {
                 $if(valid) {
@@ -421,7 +421,7 @@ class PathEmissiveTriangleComponent final
         Float3 emission = make_float3(1.0f);
         static_cast<void>(lookup_constant_emission(
             *sample.invocation.config.scene,
-            proposal.geometry.emitter.cycles_shader_id, emission));
+            proposal.geometry.emitter.packed_shader_id, emission));
         return emission;
     }
 

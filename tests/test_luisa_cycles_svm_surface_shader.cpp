@@ -2,7 +2,8 @@
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/mixture.h"
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/shaders/closures/prepare.h"
+#include "../src/render/shaders/closures/basic.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>
@@ -19,6 +20,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
+namespace surfaces = psycles::render::surfaces;
 namespace detail = psycles::render::shaders::detail;
 namespace shaders = psycles::render::shaders;
 
@@ -26,8 +28,8 @@ inline constexpr std::uint32_t value_count = 21u;
 inline constexpr std::uint32_t meta_count = 40u;
 inline constexpr std::uint32_t predicate_count = 44u;
 inline constexpr auto closure_mask =
-    (detail::ClosureTypeMask{1u} << closure::type_diffuse) |
-    (detail::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk);
+    (surfaces::ClosureTypeMask{1u} << closure::type_diffuse) |
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk);
 
 [[nodiscard]] shaders::ShaderData
 make_shader_data(shaders::ClosurePool *pool) noexcept {
@@ -62,7 +64,7 @@ make_shader_data(shaders::ClosurePool *pool) noexcept {
 
 void write_pick(BufferUInt &meta, std::uint32_t base,
                 const shaders::ClosurePool &pool,
-                const detail::SurfaceShaderClosurePick &pick) noexcept {
+                const surfaces::ClosurePick &pick) noexcept {
   const auto common = pool.common(pick.index);
   meta.write(base + 0u, pick.index);
   meta.write(base + 1u, common.type);
@@ -98,28 +100,28 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         auto shader_data = make_shader_data(&pool);
         psycles::test_support::DefaultKernelGlobals kernel_globals;
         const auto wo = normalize(make_float3(0.3f, -0.2f, 1.0f));
-        const auto evaluation = detail::surface_shader_bsdf_eval(
+        const auto evaluation = surfaces::evaluate_mixture(
             kernel_globals, shader_data, wo, shaders::shader_use_mis,
             closure_mask);
-        const auto no_mis = detail::surface_shader_bsdf_eval(
+        const auto no_mis = surfaces::evaluate_mixture(
             kernel_globals, shader_data, wo, 0u, closure_mask);
-        const auto excluded = detail::surface_shader_bsdf_eval(
+        const auto excluded = surfaces::evaluate_mixture(
             kernel_globals, shader_data, wo,
             shaders::shader_use_mis | shaders::shader_exclude_diffuse,
             closure_mask);
 
-        const auto pick_a = detail::surface_shader_bsdf_bssrdf_pick(
+        const auto pick_a = surfaces::pick_closure(
             shader_data, make_float3(0.2f, 0.4f, 0.1f));
-        const auto pick_b = detail::surface_shader_bsdf_bssrdf_pick(
+        const auto pick_b = surfaces::pick_closure(
             shader_data, make_float3(0.2f, 0.4f, 0.5f));
-        const auto pick_bssrdf = detail::surface_shader_bsdf_bssrdf_pick(
+        const auto pick_bssrdf = surfaces::pick_closure(
             shader_data, make_float3(0.2f, 0.4f, 0.9f));
-        const auto bssrdf_weight = detail::surface_shader_bssrdf_sample_weight(
+        const auto bssrdf_weight = surfaces::bssrdf_sample_weight(
             shader_data, pick_bssrdf.index);
-        const auto sample = detail::surface_shader_bsdf_sample_closure(
+        const auto sample = surfaces::sample_selected_closure(
             kernel_globals, shader_data, pick_b, closure_mask);
         const auto sampled_common = pool.common(pick_b.index);
-        const auto sample_evaluation = detail::surface_shader_bsdf_eval(
+        const auto sample_evaluation = surfaces::evaluate_mixture(
             kernel_globals, shader_data, sample.wo, shaders::shader_use_mis,
             closure_mask);
 
@@ -158,9 +160,9 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         single_pool.set_sample_weight(single.index, 0.4f);
         single_pool.set_normal(single.index, make_float3(0.0f, 0.0f, 1.0f));
         auto single_shader_data = make_shader_data(&single_pool);
-        const auto single_pick = detail::surface_shader_bsdf_bssrdf_pick(
+        const auto single_pick = surfaces::pick_closure(
             single_shader_data, make_float3(0.3f, 0.7f, 0.625f));
-        const auto single_sample = detail::surface_shader_bsdf_sample_closure(
+        const auto single_sample = surfaces::sample_selected_closure(
             kernel_globals, single_shader_data, single_pick, closure_mask);
         values.write(14u, make_float4(single_pick.random.z, 0.0f, 0.0f, 0.0f));
         values.write(15u, make_float4(single_sample.evaluation.sum,
@@ -180,7 +182,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         prefixed_pool.set_normal(prefixed_diffuse.index,
                                  make_float3(0.0f, 0.0f, 1.0f));
         auto prefixed_shader_data = make_shader_data(&prefixed_pool);
-        const auto prefixed_pick = detail::surface_shader_bsdf_bssrdf_pick(
+        const auto prefixed_pick = surfaces::pick_closure(
             prefixed_shader_data, make_float3(0.1f, 0.2f, 0.3f));
         values.write(17u,
                      make_float4(prefixed_pick.random.z, 0.0f, 0.0f, 0.0f));
@@ -188,7 +190,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         meta.write(21u, prefixed_pool.common(prefixed_pick.index).type);
 
         shaders::ClosurePool ordinary_pool{2u};
-        detail::surface_shader_initialize_closures(
+        shaders::closure::initialize(
             ordinary_pool, shaders::path_ray_visibility_camera, 0u);
         auto ordinary_shader_data = make_shader_data(&ordinary_pool);
         detail::diffuse_setup(ordinary_shader_data,
@@ -201,7 +203,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         constexpr auto terminating_flag =
             shaders::path_ray_terminate_after_transparent;
         shaders::ClosurePool terminated_diffuse_pool{2u};
-        detail::surface_shader_initialize_closures(
+        shaders::closure::initialize(
             terminated_diffuse_pool,
             shaders::path_ray_visibility_camera,
             terminating_flag);
@@ -215,7 +217,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         meta.write(27u, terminated_diffuse_shader_data.flag);
 
         shaders::ClosurePool terminated_transparent_pool{2u};
-        detail::surface_shader_initialize_closures(
+        shaders::closure::initialize(
             terminated_transparent_pool,
             shaders::path_ray_visibility_camera,
             terminating_flag);
@@ -237,7 +239,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
             terminated_transparent.sample_weight));
 
         shaders::ClosurePool emission_pool{2u};
-        detail::surface_shader_initialize_closures(
+        shaders::closure::initialize(
             emission_pool, shaders::path_ray_visibility_camera,
             shaders::path_ray_emission);
         const auto emission_allocation = emission_pool.allocate(
@@ -247,7 +249,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         meta.write(34u, select(0u, 1u, emission_allocation.valid));
 
         shaders::ClosurePool shadow_pool{2u};
-        detail::surface_shader_initialize_closures(
+        shaders::closure::initialize(
             shadow_pool, shaders::path_ray_visibility_shadow, 0u);
         const auto shadow_allocation = shadow_pool.allocate(
             closure::type_diffuse, make_float3(1.0f));
@@ -272,7 +274,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
              .T = make_float3(1.0f, 0.0f, 0.0f)});
         auto skipped_filter_shader_data =
             make_shader_data(&skipped_filter_pool);
-        detail::surface_shader_prepare_closures(
+        shaders::closure::prepare(
             skipped_filter_shader_data, 0.0f);
         const auto skipped_filter_param =
             skipped_filter_pool.microfacet_param(skipped_filter.index);
@@ -295,7 +297,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
              .T = make_float3(1.0f, 0.0f, 0.0f)});
         auto active_filter_shader_data =
             make_shader_data(&active_filter_pool);
-        detail::surface_shader_prepare_closures(
+        shaders::closure::prepare(
             active_filter_shader_data, 0.4f);
         const auto active_filter_param =
             active_filter_pool.microfacet_param(active_filter.index);

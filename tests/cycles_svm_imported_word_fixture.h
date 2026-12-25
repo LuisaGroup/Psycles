@@ -73,7 +73,7 @@ void check_imported_words(std::string_view stem, unsigned expected_count,
     require(bool(oracle), "truncated external word image");
     const auto material =
         std::ranges::find_if(imported.scene->materials, [&](const auto &entry) {
-          return ::psycles::scene::cycles_shader_index_of(entry.second) == shader_index &&
+          return ::psycles::scene::source_shader_index_of(entry.second) == shader_index &&
                  entry.second.name == name;
         });
     require(material != imported.scene->materials.end(), "missing source shader");

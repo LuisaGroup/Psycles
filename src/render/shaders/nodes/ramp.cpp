@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "../context/evaluation.h"
 
 #include <luisa/dsl/sugar.h>
@@ -17,9 +17,9 @@ namespace {
 [[nodiscard]] Float4 rgb_ramp_lookup_clamped(
     Cursor &cursor, Expr<float> factor, Expr<std::uint32_t> interpolate_word,
     Expr<std::uint32_t> table_size) noexcept {
-  if (const auto ci = platform::try_const_uint(interpolate_word)) {
+  if (const auto ci = core::device::try_const_uint(interpolate_word)) {
     if (*ci == 0u) {
-      const auto nearest_callable = platform::record_once([]() noexcept {
+      const auto nearest_callable = core::device::record_once([]() noexcept {
         Callable result{[](BufferVar<luisa::uint> words, UInt base_offset,
                            Float factor, UInt table_size) noexcept {
           const UInt last = table_size - 1u;
@@ -37,7 +37,7 @@ namespace {
       return nearest_callable(cursor.words_buffer(),
                               cursor.current_word_offset(), factor, table_size);
     }
-    const auto linear_callable = platform::record_once([]() noexcept {
+    const auto linear_callable = core::device::record_once([]() noexcept {
       Callable result{[](BufferVar<luisa::uint> words, UInt base_offset,
                          Float factor, UInt table_size) noexcept {
         auto read_rgba = [&](Expr<std::uint32_t> element) noexcept {
@@ -62,7 +62,7 @@ namespace {
     return linear_callable(cursor.words_buffer(), cursor.current_word_offset(),
                            factor, table_size);
   }
-  const auto callable = platform::record_once([]() noexcept {
+  const auto callable = core::device::record_once([]() noexcept {
     Callable result{
         [](BufferVar<luisa::uint> words, UInt base_offset, Float factor,
            Bool interpolate, UInt table_size) noexcept {
@@ -92,7 +92,7 @@ namespace {
 [[nodiscard]] Float curve_channel_lookup_clamped(
     Cursor &cursor, Expr<float> factor, Expr<std::uint32_t> channel,
     Expr<std::uint32_t> table_size) noexcept {
-  const auto callable = platform::record_once([]() noexcept {
+  const auto callable = core::device::record_once([]() noexcept {
     Callable result{
         [](BufferVar<luisa::uint> words, UInt base_offset, Float factor,
            UInt channel, UInt table_size) noexcept {
@@ -122,7 +122,7 @@ namespace {
   if (!may_extrapolate) {
     return curve_channel_lookup_clamped(cursor, factor, channel, table_size);
   }
-  const auto callable = platform::record_once([]() noexcept {
+  const auto callable = core::device::record_once([]() noexcept {
     Callable result{
         [](BufferVar<luisa::uint> words, UInt base_offset, Float factor,
            UInt channel, Bool extrapolate, UInt table_size) noexcept {
@@ -167,7 +167,7 @@ float_ramp_lookup_extrapolated(Cursor &cursor, Expr<float> factor,
                                bool may_extrapolate,
                                Expr<std::uint32_t> table_size) noexcept {
   if (!may_extrapolate) {
-    const auto clamped_callable = platform::record_once([]() noexcept {
+    const auto clamped_callable = core::device::record_once([]() noexcept {
       Callable result{[](BufferVar<luisa::uint> words, UInt base_offset,
                          Float factor, Bool interpolate,
                          UInt table_size) noexcept {
@@ -187,7 +187,7 @@ float_ramp_lookup_extrapolated(Cursor &cursor, Expr<float> factor,
     return clamped_callable(cursor.words_buffer(), cursor.current_word_offset(),
                             factor, interpolate, table_size);
   }
-  const auto callable = platform::record_once([]() noexcept {
+  const auto callable = core::device::record_once([]() noexcept {
     Callable result{
         [](BufferVar<luisa::uint> words, UInt base_offset, Float factor,
            Bool interpolate, Bool extrapolate, UInt table_size) noexcept {
@@ -256,7 +256,7 @@ void node_curves(Cursor &cursor, Stack &stack, bool may_extrapolate) noexcept {
   const auto extrapolate_word = cursor.byte(packed, 0u);
   const auto output_offset = cursor.byte(packed, 1u);
   bool effective_extrapolate = may_extrapolate;
-  if (const auto ce = platform::try_const_uint(extrapolate_word)) {
+  if (const auto ce = core::device::try_const_uint(extrapolate_word)) {
     effective_extrapolate = may_extrapolate && (*ce != 0u);
   }
   const auto extrapolate = extrapolate_word != 0u;
@@ -285,7 +285,7 @@ void node_float_curve(Cursor &cursor, Stack &stack) noexcept {
   const auto extrapolate_word = cursor.byte(packed, 0u);
   const auto output_offset = cursor.byte(packed, 1u);
   bool effective_extrapolate = true;
-  if (const auto ce = platform::try_const_uint(extrapolate_word)) {
+  if (const auto ce = core::device::try_const_uint(extrapolate_word)) {
     effective_extrapolate = (*ce != 0u);
   }
   const auto extrapolate = extrapolate_word != 0u;

@@ -190,38 +190,38 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   scene.materials.emplace(c::MaterialId{10u},
                           c::MaterialDesc{.name = "World",
                                           .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 0u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
   scene.world_shader = c::MaterialId{10u};
   scene.world_sampling = c::WorldSampling::automatic;
 
   scene.materials.emplace(c::MaterialId{1u},
                           c::MaterialDesc{.name = "White",
                                           .shader = diffuse_graph({0.73f, 0.73f, 0.73f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 1u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
   scene.materials.emplace(c::MaterialId{2u},
                           c::MaterialDesc{.name = "Red",
                                           .shader = diffuse_graph({0.65f, 0.05f, 0.05f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
   scene.materials.emplace(c::MaterialId{3u},
                           c::MaterialDesc{.name = "Green",
                                           .shader = diffuse_graph({0.12f, 0.45f, 0.15f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 3u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 3u}});
   scene.materials.emplace(c::MaterialId{4u},
                           c::MaterialDesc{.name = "Light",
                                           .shader = emission_graph({1.0f, 0.92f, 0.80f},
                                                                    with_glass_sphere ? 28.0f : 14.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 4u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 4u}});
   scene.materials.emplace(c::MaterialId{5u},
                           c::MaterialDesc{.name = "Glass",
                                           .shader = glass_graph({0.98f, 0.99f, 1.0f}, 1.5f, 0.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 5u}});
 
   std::uint32_t gid = 1u;
   auto add_quad = [&](std::array<psycles::Vec3f, 4> pts, c::MaterialId mat) {
     scene.geometries.emplace(c::GeometryId{gid}, make_quad(pts, mat));
     scene.instances.emplace(c::InstanceId{gid},
                             c::InstanceDesc{.geometry = c::GeometryId{gid},
-                                            .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+                                            .source_metadata = c::InstanceSourceMetadata{.object_index = gid - 1u}});
     ++gid;
   };
 
@@ -246,7 +246,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
     scene.instances.emplace(
         c::InstanceId{gid},
         c::InstanceDesc{.geometry = c::GeometryId{gid},
-                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = gid - 1u}});
     ++gid;
   } else {
     // Simple diffuse block in center
@@ -304,7 +304,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
             {8.f * side, 8.f, z}, {-8.f * side, 8.f, z}}}, c::MaterialId{material}));
       scene.instances.emplace(c::InstanceId{id},
           c::InstanceDesc{.geometry = c::GeometryId{id},
-                          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = id - 1u}});
+                          .source_metadata = c::InstanceSourceMetadata{.object_index = id - 1u}});
     };
     if (reflected) {
       scene.materials.at(c::MaterialId{1u}).shader =
@@ -347,6 +347,59 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   return true;
 }
 
+// The only contributing path hits (2, 4, 6) after zero, one or two perfect
+// reflections. Its absolute RGB sum is twelve. A per-channel limit of one
+// leaves (.5, 1, 1.5), and .25 scales the same chromaticity by another 1/4.
+[[nodiscard]] bool check_sample_limits(Device &device, b::Engine &engine,
+                                       b::PathScheduler scheduler) {
+  constexpr psycles::test_support::SampleLimits limits{.direct = 1.f, .indirect = .25f};
+  for (unsigned reflections = 0; reflections != 3u; ++reflections) {
+    auto scene = make_cornell_box(false);
+    scene.geometries.clear();
+    scene.instances.clear();
+    auto &camera = scene.cameras.at(c::CameraId{1u});
+    camera.field_of_view = camera.horizontal_field_of_view = .05f;
+    scene.materials.at(c::MaterialId{1u}).shader =
+        psycles::test_support::cornell::glossy_graph({1.f, 1.f, 1.f}, 0.f);
+    scene.materials.at(c::MaterialId{4u}).shader = emission_graph({.25f, .5f, .75f}, 8.f);
+    const auto add = [&](unsigned material, std::array<psycles::Vec3f, 4> points) {
+      const auto index = static_cast<std::uint32_t>(scene.instances.size());
+      const c::GeometryId geometry{index + 1u};
+      scene.geometries.emplace(geometry, make_quad(points, c::MaterialId{material}));
+      scene.instances.emplace(c::InstanceId{index + 1u}, c::InstanceDesc{
+          .geometry = geometry, .source_metadata = c::InstanceSourceMetadata{.object_index = index}});
+    };
+    if (reflections == 2u) {
+      // Turn the central ray from -Z to +X at the origin, then to +Z at x=4.
+      add(1u, {{{-1,-1,1}, {1,-1,-1}, {1,3,-1}, {-1,3,1}}});
+      add(1u, {{{3,-1,-1}, {5,-1,1}, {5,3,1}, {3,3,-1}}});
+      add(4u, {{{5,-1,5}, {3,-1,5}, {3,3,5}, {5,3,5}}});
+    } else {
+      add(reflections ? 1u : 4u, {{{-1,-1,0}, {1,-1,0}, {1,3,0}, {-1,3,0}}});
+      if (reflections) { add(4u, {{{1,-1,5}, {-1,-1,5}, {-1,3,5}, {1,3,5}}}); }
+    }
+    const auto compiled = engine.compile_scene(scene);
+    if (!compiled.ok()) { return false; }
+    const double scale = reflections > 1u ? limits.indirect : limits.direct;
+    for (const auto *plugin : {"path", "bdpt", "pssmlt", "mmlt"}) {
+      const c::IntegratorConfig cfg{.plugin_name = plugin, .mlt_bootstrap_samples = 16384u,
+                                    .mlt_num_chains = 128u};
+      std::vector<float> rgba;
+      if (!render_with(scheduler, device, *compiled.scene, cfg, 16u, 12u, 64u, 3u, rgba,
+                       0u, 256u, limits)) { return false; }
+      const auto rgb = mean_rgb(rgba);
+      std::cout << plugin << " reflections=" << reflections << " limited="
+                << rgb[0] << "," << rgb[1] << "," << rgb[2] << '\n';
+      // MMLT bootstraps one split per depth. Its normalization is stochastic.
+      const auto tolerance = std::string_view{plugin} == "mmlt" ? .06 : 2.e-4;
+      if (std::abs(rgb[1] / scale - 1.) > tolerance ||
+          std::abs(2. * rgb[0] - rgb[1]) > 1.e-5 ||
+          std::abs(3. * rgb[0] - rgb[2]) > 1.e-5) { return false; }
+    }
+  }
+  return true;
+}
+
 void write_ppm(const std::string &path,
                const std::vector<float> &rgba,
                std::uint32_t width,
@@ -376,7 +429,7 @@ bool check_veach_storage(Device &device) {
   const b::RenderMemoryRequest defaults{device, cfg, 5000u, Scheduler::wavefront_staged};
   const auto max_batch = veach::Shape::for_render(defaults);
   if (max_batch.batch.bootstrap != 131072u ||
-      max_batch.batch.chains != (max_batch.scalar ? 4096u : 5000u)) { return false; }
+      max_batch.batch.chains != (max_batch.scalar() ? 4096u : 5000u)) { return false; }
 
   cfg.mlt_bootstrap_samples = 19u;
   cfg.mlt_num_chains = 17u;
@@ -387,8 +440,8 @@ bool check_veach_storage(Device &device) {
   const auto film_bytes = 13u * 3u * sizeof(float);
   veach::Buffers storage;
   if (impl::plan_integrator_memory(direct).peak() != film_bytes ||
-      impl::planned_wavefront_frames(direct, 4096u) != (small.scalar ? 0u : 4096u) ||
-      impl::planned_wavefront_frames(indirect, 4096u) != (large.scalar ? 0u : 4096u) ||
+      impl::planned_wavefront_frames(direct, 4096u) != (small.scalar() ? 0u : 4096u) ||
+      impl::planned_wavefront_frames(indirect, 4096u) != (large.scalar() ? 0u : 4096u) ||
       impl::uses_wavefront_frames({device, cfg, 13u, Scheduler::wavefront, 2u, 4u})) {
     return false;
   }
@@ -400,9 +453,28 @@ bool check_veach_storage(Device &device) {
   storage.reserve(device, large);
   const auto shrink = storage.plan(small);
   if (shrink.current != grow.retained || shrink.additional || shrink.retained != grow.retained ||
-      bool(storage.mut_counts) == large.scalar || storage.bidir_cam.size() != 17u * 6u ||
+      storage.chain_mut_info || storage.mut_queues || storage.mut_counts ||
+      bool(storage.prop_headers) == large.scalar() || bool(storage.prop_acc) == large.scalar() ||
+      storage.bidir_cam.size() != 17u * 6u ||
       storage.chain_verts.size() != 2u * 17u * impl::bidir::kVeachMaxVerts) { return false; }
-  return true;
+
+  // Only the explicit wavefront reference needs per-class queues. This
+  // request adds exactly those buffers and any missing proposal records.
+  const b::RenderMemoryRequest queued_req{device, cfg, 13u, Scheduler::wavefront, 2u, 4u};
+  const auto queued = veach::Shape::for_render(queued_req);
+  const auto queue_bytes = 17u * (sizeof(luisa::int4) + veach::mutation_classes * sizeof(luisa::uint)) +
+                           veach::mutation_classes * sizeof(luisa::uint);
+  const auto proposal_bytes = 17u * (sizeof(impl::bidir::VeachPathHeaderGpu) + sizeof(float));
+  const auto delta = storage.plan(queued);
+  if (!queued.queued() || delta.additional != queue_bytes + (large.scalar() ? proposal_bytes : 0u) ||
+      delta.peak() != impl::plan_integrator_memory(queued_req).peak()) { return false; }
+  storage.reserve(device, queued);
+  if (!storage.chain_mut_info || !storage.mut_queues || !storage.mut_counts ||
+      storage.mut_queues.size() != 17u * veach::mutation_classes ||
+      storage.mut_counts.size() != veach::mutation_classes ||
+      storage.chain_mut_info.size() != 17u) { return false; }
+  const auto reuse = storage.plan(large);
+  return !reuse.additional && reuse.current == delta.retained && reuse.retained == delta.retained;
 }
 
 template<typename Storage>
@@ -556,7 +628,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
   cfg.mlt_bootstrap_samples = 521u;
   cfg.mlt_num_chains = 257u;
   if (proposals_only) {
-    // Put every chain in the full-path mutation queue. The last chain
+    // Give every chain a full-path proposal. The last chain
     // must survive refill and update its own RNG and normalization.
     cfg.veach_bidir_prob = 1.0f;
     cfg.veach_lens_prob = 0.0f;
@@ -695,7 +767,7 @@ int main(int argc, char **argv) {
         device, make_cornell_box(false), {.plugin_name = "bdpt", .bdpt_debug_s = 1, .bdpt_debug_t = 2}) ? 0 : 40;
   }
 
-  // Test 1: Registry contains all 9 integrators
+  // Shared registry coverage, including the photon integrator.
   const auto names = b::IntegratorRegistry::instance().registered_names();
   for (const std::string_view expected :
        {"path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao", "sppm",
@@ -719,6 +791,10 @@ int main(int argc, char **argv) {
       {.next_event_estimation = true, .scheduler = b::PathScheduler::megakernel}};
 
   const std::string_view test = argc > 2 ? argv[2] : "";
+  if (test == "sample_limits") {
+    return check_sample_limits(device, compiler_backend,
+        is_cpu ? b::PathScheduler::megakernel : b::PathScheduler::wavefront_staged) ? 0 : 43;
+  }
   if (test == "light_path") {
     return check_light_path(device, compiler_backend,
         is_cpu ? b::PathScheduler::megakernel : b::PathScheduler::wavefront_staged) ? 0 : 42;

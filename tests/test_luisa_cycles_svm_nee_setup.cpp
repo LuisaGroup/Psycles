@@ -39,8 +39,8 @@ bool run(const char *program, const char *backend) {
   scene->shader_runtime->objects = std::make_unique<ObjectRuntime>();
   scene->light_count = case_count;
   scene->emissive_triangle_count = case_count;
-  scene->cycles_background_shader_id = 0u;
-  scene->cycles_background_object_index = case_count;
+  scene->background_shader_id = 0u;
+  scene->source_background_object_index = case_count;
   scene->background_map_width = 512u;
   scene->background_map_height = 256u;
   scene->background_map_weight = 1.0f;
@@ -94,7 +94,7 @@ bool run(const char *program, const char *backend) {
         input.angle, 0.0f, input.radius, {input.tfm.x.x, 0, 0},
         {0, input.tfm.y.y, 0}, {0, 0, input.tfm.z.z});
     light.flags = input.sphere ? light_flag_sphere : 0u;
-    light.cycles_shader_id = 0u;
+    light.packed_shader_id = 0u;
     rays[i * 3u] = luisa::make_float4(input.ray_P.x, input.ray_P.y,
                                       input.ray_P.z, input.time);
     rays[i * 3u + 1u] = luisa::make_float4(input.ray_D.x, input.ray_D.y,

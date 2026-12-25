@@ -1,4 +1,7 @@
 #include "traversal_xir_shape.h"
+#include <cmath>
+#include <psycles/core/device/pack.h>
+#include <psycles/core/transform.h>
 
 namespace {
 
@@ -7,6 +10,23 @@ using namespace psycles::render::detail;
 using psycles::render::surfaces::ray::invalid_primitive;
 
 inline constexpr std::size_t record_count = 23u;
+
+[[nodiscard]] bool check_device_packing() {
+  constexpr psycles::Mat4f matrix{{1, 2, 3, 4, 5, 6, 7, 8,
+                                   9, 10, 11, 12, 13, 14, 15, 16}};
+  static_assert(psycles::core::transform::axis(matrix, 1u) == psycles::Vec3f{5, 6, 7});
+  static_assert(psycles::core::transform::translation(matrix) == psycles::Vec3f{13, 14, 15});
+  const auto packed = psycles::core::device::pack(matrix);
+  for (auto i = 0u; i != 4u; ++i) {
+    for (auto j = 0u; j != 4u; ++j) {
+      if (packed[i][j] != matrix.elements[i * 4u + j]) { return false; }
+    }
+  }
+  const auto uv = psycles::core::device::pack(psycles::Vec2f{-0.f, 0.5f});
+  const psycles::Vec3f v{-.125f, -0.f, 9.f};
+  const auto roundtrip = psycles::core::device::unpack(psycles::core::device::pack(v));
+  return roundtrip == v && std::signbit(roundtrip.y) && std::signbit(uv.x) && uv.y == .5f;
+}
 
 [[nodiscard]] bool check_triangle_self_aliases() {
   const std::array<luisa::float3, 10> points{{
@@ -75,13 +95,13 @@ inline constexpr std::size_t record_count = 23u;
   scene->has_transparent_shadow_materials = false;
   scene->has_mixed_shadow_opacity_instances = false;
   const std::array instances{
-      SceneTraversalInstanceGpu{.cycles_object_index = 3u, .cycles_primitive_offset = 17u},
-      SceneTraversalInstanceGpu{.cycles_object_index = 5u, .cycles_primitive_offset = base},
-      SceneTraversalInstanceGpu{.cycles_object_index = 7u, .cycles_primitive_offset = base}};
+      SceneTraversalInstanceGpu{.source_object_index = 3u, .source_primitive_offset = 17u},
+      SceneTraversalInstanceGpu{.source_object_index = 5u, .source_primitive_offset = base},
+      SceneTraversalInstanceGpu{.source_object_index = 7u, .source_primitive_offset = base}};
   std::array<luisa::uint2, 8> inverse{};
   inverse.fill(luisa::make_uint2(~0u));
   for (unsigned i = 0; i < instances.size(); ++i) {
-    inverse[instances[i].cycles_object_index] = luisa::make_uint2(i, instances[i].cycles_primitive_offset);
+    inverse[instances[i].source_object_index] = luisa::make_uint2(i, instances[i].source_primitive_offset);
   }
   constexpr std::array<luisa::uint, 3> opaque{};
   scene->traversal_instance_buffer = upload(instances);
@@ -285,7 +305,7 @@ inline constexpr std::size_t record_count = 23u;
   svm.objects->object_buffer = upload(objects);
   svm.geometry->curve_key_buffer = upload(keys);
   const SceneTraversalInstanceGpu entry{
-      .cycles_object_index = 1u, .cycles_primitive_offset = 17u,
+      .source_object_index = 1u, .source_primitive_offset = 17u,
       .primitive_kind_and_curve_subdivision = pack_scene_traversal_primitive(
           geometry_kind_curve, curve_basis_bspline_flag | geometry.subdivisions)};
   const std::array instances{entry, entry};
@@ -421,6 +441,10 @@ using traversal_xir_test::TraversalXirShape;
 } // namespace
 
 int main(int argc, char **argv) {
+  if (!check_device_packing()) {
+    std::cerr << "Incorrect device vector or matrix layout.\n";
+    return EXIT_FAILURE;
+  }
   if (!check_triangle_self_aliases()) {
     std::cerr << "Incorrect exact triangle self-alias mapping.\n";
     return EXIT_FAILURE;
@@ -455,9 +479,9 @@ int main(int argc, char **argv) {
   psycles::Mat4f coincident_transform_source;
   coincident_transform_source.elements[12u] = 5.0f;
   const auto bottle_world_to_object =
-      to_luisa(cycles_inverse_transform(bottle_transform));
+      psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(bottle_transform));
   const auto coincident_world_to_object =
-      to_luisa(cycles_inverse_transform(coincident_transform_source));
+      psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(coincident_transform_source));
   psycles::Mat4f overlap_a_transform;
   overlap_a_transform.elements = {-4.013790899648484e-8f,
                                   -0.9182483553886414f,
@@ -493,76 +517,76 @@ int main(int argc, char **argv) {
                                   -0.0029841959476470947f,
                                   1.0f};
   const auto overlap_a_world_to_object =
-      to_luisa(cycles_inverse_transform(overlap_a_transform));
+      psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(overlap_a_transform));
   const auto overlap_b_world_to_object =
-      to_luisa(cycles_inverse_transform(overlap_b_transform));
+      psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(overlap_b_transform));
 
   constexpr auto curve_bindless_base = geometry_bindless_stride;
   const std::array geometries{
       GeometryGpu{.bindless_base = 0u,
                   .material_offset = 0u,
                   .material_count = 1u,
-                  .cycles_primitive_offset = 100u,
+                  .source_primitive_offset = 100u,
                   .primitive_kind = geometry_kind_triangle},
       GeometryGpu{.bindless_base = curve_bindless_base,
                   .material_offset = 1u,
                   .material_count = 1u,
-                  .cycles_primitive_offset = 200u,
-                  .cycles_segment_offset = 300u,
+                  .source_primitive_offset = 200u,
+                  .source_segment_offset = 300u,
                   .primitive_kind = geometry_kind_curve,
                   .curve_subdivision_level = 2u},
       GeometryGpu{.bindless_base = 2u * geometry_bindless_stride,
                   .material_offset = 0u,
                   .material_count = 1u,
-                  .cycles_primitive_offset = 20474114u,
+                  .source_primitive_offset = 20474114u,
                   .primitive_kind = geometry_kind_triangle},
       GeometryGpu{.bindless_base = 3u * geometry_bindless_stride,
                   .material_offset = 0u,
                   .material_count = 1u,
-                  .cycles_primitive_offset = 3396299u,
+                  .source_primitive_offset = 3396299u,
                   .primitive_kind = geometry_kind_triangle},
       GeometryGpu{.bindless_base = 4u * geometry_bindless_stride,
                   .material_offset = 0u,
                   .material_count = 1u,
-                  .cycles_primitive_offset = 700000u,
+                  .source_primitive_offset = 700000u,
                   .primitive_kind = geometry_kind_triangle}};
   const auto identity_world_to_object = luisa::make_float4x4(1.0f);
   const std::array instances{
       InstanceGpu{.geometry_index = 0u,
-                  .cycles_object_index = 11u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = identity_world_to_object},
+                  .source_object_index = 11u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = identity_world_to_object},
       InstanceGpu{.geometry_index = 1u,
                   .override_offset = 0u,
                   .override_count = 1u,
-                  .cycles_object_index = 22u,
-                  .cycles_primitive_offset = 200u,
-                  .cycles_world_to_object = identity_world_to_object},
+                  .source_object_index = 22u,
+                  .source_primitive_offset = 200u,
+                  .world_to_object = identity_world_to_object},
       InstanceGpu{.geometry_index = 0u,
-                  .cycles_object_index = 489u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = coincident_world_to_object},
+                  .source_object_index = 489u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = coincident_world_to_object},
       InstanceGpu{.geometry_index = 0u,
-                  .cycles_object_index = 1936u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = coincident_world_to_object},
+                  .source_object_index = 1936u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = coincident_world_to_object},
       InstanceGpu{.geometry_index = 2u,
-                  .cycles_object_index = 2131u,
-                  .cycles_primitive_offset = 20474114u,
-                  .cycles_transform_applied = 1u,
-                  .cycles_world_to_object = bottle_world_to_object},
+                  .source_object_index = 2131u,
+                  .source_primitive_offset = 20474114u,
+                  .static_transform_applied = 1u,
+                  .world_to_object = bottle_world_to_object},
       InstanceGpu{.geometry_index = 3u,
-                  .cycles_object_index = 2372u,
-                  .cycles_primitive_offset = 3396299u,
-                  .cycles_world_to_object = bottle_world_to_object},
+                  .source_object_index = 2372u,
+                  .source_primitive_offset = 3396299u,
+                  .world_to_object = bottle_world_to_object},
       InstanceGpu{.geometry_index = 4u,
-                  .cycles_object_index = 5011u,
-                  .cycles_primitive_offset = 700000u,
-                  .cycles_world_to_object = overlap_a_world_to_object},
+                  .source_object_index = 5011u,
+                  .source_primitive_offset = 700000u,
+                  .world_to_object = overlap_a_world_to_object},
       InstanceGpu{.geometry_index = 4u,
-                  .cycles_object_index = 5066u,
-                  .cycles_primitive_offset = 700000u,
-                  .cycles_world_to_object = overlap_b_world_to_object},
+                  .source_object_index = 5066u,
+                  .source_primitive_offset = 700000u,
+                  .world_to_object = overlap_b_world_to_object},
       // Six transparent layers are inserted in far-to-near instance order.
       // The collector must therefore derive distance order from candidates,
       // never from TLAS construction or callback order.
@@ -570,68 +594,68 @@ int main(int argc, char **argv) {
                   .override_offset = 1u,
                   .override_count = 1u,
                   .visibility_mask = 0x02u | shadow_visibility,
-                  .cycles_object_index = 3006u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = identity_world_to_object},
+                  .source_object_index = 3006u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = identity_world_to_object},
       InstanceGpu{.geometry_index = 0u,
                   .override_offset = 1u,
                   .override_count = 1u,
                   .visibility_mask = 0x02u | shadow_visibility,
-                  .cycles_object_index = 3005u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = identity_world_to_object},
+                  .source_object_index = 3005u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = identity_world_to_object},
       InstanceGpu{.geometry_index = 0u,
                   .override_offset = 1u,
                   .override_count = 1u,
                   .visibility_mask = 0x02u | shadow_visibility,
-                  .cycles_object_index = 3004u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = identity_world_to_object},
+                  .source_object_index = 3004u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = identity_world_to_object},
       InstanceGpu{.geometry_index = 0u,
                   .override_offset = 1u,
                   .override_count = 1u,
                   .visibility_mask = 0x02u | shadow_visibility,
-                  .cycles_object_index = 3003u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = identity_world_to_object},
+                  .source_object_index = 3003u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = identity_world_to_object},
       InstanceGpu{.geometry_index = 0u,
                   .override_offset = 1u,
                   .override_count = 1u,
                   .visibility_mask = 0x02u | shadow_visibility,
-                  .cycles_object_index = 3002u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = identity_world_to_object},
+                  .source_object_index = 3002u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = identity_world_to_object},
       InstanceGpu{.geometry_index = 0u,
                   .override_offset = 1u,
                   .override_count = 1u,
                   .visibility_mask = 0x02u | shadow_visibility,
-                  .cycles_object_index = 3001u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = identity_world_to_object},
+                  .source_object_index = 3001u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = identity_world_to_object},
       InstanceGpu{.geometry_index = 0u,
                   .override_offset = 2u,
                   .override_count = 1u,
                   .visibility_mask = 0x04u,
-                  .cycles_object_index = 3007u,
-                  .cycles_primitive_offset = 100u,
-                  .cycles_world_to_object = identity_world_to_object}};
+                  .source_object_index = 3007u,
+                  .source_primitive_offset = 100u,
+                  .world_to_object = identity_world_to_object}};
   constexpr std::array geometry_materials{
       MaterialBindingGpu{.surface_tag = 41u,
-                         .cycles_shader_index = 5u,
+                         .source_shader_index = 5u,
                          .material_identity = 105u},
       MaterialBindingGpu{.surface_tag = 55u,
-                         .cycles_shader_index = 7u,
+                         .source_shader_index = 7u,
                          .material_identity = 107u}};
   constexpr std::array override_materials{
       MaterialBindingGpu{.surface_tag = 77u,
-                         .cycles_shader_index = 9u,
+                         .source_shader_index = 9u,
                          .material_identity = 109u},
       MaterialBindingGpu{.surface_tag = 78u,
-                         .cycles_shader_index = 10u,
+                         .source_shader_index = 10u,
                          .material_identity = 110u,
                          .flags = material_flag_has_transparent_shadow},
       MaterialBindingGpu{.surface_tag = 79u,
-                         .cycles_shader_index = 11u,
+                         .source_shader_index = 11u,
                          .material_identity = 111u}};
   const auto traversal_tables = build_scene_traversal_tables(
       {.geometries = geometries,
@@ -643,7 +667,7 @@ int main(int argc, char **argv) {
       traversal_tables.material_flags.size() !=
           geometry_materials.size() + override_materials.size() ||
       traversal_tables.instances[1u].bindless_base != curve_bindless_base ||
-      traversal_tables.instances[1u].cycles_object_index != 22u ||
+      traversal_tables.instances[1u].source_object_index != 22u ||
       traversal_tables.instances[1u]
               .primitive_kind_and_curve_subdivision !=
           pack_scene_traversal_primitive(geometry_kind_curve, 2u) ||
@@ -666,7 +690,7 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
   invalid_instances = instances;
-  invalid_instances[0u].cycles_primitive_offset += 1u;
+  invalid_instances[0u].source_primitive_offset += 1u;
   if (build_scene_traversal_tables(
           {.geometries = geometries,
            .instances = invalid_instances,
@@ -720,7 +744,7 @@ int main(int argc, char **argv) {
                     0.0005811817827634513f}};
   std::array<luisa::float3, bottle_vertices.size()> bottle_world_vertices{};
   for (std::size_t i = 0u; i < bottle_vertices.size(); ++i) {
-    const auto transformed = cycles_transform_point(
+    const auto transformed = psycles::core::transform::point(
         bottle_transform,
         {bottle_vertices[i].x, bottle_vertices[i].y, bottle_vertices[i].z});
     bottle_world_vertices[i] =
@@ -822,14 +846,14 @@ int main(int argc, char **argv) {
   const auto coincident_transform = translation(make_float3(5.0f, 0.0f, 0.0f));
   scene->accel.emplace_back(mesh, coincident_transform, 0xffu, false, 2u);
   scene->accel.emplace_back(mesh, coincident_transform, 0xffu, false, 3u);
-  const auto bottle_luisa_transform = to_luisa(bottle_transform);
+  const auto bottle_luisa_transform = psycles::core::device::pack(bottle_transform);
   scene->accel.emplace_back(bottle_mesh, bottle_luisa_transform, 0xffu, false,
                             4u);
   scene->accel.emplace_back(bottle_mesh, bottle_luisa_transform, 0xffu, false,
                             5u);
-  scene->accel.emplace_back(overlap_mesh, to_luisa(overlap_a_transform), 0xffu,
+  scene->accel.emplace_back(overlap_mesh, psycles::core::device::pack(overlap_a_transform), 0xffu,
                             false, 6u);
-  scene->accel.emplace_back(overlap_mesh, to_luisa(overlap_b_transform), 0xffu,
+  scene->accel.emplace_back(overlap_mesh, psycles::core::device::pack(overlap_b_transform), 0xffu,
                             false, 7u);
   for (auto layer = std::uint32_t{0u}; layer < 6u; ++layer) {
     const auto distance = 6.0f - static_cast<float>(layer);
@@ -1033,12 +1057,12 @@ int main(int argc, char **argv) {
                    make_float3(0.5150954127311707f, 0.6604911684989929f,
                                0.5462856888771057f),
                    0.0f, 3.6035547256469727f);
-      const auto cycles_object = instance.cycles_object_index;
+      const auto shader_object = instance.source_object_index;
       const auto cycles_primitive =
-          geometry.cycles_primitive_offset + hit->prim;
+          geometry.source_primitive_offset + hit->prim;
       const auto shadow_hit = traversal->closest_shadow(
           scene, shadow_ray, 0xffu,
-          {.object = cycles_object, .primitive = cycles_primitive},
+          {.object = shader_object, .primitive = cycles_primitive},
           ScenePrimitiveIdentity::invalid());
       UInt shadow_object = invalid_primitive;
       UInt shadow_primitive = invalid_primitive;
@@ -1047,13 +1071,13 @@ int main(int argc, char **argv) {
             scene->instance_buffer->read(shadow_hit->inst);
         const auto shadow_geometry =
             scene->geometry_buffer->read(shadow_instance.geometry_index);
-        shadow_object = shadow_instance.cycles_object_index;
+        shadow_object = shadow_instance.source_object_index;
         shadow_primitive =
-            shadow_geometry.cycles_primitive_offset + shadow_hit->prim;
+            shadow_geometry.source_primitive_offset + shadow_hit->prim;
       };
-      const auto repeated_source = (shadow_object == cycles_object) &
+      const auto repeated_source = (shadow_object == shader_object) &
                                    (shadow_primitive == cycles_primitive);
-      records.write(test, make_float4(cast<float>(cycles_object),
+      records.write(test, make_float4(cast<float>(shader_object),
                                       cast<float>(cycles_primitive),
                                       select(0.0f, 1.0f, repeated_source),
                                       hit->committed_ray_t));
@@ -1067,8 +1091,8 @@ int main(int argc, char **argv) {
         records.write(
             test,
             make_float4(
-                hit->committed_ray_t, cast<float>(instance.cycles_object_index),
-                cast<float>(geometry.cycles_primitive_offset + hit->prim),
+                hit->committed_ray_t, cast<float>(instance.source_object_index),
+                cast<float>(geometry.source_primitive_offset + hit->prim),
                 cast<float>(hit->inst)));
       };
     };
@@ -1077,9 +1101,9 @@ int main(int argc, char **argv) {
       const auto primitive = curve_primitive->emit(scene, 1u, 0u);
       records.write(
           test, make_float4(cast<float>(primitive.material_binding.surface_tag),
-                            cast<float>(primitive.cycles_object_index),
-                            cast<float>(primitive.cycles_primitive_index),
-                            cast<float>(primitive.cycles_surface_shader &
+                            cast<float>(primitive.source_object_index),
+                            cast<float>(primitive.source_primitive_index),
+                            cast<float>(primitive.packed_surface_shader &
                                         psycles::render::shaders::identity::shader_mask)));
     };
     $if(test == 7u) {
@@ -1665,7 +1689,7 @@ int main(int argc, char **argv) {
     constexpr std::array bevel_materials{
         MaterialBindingGpu{.surface_tag = 0u,
                            .parameter_block = 0u,
-                           .cycles_shader_index = 0u,
+                           .source_shader_index = 0u,
                            .material_identity = 0u,
                            .flags = 0u,
                            .volume_sampling = 0u}};
@@ -1673,23 +1697,23 @@ int main(int argc, char **argv) {
         GeometryGpu{.bindless_base = 0u,
                     .material_offset = 0u,
                     .material_count = 1u,
-                    .cycles_primitive_offset = 100u,
+                    .source_primitive_offset = 100u,
                     .primitive_kind = geometry_kind_triangle},
         GeometryGpu{.bindless_base = 0u,
                     .material_offset = 0u,
                     .material_count = 1u,
-                    .cycles_primitive_offset = 200u,
+                    .source_primitive_offset = 200u,
                     .primitive_kind = geometry_kind_triangle}};
     const auto id = luisa::make_float4x4(1.0f);
     const std::array bevel_instances{
         InstanceGpu{.geometry_index = 0u,
-                    .cycles_object_index = 10u,
-                    .cycles_primitive_offset = 100u,
-                    .cycles_world_to_object = id},
+                    .source_object_index = 10u,
+                    .source_primitive_offset = 100u,
+                    .world_to_object = id},
         InstanceGpu{.geometry_index = 1u,
-                    .cycles_object_index = 20u,
-                    .cycles_primitive_offset = 200u,
-                    .cycles_world_to_object = id}};
+                    .source_object_index = 20u,
+                    .source_primitive_offset = 200u,
+                    .world_to_object = id}};
     const auto tables = build_scene_traversal_tables(
         {.geometries = bevel_geometries,
          .instances = bevel_instances,

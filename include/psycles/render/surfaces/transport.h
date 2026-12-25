@@ -8,7 +8,7 @@ namespace psycles::render {
 // These are host choices made while emitting the kernel. No transport flag
 // travels with a ray or alters the closure layout.
 using scene::TransportMode;
-enum class RadianceConvention : std::uint8_t { Physical, CyclesReduced };
+enum class RadianceConvention : std::uint8_t { Physical, Reduced };
 enum class ClosureDomain : std::uint8_t { All, SpecularInterfaces };
 
 struct BsdfTransport {
@@ -16,16 +16,16 @@ struct BsdfTransport {
   RadianceConvention radiance = RadianceConvention::Physical;
   ClosureDomain domain = ClosureDomain::All;
 
-  [[nodiscard]] constexpr bool legacy() const noexcept {
+  [[nodiscard]] constexpr bool uses_reduced_radiance() const noexcept {
     return mode == TransportMode::radiance &&
-           radiance == RadianceConvention::CyclesReduced;
+           radiance == RadianceConvention::Reduced;
   }
 };
 
 // Cycles transports reduced radiance across an interface. Its existing
 // camera integrator, film and MIS keep their original units and delta proxy.
-inline constexpr BsdfTransport cycles_radiance{
-    TransportMode::radiance, RadianceConvention::CyclesReduced};
+inline constexpr BsdfTransport reduced_radiance{
+    TransportMode::radiance, RadianceConvention::Reduced};
 inline constexpr BsdfTransport physical_radiance{TransportMode::radiance};
 inline constexpr BsdfTransport adjoint_importance{TransportMode::importance};
 inline constexpr BsdfTransport photon_importance{

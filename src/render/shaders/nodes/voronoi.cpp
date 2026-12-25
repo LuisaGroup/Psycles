@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/render/shaders/nodes/voronoi.h>
 
 #include <psycles/render/shaders/nodes/noise.h>
@@ -1736,7 +1736,7 @@ evaluate_runtime_dimension_filtered(
 template<std::uint32_t DimensionCount, bool VoronoiExtraEnabled>
 [[nodiscard]] RuntimeVoronoiCallable
 runtime_callable() noexcept {
-    return platform::record_once([] {
+    return core::device::record_once([] {
         return RuntimeVoronoiCallable{
             [](Float3 vector, Float w, Float scale, Float detail, Float roughness,
                Float lacunarity, Float smoothness, Float exponent,
@@ -1769,7 +1769,7 @@ template<std::uint32_t DimensionCount, bool VoronoiExtraEnabled>
 [[nodiscard]] RuntimeVoronoiCallable
 runtime_filtered_callable(RuntimeFilterOptions filter) noexcept {
     const auto key = filtered_runtime_key(DimensionCount, VoronoiExtraEnabled, filter);
-    return platform::record_variant(key, [filter, key] {
+    return core::device::record_variant(key, [filter, key] {
         RuntimeVoronoiCallable fn{
             [filter](Float3 vector, Float w, Float scale, Float detail,
                      Float roughness, Float lacunarity, Float smoothness,
@@ -1782,7 +1782,7 @@ runtime_filtered_callable(RuntimeFilterOptions filter) noexcept {
                     normalize);
             }};
         char name_buf[64];
-        std::snprintf(name_buf, sizeof(name_buf), "cycles_voronoi_d%u_k%08llx",
+        std::snprintf(name_buf, sizeof(name_buf), "voronoi_d%u_k%08llx",
                       DimensionCount, static_cast<unsigned long long>(key));
         fn.set_name(name_buf);
         return fn;
@@ -1794,7 +1794,7 @@ runtime_filtered_callable(RuntimeFilterOptions filter) noexcept {
 Float4 evaluate(const Configuration &configuration, Float3 vector, Float w,
                 Float scale, Float detail, Float roughness, Float lacunarity,
                 Float smoothness, Float exponent, Float randomness) noexcept {
-    const auto callable = platform::record_variant(configuration_key(configuration), [configuration] {
+    const auto callable = core::device::record_variant(configuration_key(configuration), [configuration] {
         return VoronoiCallable{
             [configuration](Float3 vector, Float w, Float scale, Float detail,
                             Float roughness, Float lacunarity, Float smoothness,

@@ -6,7 +6,7 @@
 namespace psycles::render::detail {
 
 [[nodiscard]] constexpr luisa::compute::SamplerAddress
-cycles_texture_sampler_address(std::uint32_t extension) noexcept {
+texture_sampler_address(std::uint32_t extension) noexcept {
     // Surface-program canonical extension codes are Repeat, Clip, Extend,
     // Mirror. This is the same quotient used by Cycles when it creates the
     // backend texture object: wrap, border, clamp, mirror.
@@ -25,7 +25,7 @@ cycles_texture_sampler_address(std::uint32_t extension) noexcept {
 }
 
 template<typename Texture, typename Sample>
-[[nodiscard]] Float4 sample_cycles_texture_2d_bicubic_with_size(
+[[nodiscard]] Float4 sample_texture_2d_bicubic_with_size(
     const Texture & /*texture*/, Expr<luisa::float2> uv,
     Expr<luisa::uint2> size, const Sample &sample) noexcept {
     // Cycles' fast bicubic reconstruction is a separable cubic B-spline
@@ -74,18 +74,18 @@ template<typename Texture, typename Sample>
 }
 
 template<typename Texture, typename Sample>
-[[nodiscard]] Float4 sample_cycles_texture_2d_bicubic(
+[[nodiscard]] Float4 sample_texture_2d_bicubic(
     const Texture &texture, Expr<luisa::float2> uv,
     const Sample &sample) noexcept {
-    return sample_cycles_texture_2d_bicubic_with_size(
+    return sample_texture_2d_bicubic_with_size(
         texture, uv, texture.size(), sample);
 }
 
 template<typename Texture, typename Sample>
-[[nodiscard]] Float4 sample_cycles_texture_2d_bicubic_mip(
+[[nodiscard]] Float4 sample_texture_2d_bicubic_mip(
     const Texture &texture, Expr<luisa::float2> uv,
     Expr<luisa::uint> mip_level, const Sample &sample) noexcept {
-    return sample_cycles_texture_2d_bicubic_with_size(
+    return sample_texture_2d_bicubic_with_size(
         texture, uv, texture.size(mip_level), sample);
 }
 
@@ -93,14 +93,14 @@ template<typename Texture, typename Sample>
 // and the private legacy displacement consumer. Native SVM uses the sampler
 // already bound to the ImageManager handle, like Cycles' GPU texture object.
 template<typename TextureHeap>
-[[nodiscard]] Float4 sample_cycles_texture_2d(
+[[nodiscard]] Float4 sample_texture_2d(
     const TextureHeap &textures,
     Expr<std::uint32_t> handle,
     Expr<luisa::float2> uv,
     std::uint32_t interpolation,
     std::uint32_t extension) noexcept {
     auto texture = textures->tex2d(handle);
-    const auto address = cycles_texture_sampler_address(extension);
+    const auto address = texture_sampler_address(extension);
     if (interpolation == 0u) {
         return texture.sample(
             uv, luisa::compute::SamplerFilter::POINT, address);
@@ -109,7 +109,7 @@ template<typename TextureHeap>
         return texture.sample(
             uv, luisa::compute::SamplerFilter::LINEAR_POINT, address);
     }
-    return sample_cycles_texture_2d_bicubic(
+    return sample_texture_2d_bicubic(
         texture, uv, [&](Float u, Float v) noexcept {
             return texture.sample(make_float2(u, v),
                                   luisa::compute::SamplerFilter::LINEAR_POINT,
@@ -134,7 +134,7 @@ template<typename Texture>
     auto sample_level = [&](const UInt &mip) noexcept {
         Float4 c = make_float4(0.0f);
         $if(interpolation == 2u) {
-            c = sample_cycles_texture_2d_bicubic_mip(
+            c = sample_texture_2d_bicubic_mip(
                 texture, uv, mip, [&](Float u, Float v) noexcept {
                     return texture.sample(make_float2(u, v), cast<float>(mip));
                 });

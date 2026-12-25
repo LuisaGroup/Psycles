@@ -1,4 +1,5 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
+#include <psycles/core/device/pack.h>
 #include "../shaders/context/transform.h"
 #include "volume_majorant.h"
 #include "../volumes/volume_density_bounds.h"
@@ -13,7 +14,7 @@
 #include <luisa/runtime/command_list.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/fast_math.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/samplers/sobol_burley.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/platform/device_features.h>
@@ -202,7 +203,7 @@ object_bounds(
             {maximum.x, maximum.y, maximum.z}};
 }
 
-[[nodiscard]] float cycles_volume_scale(
+[[nodiscard]] float object_volume_scale(
     const Mat4f &transform) noexcept {
     constexpr auto inverse_sqrt_three =
         0.57735026918962576451f;
@@ -482,7 +483,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     auto sd = setup_volume_shader_data(
         sample_minimum, make_float3(0.0f), 0.0f, 0.5f, entry.object, &closures);
     sd.flag = shaders::shader_data_is_volume_shader_eval;
-    sd.lcg_state = platform::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
+    sd.lcg_state = core::device::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
 
     Float minimum = std::numeric_limits<float>::max();
     Float maximum = -std::numeric_limits<float>::max();
@@ -611,7 +612,7 @@ VolumeMajorantSceneComponent::plan(
                     .instance_id = instance_id,
                     .bounds = bounds,
                     .object_to_world =
-                        to_luisa(object_to_world),
+                        core::device::pack(object_to_world),
                     .volume_scale = volume_scale,
                     .heterogeneous =
                         material->second
@@ -656,7 +657,7 @@ VolumeMajorantSceneComponent::plan(
                 bounds_for(instance.geometry, geometry->second);
             if (bounds) {
                 const auto volume_scale =
-                    cycles_volume_scale(
+                    object_volume_scale(
                         instance.transform);
                 if (!finite(*bounds) ||
                     !finite(instance.transform) ||
@@ -667,7 +668,7 @@ VolumeMajorantSceneComponent::plan(
                     return result;
                 }
                 const auto object =
-                    scene::cycles_object_index_of(instance)
+                    scene::source_object_index_of(instance)
                         .value_or(instance_index);
                 const bool geom_has_voxels =
                     !geometry->second.volume_grids.empty();
@@ -757,7 +758,7 @@ VolumeMajorantSceneComponent::plan(
         if (!append_material(
                 *snapshot.world_shader,
                 result.world_range,
-                scene::cycles_background_object_index_of(snapshot)
+                scene::source_background_object_index_of(snapshot)
                     .value_or(
                         invalid_volume_identity),
                 invalid_volume_identity,
@@ -962,7 +963,7 @@ VolumeMajorantSceneComponent::build(
     const auto extrema_count =
         VolumeMajorantHierarchyBuilder::
             required_extrema_count();
-    const platform::RecordingScope recording{
+    const core::device::RecordingScope recording{
         scene->device_features, scene->tuning.native_sfu_fast_math,
         scene->tuning.recording};
     luisa::compute::Kernel3D evaluate = [scene](
@@ -1227,7 +1228,7 @@ VolumeMajorantScenePlan VolumeMajorantSceneComponent::plan(
     std::map<scene::MaterialId, VolumeMajorantSceneMaterial> materials;
     const auto &kernel_shaders = scene->shader_runtime->compilation.kernel_shaders;
     for (const auto &[id, binding] : scene->material_bindings) {
-        const auto index = binding.cycles_shader_index;
+        const auto index = binding.source_shader_index;
         if (index >= kernel_shaders.size()) {
             result.diagnostic = "volume majorant material has no native shader identity";
             return result;

@@ -49,7 +49,7 @@ public:
       : _table{&table}, _reflective_caustics{reflective_caustics} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 
@@ -207,7 +207,7 @@ inline constexpr std::uint32_t meta_stride = 10u;
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =

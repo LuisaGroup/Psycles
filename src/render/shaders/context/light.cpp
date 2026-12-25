@@ -1,6 +1,6 @@
 #include "../../lights/cylinder_light.h"
 #include "transform.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include "light.h"
 #include "emission.h"
 #include "../../schedule/svm_compilation_policy.h"
@@ -12,8 +12,8 @@
 #include "kernel_globals.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/platform/lookup3.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/device/lookup3.h>
+#include <psycles/core/device/transform.h>
 
 #include <limits>
 #include <utility>
@@ -59,11 +59,11 @@ void setup_triangle(const shaders::KernelGlobals &kg,
       (sd.object_flag & shaders::shader_data_object_transform_applied) != 0u;
   $if(!transform_applied) {
     world_vertices.v0 =
-        platform::transform::point(transforms.object_to_world, vertices.v0);
+        core::transform::point(transforms.object_to_world, vertices.v0);
     world_vertices.v1 =
-        platform::transform::point(transforms.object_to_world, vertices.v1);
+        core::transform::point(transforms.object_to_world, vertices.v1);
     world_vertices.v2 =
-        platform::transform::point(transforms.object_to_world, vertices.v2);
+        core::transform::point(transforms.object_to_world, vertices.v2);
   };
   const auto uv =
       triangle_light_uv(task.ray_origin, task.ray_direction, world_vertices);
@@ -81,7 +81,7 @@ void setup_lamp(const SceneData &scene,
                 const Var<DirectLightTaskCall> &task,
                 shaders::ShaderData &sd) noexcept {
   const auto light = scene.light_buffer->read(task.light_primitive);
-  sd.shader = light.cycles_shader_id;
+  sd.shader = light.packed_shader_id;
   sd.P = select(task.ray_origin + task.ray_maximum * task.ray_direction,
                 -task.ray_direction, task.ray_maximum == ray_maximum);
   Float3 normal = -task.ray_direction;
@@ -92,10 +92,10 @@ void setup_lamp(const SceneData &scene,
       $if((light.type == static_cast<unsigned>(LightType::point)) |
           (light.type == static_cast<unsigned>(LightType::spot))) {
         $if(((light.flags & light_flag_sphere) != 0u) & (light_gpu_radius(light) != 0.0f)) {
-          normal = platform::vector_math::normalize_unchecked(sd.P - light_gpu_position(light));
+          normal = core::vector_math::normalize_unchecked(sd.P - light_gpu_position(light));
         };
         $if(light.type == static_cast<unsigned>(LightType::spot)) {
-          auto local = platform::vector_math::normalize_with_length_floor(
+          auto local = core::vector_math::normalize_with_length_floor(
               lights::analytic::sampling::world_to_light_direction(-task.ray_direction,
                                                                 transform));
           local.z = -local.z;
@@ -177,7 +177,7 @@ LightShaderData setup_light_shader_data(
                      make_float3(0.0f),
                      identity,
                      identity,
-                     platform::lookup3::hash(task.rng_hash ^ 0xb4bc3953u,
+                     core::device::lookup3::hash(task.rng_hash ^ 0xb4bc3953u,
                                               task.rng_offset,
                                               task.sample_index),
                      nullptr};
@@ -204,8 +204,8 @@ LightShaderData setup_light_shader_data(
       dsl::unreachable("non-background NEE without a scene emitter");
     }
   };
-  if (scene->cycles_background_shader_id != ~0u) {
-    $if(task.light_object == scene->cycles_background_object_index) {
+  if (scene->background_shader_id != ~0u) {
+    $if(task.light_object == scene->source_background_object_index) {
       background = true;
       const auto lcg_state = sd.lcg_state;
       sd = setup_background_shader_data(

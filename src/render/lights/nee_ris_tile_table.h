@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../world/types.h"
-#include <psycles/platform/fast_div.h>
+#include <psycles/core/device/fast_div.h>
 
 #include <algorithm>
 #include <charconv>
@@ -140,7 +140,7 @@ struct NeeRisTileTableBinding {
         const luisa::compute::Var<RenderKernelParameters> &params) const noexcept {
         const auto w = luisa::compute::max(params.window_width, 1u);
         (void)w;
-        const auto local_y = platform::fast_div_u32(
+        const auto local_y = core::device::fast_div_u32(
             local_pixel, params.window_width_div_mul,
             params.window_width_div_shift);
         const auto local_x = local_pixel - local_y * w;

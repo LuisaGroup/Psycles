@@ -1,4 +1,5 @@
 #include "../../../sensors/film/light_pass.h"
+#include "../../../shaders/closures/prepare.h"
 #include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../../../schedule/builder.h"
@@ -9,7 +10,7 @@
 #include "../../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/samplers/address.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/device/transform.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include <utility>
@@ -44,10 +45,10 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         auto &point = surface.point;
         auto &hit = bounce.hit;
         auto &ray = sample.ray;
-        auto &cycles_surface_shader = surface.cycles_surface_shader;
-        auto &cycles_object_index = surface.cycles_object_index;
-        auto &cycles_primitive_index =
-            surface.cycles_primitive_index;
+        auto &packed_surface_shader = surface.packed_surface_shader;
+        auto &source_object_index = surface.source_object_index;
+        auto &source_primitive_index =
+            surface.source_primitive_index;
         auto &path_step = bounce.path_step;
         auto &throughput = sample.throughput;
         auto &path_depth = sample.path_depth;
@@ -56,8 +57,8 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         auto &ray_events = sample.ray_events;
         auto &transparent_depth = sample.transparent_depth;
         auto &continuation_probability = sample.continuation_probability;
-        auto &cycles_rng_offset = sample.cycles_rng_offset;
-        auto &cycles_path_visibility = sample.cycles_path_visibility;
+        auto &path_rng_offset = sample.path_rng_offset;
+        auto &path_visibility = sample.path_visibility;
         auto &path_flags = sample.path_flags;
         auto &diffuse_depth = sample.diffuse_depth;
         auto &glossy_depth = sample.glossy_depth;
@@ -110,21 +111,21 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             const PathSurfaceAmbientOcclusionContext ao_ctx{
                 .traversal = _options.traversal,
                 .source = {.object = surface.traversal_source_object(),
-                           .primitive = cycles_primitive_index},
+                           .primitive = source_primitive_index},
                 .sampler = config.sampler.get(),
                 .sample_index = sample.sample_index,
                 .rng_hash = sample.rng_hash,
-                .rng_offset = sample.cycles_rng_offset,
+                .rng_offset = sample.path_rng_offset,
                 .minimum_bsdf_pdf = sample.minimum_bsdf_pdf,
                 .ooc_miss_geometry = sample.ooc_miss_geometry};
             populated_surface = population_component->populate(
                 {.surface_tag = surface_tag,
                  .point = point,
                  .query = population_query,
-                 .cycles_surface_shader = cycles_surface_shader,
-                 .cycles_object_index = cycles_object_index,
-                 .cycles_primitive_index = cycles_primitive_index,
-                 .primitive_type = surface.cycles_primitive_type,
+                 .packed_surface_shader = packed_surface_shader,
+                 .source_object_index = source_object_index,
+                 .source_primitive_index = source_primitive_index,
+                 .primitive_type = surface.shader_primitive_type,
                  .ray_origin = sample.ray->origin(),
                  .ray_position_differential = surface.differential_radius,
                  .ray_direction_differential = sample.ray_dD,
@@ -133,20 +134,20 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                  .diffusion_table = sample.pending_subsurface_hit.diffusion_table,
                  .sample_index = sample.sample_index,
                  .rng_hash = sample.rng_hash,
-                 .rng_offset = sample.cycles_rng_offset,
+                 .rng_offset = sample.path_rng_offset,
                  .parameters = kernel_parameters,
                  .camera_projection = config.camera.projection,
                  .ambient_occlusion =
                      _options.traversal ? &ao_ctx : nullptr,
-                 .cycles_shader_flags =
-                     surface.cycles_shader_flags
+                 .source_shader_flags =
+                     surface.source_shader_flags
                          ? std::optional<Expr<std::uint32_t>>{
-                               *surface.cycles_shader_flags}
+                               *surface.source_shader_flags}
                          : std::nullopt,
-                 .cycles_object_flags =
-                     surface.cycles_object_flags
+                 .source_object_flags =
+                     surface.source_object_flags
                          ? std::optional<Expr<std::uint32_t>>{
-                               *surface.cycles_object_flags}
+                               *surface.source_object_flags}
                          : std::nullopt,
                  .may_filter_glossy = config.has_filter_glossy,
                  .record_sms_eligibility = config.tracks_caustic_receivers(),
@@ -160,7 +161,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         }
         LUISA_ASSERT(populated_surface != nullptr,
                      "Native surface population returned null.");
-        UInt cycles_surface_runtime_flags = 0u;
+        UInt surface_runtime_flags = 0u;
         Float3 bsdf_sample = make_float3(0.0f);
         Float3 final_shading_normal = point.shading_normal;
         const auto commit_surface_post_populate = [&]() noexcept {
@@ -254,7 +255,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                     (((sd.flag & unsigned(abi::SD_HOLDOUT)) != 0u) |
                      ((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u)) &
                     ((path_flags & integrators::transport::state::flag_transparent_background) != 0u)) {
-                    const auto weight = shaders::detail::surface_shader_apply_holdout(sd);
+                    const auto weight = shaders::closure::apply_holdout(sd);
                     if (sample.is_spectral()) {
                         const auto weight_spec =
                             sample.spectrum().decode_reflectance(
@@ -358,7 +359,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                             // and the offset aperture of a thin lens.
                             const Float depth = config.camera.projection == CameraProjection::panorama
                                 ? length(point.position - kernel_parameters.camera_transform[3u].xyz())
-                                : -platform::transform::point(kernel_parameters.camera_inverse_transform,
+                                : -core::transform::point(kernel_parameters.camera_inverse_transform,
                                                            point.position).z;
                             if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
                                 if (config.diagnostic_aovs_enabled) {
@@ -393,7 +394,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
 
         // Photon-only scenes also evaluate the receiver BSDF without NEE.
         if (next_event_estimation || path_trace_enabled || config.photon_map) {
-            cycles_surface_runtime_flags = preparation.runtime_flags;
+            surface_runtime_flags = preparation.runtime_flags;
         }
         if (path_trace_enabled) {
             bsdf_sample = sample.surface_bsdf_sample();
@@ -405,11 +406,11 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             const auto light_sample = config.sampler->sample_3d(
                 sample.sample_index, sample.rng_hash,
                 samplers::path_state_dimension(
-                    cycles_rng_offset, psycles::render::integrators::transport::light_dimension));
+                    path_rng_offset, psycles::render::integrators::transport::light_dimension));
             const auto light_terminate_sample = config.sampler->sample_1d(
                 sample.sample_index, sample.rng_hash,
                 samplers::path_state_dimension(
-                    cycles_rng_offset, psycles::render::integrators::transport::light_terminate_dimension));
+                    path_rng_offset, psycles::render::integrators::transport::light_terminate_dimension));
             const auto terminate_sample =
                 sample.continuation_terminate_sample();
             const auto closure_summary = populated_surface->closure_trace(
@@ -417,7 +418,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             trace_write_event(path_step,
                               trace_schema::EventSlot::state_depth,
                               make_float3(cast<float>(path_step),
-                                          cast<float>(cycles_rng_offset),
+                                          cast<float>(path_rng_offset),
                                           cast<float>(path_depth)));
             trace_write_event(path_step,
                               trace_schema::EventSlot::state_lobes,
@@ -428,7 +429,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 path_step,
                 trace_schema::EventSlot::state_visibility,
                 make_float3(cast<float>(transmission_depth),
-                            trace_uint32(cycles_path_visibility).xy()));
+                            trace_uint32(path_visibility).xy()));
             trace_write_event(path_step,
                               trace_schema::EventSlot::state_flags,
                               make_float3(trace_uint32(path_flags).xy(),
@@ -452,13 +453,13 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                                           point.barycentric));
             trace_write_event(path_step,
                               trace_schema::EventSlot::isect_id,
-                              make_float3(cast<float>(cycles_object_index),
-                                          cast<float>(cycles_primitive_index),
+                              make_float3(cast<float>(source_object_index),
+                                          cast<float>(source_primitive_index),
                                           1.0f));
             trace_write_event(
                 path_step,
                 trace_schema::EventSlot::surface_meta,
-                make_float3(trace_uint32(cycles_surface_shader).xy(),
+                make_float3(trace_uint32(packed_surface_shader).xy(),
                             cast<float>(closure_summary.count)));
             trace_write_event(
                 path_step,
@@ -550,7 +551,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             commit_surface_post_populate();
         }
 
-        return {std::move(cycles_surface_runtime_flags),
+        return {std::move(surface_runtime_flags),
                 std::move(bsdf_sample),
                 std::move(final_shading_normal),
                 std::move(populated_surface)};

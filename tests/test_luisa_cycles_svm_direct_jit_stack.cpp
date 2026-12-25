@@ -210,7 +210,7 @@ private:
 
 public:
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t>) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t>) const noexcept override {
     return 0.5f;
   }
 
@@ -854,7 +854,7 @@ public:
   }
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t>) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t>) const noexcept override {
     return 0.5f;
   }
 };

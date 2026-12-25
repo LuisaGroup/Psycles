@@ -62,7 +62,7 @@ void test_cycles_float_to_boolean_conversion() {
 
   const auto imported = load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "linked float Thin Wall scene did not import");
-  expect(!::psycles::scene::cycles_uses_light_linking_of(*imported.scene),
+  expect(!::psycles::scene::uses_light_linking(*imported.scene),
          "absent light-linking capability did not default to false");
   const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {

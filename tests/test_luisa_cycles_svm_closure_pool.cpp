@@ -196,7 +196,7 @@ int main(int argc, char **argv) {
     std::cerr << "Closure field layout differs from Cycles: " << name << '\n'; \
     passed = false;                                                            \
   }
-  PSYCLES_CYCLES_CLOSURE_LAYOUT_FIELDS(PSYCLES_CHECK_CLOSURE_OFFSET)
+  PSYCLES_CLOSURE_LAYOUT_FIELDS(PSYCLES_CHECK_CLOSURE_OFFSET)
 #undef PSYCLES_CHECK_CLOSURE_OFFSET
 
   Context context{argv[0]};

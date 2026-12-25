@@ -108,21 +108,23 @@ set_property(TARGET psycles_host_headers PROPERTY VERIFY_INTERFACE_HEADER_SETS O
 if(TARGET psycles_dsl_config)
     target_sources(psycles_dsl_config INTERFACE FILE_SET HEADERS BASE_DIRS include FILES
         include/psycles/compiler/lowering/translator.h
+        include/psycles/core/device/directions.h
+        include/psycles/core/device/disk.h
+        include/psycles/core/device/fast_div.h
+        include/psycles/core/device/features.h
+        include/psycles/core/device/frame.h
+        include/psycles/core/device/lookup3.h
+        include/psycles/core/device/pack.h
+        include/psycles/core/device/recording.h
+        include/psycles/core/device/transform.h
+        include/psycles/core/device/types.h
+        include/psycles/core/device/vector_math.h
         include/psycles/platform/cost_model.h
         include/psycles/platform/device_execution.h
         include/psycles/platform/device_feature_dsl.h
         include/psycles/platform/device_features.h
-        include/psycles/platform/device_types.h
-        include/psycles/platform/directions.h
-        include/psycles/platform/disk.h
         include/psycles/platform/dstorage_support.h
-        include/psycles/platform/fast_div.h
         include/psycles/platform/fast_math.h
-        include/psycles/platform/recording.h
-        include/psycles/platform/frame.h
-        include/psycles/platform/lookup3.h
-        include/psycles/platform/vector_math.h
-        include/psycles/platform/transform.h
         include/psycles/render/integrators/integrator.h
         include/psycles/render/integrators/transport/ray_differential.h
         include/psycles/render/integrators/transport/state.h
@@ -149,6 +151,8 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/sensors/filter_sampling.h
         include/psycles/render/sensors/sensor.h
         include/psycles/render/shaders/closures/closure.h
+        include/psycles/render/shaders/closures/parameters.h
+        include/psycles/render/shaders/closures/pool.h
         include/psycles/render/shaders/context/shader.h
         include/psycles/render/shaders/nodes/checker.h
         include/psycles/render/shaders/nodes/color_nodes.h

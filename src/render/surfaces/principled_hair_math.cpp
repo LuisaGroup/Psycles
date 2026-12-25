@@ -3,17 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled_hair_math.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail::principled_hair_math {
+namespace psycles::render::surfaces::principled_hair_math {
 
 using namespace luisa::compute;
 
 namespace {
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 } // namespace
 
@@ -70,4 +70,4 @@ Float longitudinal_scattering(Expr<float> sine_incoming,
   return result;
 }
 
-} // namespace psycles::render::shaders::detail::principled_hair_math
+} // namespace psycles::render::surfaces::principled_hair_math

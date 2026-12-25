@@ -149,16 +149,16 @@ int main(int argc, char **argv) {
     // Renderer-authored scenes have no Blender indices. Reserve a sparse
     // explicit index as well: container order is not the native object ID.
     auto authored = *imported.scene;
-    ::psycles::scene::ensure_cycles_compat(authored).object_count.reset();
-    ::psycles::scene::ensure_cycles_compat(authored).background_object_index.reset();
+    ::psycles::scene::ensure_source_metadata(authored).object_count.reset();
+    ::psycles::scene::ensure_source_metadata(authored).background_object_index.reset();
     for (auto &[id, instance] : authored.instances) {
       static_cast<void>(id);
-      ::psycles::scene::ensure_cycles_compat(instance).object_index.reset();
+      ::psycles::scene::ensure_source_metadata(instance).object_index.reset();
     }
-    ::psycles::scene::ensure_cycles_compat(authored.instances.begin()->second).object_index = 8u;
+    ::psycles::scene::ensure_source_metadata(authored.instances.begin()->second).object_index = 8u;
     for (auto &[id, light] : authored.lights) {
       static_cast<void>(id);
-      ::psycles::scene::ensure_cycles_compat(light).object_index.reset();
+      ::psycles::scene::ensure_source_metadata(light).object_index.reset();
     }
     const auto assigned = compiler.compile_scene(authored);
     require(assigned.ok(), "authored native identity fixture did not compile");
@@ -171,7 +171,7 @@ int main(int argc, char **argv) {
     auto resource = std::size_t{0u};
     for (const auto &[id, instance] : authored.instances) {
       static_cast<void>(instance);
-      require(instances[resource++].cycles_object_index ==
+      require(instances[resource++].source_object_index ==
                   assigned_data->shader_runtime->object_identities.instance_indices.at(id),
               "instance resource diverged from native KernelObject identity");
     }

@@ -3,14 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled_hair.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
-#include "../../surfaces/microfacet_closure.h"
-#include "../../surfaces/simple_closure.h"
+#include "allocation.h"
+#include "basic.h"
 
 #include <psycles/compiler/svm/hair.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -19,7 +19,7 @@ namespace psycles::render::shaders::detail {
 using namespace luisa::compute;
 using namespace compiler::svm;
 namespace sample_mapping =
-    ::psycles::platform::sampling;
+    ::psycles::core::sampling;
 
 namespace {
 
@@ -85,8 +85,8 @@ read_principled_hair_node(Cursor &cursor) noexcept {
           .attr_normal = cursor.word()};
 }
 
-using platform::vector_math::square;
-using platform::vector_math::is_zero;
+using core::vector_math::square;
+using core::vector_math::is_zero;
 
 [[nodiscard]] Bool is_finite(Expr<luisa::float3> value) noexcept {
   return !any(dsl::isnan(value)) & !any(dsl::isinf(value));
@@ -182,9 +182,9 @@ void chiang_setup(ShaderData &shader_data,
   m0_roughness = square(0.726f * m0_roughness + 0.812f * square(m0_roughness) +
                         3.700f * pow20(m0_roughness));
 
-  const auto X = platform::vector_math::normalize_with_length_floor(shader_data.dPdu);
-  const auto Y = platform::vector_math::normalize_with_length_floor(cross(X, shader_data.wi));
-  const auto Z = platform::vector_math::normalize_with_length_floor(cross(X, Y));
+  const auto X = core::vector_math::normalize_with_length_floor(shader_data.dPdu);
+  const auto Y = core::vector_math::normalize_with_length_floor(cross(X, shader_data.wi));
+  const auto Z = core::vector_math::normalize_with_length_floor(cross(X, Y));
   const auto ribbon =
       (shader_data.type & primitive_curve) == primitive_curve_ribbon;
   const auto h =
@@ -240,22 +240,22 @@ void huang_setup(const KernelGlobals &kernel_globals, ShaderData &shader_data,
   const auto setup_roughness = clamp(roughness, 0.001f, 1.0f);
   Float setup_aspect_ratio = aspect_ratio;
   const auto tilt = -alpha;
-  const auto Y = platform::vector_math::normalize_with_length_floor(shader_data.dPdu);
-  const auto X = platform::vector_math::normalize_with_length_floor(cross(shader_data.dPdu, shader_data.wi));
+  const auto Y = core::vector_math::normalize_with_length_floor(shader_data.dPdu);
+  const auto X = core::vector_math::normalize_with_length_floor(cross(shader_data.dPdu, shader_data.wi));
   const auto ribbon =
       (shader_data.type & primitive_curve) == primitive_curve_ribbon;
   const auto h = select(-dot(X, shader_data.N), -shader_data.v, ribbon);
 
   $if((setup_aspect_ratio != 1.0f) &
       ((shader_data.type & primitive_curve) != 0u)) {
-    N = platform::vector_math::normalize_with_length_floor(
+    N = core::vector_math::normalize_with_length_floor(
         cross(shader_data.dPdu,
-              platform::vector_math::normalize_with_length_floor(cross(N, shader_data.dPdu))));
+              core::vector_math::normalize_with_length_floor(cross(N, shader_data.dPdu))));
     $if(setup_aspect_ratio > 1.0f) {
       setup_aspect_ratio = 1.0f / setup_aspect_ratio;
       const auto minor_axis =
-          platform::vector_math::normalize_with_length_floor(cross(shader_data.dPdu, N));
-      N = platform::vector_math::normalize_with_length_floor(cross(minor_axis, shader_data.dPdu));
+          core::vector_math::normalize_with_length_floor(cross(shader_data.dPdu, N));
+      N = core::vector_math::normalize_with_length_floor(cross(minor_axis, shader_data.dPdu));
     };
   }
   $else { N = X; };
@@ -266,7 +266,7 @@ void huang_setup(const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Z = basis.tangent;
     N = basis.bitangent;
   }
-  $else { Z = platform::vector_math::normalize_with_length_floor(cross(N, shader_data.dPdu)); };
+  $else { Z = core::vector_math::normalize_with_length_floor(cross(N, shader_data.dPdu)); };
 
   const auto wi = to_local(shader_data.wi, N, Y, Z);
   const auto e2 = 1.0f - square(setup_aspect_ratio);

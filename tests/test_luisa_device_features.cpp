@@ -15,7 +15,7 @@
 // Run with: test_luisa_device_features cuda | dx | vk
 
 #include <psycles/platform/cost_model.h>
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <memory>
 #include <psycles/platform/device_features.h>
 #include <psycles/render/schedule/engine_config.h>
@@ -86,7 +86,7 @@ void expect(bool condition, const std::string &message) {
   return overrides;
 }
 
-void expect_all_cuda_bits_false(const psycles::platform::DeviceFeatureSet &f,
+void expect_all_cuda_bits_false(const psycles::core::device::FeatureSet &f,
                                 const std::string &label) {
   expect(!f.probed_shader_sin_2pi && !f.shader_sin_2pi,
          label + ": shader_sin_2pi must be false");
@@ -173,7 +173,7 @@ make_cuda_inputs(const CudaTierProbeOptions &options) {
   return inputs;
 }
 
-void expect_toggle_features_match_probed(const psycles::platform::DeviceFeatureSet &f,
+void expect_toggle_features_match_probed(const psycles::core::device::FeatureSet &f,
                                          const std::string &label) {
   expect(f.shader_sin_2pi == f.probed_shader_sin_2pi,
          label + ": shader_sin_2pi must follow probe when enabled");
@@ -193,7 +193,7 @@ void expect_toggle_features_match_probed(const psycles::platform::DeviceFeatureS
          label + ": green_context must follow probe when enabled");
 }
 
-void expect_always_on_features_match_probed(const psycles::platform::DeviceFeatureSet &f,
+void expect_always_on_features_match_probed(const psycles::core::device::FeatureSet &f,
                                             const std::string &label) {
   expect(f.elect_sync == f.probed_elect_sync,
          label + ": elect_sync must follow probe");
@@ -718,7 +718,7 @@ void test_stream_mem_op_atomic_requires_stream_mem_op() {
 
   // Defensive guard: an active atomic bit without basic stream memory ops
   // must return false instead of aborting or appending a CUDA-only command.
-  psycles::platform::DeviceFeatureSet half_broken{};
+  psycles::core::device::FeatureSet half_broken{};
   half_broken.probed_stream_mem_op = false;
   half_broken.stream_mem_op = false;
   half_broken.probed_stream_mem_op_atomic = true;
@@ -763,7 +763,7 @@ void test_format_device_features() {
   expect(!text.empty() && text.back() != ';',
          "format_device_features must not have a trailing separator");
 
-  const auto unlabeled = psycles::platform::format_device_features(psycles::platform::DeviceFeatureSet{});
+  const auto unlabeled = psycles::platform::format_device_features(psycles::core::device::FeatureSet{});
   expect(unlabeled.rfind("backend=", 0) != 0,
          "empty backend label must omit the backend key");
   expect(unlabeled.find("compute_capability=0;") != std::string::npos,
@@ -789,12 +789,12 @@ void test_default_tuning_overrides() {
 }
 
 void test_scoped_guard() {
-  using psycles::platform::RecordingScope;
+  using psycles::core::device::RecordingScope;
   using psycles::render::RecordingOptions;
   expect(!RecordingScope::policy<RecordingOptions>(), "no recording policy before binding");
-  using psycles::platform::record_once;
-  using psycles::platform::record_variant;
-  const auto &initial = psycles::platform::active_device_features();
+  using psycles::core::device::record_once;
+  using psycles::core::device::record_variant;
+  const auto &initial = psycles::core::device::active_features();
   auto build = [] { return record_once([] {
     return std::make_shared<bool>(RecordingScope::native_sfu());
   }); };
@@ -805,12 +805,12 @@ void test_scoped_guard() {
   expect(build() != build(), "unscoped calls must not retain shared recordings");
   expect(!initial.shader_sin_2pi && !initial.prefetch_l2 &&
              !initial.elect_sync && initial.compute_capability == 0u,
-         "active_device_features must start conservative");
+         "active_features must start conservative");
 
-  psycles::platform::DeviceFeatureSet outer{};
+  psycles::core::device::FeatureSet outer{};
   outer.compute_capability = 90u;
   outer.shader_sin_2pi = true;
-  psycles::platform::DeviceFeatureSet inner{};
+  psycles::core::device::FeatureSet inner{};
   inner.compute_capability = 100u;
   inner.prefetch_l2 = true;
   {
@@ -826,10 +826,10 @@ void test_scoped_guard() {
     expect(!*saved && saved == build(), "one portable specialization per scope");
     expect(specialized(3) == specialized(3) && specialized(3) != specialized(4),
            "cache only identical host specialization keys");
-    expect(&psycles::platform::active_device_features() == &outer,
+    expect(&psycles::core::device::active_features() == &outer,
            "outer guard must install the active feature set");
-    expect(psycles::platform::active_device_features().shader_sin_2pi &&
-               !psycles::platform::active_device_features().prefetch_l2,
+    expect(psycles::core::device::active_features().shader_sin_2pi &&
+               !psycles::core::device::active_features().prefetch_l2,
            "outer guard contents");
     {
       RecordingScope inner_guard{inner, true, policy};
@@ -837,22 +837,22 @@ void test_scoped_guard() {
       expect(inner_options && !inner_options->optional_light_passes,
              "nested recording must override the outer layout");
       expect(*build() && build() != saved, "inner native specialization must be independent");
-      expect(&psycles::platform::active_device_features() == &inner,
+      expect(&psycles::core::device::active_features() == &inner,
              "inner guard must install the nested feature set");
-      expect(psycles::platform::active_device_features().compute_capability == 100u &&
-                 psycles::platform::active_device_features().prefetch_l2 &&
-                 !psycles::platform::active_device_features().shader_sin_2pi,
+      expect(psycles::core::device::active_features().compute_capability == 100u &&
+                 psycles::core::device::active_features().prefetch_l2 &&
+                 !psycles::core::device::active_features().shader_sin_2pi,
              "inner guard contents");
     }
     expect(RecordingScope::policy<RecordingOptions>() == snapshot,
            "restore the outer recording policy");
     expect(!*build() && saved == build(), "restore the outer math mode and its recordings");
-    expect(&psycles::platform::active_device_features() == &outer,
+    expect(&psycles::core::device::active_features() == &outer,
            "inner guard must restore the outer feature set");
   }
   expect(!RecordingScope::policy<RecordingOptions>(), "release the outer recording policy");
   expect(released.expired() && *build(), "scope exit must release its cache and restore defaults");
-  expect(&psycles::platform::active_device_features() == &initial,
+  expect(&psycles::core::device::active_features() == &initial,
          "outer guard must restore the initial feature set");
 
   // Must not fire when the feature is enabled.

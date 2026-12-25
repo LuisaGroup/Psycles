@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 #include "../../queues/ray_spatial_order.h"
 
 #include <psycles/scene/scene.h>
@@ -42,7 +42,7 @@ struct OffCameraPartitionWitness {
 struct OocInstancePartitionTemplateInit {
   std::uint64_t mesh_handle{0ull};
   std::uint32_t template_object_index{0u};
-  std::uint32_t cycles_primitive_offset{0u};
+  std::uint32_t source_primitive_offset{0u};
   std::uint8_t ray_visibility{0xffu};
 };
 
@@ -142,7 +142,7 @@ struct PartitionInverseTransform {
   UInt a = core::lookup3::seed(1u);
   UInt b = a;
   UInt c = a + global_part_id;
-  platform::lookup3::operations.finalize(a, b, c);
+  core::device::lookup3::operations.finalize(a, b, c);
   return c.cast<float>() * (1.0f / 4294967296.0f);
 }
 

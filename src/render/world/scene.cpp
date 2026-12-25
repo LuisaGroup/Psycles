@@ -190,24 +190,24 @@ CompiledSceneDataResult compile_scene_data(
             eff_legacy_ptex;
     }
     data->revision = snapshot.revision;
-    data->has_cycles_compat = snapshot.cycles_compat.has_value();
+    data->has_source_metadata = snapshot.source_metadata.has_value();
     data->camera = camera_iter->second;
     data->shader_color_space = snapshot.shader_color_space;
     data->spectrum_cache = std::make_shared<SpectrumCache>(
         data->device, data->shader_color_space);
-    data->cycles_background_object_index =
-        scene::cycles_background_object_index_of(snapshot).value_or(
+    data->source_background_object_index =
+        scene::source_background_object_index_of(snapshot).value_or(
             shaders::identity::invalid_index);
-    data->cycles_background_light_group =
-        scene::cycles_background_light_group_of(snapshot);
+    data->source_background_light_group =
+        scene::source_background_light_group_of(snapshot);
     data->world_visibility_mask = snapshot.world_visibility_mask;
     data->world_max_bounces = snapshot.world_max_bounces;
-    data->cycles_background_shader_flags =
+    data->background_shader_flags =
         shaders::identity::background_light_flags(
             snapshot.world_cast_shadow, snapshot.world_visibility_mask);
 
     state.delta_state->apply_static_mesh_bvh =
-        data->tuning.apply_static_mesh_bvh && data->has_cycles_compat;
+        data->tuning.apply_static_mesh_bvh && data->has_source_metadata;
 
     const auto material_reachability =
         build_scene_material_reachability(snapshot);
@@ -229,7 +229,7 @@ CompiledSceneDataResult compile_scene_data(
             return result;
         }
     }
-    data->cycles_background_object_index =
+    data->source_background_object_index =
         data->shader_runtime->object_identities.background_index.value_or(
             shaders::identity::invalid_index);
     for (const auto material_id : material_reachability.surface_materials) {
@@ -272,14 +272,14 @@ CompiledSceneDataResult compile_scene_data(
         }
     }
 
-    state.cycles_instance_intersection_plan =
-        build_cycles_instance_intersection_plan(
+    state.instance_intersection_plan =
+        build_instance_intersection_plan(
             snapshot, state.surface_bssrdf_materials);
-    if (!data->has_cycles_compat) {
+    if (!data->has_source_metadata) {
         // Non-Cycles scenes keep meshes in local object space so TLAS
         // instance transforms can be updated incrementally without invalidating
         // SD_OBJECT_TRANSFORM_APPLIED vertex/attribute state.
-        for (auto &plan : state.cycles_instance_intersection_plan) {
+        for (auto &plan : state.instance_intersection_plan) {
             plan.transform_applied = false;
         }
     }
@@ -288,10 +288,10 @@ CompiledSceneDataResult compile_scene_data(
         for (const auto &[instance_id, instance] : snapshot.instances) {
             static_cast<void>(instance_id);
             const auto &plan =
-                state.cycles_instance_intersection_plan[source_instance_index++];
+                state.instance_intersection_plan[source_instance_index++];
             if (plan.transform_applied &&
                 snapshot.geometries.contains(instance.geometry)) {
-                state.cycles_static_transform_by_geometry.emplace(
+                state.static_transform_by_geometry.emplace(
                     instance.geometry, instance.transform);
             }
         }
@@ -477,7 +477,7 @@ CompiledSceneDataResult compile_scene_data(
     data->vram_plan.requested_wavefront_frames = frames;
     data->vram_plan.stage_c_inputs = StageCLedgerInputs{
         .tlas_instance_count = expected_tlas_instances,
-        .cycles_object_count = snapshot.instances.size(),
+        .source_object_count = snapshot.instances.size(),
         .light_count = snapshot.lights.size(),
         .emissive_tri_count = estimated_emissive_tris,
         .light_tree_node_count =
@@ -499,7 +499,7 @@ CompiledSceneDataResult compile_scene_data(
         data->device, initial_render.integrator.integrator_config,
         static_cast<std::uint32_t>(film_pixels), options.scheduler,
         options.batch_film.samples,
-        cycles_kernel_bounce_limits(
+        kernel_bounce_limits(
             {.maximum = initial_render.integrator.max_bounces},
             initial_render.integrator.maximum_bounces_include_direct).maximum,
         data->has_subsurface, data->kernel_shader_count()});
@@ -561,11 +561,11 @@ CompiledSceneDataResult compile_scene_data(
         auto iter = data->material_bindings.find(*snapshot.world_shader);
         if (iter != data->material_bindings.end()) {
             data->world_surface = iter->second;
-            if (iter->second.cycles_shader_index !=
+            if (iter->second.source_shader_index !=
                 shaders::identity::invalid_index) {
-                data->cycles_background_shader_id =
+                data->background_shader_id =
                     shaders::identity::background_light(
-                        iter->second.cycles_shader_index,
+                        iter->second.source_shader_index,
                         snapshot.world_cast_shadow,
                         snapshot.world_visibility_mask);
             }
@@ -589,18 +589,18 @@ CompiledSceneDataResult compile_scene_data(
                          i, image.resource_id, binding.texture_slot, binding.sampler);
           }
       }
-      auto cycles_bsdf_values =
-          make_cycles_bsdf_table_values(snapshot.shader_color_space);
+      auto bsdf_lut_values =
+          make_bsdf_lut(snapshot.shader_color_space);
       if (snapshot.measured_brdf_tables) {
           const auto &tables = *snapshot.measured_brdf_tables;
-          cycles_bsdf_values.insert(cycles_bsdf_values.end(), tables.begin(), tables.end());
+          bsdf_lut_values.insert(bsdf_lut_values.end(), tables.begin(), tables.end());
       }
-      data->cycles_bsdf_table_buffer =
-          data->device.create_buffer<float>(cycles_bsdf_values.size());
-      auto cycles_color_values =
+      data->bsdf_lut_buffer =
+          data->device.create_buffer<float>(bsdf_lut_values.size());
+      auto color_lut_values =
           shaders::color::build_color_table_host();
-      data->cycles_color_nodes_table = data->device.create_buffer<luisa::float4>(
-          cycles_color_values.size());
+      data->color_nodes_lut = data->device.create_buffer<luisa::float4>(
+          color_lut_values.size());
 
     state.attribute_residency = build_scene_attribute_residency_plan(
         snapshot,
@@ -609,7 +609,7 @@ CompiledSceneDataResult compile_scene_data(
     for (const auto &[id, geometry] : snapshot.geometries) {
         const auto requires_pointiness =
             state.attribute_residency.geometry(id).contains(
-                scene::cycles_pointiness_attribute_id);
+                scene::pointiness_attribute_id);
         if (requires_pointiness && !geometry.pointiness_source) {
             diagnose(
                 state.diagnostics,
@@ -676,10 +676,10 @@ CompiledSceneDataResult compile_scene_data(
             data->device.create_buffer<luisa::float2>(links.contributions.size()));
         *state.stream << data->light_contributions->copy_from(links.contributions.data());
     }
-      *state.stream << data->cycles_bsdf_table_buffer.copy_from(
-                           luisa::span{cycles_bsdf_values})
-                    << data->cycles_color_nodes_table.copy_from(
-                           luisa::span{cycles_color_values});
+      *state.stream << data->bsdf_lut_buffer.copy_from(
+                           luisa::span{bsdf_lut_values})
+                    << data->color_nodes_lut.copy_from(
+                           luisa::span{color_lut_values});
     state.ambient_occlusion_scene->upload_distance(
         *state.stream, data, snapshot.ambient_occlusion_distance);
     upload_shader_runtime(*state.stream, *data->shader_runtime);
@@ -837,21 +837,21 @@ scene::SceneCompilation Engine::compile_scene(
 }
 
 std::string compiled_scene_fatal_error(const scene::CompiledScene &scene) {
-    const auto *luisa_scene = dynamic_cast<const DeviceScene *>(&scene);
-    if (luisa_scene != nullptr && luisa_scene->data() &&
-        luisa_scene->data()->virtual_texture_cache &&
-        luisa_scene->data()->virtual_texture_cache->has_fatal_error()) {
-        return luisa_scene->data()->virtual_texture_cache->fatal_error_message();
+    const auto *device_scene = dynamic_cast<const DeviceScene *>(&scene);
+    if (device_scene != nullptr && device_scene->data() &&
+        device_scene->data()->virtual_texture_cache &&
+        device_scene->data()->virtual_texture_cache->has_fatal_error()) {
+        return device_scene->data()->virtual_texture_cache->fatal_error_message();
     }
     return {};
 }
 
 std::optional<std::string> compiled_scene_ooc_partition_stats_json(
     const scene::CompiledScene &scene) {
-    const auto *luisa_scene = dynamic_cast<const DeviceScene *>(&scene);
-    if (luisa_scene != nullptr && luisa_scene->data() &&
-        luisa_scene->data()->ooc_instance_partition_cache) {
-        return luisa_scene->data()->ooc_instance_partition_cache->stats_json();
+    const auto *device_scene = dynamic_cast<const DeviceScene *>(&scene);
+    if (device_scene != nullptr && device_scene->data() &&
+        device_scene->data()->ooc_instance_partition_cache) {
+        return device_scene->data()->ooc_instance_partition_cache->stats_json();
     }
     return std::nullopt;
 }

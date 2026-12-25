@@ -33,7 +33,7 @@ struct RadianceHit {
   }
 
   [[nodiscard]] Var<BidirBsdfSample> sample() const noexcept {
-    return bidir_bsdf_sample(surface, sd, pool, rng.triple(), cycles_radiance);
+    return bidir_bsdf_sample(surface, sd, pool, rng.triple(), reduced_radiance);
   }
 
   void advance(const Var<BidirBsdfSample> &bs, const Bool &is_delta) noexcept {

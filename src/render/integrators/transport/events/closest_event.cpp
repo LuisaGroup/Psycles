@@ -566,13 +566,13 @@ class ClosestEventStageImpl final
                         scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base)
                             .read(bounce.hit->prim);
                     return native.curve_buffer
-                        .read(geometry.cycles_primitive_offset +
+                        .read(geometry.source_primitive_offset +
                               curve_segment_curve_index(segment))
                         .shader_id.cast<std::uint32_t>();
                 };
                 const auto resolve_triangle_shader = [&] {
                     return indexed::shader(*scene,
-                        instance.cycles_primitive_offset + bounce.hit->prim);
+                        instance.source_primitive_offset + bounce.hit->prim);
                 };
                 UInt raw_shader = 0u;
                 if (_primitive_plan.mixed()) {

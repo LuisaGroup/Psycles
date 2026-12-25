@@ -144,7 +144,7 @@ namespace psycles::render::detail::bidir {
 [[nodiscard]] Float3 bidir_eval_area_emission(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
-    UInt cycles_shader_id,
+    UInt packed_shader_id,
     Float3 ng,
     Float3 dir_out,
     Bool two_sided) noexcept;

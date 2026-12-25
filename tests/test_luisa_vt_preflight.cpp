@@ -1,4 +1,5 @@
 #include "../src/render/world/compiled_scene.h"
+#include <psycles/core/device/pack.h>
 #include "../src/render/schedule/kernel_signature.h"
 #include "psycles_kernel_bench_support.h"
 #include "../src/render/schedule/memory/vt/cache.h"
@@ -1028,13 +1029,13 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
       .camera_far = camera.far_clip,
       .camera_aperture_ratio = camera.aperture_ratio,
       .pass_alpha_threshold = 0.5f,
-      .camera_transform = to_luisa(camera.transform),
+      .camera_transform = psycles::core::device::pack(camera.transform),
       .camera_inverse_transform =
-          to_luisa(core::inverse_affine_transform(camera.transform)),
-      .camera_raster_to_camera = to_luisa(cam_setup.raster_to_camera),
-      .camera_world_to_ndc = to_luisa(cam_setup.world_to_ndc),
-      .camera_dx = to_luisa(cam_setup.dx),
-      .camera_dy = to_luisa(cam_setup.dy),
+          psycles::core::device::pack(core::transform::inverse_affine(camera.transform)),
+      .camera_raster_to_camera = psycles::core::device::pack(cam_setup.raster_to_camera),
+      .camera_world_to_ndc = psycles::core::device::pack(cam_setup.world_to_ndc),
+      .camera_dx = psycles::core::device::pack(cam_setup.dx),
+      .camera_dy = psycles::core::device::pack(cam_setup.dy),
       .camera_inv_aperture_ratio = 1.0f / camera.aperture_ratio};
   SessionKernelSignature signature{};
   signature.camera.projection = CameraProjection::orthographic;

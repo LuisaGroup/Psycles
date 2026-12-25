@@ -46,10 +46,10 @@ struct CausticTaskCall {
   luisa::float2 light_uv{};
   luisa::uint receiver_inst{};
   luisa::uint receiver_prim{};
-  luisa::uint receiver_cycles_object{};
-  luisa::uint receiver_cycles_shader{};
+  luisa::uint receiver_object_index{};
+  luisa::uint receiver_shader_id{};
   luisa::uint light_index{};
-  luisa::uint light_cycles_object{};
+  luisa::uint light_object_index{};
   luisa::uint light_shader_flags{};
   luisa::uint light_constant_shader{};
   luisa::uint pixel{};
@@ -149,8 +149,8 @@ LUISA_STRUCT(psycles::render::detail::CausticTaskCall,
              light_selection_pdf, light_dir, light_area_pdf, light_normal,
              light_distance, path_diffuse_weight, pad_d, path_glossy_weight,
              pad_g, receiver_bary, light_uv, receiver_inst,
-             receiver_prim, receiver_cycles_object, receiver_cycles_shader,
-             light_index, light_cycles_object, light_shader_flags,
+             receiver_prim, receiver_object_index, receiver_shader_id,
+             light_index, light_object_index, light_shader_flags,
              light_constant_shader, pixel, path_depth, path_flags,
              path_visibility, diffuse_depth, glossy_depth, transmission_depth,
              transparent_depth, portal_depth, sample_index, rng_hash,

@@ -119,7 +119,7 @@ struct alignas(16) ParticleGpu {
 };
 
 [[nodiscard]] constexpr ParticleGpu make_particle(
-    const scene::CyclesParticleSource &source) noexcept {
+    const scene::ParticleSource &source) noexcept {
   return {
       .index = source.source_index,
       .age = source.age,

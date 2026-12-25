@@ -24,9 +24,9 @@ struct CurvePrimitiveContext {
   CurveSegmentContext curve;
   UInt material_slot;
   Var<MaterialBindingGpu> material_binding;
-  UInt cycles_surface_shader;
-  UInt cycles_object_index;
-  UInt cycles_primitive_index;
+  UInt packed_surface_shader;
+  UInt source_object_index;
+  UInt source_primitive_index;
   Bool has_volume;
   Bool may_emit;
   Bool has_transparent_shadow;
@@ -74,7 +74,7 @@ public:
 [[nodiscard]] CurveControlPoints load_curve_control_points(
     const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> bindless_base,
-    Expr<std::uint32_t> cycles_object_index, Expr<std::uint32_t> tag,
+    Expr<std::uint32_t> source_object_index, Expr<std::uint32_t> tag,
     const Var<CurveSegmentGpu> &segment) noexcept;
 
 [[nodiscard]] std::shared_ptr<const CurvePrimitiveComponent>

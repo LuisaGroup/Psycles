@@ -1,6 +1,6 @@
 #include "microfacet_albedo.h"
 
-#include "surface_fresnel.h"
+#include "fresnel.h"
 #include "thin_film_fresnel.h"
 
 #include <psycles/render/surfaces/bsdf_tables.h>
@@ -77,7 +77,7 @@ Float3 microfacet_generalized_schlick_reflectance(
             z = 1.0f / (0.2f * exponent + 1.0f);
             table_offset = surfaces::bsdf_lut::ggx_gen_schlick_s_offset;
         };
-        const auto interpolation = cycles_table_3d(
+        const auto interpolation = sample_lut_3d(
             tables,
             table_roughness,
             cosine_incoming,
@@ -124,7 +124,7 @@ Float microfacet_dielectric_reflection_albedo(
         const auto cosine_incoming = dot(incoming, normal);
         const auto z =
             sqrt(abs((ior - 1.0f) / (ior + 1.0f)));
-        const auto interpolation = cycles_table_3d(
+        const auto interpolation = sample_lut_3d(
             tables,
             table_roughness,
             cosine_incoming,
@@ -133,7 +133,7 @@ Float microfacet_dielectric_reflection_albedo(
             16u,
             16u,
             16u);
-        result = lerp(f0_from_ior(ior), 1.0f, interpolation);
+        result = lerp(surfaces::guarded_f0_from_ior(ior), 1.0f, interpolation);
     };
     return result;
 }
@@ -154,7 +154,7 @@ Float3 microfacet_f82_tint_albedo(
     const auto table_result = [&] noexcept {
         const auto table_roughness =
             sqrt(sqrt(alpha_x * alpha_y));
-        const auto interpolation = cycles_table_3d(
+        const auto interpolation = sample_lut_3d(
             tables,
             table_roughness,
             cosine_incoming,
@@ -206,10 +206,10 @@ Float3 microfacet_conductor_albedo(
                 cosine_incoming);
         }
         $else {
-            result = fresnel_conductor(cosine_incoming, ior, extinction);
+            result = surfaces::conductor_reflectance_rgb(cosine_incoming, ior, extinction);
         };
     } else {
-        result = fresnel_conductor(cosine_incoming, ior, extinction);
+        result = surfaces::conductor_reflectance_rgb(cosine_incoming, ior, extinction);
     }
     return result;
 }

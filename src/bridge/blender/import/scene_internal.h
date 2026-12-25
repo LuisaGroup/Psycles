@@ -62,8 +62,8 @@ optional_unsigned_number(yyjson_val *value) noexcept;
     yyjson_val *value,
     Vec4f fallback = {}) noexcept;
 
-[[nodiscard]] std::optional<scene::CyclesParticleSource>
-cycles_particle_source(yyjson_val *value) noexcept;
+[[nodiscard]] std::optional<scene::ParticleSource>
+read_particle_source(yyjson_val *value) noexcept;
 
 [[nodiscard]] Mat4f matrix(yyjson_val *value) noexcept;
 

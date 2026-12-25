@@ -1,6 +1,6 @@
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/bssrdf.h"
+#include "../src/render/shaders/closures/bssrdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 
@@ -63,7 +63,7 @@ public:
       : _table{&table} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 };
@@ -263,7 +263,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           psycles::scene::ShaderColorSpace{});
   auto small_radius_words = random_walk_skin_words;
   small_radius_words[subsurface_radius_y_word] = 0u;

@@ -85,7 +85,7 @@ bool run(const char *program, const char *backend) {
       PathSampleContext sample{.invocation = invocation};
       sample.sample_index = dispatch_x();
       sample.rng_hash = 123u;
-      sample.cycles_rng_offset = 16u;
+      sample.path_rng_offset = 16u;
       const auto flags = (dispatch_x() & 1u) * closure::runtime_bsdf_has_eval |
                          ((dispatch_x() >> 1u) & 1u) *
                              closure::runtime_bsdf_has_transmission;

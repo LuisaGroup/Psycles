@@ -46,7 +46,7 @@ struct IntegratorCapabilities {
   bool supports_caustics_queue{true};
   bool supports_surface_sorting{true};
   bool supports_volume_guiding{true};
-  bool uses_cycles_stage_partition{true};
+  bool uses_path_stage_partition{true};
 };
 
 struct SampleDispatchMilestone {

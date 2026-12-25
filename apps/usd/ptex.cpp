@@ -579,13 +579,13 @@ struct ParityBvhNode {
             const std::uint32_t row_end = (out_h * (tid + 1u)) / nthreads;
             for (std::uint32_t ry = row_begin; ry < row_end; ++ry) {
                 const std::uint32_t py = roi.y + ry;
-                const std::uint32_t cycles_y = full_h - 1u - py;
+                const std::uint32_t film_y = full_h - 1u - py;
                 for (std::uint32_t rx = 0u; rx < out_w; ++rx) {
                     const std::uint32_t px = roi.x + rx;
                     const std::size_t pidx = static_cast<std::size_t>(ry) * out_w + rx;
                     const Vec3f raster{
                         static_cast<float>(px) + 0.5f,
-                        static_cast<float>(cycles_y) + 0.5f,
+                        static_cast<float>(film_y) + 0.5f,
                         0.0f};
                     const Vec3f Pcam = xform_persp(proj.raster_to_camera, raster);
                     const Vec3f center = xform_dir(c2w, Pcam);

@@ -100,8 +100,8 @@ namespace psycles::compiler::usd_lowering {
     if (std::abs(hue) > 1.0e-5f || std::abs(sat - 1.0f) > 1.0e-5f ||
         has_resolvable_connection(node, {"hue", "saturation"})) {
         const auto hsv = graph.add_node(node_type::hue_saturation, unique_name(node.name + "_hsv"));
-        const float cycles_hue = std::fmod(std::fmod(hue, 1.0f) + 1.5f, 1.0f);
-        static_cast<void>(graph.set_input(hsv, "Hue", SocketValue::floating(cycles_hue)));
+        const float wrapped_hue = std::fmod(std::fmod(hue, 1.0f) + 1.5f, 1.0f);
+        static_cast<void>(graph.set_input(hsv, "Hue", SocketValue::floating(wrapped_hue)));
         bind_float_input(node, {"saturation"}, hsv, "Saturation", sat);
         static_cast<void>(graph.set_input(hsv, "Value", SocketValue::floating(1.0f)));
         static_cast<void>(graph.set_input(hsv, "Factor", SocketValue::floating(1.0f)));

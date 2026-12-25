@@ -1,4 +1,5 @@
 #include "surface.h"
+#include "../../../shaders/closures/prepare.h"
 
 #include "../manifold/walk.h"
 #include "../../../world/geometry/curve_intersection.h"
@@ -10,7 +11,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/compiler/lowering/translator.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/device/transform.h>
 
 #include <algorithm>
 
@@ -29,7 +30,7 @@ BidirSurfaceContext::BidirSurfaceContext(
          true,
          true,
          PathShaderDomain::surface_only},
-      closure_types{shaders::detail::closure_types_for_kernel_features(
+      closure_types{shaders::closure::types_for_kernel_features(
           scene->shader_runtime->kernel_features)},
       pool_opts{closure_pool_options_for_kg(kg, 0u)},
       closure_cap{std::clamp<std::size_t>(
@@ -54,10 +55,10 @@ Float3 bidir_triangle_world_pos(
       const auto seg =
           scene->heap->buffer<CurveSegmentGpu>(geom_gpu.bindless_base).read(prim_id);
       const auto keys = load_curve_control_points(
-          scene, geom_gpu.bindless_base, inst.cycles_object_index,
+          scene, geom_gpu.bindless_base, inst.source_object_index,
           geom_gpu.curve_subdivision_level, seg);
       Float3 p = lerp(keys.begin.xyz(), keys.end.xyz(), clamp(bary.x, 0.0f, 1.0f));
-      $if(inst.cycles_transform_applied == 0u) {
+      $if(inst.static_transform_applied == 0u) {
         const auto o2w = scene->accel->instance_transform(inst_id);
         p = (o2w * make_float4(p, 1.0f)).xyz();
       };
@@ -71,7 +72,7 @@ Float3 bidir_triangle_world_pos(
     Float3 p0 = pos.read(tri.i0);
     Float3 p1 = pos.read(tri.i1);
     Float3 p2 = pos.read(tri.i2);
-    $if(inst.cycles_transform_applied == 0u) {
+    $if(inst.static_transform_applied == 0u) {
       const auto o2w = scene->accel->instance_transform(inst_id);
       p0 = (o2w * make_float4(p0, 1.0f)).xyz();
       p1 = (o2w * make_float4(p1, 1.0f)).xyz();
@@ -92,7 +93,7 @@ void eval_surface_svm_nodes(
     const shaders::PathState &path_state) noexcept {
   const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
-    shaders::detail::surface_shader_initialize_closures(
+    shaders::closure::initialize(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   compiler::lowering::translate_svm_nodes_assume_valid(
@@ -213,10 +214,10 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
   out.valid = false;
   out.eta = 1.0f;
   $if(pool.count() > 0u) {
-    const auto pick = shaders::detail::surface_shader_bsdf_bssrdf_pick(sd, u3, transport.domain);
+    const auto pick = surfaces::pick_closure(sd, u3, transport.domain);
     const auto type = pool.closure_type(pick.index);
     $if(cc::is_bsdf(type) & (pool.closure_sample_weight(pick.index) > 0.0f)) {
-      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
+      const auto s = surfaces::sample_selected_closure(
           ctx.kg, sd, pick,
           ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
           transport);
@@ -249,7 +250,7 @@ Var<BidirBsdfEval> bidir_bsdf_eval(
   out.f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
   $if(pool.count() > 0u) {
-    const auto ev = shaders::detail::surface_shader_bsdf_eval(
+    const auto ev = surfaces::evaluate_mixture(
         ctx.kg, sd, safe_normalize(wo), shaders::shader_use_mis,
         ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
         transport);
@@ -284,7 +285,7 @@ Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
         (c.type == cc::type_thin_glass_transmission) |
         (c.type == cc::type_transparent);
     $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
-      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
+      const auto s = surfaces::sample_selected_closure(
           ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
           mask, transport);
       const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
@@ -330,7 +331,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
         (c.type == cc::type_thin_glass_transmission) |
         (c.type == cc::type_transparent);
     $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
-      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
+      const auto s = surfaces::sample_selected_closure(
           ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
           mask, transport);
       const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
@@ -471,8 +472,8 @@ Var<BidirDiffGeom> bidir_build_diff_geom(
     Float3 dp_du = vertices.v1 - vertices.v0;
     Float3 dp_dv = vertices.v2 - vertices.v0;
     $if(!transform_applied) {
-      dp_du = platform::transform::direction(o2w, dp_du);
-      dp_dv = platform::transform::direction(o2w, dp_dv);
+      dp_du = core::transform::direction(o2w, dp_du);
+      dp_dv = core::transform::direction(o2w, dp_dv);
     };
 
     const Float L_u = max(length(dp_du), 1.0e-8f);
@@ -498,9 +499,9 @@ Var<BidirDiffGeom> bidir_build_diff_geom(
       Float3 wn1 = normals.n1;
       Float3 wn2 = normals.n2;
       $if(!transform_applied) {
-        wn0 = platform::transform::direction_transposed(w2o, wn0);
-        wn1 = platform::transform::direction_transposed(w2o, wn1);
-        wn2 = platform::transform::direction_transposed(w2o, wn2);
+        wn0 = core::transform::direction_transposed(w2o, wn0);
+        wn1 = core::transform::direction_transposed(w2o, wn1);
+        wn2 = core::transform::direction_transposed(w2o, wn2);
       };
       const Float3 N_unnorm = (1.0f - sd.u - sd.v) * wn0 + sd.u * wn1 + sd.v * wn2;
       const Float n_mag = length(N_unnorm);

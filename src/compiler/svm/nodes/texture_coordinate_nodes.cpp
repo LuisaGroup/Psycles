@@ -103,7 +103,7 @@ public:
                         .out_offset = compiler.output("Mask"),
                         .bump_filter_width = bump_filter_width},
         need_derivatives);
-    compiler.add_node_data(make_transform(core::inverse_affine_transform(*t)));
+    compiler.add_node_data(make_transform(core::transform::inverse_affine(*t)));
   }
 };
 
@@ -230,7 +230,7 @@ public:
                      bump_offset);
       if (*use_transform) {
         compiler.add_node_data(
-            make_transform(core::inverse_affine_transform(*object_transform)));
+            make_transform(core::transform::inverse_affine(*object_transform)));
       }
     }
 
@@ -369,7 +369,7 @@ make_texture_coordinate_graph_node(std::string_view type) {
     return std::make_unique<EnvironmentPortalNode>();
   }
   if (type == node_type::texture_coordinate ||
-      type == cycles_synthetic_texture_coordinate) {
+      type == lowered_node::default_coordinates) {
     return std::make_unique<TextureCoordinateNode>();
   }
   if (type == node_type::uv_map) {

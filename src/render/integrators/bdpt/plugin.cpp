@@ -471,8 +471,8 @@ private:
             // Connect all valid strategies, preserving the light stream for NEE.
             const ConnectionRecorder<LocalVertices> connect{
                 scene, surf_ctx, light_meta, params, cam, cam_verts, light_verts, !debug_mode};
-            const auto accumulate = [&](Float3 value) {
-              cam_acc += sanitize_radiance(value);
+            const auto accumulate = [&](const Contribution &value) {
+              cam_acc += value.resolve(params);
             };
             UInt t = 1u;
             $while(t <= cam_cnt) {
@@ -506,8 +506,8 @@ private:
                       s_ok = (s == static_cast<std::uint32_t>(dbg_s));
                     }
                     $if(s_ok) {
-                      connect.camera(s, [&](Float3 value, const auto &cw) {
-                        const Float3 contrib = sanitize_radiance(value);
+                      connect.camera(s, [&](const Contribution &value, const auto &cw) {
+                        const Float3 contrib = value.resolve(params);
                         $if(!is_black(contrib)) {
                           const UInt pix_idx = cw.py * cam.window_w + cw.px;
                           wf_atomic_add_rgb3(splat_rgb, pix_idx, contrib);
@@ -530,7 +530,7 @@ private:
                     }
                     $if(s1_ok) {
                       connect.light(pt, pt_minus, dir_to_ptm, t, lrng,
-                                    [&](Float3 value, const auto &) { accumulate(value); });
+                                    [&](const Contribution &value, const auto &) { accumulate(value); });
                     };
                   }
 

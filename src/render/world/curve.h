@@ -39,8 +39,8 @@ struct CurveGeometryUpload {
 
 [[nodiscard]] CurveGeometryUpload
 build_curve_geometry_upload(const scene::CurveGeometryDesc &geometry,
-                            std::uint32_t cycles_curve_offset,
-                            std::uint32_t cycles_segment_offset);
+                            std::uint32_t source_curve_offset,
+                            std::uint32_t source_segment_offset);
 
 struct CurveSceneUploadResult {
   std::string diagnostic;
@@ -48,8 +48,8 @@ struct CurveSceneUploadResult {
   // Exact intervals chosen by the single production resolver. Downstream
   // Cycles DeviceScene packing consumes these values; it must not reconstruct
   // a second, potentially divergent curve address space.
-  std::map<scene::GeometryId, std::uint32_t> cycles_curve_offsets;
-  std::map<scene::GeometryId, std::uint32_t> cycles_segment_offsets;
+  std::map<scene::GeometryId, std::uint32_t> source_curve_offsets;
+  std::map<scene::GeometryId, std::uint32_t> source_segment_offsets;
 
   [[nodiscard]] bool ok() const noexcept { return diagnostic.empty(); }
 };

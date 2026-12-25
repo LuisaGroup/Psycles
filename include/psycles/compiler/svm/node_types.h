@@ -1165,7 +1165,7 @@ struct SVMNodePrincipledBsdfData {
   static constexpr uint8_t coat_anisotropy = 1u;
   static constexpr uint8_t open_pbr_layers = 2u;
   // A zero option preserves unextended Cycles instructions.
-  static constexpr uint8_t sheet_cycles = 0u;
+  static constexpr uint8_t sheet_default = 0u;
   static constexpr uint8_t sheet_single = 4u;
   static constexpr uint8_t sheet_multi = 8u;
   static constexpr uint8_t sheet_mask = sheet_single | sheet_multi;

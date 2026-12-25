@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
             .bindless_base = 0u,
             .material_offset = 0u,
             .material_count = 2u,
-            .cycles_primitive_offset = 1200u}};
+            .source_primitive_offset = 1200u}};
     constexpr std::array instances{
         InstanceGpu{
             .geometry_index = 0u,
@@ -49,19 +49,19 @@ int main(int argc, char **argv) {
             // Camera-only visibility proves that an emissive closure remains
             // visible while being excluded from the sampled-light population.
             .visibility_mask = camera_visibility,
-            .cycles_object_index =
+            .source_object_index =
                 psycles::render::shaders::identity::
                     invalid_index},
         InstanceGpu{
             .geometry_index = 0u,
             .override_offset = 0u,
             .override_count = 2u,
-            .cycles_object_index = 77u}};
+            .source_object_index = 77u}};
     constexpr std::array geometry_materials{
         MaterialBindingGpu{
             .surface_tag = 10u,
             .parameter_block = 100u,
-            .cycles_shader_index = 1u,
+            .source_shader_index = 1u,
             .material_identity = 1001u,
             .flags =
                 material_emission_sampling_bits(
@@ -71,7 +71,7 @@ int main(int argc, char **argv) {
         MaterialBindingGpu{
             .surface_tag = 20u,
             .parameter_block = 200u,
-            .cycles_shader_index = 2u,
+            .source_shader_index = 2u,
             .material_identity = 1002u,
             .flags =
                 material_flag_has_volume |
@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
         MaterialBindingGpu{
             .surface_tag = 30u,
             .parameter_block = 300u,
-            .cycles_shader_index =
+            .source_shader_index =
                 psycles::render::shaders::identity::
                     invalid_index,
             .material_identity = 3003u,
@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
         MaterialBindingGpu{
             .surface_tag = 40u,
             .parameter_block = 400u,
-            .cycles_shader_index = 4u,
+            .source_shader_index = 4u,
             .material_identity = 4004u,
             .flags =
                 material_flag_may_emit |
@@ -188,7 +188,7 @@ int main(int argc, char **argv) {
                             .parameter_block),
                     number(
                         base_0.material_binding
-                            .cycles_shader_index),
+                            .source_shader_index),
                     number(
                         base_0.material_binding
                             .flags)));
@@ -197,20 +197,20 @@ int main(int argc, char **argv) {
                 make_float4(
                     shader_index(
                         base_0
-                            .cycles_surface_shader),
+                            .packed_surface_shader),
                     shader_flag(
                         base_0
-                            .cycles_surface_shader,
+                            .packed_surface_shader,
                         psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
                         base_0
-                            .cycles_surface_shader,
+                            .packed_surface_shader,
                         psycles::render::shaders::identity::
                             smooth_normal),
                     number(
                         base_0
-                            .cycles_object_index)));
+                            .source_object_index)));
             records.write(
                 2u,
                 make_float4(
@@ -234,7 +234,7 @@ int main(int argc, char **argv) {
                             .parameter_block),
                     shader_index(
                         base_1
-                            .cycles_surface_shader),
+                            .packed_surface_shader),
                     number(
                         base_1.material_binding
                             .flags)));
@@ -243,17 +243,17 @@ int main(int argc, char **argv) {
                 make_float4(
                     shader_flag(
                         base_1
-                            .cycles_surface_shader,
+                            .packed_surface_shader,
                         psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
                         base_1
-                            .cycles_surface_shader,
+                            .packed_surface_shader,
                         psycles::render::shaders::identity::
                             smooth_normal),
                     number(
                         base_1
-                            .cycles_object_index),
+                            .source_object_index),
                     flag(base_1.has_volume)));
             const auto base_entry =
                 base_1.volume_stack_entry();
@@ -304,20 +304,20 @@ int main(int argc, char **argv) {
                 make_float4(
                     shader_index(
                         override_0
-                            .cycles_surface_shader),
+                            .packed_surface_shader),
                     shader_flag(
                         override_0
-                            .cycles_surface_shader,
+                            .packed_surface_shader,
                         psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
                         override_0
-                            .cycles_surface_shader,
+                            .packed_surface_shader,
                         psycles::render::shaders::identity::
                             smooth_normal),
                     number(
                         override_0
-                            .cycles_object_index)));
+                            .source_object_index)));
             const auto override_entry =
                 override_0.volume_stack_entry();
             records.write(
@@ -344,7 +344,7 @@ int main(int argc, char **argv) {
                             .material_slot),
                     number(
                         override_0
-                            .cycles_primitive_index)));
+                            .source_primitive_index)));
 
             const auto override_1 =
                 primitive->emit(
@@ -362,7 +362,7 @@ int main(int argc, char **argv) {
                             .parameter_block),
                     shader_index(
                         override_1
-                            .cycles_surface_shader),
+                            .packed_surface_shader),
                     flag(
                         override_1
                             .has_volume)));
@@ -371,17 +371,17 @@ int main(int argc, char **argv) {
                 make_float4(
                     shader_flag(
                         override_1
-                            .cycles_surface_shader,
+                            .packed_surface_shader,
                         psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
                         override_1
-                            .cycles_surface_shader,
+                            .packed_surface_shader,
                         psycles::render::shaders::identity::
                             smooth_normal),
                     number(
                         override_1
-                            .cycles_object_index),
+                            .source_object_index),
                     number(
                         override_1
                             .material_slot)));
@@ -400,7 +400,7 @@ int main(int argc, char **argv) {
                             .flags),
                     number(
                         override_1
-                            .cycles_primitive_index)));
+                            .source_primitive_index)));
             records.write(
                 14u,
                 make_float4(

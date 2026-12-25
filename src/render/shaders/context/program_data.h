@@ -1,7 +1,7 @@
 #pragma once
 
 #include "scene_image.h"
-#include "../../../platform/device_bindings.h"
+#include "../../../core/device/bindings.h"
 #include "../../schedule/memory/vt/udim_image.h"
 
 #include <psycles/compiler/svm/scene.h>
@@ -18,7 +18,7 @@
 
 namespace psycles::render::detail {
 
-using namespace platform::bindings;
+using namespace core::device::bindings;
 
 template <typename T>
 struct BankedSvmBuffer {

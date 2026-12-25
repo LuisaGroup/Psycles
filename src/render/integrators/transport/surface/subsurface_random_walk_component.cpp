@@ -8,7 +8,7 @@
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/volumes/volume_phase.h>
@@ -379,8 +379,8 @@ template<typename ScenePtr, typename AccelT>
                             scene->instance_buffer->read(primary_instance);
                         const auto object = select(
                             primary_instance,
-                            instance.cycles_object_index,
-                            instance.cycles_object_index != ~0u);
+                            instance.source_object_index,
+                            instance.source_object_index != ~0u);
                         const auto self = surfaces::ray::same_primitive(
                             primary_instance,
                             candidate_value->prim,
@@ -428,7 +428,7 @@ template<typename ScenePtr, typename AccelT>
     const auto &scene = invocation.config.scene;
     const auto &parameters = invocation.parameters;
     auto &throughput = path.throughput;
-    auto &outer_rng_offset = path.cycles_rng_offset;
+    auto &outer_rng_offset = path.path_rng_offset;
     const auto &subsurface_accel = *scene->subsurface_accel;
 
     const bool may_have_legacy_or_skin =
@@ -871,7 +871,7 @@ SubsurfaceRandomWalkComponent::sample_entry(
             skin),
         random.y);
     const auto diffuse_direction =
-        platform::sampling::sample_cosine_hemisphere(
+        core::sampling::sample_cosine_hemisphere(
             -closure.bssrdf_normal, diffuse_random)
             .direction;
 
@@ -906,7 +906,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
     const auto &scene = invocation.config.scene;
     const auto &parameters = invocation.parameters;
     auto &throughput = path.throughput;
-    auto &outer_rng_offset = path.cycles_rng_offset;
+    auto &outer_rng_offset = path.path_rng_offset;
 
     if (!scene->subsurface_accel) {
         return false;

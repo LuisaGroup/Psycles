@@ -128,7 +128,7 @@ compile_frontend(ShaderGraph &graph) {
 void test_osl_internal_default_input_boundary() {
   auto unlinked_graph = make_fresnel_graph(1.5f);
   const auto unlinked_program = compile_frontend(unlinked_graph);
-  const auto unlinked = CyclesGraph::project(*unlinked_program);
+  const auto unlinked = LoweredGraph::project(*unlinked_program);
   require(unlinked.valid(), unlinked.diagnostic());
 
   const GraphNode *fresnel = nullptr;
@@ -148,7 +148,7 @@ void test_osl_internal_default_input_boundary() {
   const Vec3f explicit_normal{0.0f, 0.0f, 1.0f};
   auto linked_graph = make_fresnel_graph(1.5f, &explicit_normal);
   const auto linked_program = compile_frontend(linked_graph);
-  const auto linked = CyclesGraph::project(*linked_program);
+  const auto linked = LoweredGraph::project(*linked_program);
   require(linked.valid(), linked.diagnostic());
   for (const auto &node : linked.nodes()) {
     if (node->type != node_type::fresnel) {

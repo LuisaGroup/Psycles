@@ -1,6 +1,6 @@
 #include "../src/render/integrators/transport/surface/subsurface_random_walk_component.h"
 
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 
 #include <algorithm>
@@ -334,7 +334,7 @@ int main(int argc, char **argv) {
         const auto diffuse_entry = random_walk.sample_entry(
             point, closure, make_float2(0.2f, 0.7f));
         const auto diffuse_reference =
-            psycles::platform::sampling::sample_cosine_hemisphere(
+            psycles::core::sampling::sample_cosine_hemisphere(
                 -closure.bssrdf_normal, make_float2(0.4f, 0.7f))
                 .direction;
         output.write(15u, make_float4(

@@ -12,7 +12,7 @@ void accumulate_caustics_caster_instance(
     const scene::TriangleMeshDesc &geometry,
     std::uint32_t instance_index,
     std::uint32_t geometry_index,
-    std::uint32_t cycles_object_index);
+    std::uint32_t source_object_index);
 
 void upload_caustics_caster_buffers(SceneUploadBuildState &state);
 

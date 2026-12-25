@@ -3,14 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "surface_nodes.h"
+#include "../../surfaces/fresnel.h"
 
 #include "../context/node_data.h"
-#include "../../surfaces/microfacet_closure.h"
+#include "allocation.h"
+#include "microfacet.h"
 #include "../../surfaces/microfacet_energy.h"
 #include "../../surfaces/microfacet_fresnel.h"
 
 #include <psycles/core/constants.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/render/shaders/closures/closure.h>
 
 #include <cstddef>
@@ -20,9 +22,9 @@ namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 using namespace compiler::svm;
-using platform::vector_math::average;
-using platform::vector_math::square;
-using namespace microfacet_energy;
+using core::vector_math::average;
+using core::vector_math::square;
+using namespace surfaces::microfacet_energy;
 
 void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
                      Stack& stack, Expr<std::uint32_t> input_type,
@@ -46,7 +48,7 @@ void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
     auto normal =
         stack_load_float3_default(stack, normal_offset, shader_data.N);
     normal =
-        platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+        core::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
     const auto thin_film_thickness =
         data.load_float<offsetof(Data, thin_film_thickness)>(stack);
     const auto thin_film_ior =
@@ -89,7 +91,7 @@ void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
           const auto encoded = data.stack_offset<offsetof(Data, _pad) + index>();
           // Decode static addresses on the host. A DSL subtraction here
           // would turn a literal into an unsupported dynamic DirectJIT load.
-          if (const auto slot = platform::try_const_uint(encoded)) {
+          if (const auto slot = core::device::try_const_uint(encoded)) {
             if (*slot == 0u) { return color; }
             return color * stack_load_float3(stack, *slot - 1u);
           }
@@ -109,7 +111,7 @@ void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
             .transmission_tint =
                 select(make_float3(0.0f), max(transmit, make_float3(0.0f)),
                        refractive_caustics),
-            .f0 = clamp(make_float3(f0_from_ior(original_ior)), make_float3(0.0f),
+            .f0 = clamp(make_float3(surfaces::f0_from_ior(original_ior)), make_float3(0.0f),
                         make_float3(1.0f)),
             .f90 = make_float3(1.0f),
             .exponent = -original_ior};
@@ -170,7 +172,7 @@ void node_glossy_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
     auto normal =
         stack_load_float3_default(stack, normal_offset, shader_data.N);
     normal =
-        platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+        core::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
     auto& pool = *shader_data.closure;
     const Float3 weight = max(closure_weight * mix_weight, make_float3(0.0f));
     const Float sample_weight = abs(average(weight));
@@ -283,7 +285,7 @@ void node_refraction_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
     auto normal =
         stack_load_float3_default(stack, normal_offset, shader_data.N);
     normal =
-        platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+        core::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
     auto& pool = *shader_data.closure;
     const Float3 weight = max(closure_weight * mix_weight, make_float3(0.0f));
     const Float sample_weight = abs(average(weight));
@@ -354,7 +356,7 @@ void node_metallic_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
       auto normal =
           stack_load_float3_default(stack, normal_offset, shader_data.N);
       normal =
-          platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+          core::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
       const auto valid_normal =
           maybe_ensure_valid_specular_reflection(shader_data, normal);
       const auto saturated_anisotropy =

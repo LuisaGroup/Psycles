@@ -1,6 +1,7 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "walk.h"
-#include <psycles/platform/vector_math.h>
+#include "../../../shaders/closures/prepare.h"
+#include <psycles/core/device/vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include "../../../surfaces/microfacet_fresnel.h"
@@ -12,10 +13,10 @@
 #include "../../../shaders/context/shadow.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/platform/directions.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/core/device/transform.h>
 
 #include <algorithm>
 #include <utility>
@@ -102,7 +103,7 @@ CausticsSpectralContext::CausticsSpectralContext(
                 vt_miss_page_in,
                 nullptr,
                 spectral ? eval.spectrum.get() : nullptr},
-      caster_closure_types{shaders::detail::closure_types_for_kernel_features(
+      caster_closure_types{shaders::closure::types_for_kernel_features(
           eval.scene->shader_runtime->kernel_features)},
       caster_pool_opts{
           closure_pool_options_for_kg(kg_caster, spectral ? spec_dim : 0u)},
@@ -112,7 +113,7 @@ CausticsSpectralContext::CausticsSpectralContext(
           2u, shaders::maximum_closure_capacity)} {}
 
 Callable<MnInv2x2(luisa::float4)> invert_2x2_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     // 2x2 matrix stored row-major as (m00, m01, m10, m11).
     Callable result{[](Float4 m) noexcept {
       Var<MnInv2x2> out{};
@@ -131,7 +132,7 @@ Callable<MnInv2x2(luisa::float4)> invert_2x2_callable() noexcept {
 
 Callable<luisa::float4(luisa::float4, luisa::float4)>
 mul_2x2_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Float4 a, Float4 b) noexcept {
       return make_float4(
           a.x * b.x + a.y * b.z,
@@ -150,7 +151,7 @@ Callable<ConstraintVertexEval(
     luisa::float3, luisa::float3, luisa::float3, bool, bool, bool,
     luisa::float3, luisa::float3)>
 eval_mnee_constraint_vertex_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Float3 p_prev, Float3 p, Float3 p_next, Float3 n,
                        Float3 T1, Float3 T2, Float3 dn_dx, Float3 dn_dy,
                        Float eta, Float3 T1_prev, Float3 T2_prev,
@@ -249,7 +250,7 @@ eval_mnee_constraint_vertex_callable() noexcept {
 
 Callable<ConstraintVertexEval(SmsConstraintInput)>
 eval_sms_constraint_vertex_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Var<SmsConstraintInput> in) noexcept {
       Var<ConstraintVertexEval> out{};
       const auto d_in = in.p_prev - in.p;
@@ -446,7 +447,7 @@ void evaluate_masked_svm(
                          : masked_entry_usage(*scene, shader_mask);
   const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
-    shaders::detail::surface_shader_initialize_closures(
+    shaders::closure::initialize(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   compiler::lowering::translate_svm_nodes_assume_valid(
@@ -484,7 +485,7 @@ void evaluate_caster_surface_svm(
   shaders::TriangleVertices vertices{};
   shaders::TriangleNormals normals{};
   Var<InstanceGpu> inst_gpu{};
-  const auto lcg = platform::lookup3::hash(
+  const auto lcg = core::device::lookup3::hash(
       task.rng_hash ^ 0x6c8e9cf5u, task.rng_offset, task.sample_index);
   auto setup = setup_ray_shader_data(
       eval.scene, ctx.kg_caster, ray, hit.inst, hit.prim, hit.bary, hit.t,
@@ -526,8 +527,8 @@ void build_caster_geometry_frame(
   Float3 dp_du = vertices.v1 - vertices.v0;
   Float3 dp_dv = vertices.v2 - vertices.v0;
   $if(!transform_applied) {
-    dp_du = platform::transform::direction(o2w, dp_du);
-    dp_dv = platform::transform::direction(o2w, dp_dv);
+    dp_du = core::transform::direction(o2w, dp_du);
+    dp_dv = core::transform::direction(o2w, dp_dv);
   };
 
   const auto L_u = max(length(dp_du), 1.0e-8f);
@@ -539,7 +540,7 @@ void build_caster_geometry_frame(
 
   const auto negative_scale_applied =
       (sd.object_flag & static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u;
-  const auto ng_raw = platform::vector_math::normalize_with_length_floor(
+  const auto ng_raw = core::vector_math::normalize_with_length_floor(
       select(cross(dp_du, dp_dv), cross(dp_dv, dp_du), negative_scale_applied));
   const auto side_sign = select(1.0f, -1.0f, backfacing);
   v.ng = side_sign * ng_raw;
@@ -554,9 +555,9 @@ void build_caster_geometry_frame(
     auto wn1 = normals.n1;
     auto wn2 = normals.n2;
     $if(!transform_applied) {
-      wn0 = platform::transform::direction_transposed(w2o, wn0);
-      wn1 = platform::transform::direction_transposed(w2o, wn1);
-      wn2 = platform::transform::direction_transposed(w2o, wn2);
+      wn0 = core::transform::direction_transposed(w2o, wn0);
+      wn1 = core::transform::direction_transposed(w2o, wn1);
+      wn2 = core::transform::direction_transposed(w2o, wn2);
     };
     const auto N_unnorm =
         (1.0f - sd.u - sd.v) * wn0 + sd.u * wn1 + sd.v * wn2;
@@ -593,8 +594,8 @@ MnTraceHit trace_mnee_surface(
     const Var<luisa::compute::Ray> &ray,
     Expr<std::uint32_t> skip_inst0, Expr<std::uint32_t> skip_prim0,
     Expr<std::uint32_t> skip_inst1, Expr<std::uint32_t> skip_prim1,
-    Expr<std::uint32_t> target_cycles_object,
-    Expr<std::uint32_t> ignore_light_cycles_object,
+    Expr<std::uint32_t> target_object_index,
+    Expr<std::uint32_t> ignore_light_object,
     UInt *ooc_miss_geom) noexcept {
   MnTraceHit result{};
   const bool check_ooc =
@@ -604,31 +605,31 @@ MnTraceHit trace_mnee_surface(
   const auto accept_candidate_object =
       [&](Expr<std::uint32_t> cobj) noexcept -> Bool {
     Bool accept = true;
-    $if(target_cycles_object == kTargetAnyCausticsCaster) {
+    $if(target_object_index == kTargetAnyCausticsCaster) {
       const auto obj_flags =
           scene->shader_runtime->objects->object_flag_buffer->read(cobj);
       accept &= (obj_flags &
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
     }
-        $elif(target_cycles_object == kTargetCausticsVertex) {
+        $elif(target_object_index == kTargetCausticsVertex) {
             const auto flags =
                 scene->shader_runtime->objects->object_flag_buffer->read(cobj);
             accept &= (flags & (unsigned(abi::SD_OBJECT_CAUSTICS_CASTER) |
                                 unsigned(abi::SD_OBJECT_CAUSTICS_RECEIVER))) != 0u;
         }
-    $elif(target_cycles_object == kTargetAnyCausticsReceiver) {
+    $elif(target_object_index == kTargetAnyCausticsReceiver) {
       const auto obj_flags =
           scene->shader_runtime->objects->object_flag_buffer->read(cobj);
       accept &= (obj_flags &
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
     }
     $else {
-      $if(target_cycles_object != surfaces::ray::invalid_primitive) {
-        accept &= (cobj == target_cycles_object);
+      $if(target_object_index != surfaces::ray::invalid_primitive) {
+        accept &= (cobj == target_object_index);
       };
     };
-    $if(ignore_light_cycles_object != surfaces::ray::invalid_primitive) {
-      accept &= (cobj != ignore_light_cycles_object);
+    $if(ignore_light_object != surfaces::ray::invalid_primitive) {
+      accept &= (cobj != ignore_light_object);
     };
     return accept;
   };
@@ -642,7 +643,7 @@ MnTraceHit trace_mnee_surface(
                 (h->inst == skip_inst1) & (h->prim == skip_prim1);
             $if(!skipped0 & !skipped1) {
               const auto instance = scene->instance_buffer->read(h->inst);
-              const auto cobj = instance.cycles_object_index;
+              const auto cobj = instance.source_object_index;
               const Bool accept = accept_candidate_object(cobj);
               $if(accept) {
                 if (check_ooc) {
@@ -665,7 +666,7 @@ MnTraceHit trace_mnee_surface(
                   const auto instance = scene->instance_buffer->read(h->inst);
                   const auto geom_idx = instance.geometry_index;
                   const auto geom = scene->geometry_buffer->read(geom_idx);
-                  const auto cobj = instance.cycles_object_index;
+                  const auto cobj = instance.source_object_index;
                   const Bool accept_proxy =
                       (geom.primitive_kind != geometry_kind_curve) &
                       accept_candidate_object(cobj);
@@ -722,9 +723,9 @@ MnTraceHit trace_mnee_surface(
     result.bary = committed->bary;
     result.t = committed->committed_ray_t;
     const auto instance = scene->instance_buffer->read(result.inst);
-    result.cycles_object = instance.cycles_object_index;
+    result.shader_object = instance.source_object_index;
     result.object_flags =
-        scene->shader_runtime->objects->object_flag_buffer->read(result.cycles_object);
+        scene->shader_runtime->objects->object_flag_buffer->read(result.shader_object);
   };
   return result;
 }
@@ -763,7 +764,7 @@ SampledSpectrum eval_caster_transmission(
           kg.has_dispersive_materials()
               ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
               : spectrum->constant(adjusted_ior);
-      const auto fresnel_res = shaders::detail::microfacet_fresnel_spectral(
+      const auto fresnel_res = surfaces::microfacet_fresnel_spectral(
           kg, microfacet, cos_i, eta_spec, *spectrum, *swl, is_disp, true);
       transmittance = fresnel_res.transmittance;
     };
@@ -773,7 +774,7 @@ SampledSpectrum eval_caster_transmission(
   Float3 transmittance = make_float3(1.0f);
   $if(is_fresnel_glass) {
     const auto fresnel_res =
-        shaders::detail::microfacet_fresnel(kg, microfacet, cos_i, true);
+        surfaces::microfacet_fresnel(kg, microfacet, cos_i, true);
     transmittance = fresnel_res.transmittance;
   };
   return SampledSpectrum::from_vec3(common.weight * transmittance);
@@ -843,7 +844,7 @@ SmsClosureSelection select_sms_closures(
       $if(is_refl_cl & rough_ok & (common.sample_weight > best_refl_w)) {
         Float fresnel_approx = 1.0f;
         $if(is_glass_cl) {
-          const auto fr = shaders::detail::microfacet_fresnel(
+          const auto fr = surfaces::microfacet_fresnel(
               kg, m, max(cos_wi_macro, 1.0e-4f), true);
           const auto r_l = (fr.reflectance.x + fr.reflectance.y + fr.reflectance.z) *
                            (1.0f / 3.0f);
@@ -964,7 +965,7 @@ SampledSpectrum eval_sms_caster_weight(
           kg.has_dispersive_materials()
               ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
               : spectrum->constant(adjusted_ior);
-      const auto fresnel_res = shaders::detail::microfacet_fresnel_spectral(
+      const auto fresnel_res = surfaces::microfacet_fresnel_spectral(
           kg, microfacet, max(cos_ih, 0.0f), eta_spec, *spectrum, *swl,
           is_disp, true);
       fresnel_val = spec_select(fresnel_res.transmittance,
@@ -975,7 +976,7 @@ SampledSpectrum eval_sms_caster_weight(
 
   Float3 fresnel_val = make_float3(1.0f);
   $if(is_fresnel) {
-    const auto fresnel_res = shaders::detail::microfacet_fresnel(
+    const auto fresnel_res = surfaces::microfacet_fresnel(
         kg, microfacet, max(cos_ih, 0.0f), true);
     fresnel_val = select(fresnel_res.transmittance, fresnel_res.reflectance,
                          is_reflection);
@@ -1177,7 +1178,7 @@ Bool run_newton_walk(
               const auto proj_target_cobj =
                   walk_config.allow_any_caster_projection
                       ? UInt{kTargetAnyCausticsCaster}
-                      : vi.cycles_object;
+                      : vi.shader_object;
               const auto h = trace_mnee_surface(
                   scene, proj_ray, skip_inst, skip_prim,
                   surfaces::ray::invalid_primitive,
@@ -1243,7 +1244,7 @@ Bool check_chain_visibility(
           prev_p, seg / seg_len, kRayEps, max(seg_len - kRayEps, kRayEps));
       const auto blk = trace_mnee_surface(
           scene, seg_ray, p_inst, p_prim, vi.inst, vi.prim,
-          surfaces::ray::invalid_primitive, task.light_cycles_object,
+          surfaces::ray::invalid_primitive, task.light_object_index,
           ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
@@ -1266,7 +1267,7 @@ Bool check_chain_visibility(
       const auto blk = trace_mnee_surface(
           scene, l_ray, last_v.inst, last_v.prim,
           surfaces::ray::invalid_primitive, surfaces::ray::invalid_primitive,
-          surfaces::ray::invalid_primitive, task.light_cycles_object,
+          surfaces::ray::invalid_primitive, task.light_object_index,
           ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
@@ -1295,14 +1296,14 @@ LightTangentBasis compute_light_tangent_basis(
     light_e2 = light_gpu_axis_y(light);
   }
   $elif(is_distant) {
-    const auto basis = platform::sampling::make_orthonormals(last_wo);
+    const auto basis = core::sampling::make_orthonormals(last_wo);
     light_e1 = basis.tangent;
     light_e2 = basis.bitangent;
   }
   $else {
     const auto basis_ref =
         select(last_wo, task.light_normal, light_gpu_radius(light) > 0.0f);
-    const auto basis = platform::sampling::make_orthonormals(basis_ref);
+    const auto basis = core::sampling::make_orthonormals(basis_ref);
     light_e1 = basis.tangent;
     light_e2 = basis.bitangent;
   };
@@ -1392,7 +1393,7 @@ LightFactorResult evaluate_light_factor(
       dl_task.sample_index = task.sample_index;
       dl_task.rng_hash = task.rng_hash;
       dl_task.rng_offset = task.rng_offset;
-      dl_task.light_object = task.light_cycles_object;
+      dl_task.light_object = task.light_object_index;
       dl_task.light_primitive = task.light_index;
       dl_task.shader_flags = task.light_shader_flags;
       dl_task.path_depth = task.path_depth + chain_len;
@@ -1467,7 +1468,7 @@ Bool evaluate_receiver_radiance(
     shaders::ClosurePool recv_closures{ctx.closure_cap, recv_pool_opts};
     const auto recv_cam_ray =
         make_ray(task.receiver_p + task.receiver_wi, -task.receiver_wi, 0.0f, 2.0f);
-    const auto recv_lcg = platform::lookup3::hash(
+    const auto recv_lcg = core::device::lookup3::hash(
         task.rng_hash ^ 0x9e3779b9u, task.rng_offset, task.sample_index);
     auto recv_setup = setup_ray_shader_data(
         eval.scene, kg_recv, recv_cam_ray, task.receiver_inst,
@@ -1490,7 +1491,7 @@ Bool evaluate_receiver_radiance(
         task.portal_depth};
     evaluate_masked_svm(eval.scene, kg_recv, recv_setup.transforms, sd_recv,
                         recv_state, eval.scene->caustics_receiver_shader_mask);
-    const auto bsdf_eval = shaders::detail::surface_shader_bsdf_eval(
+    const auto bsdf_eval = surfaces::evaluate_mixture(
         kg_recv, sd_recv, wo_receiver, task.light_shader_flags,
         ctx.caster_closure_types);
 

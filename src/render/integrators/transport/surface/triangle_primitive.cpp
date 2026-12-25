@@ -39,8 +39,8 @@ public:
                    .read(resolved_primitive_id) != 0u;
     };
     if (scene->indexed_quads) {
-      $if(indexed::is_primitive(*scene, geometry.cycles_primitive_offset)) {
-        const auto ids = indexed::triangle(*scene, geometry.cycles_primitive_offset + resolved_primitive_id);
+      $if(indexed::is_primitive(*scene, geometry.source_primitive_offset)) {
+        const auto ids = indexed::triangle(*scene, geometry.source_primitive_offset + resolved_primitive_id);
         triangle.i0 = ids.x;
         triangle.i1 = ids.y;
         triangle.i2 = ids.z;
@@ -52,8 +52,8 @@ public:
 
     auto material = _material->emit(scene, resolved_instance_id, instance,
                                     geometry, material_slot, smooth);
-    UInt cycles_primitive_index =
-        geometry.cycles_primitive_offset + resolved_primitive_id;
+    UInt source_primitive_index =
+        geometry.source_primitive_offset + resolved_primitive_id;
     return {.instance_id = std::move(resolved_instance_id),
             .primitive_id = std::move(resolved_primitive_id),
             .instance = std::move(instance),
@@ -62,9 +62,9 @@ public:
             .material_slot = std::move(material_slot),
             .smooth = std::move(smooth),
             .material_binding = std::move(material.binding),
-            .cycles_surface_shader = std::move(material.cycles_surface_shader),
-            .cycles_object_index = std::move(material.cycles_object_index),
-            .cycles_primitive_index = std::move(cycles_primitive_index),
+            .packed_surface_shader = std::move(material.packed_surface_shader),
+            .source_object_index = std::move(material.source_object_index),
+            .source_primitive_index = std::move(source_primitive_index),
             .has_volume = std::move(material.has_volume),
             .may_emit = std::move(material.may_emit),
             .has_transparent_shadow =
@@ -77,12 +77,12 @@ public:
 } // namespace
 
 VolumeStackEntry TrianglePrimitiveContext::volume_stack_entry() const noexcept {
-  const auto valid = has_volume & ((material_binding.cycles_shader_index !=
+  const auto valid = has_volume & ((material_binding.source_shader_index !=
                                     shaders::identity::invalid_index) |
                                    (material_binding.material_identity !=
                                     shaders::identity::invalid_index));
-  return {.object = cycles_object_index,
-          .shader = cycles_surface_shader,
+  return {.object = source_object_index,
+          .shader = packed_surface_shader,
           .surface_tag = material_binding.surface_tag,
           .parameter_block = material_binding.parameter_block,
           .instance_id = instance_id,

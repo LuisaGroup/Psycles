@@ -63,15 +63,15 @@ bool run(const char *program, const char *backend) {
     curves[curve_setup_primitive_base + i] = {int(i | (1u << 30u)), 2, 4, abi::PRIMITIVE_CURVE_RIBBON};
     shaders[i].flags = c.shader_flags;
     std::copy(c.keys.begin(), c.keys.end(), keys.begin() + i * 6u);
-    instances[i].cycles_object_index = count - 1u - i;
+    instances[i].source_object_index = count - 1u - i;
     instances[i].geometry_index = i;
     geometries[i].primitive_kind = geometry_kind_curve;
-    geometries[i].cycles_primitive_offset = curve_setup_primitive_base + i;
+    geometries[i].source_primitive_offset = curve_setup_primitive_base + i;
     geometries[i].bindless_base = i * geometry_bindless_stride;
     geometries[i].curve_subdivision_level = c.subdivision_level;
     geometries[i].material_offset = i;
     geometries[i].material_count = 1u;
-    materials[i].cycles_shader_index = i;
+    materials[i].source_shader_index = i;
     CurveSegmentGpu segment{};
     segment.key_begin = 2u + c.segment;
     segment.curve_index_and_flags = 0u;
@@ -122,9 +122,9 @@ bool run(const char *program, const char *backend) {
         output.write(i * 7u + 6u, make_float4(p.barycentric_dx.x, p.barycentric_dy.x, p.barycentric_dx.y, p.barycentric_dy.y));
         const auto flag = select(0u, unsigned(abi::SD_BACKFACING), p.back_facing) |
                           select(0u, unsigned(abi::SD_USE_BUMP_MAP_CORRECTION), p.use_bump_map_correction);
-        meta.write(i * 2u, make_uint4(surface.cycles_surface_shader, flag,
-            scene->shader_runtime->objects->object_flag_buffer->read(surface.cycles_object_index), surface.cycles_primitive_type));
-        meta.write(i * 2u + 1u, make_uint4(surface.cycles_object_index, surface.cycles_primitive_index, p.is_curve.cast<unsigned>(), 0u));
+        meta.write(i * 2u, make_uint4(surface.packed_surface_shader, flag,
+            scene->shader_runtime->objects->object_flag_buffer->read(surface.source_object_index), surface.shader_primitive_type));
+        meta.write(i * 2u + 1u, make_uint4(surface.source_object_index, surface.source_primitive_index, p.is_curve.cast<unsigned>(), 0u));
       } else {
         const SceneKernelGlobals kg{scene, params, scene->camera.projection, true, true};
         const auto setup = setup_ray_shader_data(scene, kg, ray, i, 0u, make_float2(0.0f), D.w, diff.x, diff.y, P.w, 0u, params);

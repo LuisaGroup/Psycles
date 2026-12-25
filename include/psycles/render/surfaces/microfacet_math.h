@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/render/surfaces/microfacet.h>
 
 namespace psycles::render::surfaces {
@@ -18,7 +18,7 @@ struct MicrofacetMath {
     static Float3 make(Float x,Float y,Float z) { return luisa::compute::make_float3(x,y,z); }
     static Float dot(Float3 a,Float3 b) { return luisa::compute::dot(a,b); }
     static Float3 cross(Float3 a,Float3 b) { return luisa::compute::cross(a,b); }
-    static Float3 unit(Float3 a) { return platform::vector_math::safe_normalize_nonzero_or(a,rgb(0.f)); }
+    static Float3 unit(Float3 a) { return core::vector_math::safe_normalize_nonzero_or(a,rgb(0.f)); }
     static Float pick(Bool c,Float yes,Float no) { return luisa::compute::select(no,yes,c); }
     static Float3 pick3(Bool c,Float3 yes,Float3 no) { return luisa::compute::select(no,yes,c); }
     template<class Then,class Else>

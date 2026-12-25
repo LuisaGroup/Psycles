@@ -4,8 +4,10 @@
 #include "../../../samplers/pcg.h"
 #include "mis.h"
 #include "connection_surface.h"
+#include "contribution.h"
 #include "endpoints.h"
 #include "pdf.h"
+#include "../shift/geometry.h"
 #include "shadow.h"
 
 namespace psycles::render::detail::bidir {
@@ -16,6 +18,7 @@ struct ConnectionSegment {
   UInt instance;
   UInt primitive;
   Bool infinite;
+  UInt depth;
 };
 
 // One definition of the four strategies, their sampling order and MIS.
@@ -36,13 +39,15 @@ struct ConnectionRecorder {
   template<typename Weight, typename Emit, typename... Args>
   void submit(const ConnectionSegment &edge, Weight weighted, Emit emit, const Args &...args) const noexcept {
     if constexpr (deferred) {
-      emit(edge, sanitize_radiance(weighted()), args...);
+      emit(edge, Contribution{sanitize_radiance(weighted()), edge.depth}, args...);
     } else {
       const auto &v = edge.source;
       const auto weight = connection_transmittance(
           scene, params, v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
           edge.primitive, edge.infinite, SurfaceHistory{v.incident_history});
-      $if(!is_black(weight)) { emit(weighted() * weight, args...); };
+      $if(!is_black(weight)) {
+        emit(Contribution{weighted() * weight, edge.depth}, args...);
+      };
     }
   }
 
@@ -61,7 +66,7 @@ struct ConnectionRecorder {
             pt_rev, pt_minus_rev, 0.0f, 0.0f,
             has_flag(pt, kFlagDelta), Bool{false});
       }
-      emit(L_raw * mis_w);
+      emit(Contribution::emission(L_raw * mis_w, SurfaceHistory{pt.incident_history}));
     };
   }
 
@@ -80,7 +85,8 @@ struct ConnectionRecorder {
           const Float d2 = cw.dist * cw.dist;
           const Float3 L_raw = sanitize_radiance(qs.beta * at_qs.f_cos * (cw.we_splat / d2));
           $if(!is_black(L_raw)) {
-            submit({qs, cw.cam_pos, kInvalidId, kInvalidId, Bool{false}}, [&] {
+            submit({qs, cw.cam_pos, kInvalidId, kInvalidId, Bool{false},
+                    SurfaceHistory{qs.incident_history}.bounce()}, [&] {
               Float mis_w = 1.0f;
               if (apply_mis) {
                 Var<BidirVertexGpu> sampled_end{};
@@ -114,7 +120,8 @@ struct ConnectionRecorder {
       $if(!is_black(at_pt.f_cos)) {
         const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * li.Le / li.pdf_solid);
         $if(!is_black(L_raw)) {
-          submit({pt, li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite}, [&] {
+          submit({pt, li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite,
+                  SurfaceHistory{pt.incident_history}.bounce()}, [&] {
             Float mis_w = 1.0f;
             if (apply_mis) {
               const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, sampled_end, pt);
@@ -135,11 +142,11 @@ struct ConnectionRecorder {
                 const Float3 &dir_to_ptm, const UInt &s, const UInt &t, Emit emit) const noexcept {
     const auto qs = light_verts[s - 1u];
     $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta)) {
-      const Float3 d = qs.p - pt.p;
-      const Float d2 = dot(d, d);
+      const shift::Edge edge{pt.p, qs.p};
+      const Float d2 = edge.distance_squared;
       $if(d2 > 1.0e-10f) {
         const Float distance = sqrt(d2);
-        const Float3 w_zy = d * rsqrt(d2);
+        const Float3 w_zy = edge.direction();
         const Float3 w_yz = -w_zy;
         const auto qs_minus = light_verts[s - 2u];
         const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
@@ -154,7 +161,8 @@ struct ConnectionRecorder {
           $if(!is_black(at_qs.f_cos)) {
             const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * at_qs.f_cos * qs.beta / d2);
             $if(!is_black(L_raw)) {
-              submit({pt, qs.p, qs.inst_id, qs.prim_id, Bool{false}}, [&] {
+              // Both endpoints scatter, so even the shortest such path is indirect.
+              submit({pt, qs.p, qs.inst_id, qs.prim_id, Bool{false}, 1u}, [&] {
                 Float mis_w = 1.0f;
                 if (apply_mis) {
                   Var<BidirVertexGpu> dummy_end{};

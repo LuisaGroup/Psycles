@@ -1,4 +1,5 @@
 #include "geometry_services.h"
+#include <psycles/core/transform.h>
 
 #include "../../world/scene_data.h"
 #include "../../world/geometry.h"
@@ -398,7 +399,7 @@ template <typename Geometry>
       continue;
     }
     if (const auto *bytes_map =
-            scene::cycles_byte_color_attributes_of(geometry);
+            scene::source_byte_color_attributes_of(geometry);
         bytes_map != nullptr) {
       if (const auto bytes = bytes_map->find(name); bytes != bytes_map->end()) {
         input.attributes.emplace_back(GeometryAttributeSource{
@@ -629,7 +630,7 @@ template <typename Geometry>
   }
 
   if (static_transform != nullptr) {
-    if (upload.cycles_intersection_positions.size() !=
+    if (upload.intersection_positions.size() !=
         upload.positions.size()) {
       diagnostic = "Cycles statically transformed mesh '" + geometry.name +
                    "' has no complete world-space intersection image";
@@ -643,17 +644,17 @@ template <typename Geometry>
       return {};
     }
     for (auto i = std::size_t{}; i < upload.positions.size(); ++i) {
-      const auto expected = cycles_transform_point(
+      const auto expected = core::transform::point(
           static_transform->instance->transform,
           Vec3f{upload.positions[i].x, upload.positions[i].y,
                 upload.positions[i].z});
-      if (!same_position(upload.cycles_intersection_positions[i], expected)) {
+      if (!same_position(upload.intersection_positions[i], expected)) {
         diagnostic = "Cycles statically transformed mesh '" + geometry.name +
                      "' disagrees with its accelerator position image";
         return {};
       }
     }
-  } else if (!upload.cycles_intersection_positions.empty()) {
+  } else if (!upload.intersection_positions.empty()) {
     diagnostic = "Cycles object-space mesh '" + geometry.name +
                  "' unexpectedly carries a transformed intersection image";
     return {};
@@ -669,7 +670,7 @@ template <typename Geometry>
             if (static_transform == nullptr) {
               return pack(value);
             }
-            return pack(cycles_transform_point(
+            return pack(core::transform::point(
                 static_transform->instance->transform,
                 Vec3f{value.x, value.y, value.z}));
           })});
@@ -956,7 +957,7 @@ template <typename Geometry>
   if (geometry.default_color_attribute) {
     const auto &name = *geometry.default_color_attribute;
     const auto *bytes_map =
-        scene::cycles_byte_color_attributes_of(geometry);
+        scene::source_byte_color_attributes_of(geometry);
     if (bytes_map != nullptr && bytes_map->contains(name)) {
       const auto &bytes = bytes_map->at(name);
       input.attributes.emplace_back(GeometryAttributeSource{
@@ -981,7 +982,7 @@ template <typename Geometry>
   }
 
   const auto pointiness =
-      find_upload_attribute(upload, scene::cycles_pointiness_attribute_id);
+      find_upload_attribute(upload, scene::pointiness_attribute_id);
   if (pointiness != nullptr) {
     input.attributes.emplace_back(GeometryAttributeSource{
         .standard = ATTR_STD_POINTINESS,
@@ -1304,7 +1305,7 @@ GeometrySceneImage build_geometry_scene_image(
                     "the wrong instance order");
     }
     if (intersection_plan.world_to_object !=
-        cycles_inverse_transform(instance.transform)) {
+        core::transform::inverse_affine_by_division(instance.transform)) {
       return reject("Cycles geometry image received an intersection plan "
                     "whose inverse transform is inconsistent");
     }

@@ -133,7 +133,7 @@ class AnalyticVolumeLightProvider final
             valid);
         _result.position = select(_result.position, position, valid);
         _result.light_object = select(
-            _result.light_object, light.cycles_object_index, valid);
+            _result.light_object, light.source_object_index, valid);
         _result.light_primitive = select(
             _result.light_primitive, light_index, valid);
         _result.emission_is_constant = select(
@@ -575,7 +575,7 @@ class CombinedVolumeLightProvider final
                 task.light_primitive = _result.light_primitive;
                 task.sample_index = sample.sample_index;
                 task.rng_hash = sample.rng_hash;
-                task.rng_offset = sample.cycles_rng_offset;
+                task.rng_offset = sample.path_rng_offset;
                 task.path_depth = sample.path_depth;
                 task.transparent_depth = sample.transparent_depth.cast<std::uint16_t>();
                 task.diffuse_depth = sample.diffuse_depth;
@@ -1089,7 +1089,7 @@ class PathVolumeDirectLightingComponent final
                                 sample.transparent_depth,
                                 sample.transmission_depth)),
                             0.0f, sample.sample_index, sample.rng_hash,
-                            sample.cycles_rng_offset, sample.volume_bounds_bounce),
+                            sample.path_rng_offset, sample.volume_bounds_bounce),
                         invocation.parameters);
                 const auto surface_transmittance = surface_shadow->transmittance;
                 if (_config.scene->needs_shadow_mis()) {

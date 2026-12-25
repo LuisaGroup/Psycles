@@ -107,7 +107,7 @@ void measure_geometry(
     }
     if (geometry.pointiness_source) {
         measure(
-            scene::cycles_pointiness_attribute_id,
+            scene::pointiness_attribute_id,
             geometry.positions.size());
     }
 }
@@ -261,11 +261,11 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                 continue;
             }
             if constexpr (requires {
-                              scene::cycles_byte_color_attributes_of(
+                              scene::source_byte_color_attributes_of(
                                   geometry);
                           }) {
                 if (const auto *bytes =
-                        scene::cycles_byte_color_attributes_of(geometry);
+                        scene::source_byte_color_attributes_of(geometry);
                     bytes != nullptr && bytes->contains(name)) {
                     continue;
                 }
@@ -316,7 +316,7 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
         residency.generated_needed =
             reads_generated && requests.contains(abi::ATTR_STD_GENERATED);
         if (requests.contains(abi::ATTR_STD_POINTINESS)) {
-            residency.demand.ids.emplace(scene::cycles_pointiness_attribute_id);
+            residency.demand.ids.emplace(scene::pointiness_attribute_id);
         }
         residency.default_tangents_needed |=
             project_named(residency.demand, geometry, requests);

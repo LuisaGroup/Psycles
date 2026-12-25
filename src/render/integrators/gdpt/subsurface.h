@@ -14,7 +14,7 @@
 #include <psycles/core/constants.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/volumes/volume_phase.h>
 
@@ -195,7 +195,7 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   const Float2 diff_r = make_float2(random.x * 2.0f, random.y);
   const Float2 refr_r = make_float2(select(random.x, 2.0f * (random.x - 0.5f), is_skin),
                                     random.y);
-  const Float3 diff_d = platform::sampling::sample_cosine_hemisphere(
+  const Float3 diff_d = core::sampling::sample_cosine_hemisphere(
                             -bssrdf_normal, diff_r)
                             .direction;
   const Float3 half = psycles::render::surfaces::sample_ggx_visible_normal(
@@ -273,8 +273,8 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   }
   const auto entry_obj_inst = scene->instance_buffer->read(entry_primary_inst);
   const UInt entry_obj = select(
-      entry_primary_inst, entry_obj_inst.cycles_object_index,
-      entry_obj_inst.cycles_object_index != kInvalidId);
+      entry_primary_inst, entry_obj_inst.source_object_index,
+      entry_obj_inst.source_object_index != kInvalidId);
 
   const Float3 guide_normal = it.bssrdf_normal;
   const Float3 start_pos = it.entry_p;
@@ -407,8 +407,8 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
                          const auto cv = c.hit();
                          const UInt pinst = subsurface_primary_instance(scene, cv->inst);
                          const auto inst = scene->instance_buffer->read(pinst);
-                         const UInt obj = select(pinst, inst.cycles_object_index,
-                                                 inst.cycles_object_index != kInvalidId);
+                         const UInt obj = select(pinst, inst.source_object_index,
+                                                 inst.source_object_index != kInvalidId);
                          const Bool self = (pinst == entry_primary_inst) & (cv->prim == entry_prim);
                          $if((obj == entry_obj) & !(is_first & self)) {
                            c.commit();

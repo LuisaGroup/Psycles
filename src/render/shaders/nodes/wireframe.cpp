@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause */
 
 #include "../context/evaluation.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -26,7 +26,7 @@ Differential3 differential_from_compact(Expr<luisa::float3> direction,
         make_float3(direction.z - direction.y, direction.x + direction.z,
                     -direction.y - direction.x);
   };
-  orthogonal = platform::vector_math::normalize_unchecked(orthogonal);
+  orthogonal = core::vector_math::normalize_unchecked(orthogonal);
   return {.dx = differential * orthogonal,
           .dy = differential * cross(direction, orthogonal)};
 }

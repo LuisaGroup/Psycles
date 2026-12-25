@@ -260,7 +260,7 @@ struct WavefrontMemoryEstimate {
 
 struct StageCLedgerInputs {
   std::uint64_t tlas_instance_count{0ull};
-  std::uint64_t cycles_object_count{0ull};
+  std::uint64_t source_object_count{0ull};
   std::uint64_t light_count{0ull};
   std::uint64_t emissive_tri_count{0ull};
   std::uint64_t light_tree_node_count{0ull};
@@ -412,7 +412,7 @@ struct StageLifetimeLedger {
   } else {
     const std::uint64_t inst_tables =
         stage_c.tlas_instance_count * 112ull +
-        stage_c.cycles_object_count * 16ull;
+        stage_c.source_object_count * 16ull;
     const std::uint64_t light_tables =
         stage_c.light_count * 128ull +
         stage_c.emissive_tri_count * 64ull +

@@ -4,6 +4,7 @@
 #include "../../samplers/pcg.h"
 #include "state.h"
 #include "../transport/bidir/pdf.h"
+#include "../transport/bidir/contribution.h"
 
 namespace psycles::render::detail::pssmlt {
 
@@ -111,6 +112,11 @@ struct Walk {
     const Float3 ray_d = ws.ray_d;
     const Float3 beta = ws.beta;
     const Bool spec_bounce = ws.spec_bounce != 0u;
+    const SurfaceHistory history{ws.history};
+    const auto hit_light = [&](const Float3 &value) {
+      const auto contribution = Contribution::emission(value, history);
+      wf_atomic_add_rgb3(prop_L, lane, contribution.resolve(params));
+    };
 
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
@@ -122,7 +128,7 @@ struct Walk {
         const Float l_pdf_w = al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l;
         mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf_w, 1.0e-12f);
       };
-      wf_atomic_add_rgb3(prop_L, lane, sanitize_radiance(beta * al_hit.Le * mis_w));
+      hit_light(beta * al_hit.Le * mis_w);
     }
     $elif(hit.hit == 0u) {
       if (light_meta.has_background) {
@@ -132,7 +138,7 @@ struct Walk {
           const Float l_pdf = std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi;
           mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf, 1.0e-12f);
         };
-        wf_atomic_add_rgb3(prop_L, lane, sanitize_radiance(beta * env_L * mis_w));
+        hit_light(beta * env_L * mis_w);
       }
     }
     $else {
@@ -163,7 +169,6 @@ struct Walk {
       Bool keep_going = false;
 
       BidirSurfaceContext surf_ctx{scene, params, proj};
-      const SurfaceHistory history{ws.history};
       visit_surface_hit(
           scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t, history,
           [&](shaders::ShaderData &sd,
@@ -182,7 +187,7 @@ struct Walk {
                 const Float l_pdf_w = light_meta.triangle_area_pdf * (hit.t * hit.t) / cos_l;
                 mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf_w, 1.0e-12f);
               };
-              wf_atomic_add_rgb3(prop_L, lane, sanitize_radiance(beta * em * mis_w));
+              hit_light(beta * em * mis_w);
             };
 
             $if((depth < max_depth) & bidir_pool_has_connectable_bsdf(pool) & (light_meta.light_dist_count > 0u)) {
@@ -200,7 +205,7 @@ struct Walk {
                       emit_shadow,
                       hit_p, dg.ng, hit.inst, hit.prim,
                       li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
-                      lane, Bool{false}, contrib, history.bits);
+                      lane, Bool{false}, Contribution{contrib, history.bounce()}, history.bits);
                 };
               };
             };

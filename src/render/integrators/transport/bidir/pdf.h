@@ -1,6 +1,7 @@
 #pragma once
 
 #include "traversal.h"
+#include "../shift/geometry.h"
 #include "common.h"
 #include "light.h"
 #include "mis.h"
@@ -23,14 +24,11 @@ namespace psycles::render::detail::bidir {
     result = pdf_w;
   }
   $else {
-    const Float3 d = to.p - from.p;
-    const Float d2 = dot(d, d);
-    $if(d2 > 1.0e-12f) {
-      const Float inv_d = rsqrt(d2);
-      const Float3 dir = d * inv_d;
+    const shift::Edge edge{from.p, to.p};
+    $if(edge.distance_squared > 1.0e-12f) {
       const Bool on_surf = unpack_type(to.packed_type_flags) != kVertCamera;
-      const Float cos_to = select(1.0f, abs(dot(to.ng, dir)), on_surf);
-      result = pdf_w * cos_to / d2;
+      const Float cos_to = select(1.0f, abs(dot(to.ng, edge.direction())), on_surf);
+      result = shift::area_pdf(pdf_w, cos_to, edge.distance_squared);
     };
   };
   return result;
@@ -42,10 +40,9 @@ namespace psycles::render::detail::bidir {
     const Var<BidirCameraParams> &cam, const Var<BidirVertexGpu> &sensor,
     const Var<BidirVertexGpu> &target) noexcept {
   Float area = 0.0f;
-  const Float3 d = target.p - sensor.p;
-  const Float d2 = dot(d, d);
-  $if(d2 > 1.0e-12f) {
-    const Float pdf_w = bidir_camera_pdf_we_dir(cam, d * rsqrt(d2));
+  const shift::Edge edge{sensor.p, target.p};
+  $if(edge.distance_squared > 1.0e-12f) {
+    const Float pdf_w = bidir_camera_pdf_we_dir(cam, edge.direction());
     area = bidir_convert_pdf(pdf_w, sensor, target);
   };
   return area;
@@ -58,10 +55,9 @@ namespace psycles::render::detail::bidir {
     const Var<BidirVertexGpu> &v_light,
     const Var<BidirVertexGpu> &target) noexcept {
   Float pdf_area = 0.0f;
-  const Float3 d = target.p - v_light.p;
-  const Float d2 = dot(d, d);
-  $if(d2 > 1.0e-12f) {
-    const Float3 dir = d * rsqrt(d2);
+  const shift::Edge edge{v_light.p, target.p};
+  $if(edge.distance_squared > 1.0e-12f) {
+    const Float3 dir = edge.direction();
     const auto lp = bidir_light_pdf_le(scene, light_meta, v_light, dir);
     $if(has_flag(v_light, kFlagInfiniteLight)) {
       pdf_area = lp.pdf_pos * abs(dot(target.ng, dir));
@@ -79,10 +75,9 @@ namespace psycles::render::detail::bidir {
     const Var<BidirVertexGpu> &v_light,
     const Var<BidirVertexGpu> &prev_on_cam) noexcept {
   Float3 dir = -prev_on_cam.wo;
-  const Float3 d = prev_on_cam.p - v_light.p;
-  const Float d2 = dot(d, d);
-  $if(d2 > 1.0e-12f) {
-    dir = d * rsqrt(d2);
+  const shift::Edge edge{v_light.p, prev_on_cam.p};
+  $if(edge.distance_squared > 1.0e-12f) {
+    dir = edge.direction();
   };
   const auto lp = bidir_light_pdf_le(scene, light_meta, v_light, dir);
   return select(lp.pdf_pos, lp.pdf_dir, has_flag(v_light, kFlagInfiniteLight));

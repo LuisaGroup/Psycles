@@ -34,7 +34,7 @@ struct ObjectIdentityPlan {
 struct ParticleTableObject {
   std::uint32_t object_index{};
   bool needs_particle{};
-  std::optional<scene::CyclesParticleSource> source;
+  std::optional<scene::ParticleSource> source;
 };
 
 // Exact host image of Cycles' particles array plus the final device-table
@@ -44,7 +44,7 @@ struct ParticleTableObject {
 struct ParticleTableImage {
   bool valid{};
   std::string diagnostic;
-  std::vector<scene::CyclesParticleSource> particles;
+  std::vector<scene::ParticleSource> particles;
   std::map<std::uint32_t, std::uint32_t> object_particle_indices;
 };
 

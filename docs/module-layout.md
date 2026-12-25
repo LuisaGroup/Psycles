@@ -28,7 +28,8 @@ directory shared by both trees unless the public column says otherwise.
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
 | `compiler/lowering` | Translator strategy | Shared translator selection and lowering strategy |
 | `compiler/osl` | Script binding | Host bindings and separate device AST translation |
-| `platform` | Portable device options, probes, DSL types, vector and sampling operations | `Psycles::platform` owns recording state, transforms, numerical intrinsics, storage and OS memory queries |
+| `core/device` | Optional device expressions, recording scope, launch data packing, vector math, transforms and geometric sampling | `psycles_device_core_objects` uses Luisa DSL and core data only |
+| `platform` | Device options, probes, feature selection, numerical intrinsics and storage | `Psycles::platform` packages one instance of the device core for all clients |
 
 | Directory under `render/` | Public surface | Implementation ownership |
 |---|---|---|
@@ -48,15 +49,44 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/photon` | Private | Photon emission, persistent photon maps and gathers |
 | `integrators/transport/ris` | Private | Reservoir sampling, ReSTIR path records, shifts, replay and reuse |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
-| `shaders/nodes`, `shaders/closures` | Reusable node functions and closure types | Node evaluation and construction of scattering records |
+| `shaders/nodes` | Reusable node functions | Evaluate graph operations |
+| `shaders/closures` | Closure parameters, tags and storage | Allocate, populate and prepare closures, project volume phases |
 | `shaders/svm` | Private | Execute compiled bytecode using the common shader operations |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
-| `surfaces`, `volumes` | Surface and volume operations | BSDF, BSSRDF, hair and Fresnel, or medium tracking and phase functions |
+| `surfaces` | Scattering models and transport conventions | BSDF and mixture sampling, directional PDFs, Fresnel and energy compensation |
+| `volumes` | Medium and phase functions | Phase mixtures, majorants, medium tracking and transmittance |
 | `lights` | Sampling and light parameters | Equal-area environment maps, spherical geometry, emitters, distributions and light trees |
 | `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |
 | `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
 | `spectra`, `samplers` | Host plugin contracts | Sampled values, LUTs, wavelength sampling and conversion, or random sequences and addressing |
 | `sensors/film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
+
+## Shading and scattering
+
+* SVM and OSL share the host-side recording operations in
+  [shaders/closures](../src/render/shaders/closures). Decode node inputs in
+  the language adapter. Construct the same typed closure for either language.
+  Closure preparation owns the storage budget, glossy filtering, holdout and
+  replacement of a subsurface exit. Keep these mutations out of BSDF evaluation.
+* Add physical parameters to
+  [parameters.h](../include/psycles/render/shaders/closures/parameters.h).
+  Keep slot layout and lazy loads in
+  [pool.h](../include/psycles/render/shaders/closures/pool.h) and the closure
+  implementation. A surface header can use the typed parameters and forward
+  declarations without including the full shader context.
+* Implement surface evaluation, sampling and PDFs in
+  [surfaces](../src/render/surfaces). A lobe returns its unweighted response.
+  The mixture applies each retained weight once. GGX compensation returns
+  scale and darkening to the closure builder, which updates both the color
+  and sampling weight. Preserve discrete mass and solid-angle densities as
+  different quantities when computing forward and reverse probabilities.
+* Decode volume closure tags in the shader. Copy the merged phase prefix
+  and its sample weights into the bounded phase set. The volume integrator
+  can sample it without reading shader storage. The volume stack oracle checks
+  phase count, parameters and weights against the captured reference.
+* Test a new model in isolation and through both the shader and integrator
+  entry points. Include mixed closures, zero capacity and transport in both
+  directions. Check the shared path tracer before changing a numeric convention.
 
 ## Blender export and import
 
@@ -113,7 +143,7 @@ importer, then test a packaged extension against the native engine.
 ## Naming and compatibility
 
 * Use the shortest unambiguous name within a category. For example,
-  `render/surfaces/microfacet.cpp`, `render/sensors/camera.cpp` and
+  `render/surfaces/microfacet_energy.cpp`, `render/sensors/camera.cpp` and
   `render/integrators/transport/nrc/kernels.h`. Retain algorithm and format names where
   they distinguish two implementations. Preserve third-party attribution.
 * Public includes start with `psycles/` and follow the module map. Old

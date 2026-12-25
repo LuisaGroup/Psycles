@@ -51,8 +51,8 @@ void OocAccelCache::Impl::build_and_archive_all(SceneData &target_scene,
     }
     entry.vertex_count = init.vertex_count;
     entry.triangle_count = init.triangle_count;
-    entry.use_cycles_intersection_positions =
-        init.use_cycles_intersection_positions;
+    entry.use_intersection_positions =
+        init.use_intersection_positions;
     entry.bounds_min = init.bounds_min;
     entry.bounds_max = init.bounds_max;
     entry.geometry_content_hash = init.geometry_content_hash;
@@ -232,9 +232,9 @@ void OocAccelCache::Impl::build_and_archive_all(SceneData &target_scene,
       auto &entry = geometries[g];
       auto &res = target_scene.geometries[g];
       const auto &pos_buf =
-          (entry.use_cycles_intersection_positions &&
-           res.cycles_intersection_positions)
-              ? *res.cycles_intersection_positions
+          (entry.use_intersection_positions &&
+           res.intersection_positions)
+              ? *res.intersection_positions
               : res.positions;
       if (static_cast<bool>(pos_buf) && static_cast<bool>(res.triangles)) {
         res.mesh = device.create_mesh(pos_buf, res.triangles, accel_opt);

@@ -1,7 +1,8 @@
 #include "cycles_svm_subsurface_exit_fixture.h"
-#include "../src/render/surfaces/subsurface.h"
+#include <psycles/render/shaders/context/shader.h>
+#include "../src/render/shaders/closures/subsurface_exit.h"
 #include "../src/render/surfaces/mixture.h"
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/shaders/closures/basic.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <psycles/render/shaders/closures/closure.h>
@@ -14,6 +15,7 @@
 namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
+namespace surfaces = psycles::render::surfaces;
 namespace detail = shaders::detail;
 namespace abi = psycles::compiler::svm;
 namespace closure = psycles::render::shaders::closure;
@@ -78,13 +80,13 @@ bool run(const char *program, const char *backend) {
     };
     pool.set_left(0u);
     detail::subsurface_shader_data_setup(sd);
-    const auto pick = detail::surface_shader_bsdf_bssrdf_pick(
+    const auto pick = surfaces::pick_closure(
         sd, randoms.read(i).xyz());
     psycles::test_support::DefaultKernelGlobals kg;
-    constexpr auto mask = detail::ClosureTypeMask{1u} << closure::type_diffuse;
-    const auto sampled = detail::surface_shader_bsdf_sample_closure(
+    constexpr auto mask = surfaces::ClosureTypeMask{1u} << closure::type_diffuse;
+    const auto sampled = surfaces::sample_selected_closure(
         kg, sd, pick, mask);
-    const auto evaluated = detail::surface_shader_bsdf_eval(
+    const auto evaluated = surfaces::evaluate_mixture(
         kg, sd, sampled.wo, input.z, mask);
     const auto common = pool.common(0u);
     out.write(i * 7u, make_float4(sd.N, common.sample_weight));

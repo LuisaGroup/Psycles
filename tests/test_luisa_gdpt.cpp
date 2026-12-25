@@ -82,31 +82,31 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   scene.materials.emplace(c::MaterialId{10u},
                           c::MaterialDesc{.name = "World",
                                           .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 0u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
   scene.world_shader = c::MaterialId{10u};
   scene.world_sampling = c::WorldSampling::automatic;
   scene.materials.emplace(c::MaterialId{1u},
                           c::MaterialDesc{.name = "White",
                                           .shader = diffuse_graph({0.73f, 0.73f, 0.73f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 1u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
   scene.materials.emplace(c::MaterialId{2u},
                           c::MaterialDesc{.name = "Red",
                                           .shader = diffuse_graph({0.65f, 0.05f, 0.05f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
   scene.materials.emplace(c::MaterialId{3u},
                           c::MaterialDesc{.name = "Green",
                                           .shader = diffuse_graph({0.12f, 0.45f, 0.15f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 3u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 3u}});
   scene.materials.emplace(c::MaterialId{4u},
                           c::MaterialDesc{.name = "Light",
                                           .shader = emission_graph({1.0f, 0.92f, 0.80f}, 16.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 4u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 4u}});
   std::uint32_t gid = 1u;
   auto add_quad = [&](std::array<psycles::Vec3f, 4> pts, c::MaterialId mat) {
     scene.geometries.emplace(c::GeometryId{gid}, make_quad(pts, mat));
     scene.instances.emplace(c::InstanceId{gid},
                             c::InstanceDesc{.geometry = c::GeometryId{gid},
-                                            .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+                                            .source_metadata = c::InstanceSourceMetadata{.object_index = gid - 1u}});
     ++gid;
   };
   add_quad({{{-1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, 1.0f}, {-1.0f, 0.0f, 1.0f}}}, c::MaterialId{1u});
@@ -138,46 +138,46 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   scene.materials.emplace(c::MaterialId{10u},
                           c::MaterialDesc{.name = "World",
                                           .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 0u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
   scene.world_shader = c::MaterialId{10u};
   scene.world_sampling = c::WorldSampling::automatic;
 
   scene.materials.emplace(c::MaterialId{1u},
                           c::MaterialDesc{.name = "White",
                                           .shader = diffuse_graph({0.73f, 0.73f, 0.73f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 1u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
   scene.materials.emplace(c::MaterialId{2u},
                           c::MaterialDesc{.name = "Red",
                                           .shader = diffuse_graph({0.65f, 0.05f, 0.05f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
   scene.materials.emplace(c::MaterialId{3u},
                           c::MaterialDesc{.name = "Green",
                                           .shader = diffuse_graph({0.12f, 0.45f, 0.15f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 3u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 3u}});
   scene.materials.emplace(c::MaterialId{4u},
                           c::MaterialDesc{.name = "Light",
                                           .shader = emission_graph({1.0f, 0.92f, 0.80f},
                                                                    hybrid_materials ? 22.0f : 14.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 4u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 4u}});
   scene.materials.emplace(c::MaterialId{5u},
                           c::MaterialDesc{.name = "Glass",
                                           .shader = glass_graph({0.98f, 0.99f, 1.0f}, 1.5f, 0.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 5u}});
   scene.materials.emplace(c::MaterialId{6u},
                           c::MaterialDesc{.name = "GlossyFloor",
                                           .shader = glossy_graph({0.78f, 0.78f, 0.82f}, 0.08f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 6u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 6u}});
   scene.materials.emplace(c::MaterialId{7u},
                           c::MaterialDesc{.name = "CoatedWall",
                                           .shader = principled_coat_graph({0.60f, 0.65f, 0.75f}, 0.8f, 1.0f, 0.05f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 7u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 7u}});
 
   std::uint32_t gid = 1u;
   auto add_quad = [&](std::array<psycles::Vec3f, 4> pts, c::MaterialId mat) {
     scene.geometries.emplace(c::GeometryId{gid}, make_quad(pts, mat));
     scene.instances.emplace(c::InstanceId{gid},
                             c::InstanceDesc{.geometry = c::GeometryId{gid},
-                                            .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+                                            .source_metadata = c::InstanceSourceMetadata{.object_index = gid - 1u}});
     ++gid;
   };
 
@@ -204,7 +204,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
     scene.instances.emplace(
         c::InstanceId{gid},
         c::InstanceDesc{.geometry = c::GeometryId{gid},
-                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = gid - 1u}});
     ++gid;
   } else {
     // Simple diffuse block in center
@@ -378,7 +378,7 @@ void write_signed_grad_ppm(const std::string &path,
       c::MaterialDesc{.name = "JadeSSS",
                       .shader = principled_sss_graph(
                           {0.25f, 0.75f, 0.50f}, 1.0f, 0.15f, {0.35f, 1.0f, 0.55f}, 0.6f, 0.05f),
-                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 5u}});
   const std::uint32_t gid = 30u;
   scene.geometries.emplace(
       c::GeometryId{gid},
@@ -386,7 +386,7 @@ void write_signed_grad_ppm(const std::string &path,
   scene.instances.emplace(
       c::InstanceId{gid},
       c::InstanceDesc{.geometry = c::GeometryId{gid},
-                      .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 6u}});
+                      .source_metadata = c::InstanceSourceMetadata{.object_index = 6u}});
   return scene;
 }
 
@@ -706,7 +706,7 @@ int main(int argc, char **argv) {
     scene.materials.emplace(c::MaterialId{8u},
                             c::MaterialDesc{.name = "MistSheet",
                                             .shader = glass_graph({0.95f, 0.95f, 0.95f}, 1.0f, 0.3f),
-                                            .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 8u}});
+                                            .source_metadata = c::MaterialSourceMetadata{.shader_index = 8u}});
     const std::uint32_t gid = 20u;
     scene.geometries.emplace(
         c::GeometryId{gid},
@@ -715,7 +715,7 @@ int main(int argc, char **argv) {
     scene.instances.emplace(
         c::InstanceId{gid},
         c::InstanceDesc{.geometry = c::GeometryId{gid},
-                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 19u}});
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = 19u}});
 
     const auto compiled = compiler_backend.compile_scene(scene);
     if (!compiled.ok()) {
@@ -811,7 +811,7 @@ int main(int argc, char **argv) {
         c::MaterialId{12u},
         c::MaterialDesc{.name = "Reed",
                         .shader = diffuse_graph({0.62f, 0.48f, 0.22f}),
-                        .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+                        .source_metadata = c::MaterialSourceMetadata{.shader_index = 5u}});
     c::CurveGeometryDesc curves;
     curves.name = "TestReeds";
     curves.shape = c::CurveShape::thick;
@@ -836,7 +836,7 @@ int main(int argc, char **argv) {
     scene.instances.emplace(
         c::InstanceId{cid},
         c::InstanceDesc{.geometry = c::GeometryId{cid},
-                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 6u}});
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = 6u}});
 
     const auto compiled = compiler_backend.compile_scene(scene);
     if (!compiled.ok()) {

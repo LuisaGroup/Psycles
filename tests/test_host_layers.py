@@ -62,7 +62,7 @@ HOST_RENDER_SOURCES = set(re.findall(
 
 def host_module(path):
     name = relative(path)
-    if name.startswith(DEVICE_COMPILER):
+    if name.startswith(("core/device/", *DEVICE_COMPILER)):
         return None
     if name.startswith("platform/"):
         return "platform" if name == "platform/device_options.h" else None
@@ -229,7 +229,7 @@ class ModuleBoundaries(unittest.TestCase):
         frozen_env = re.compile(
             r"\bstatic\s+[^;(){}=]+=\s*(?:\[\s*\][^{;]*\{)?[^;}]*\b(?:getenv|_dupenv_s)\(")
         for path, data in self.files.items():
-            if relative(path).startswith(("render/", "compiler/", "platform/")):
+            if relative(path).startswith(("render/", "compiler/", "platform/", "core/device/")):
                 self.assertNotRegex(data, cached, str(path))
                 self.assertNotRegex(data, frozen_env, str(path))
 
@@ -354,6 +354,29 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 
+    def test_device_core(self):
+        # Optional Luisa math and recording are leaves. They consume the
+        # resolved data alone. Keep probes, OS calls and scene state outside.
+        for path, deps in self.graph.items():
+            if relative(path).startswith("core/device/"):
+                for dep in deps:
+                    self.assertTrue(relative(dep).startswith("core/"), (path, dep))
+        for subpath in ("recording.h", "features.h"):
+            header = PUBLIC / "core/device" / subpath
+            self.assertNotRegex(self.files[header], r"#\s*include\s*[<\"]luisa/")
+        for path, text in self.files.items():
+            rel = relative(path)
+            if rel.startswith("core/") and not rel.startswith("core/device/"):
+                self.assertNotRegex(text, r"\b(?:PSYCLES_WITH_LUISA|luisa::)|#\s*include\s*[<\"]luisa/", rel)
+            if rel.startswith("core/device/"):
+                self.assertNotIn("_device.", path.name, rel)
+        device_src = SOURCE / "core/device"
+        for name in ("expression.h", "expression.cpp", "bindings.h"):
+            self.assertIn(device_src / name, self.files)
+        for name in ("transform", "vector_math", "recording"):
+            self.assertIn(PUBLIC / f"core/device/{name}.h", self.graph[device_src / f"{name}.cpp"])
+        self.assertIn(PUBLIC / "core/transform.h", self.graph[SOURCE / "core/transform.cpp"])
+
     def test_session_ownership(self):
         render = SOURCE / "render"
         session = render / "schedule/session.h"
@@ -389,6 +412,41 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertFalse(any(path.is_relative_to(private) and
                                  not path.is_relative_to(private / "transport") for path in closure))
 
+    def test_scattering_contracts(self):
+        """Keep storage writes and graph decoding out of scattering modules."""
+        violations = []
+        values = {"render/shaders/closures/closure.h", "render/shaders/closures/parameters.h"}
+        for path, deps in self.graph.items():
+            name = relative(path)
+            surface = name.startswith("render/surfaces/")
+            volume = name.startswith("render/volumes/")
+            if surface or volume:
+                for dep in deps:
+                    target = relative(dep)
+                    if target.startswith("render/shaders/") and (
+                            volume or dep.is_relative_to(SOURCE) or
+                            (path.suffix != ".cpp" and target not in values)):
+                        violations.append(f"{name} -> {target}")
+                code = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", self.files[path])
+                if re.search(r"\bnamespace\s+psycles::render::shaders::detail\b"
+                             r"|\bClosurePool::|\bbsdf_allocate(?:_typed)?\s*\("
+                             r"|\b(?:pool|closure)\s*(?:\.|->)\s*"
+                             r"(?:set_\w+|add_weight|add_sample_weight|allocate|reset)\s*\(", code):
+                    violations.append(f"{name} owns shader state or closure writes")
+            if name in values or name == "render/shaders/closures/pool.h":
+                seen = set()
+                pending = list(deps)
+                while pending:
+                    dep = pending.pop()
+                    if dep in seen:
+                        continue
+                    seen.add(dep)
+                    target = relative(dep)
+                    if target.startswith("render/shaders/context/") or dep.is_relative_to(SOURCE):
+                        violations.append(f"{name} depends on {target}")
+                    pending.extend(self.graph[dep])
+        self.assertFalse(violations, "\n".join(violations))
+
     def test_no_reverse_dependencies(self):
         errors = []
         for path, deps in self.graph.items():
@@ -407,7 +465,7 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
                 if not rel.startswith("bridge/") and target.startswith("bridge/"):
                     errors.append(f"{rel} -> {target}")
-                if (reader and target.startswith(("render/", "platform/", *DEVICE_COMPILER))
+                if (reader and target.startswith(("render/", "platform/", "core/device/", *DEVICE_COMPILER))
                         and not (rel.startswith("bridge/pbrt/") and target == "render/sensors/pixel_filter.h")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):

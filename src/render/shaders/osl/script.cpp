@@ -1,18 +1,19 @@
 #include "script.h"
+#include "../../surfaces/fresnel.h"
 #include "../../../compiler/osl/device/compile.h"
 
 #include "../../surfaces/bsdf.h"
 #include "../context/evaluation.h"
-#include "../../surfaces/microfacet_closure.h"
+#include "../closures/allocation.h"
+#include "../closures/microfacet.h"
 #include "../../surfaces/microfacet_fresnel.h"
-#include "../../surfaces/sheen.h"
-#include "../../surfaces/simple_closure.h"
-#include "../../surfaces/toon.h"
+#include "../closures/sheen.h"
+#include "../closures/basic.h"
 #include "../../surfaces/microfacet_albedo.h"
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <algorithm>
 #include <bit>
@@ -36,8 +37,8 @@ using namespace luisa::compute;
 using namespace compiler::svm;
 namespace table_detail = ::psycles::render::detail;
 
-using platform::vector_math::average;
-using platform::vector_math::square;
+using core::vector_math::average;
+using core::vector_math::square;
 
 [[nodiscard]] Var<compiler::osl::AttrInput>
 fetch_osl_attribute(const KernelGlobals &kernel_globals,
@@ -267,7 +268,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
     const Float3 raw_w = max(entry.weight * mix_weight, make_float3(0.0f));
     const Float3 N =
         need_norm_N
-            ? platform::vector_math::safe_normalize_nonzero_or(entry.N, shader_data.N)
+            ? core::vector_math::safe_normalize_nonzero_or(entry.N, shader_data.N)
             : shader_data.N;
     const Float3 spec_N =
         need_spec_N ? maybe_ensure_valid_specular_reflection(shader_data, N)
@@ -439,14 +440,14 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                   $if(is_multi) {
                     const auto mu = dot(shader_data.wi, spec_N);
                     const auto table_roughness = sqrt(sqrt(ax * ay));
-                    const auto energy = table_detail::cycles_table_2d(
+                    const auto energy = table_detail::sample_lut_2d(
                         kernel_globals, table_roughness, mu,
                         UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
                     const auto missing_factor = (1.0f - energy) / energy;
                     microfacet.energy_scale = 1.0f + missing_factor;
                     const auto c = max(entry.color_arg, make_float3(0.0f));
                     $if(!all(c == make_float3(1.0f))) {
-                      const auto avg_e = table_detail::cycles_table_1d(
+                      const auto avg_e = table_detail::sample_lut_1d(
                           kernel_globals, table_roughness,
                           UInt{surfaces::bsdf_lut::ggx_eavg_offset}, 32u);
                       const auto ms_fres =
@@ -561,7 +562,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                             select(make_float3(0.0f), raw_w, reflective_caustics),
                         .transmission_tint =
                             select(make_float3(0.0f), raw_w, refractive_caustics),
-                        .f0 = clamp(make_float3(f0_from_ior(orig_ior)), 0.0f,
+                        .f0 = clamp(make_float3(surfaces::f0_from_ior(orig_ior)), 0.0f,
                                     1.0f),
                         .f90 = make_float3(1.0f),
                         .exponent = -orig_ior};
@@ -644,7 +645,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                         .transmission_tint = select(make_float3(0.0f), t_tint,
                                                     refractive_caustics),
                         .f0 = select(clamp(entry.color_arg, 0.0f, 1.0f),
-                                     clamp(make_float3(f0_from_ior(orig_ior)),
+                                     clamp(make_float3(surfaces::f0_from_ior(orig_ior)),
                                            0.0f, 1.0f),
                                      is_dielectric),
                         .f90 = make_float3(1.0f),
@@ -1024,7 +1025,7 @@ void eval_one_osl_script(const compiler::osl::ScriptBinding &script, Stack &stac
 
   if (compiled.writes_N) {
     $if(mut_state.wrote_N != 0u) {
-      shader_data.N = platform::vector_math::normalize_with_length_floor(mut_state.N);
+      shader_data.N = core::vector_math::normalize_with_length_floor(mut_state.N);
     };
   }
 
@@ -1104,7 +1105,7 @@ void node_osl_script(Cursor &cursor, Stack &stack,
                         node_feature_mask, mix_weight, transition);
   };
 
-  if (const auto const_id = platform::try_const_uint(script_id)) {
+  if (const auto const_id = core::device::try_const_uint(script_id)) {
     if (*const_id >= scripts.size()) {
       transition.unsupported();
       return;

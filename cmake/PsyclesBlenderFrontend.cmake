@@ -1,10 +1,7 @@
 # The normalized Cycles graph has no JSON or Luisa dependency. Retain the
 # original Blender archive (including its graph symbols) in importer builds.
-if(NOT PSYCLES_ENABLE_LUISA)
-    find_package(yyjson CONFIG QUIET)
-endif()
 set(_psycles_import_default OFF)
-if(PSYCLES_ENABLE_LUISA OR TARGET yyjson::yyjson)
+if(PSYCLES_ENABLE_LUISA OR _psycles_json_target)
     set(_psycles_import_default ON)
 endif()
 option(PSYCLES_ENABLE_BLENDER_IMPORT "Build Blender scene JSON import and its CLI"
@@ -45,12 +42,6 @@ if(PSYCLES_ENABLE_BLENDER_IMPORT)
     else()
         target_compile_options(psycles_frontend_blender PRIVATE
             -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
-    endif()
-    if(NOT PSYCLES_ENABLE_LUISA)
-        if(NOT TARGET yyjson::yyjson)
-            message(FATAL_ERROR "Host-only Blender scene import requires the yyjson package.")
-        endif()
-        target_link_libraries(psycles_frontend_blender PRIVATE yyjson::yyjson)
     endif()
 elseif(PSYCLES_BUILD_BLENDER_PLUGIN AND PSYCLES_ENABLE_LUISA)
     message(FATAL_ERROR "PSYCLES_BUILD_BLENDER_PLUGIN requires PSYCLES_ENABLE_BLENDER_IMPORT.")

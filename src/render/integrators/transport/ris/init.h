@@ -84,7 +84,7 @@ inline void restir_compile_init_aux_kernels(
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
-        const UInt py = psycles::platform::fast_div_u32(pix, w_mul, w_shift);
+        const UInt py = psycles::core::device::fast_div_u32(pix, w_mul, w_shift);
         const UInt px = pix - py * cam.window_w;
         const UInt raster = sensors::full_raster_pixel(cam, px, py);
         const UInt seed = restir_path_seed(params.seed, raster, pass_id);

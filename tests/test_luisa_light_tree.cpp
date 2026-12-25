@@ -1,4 +1,6 @@
 #include "../src/render/world/analytic_light.h"
+#include <psycles/core/device/pack.h>
+#include <psycles/core/transform.h>
 #include "../src/render/world/shader_scene.h"
 #include "../src/render/lights/light_tree.h"
 #include "../src/render/lights/light_tree_importance.h"
@@ -130,7 +132,7 @@ constexpr std::uint32_t sample_count = 8192u;
             .geometry = geometry_id,
             .transform = transform,
             .material_overrides = {override_material},
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 9u}});
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 9u}});
     snapshot.lights.emplace(
         light_id,
         LightDesc{.name = "point emitter", .type = LightType::point});
@@ -163,8 +165,8 @@ constexpr std::uint32_t sample_count = 8192u;
             .primitive_index = 0u,
             .emission_sampling =
                 static_cast<std::uint32_t>(EmissionSampling::front),
-            .cycles_primitive_index = 17u,
-            .cycles_object_index = 9u}};
+            .source_primitive_index = 17u,
+            .source_object_index = 9u}};
     constexpr std::array triangle_areas{2.0f};
     const auto result = build_light_sampling_scene_upload(
         snapshot,
@@ -263,14 +265,14 @@ constexpr std::uint32_t sample_count = 8192u;
     LightDesc regular{
         .name = "regular",
         .type = LightType::point,
-        .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 11u}};
+        .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 11u}};
     LightDesc portal{
         .name = "portal",
         .type = LightType::area,
         .size = 2.0f,
         .size_y = 3.0f,
         .is_portal = true,
-        .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 12u}};
+        .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 12u}};
     LightDesc zero_strength{
         .name = "zero strength",
         .type = LightType::point,
@@ -305,8 +307,8 @@ constexpr std::uint32_t sample_count = 8192u;
     if (!upload.ok() || upload.regular_count != 1u ||
         upload.portal_count != 1u || upload.device_lights.size() != 2u ||
         upload.regular_shader_emission_estimates.size() != 1u ||
-        upload.device_lights[0u].cycles_object_index != 11u ||
-        upload.device_lights[1u].cycles_object_index != 12u ||
+        upload.device_lights[0u].source_object_index != 11u ||
+        upload.device_lights[1u].source_object_index != 12u ||
         upload.background != Vec3f{0.5f, 1.0f, 2.0f}) {
         std::cerr << "analytic-light L/P/B partition failed: "
                   << upload.diagnostic << '\n';
@@ -358,7 +360,7 @@ constexpr std::uint32_t sample_count = 8192u;
     }
     const auto &front = pair.device_lights[0];
     const auto &back = pair.device_lights[1];
-    if (front.cycles_object_index != 11u || back.cycles_object_index != 11u ||
+    if (front.source_object_index != 11u || back.source_object_index != 11u ||
         front.axis_z_radius.z != -back.axis_z_radius.z ||
         front.axis_z_radius.z == 0.f ||
         front.axis_x_size_u.x != back.axis_x_size_u.x ||
@@ -534,7 +536,7 @@ constexpr std::uint32_t sample_count = 8192u;
     }
     std::array<GeometryUpload, 1u> uploads;
     for (const auto position : mesh.positions) {
-        uploads.front().positions.emplace_back(to_luisa(position));
+        uploads.front().positions.emplace_back(psycles::core::device::pack(position));
     }
     std::array<EmissiveTriangleGpu, 4u> triangles;
     for (std::uint32_t primitive = 0u; primitive < triangles.size(); ++primitive) {
@@ -590,20 +592,20 @@ constexpr std::uint32_t sample_count = 8192u;
     applied_transform.elements[13u] = 7.0f;
     applied_transform.elements[14u] = 11.0f;
     snapshot.instances.at(InstanceId{3u}).transform = applied_transform;
-    uploads.front().cycles_intersection_positions.clear();
+    uploads.front().intersection_positions.clear();
     std::vector<LightTreeEmitter> expected_applied_emitters;
     expected_applied_emitters.reserve(mesh.triangles.size());
     for (std::uint32_t primitive = 0u; primitive < mesh.triangles.size(); ++primitive) {
         const auto indices = mesh.triangles[primitive];
-        const auto p0 = cycles_transform_point(
+        const auto p0 = psycles::core::transform::point(
             applied_transform, mesh.positions[indices[0u]]);
-        const auto p1 = cycles_transform_point(
+        const auto p1 = psycles::core::transform::point(
             applied_transform, mesh.positions[indices[1u]]);
-        const auto p2 = cycles_transform_point(
+        const auto p2 = psycles::core::transform::point(
             applied_transform, mesh.positions[indices[2u]]);
-        uploads.front().cycles_intersection_positions.emplace_back(to_luisa(p0));
-        uploads.front().cycles_intersection_positions.emplace_back(to_luisa(p1));
-        uploads.front().cycles_intersection_positions.emplace_back(to_luisa(p2));
+        uploads.front().intersection_positions.emplace_back(psycles::core::device::pack(p0));
+        uploads.front().intersection_positions.emplace_back(psycles::core::device::pack(p1));
+        uploads.front().intersection_positions.emplace_back(psycles::core::device::pack(p2));
         expected_applied_emitters.emplace_back(
             make_triangle_light_tree_emitter(
                 primitive,
@@ -771,17 +773,17 @@ int main(int argc, char **argv) {
     transforms[2u].elements[12u] = 1.5f;
     std::array<InstanceGpu, 4u> instances;
     for (std::size_t index = 0u; index < transforms.size(); ++index) {
-        instances[index].cycles_world_to_object =
-            to_luisa(cycles_inverse_transform(transforms[index]));
+        instances[index].world_to_object =
+            psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(transforms[index]));
     }
     Mat4f applied_probe_transform;
     applied_probe_transform.elements[0u] = 2.0f;
     applied_probe_transform.elements[5u] = 3.0f;
     applied_probe_transform.elements[10u] = 4.0f;
     applied_probe_transform.elements[12u] = 5.0f;
-    instances[3u].cycles_world_to_object =
-        to_luisa(cycles_inverse_transform(applied_probe_transform));
-    instances[3u].cycles_transform_applied = 1u;
+    instances[3u].world_to_object =
+        psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(applied_probe_transform));
+    instances[3u].static_transform_applied = 1u;
     scene->instance_buffer =
         device.create_buffer<InstanceGpu>(instances.size());
     constexpr std::array accel_vertices{
@@ -799,7 +801,7 @@ int main(int argc, char **argv) {
     for (std::size_t index = 0u; index < transforms.size(); ++index) {
         scene->accel.emplace_back(
             accel_mesh,
-            to_luisa(transforms[index]),
+            psycles::core::device::pack(transforms[index]),
             0xffu,
             false,
             static_cast<std::uint32_t>(index));
@@ -954,14 +956,14 @@ int main(int argc, char **argv) {
             // centroid makes the old min(t, ray_infinity) implementation
             // produce a macroscopically different direction at 1e30.
             const auto finite =
-                cycles_light_tree_volume_projection_direction(
+                light_tree_volume_projection_direction(
                     make_float3(1.0e15f, 0.0f, 0.0f),
                     make_float3(0.0f),
                     make_float3(0.0f, 0.0f, 1.0f),
                     make_float3(0.0f, 0.0f, 1.0f),
                     1.0e12f);
             const auto unbounded =
-                cycles_light_tree_volume_projection_direction(
+                light_tree_volume_projection_direction(
                     make_float3(1.0e15f, 0.0f, 0.0f),
                     make_float3(0.0f),
                     make_float3(0.0f, 0.0f, 1.0f),
@@ -977,7 +979,7 @@ int main(int argc, char **argv) {
             Float3 point = expected_point;
             Float3 direction = expected_direction;
             Float distance = expected_distance;
-            cycles_light_tree_to_mesh_local_space(
+            light_tree_to_mesh_local_space(
                 scene, 3u, point, direction, distance, true);
             output.write(
                 index,

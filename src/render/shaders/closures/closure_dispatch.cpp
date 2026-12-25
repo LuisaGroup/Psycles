@@ -3,13 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "closure_layout.h"
+#include <psycles/render/shaders/closures/closure.h>
 #include "surface_nodes.h"
-#include "../../surfaces/microfacet_closure.h"
+#include "allocation.h"
+#include "microfacet.h"
 #include "principled.h"
 #include "principled_hair.h"
-#include "../../surfaces/simple_closure.h"
+#include "basic.h"
 
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -63,7 +65,7 @@ void node_emission_weight(Cursor &cursor, Stack &stack, Float3 &closure_weight,
     const std::uint32_t dim = spectral_weight->spd.dim();
     spectral_weight->valid = 0u;
     spectral_weight->spd = SampledSpectrum::zero(dim);
-    if (const auto cx = platform::try_const_uint(color_x)) {
+    if (const auto cx = core::device::try_const_uint(color_x)) {
       if ((*cx >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
         auto spd = SampledSpectrum::zero(dim);
         const Bool found = stack.try_load_spectral_slot(*cx & 0xffu, spd);
@@ -112,7 +114,7 @@ void node_mix_closure(Cursor &cursor, Stack &stack) noexcept {
   const Float weight = clamp(stack_load_input_float(stack, factor), 0.0f, 1.0f);
   const auto input_weight =
       stack_load_float_default(stack, input_weight_offset, 1.0f);
-  if (const auto w1 = platform::try_const_uint(weight1_offset)) {
+  if (const auto w1 = core::device::try_const_uint(weight1_offset)) {
     if (*w1 != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       stack_store_float(stack, *w1, input_weight * (1.0f - weight));
     }
@@ -121,7 +123,7 @@ void node_mix_closure(Cursor &cursor, Stack &stack) noexcept {
       stack_store_float(stack, weight1_offset, input_weight * (1.0f - weight));
     };
   }
-  if (const auto w2 = platform::try_const_uint(weight2_offset)) {
+  if (const auto w2 = core::device::try_const_uint(weight2_offset)) {
     if (*w2 != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       stack_store_float(stack, *w2, input_weight * weight);
     }
@@ -143,7 +145,7 @@ void node_closure_emission(
   Float weight_scale = 1.0f;
   Bool active = true;
 
-  if (const auto mwo = platform::try_const_uint(mix_weight_offset)) {
+  if (const auto mwo = core::device::try_const_uint(mix_weight_offset)) {
     if (*mwo != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       const auto mix_weight = stack_load_float(stack, *mwo);
       $if(mix_weight == 0.0f) { active = false; }
@@ -208,7 +210,7 @@ void node_closure_holdout(Cursor &cursor, Stack &stack,
   const auto mix_weight_offset = cursor.byte(cursor.word(), 0u);
   Float3 weight = closure_weight;
   Bool active = true;
-  if (const auto mwo = platform::try_const_uint(mix_weight_offset)) {
+  if (const auto mwo = core::device::try_const_uint(mix_weight_offset)) {
     if (*mwo != static_cast<unsigned>(SVM_STACK_INVALID)) {
       const auto mix_weight = stack_load_float(stack, *mwo);
       $if(mix_weight == 0.0f) { active = false; }
@@ -242,7 +244,7 @@ void node_closure_background(
   Float weight_scale = 1.0f;
   Bool active = true;
 
-  if (const auto mwo = platform::try_const_uint(mix_weight_offset)) {
+  if (const auto mwo = core::device::try_const_uint(mix_weight_offset)) {
     if (*mwo != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       const auto mix_weight = stack_load_float(stack, *mwo);
       $if(mix_weight == 0.0f) { active = false; }
@@ -297,8 +299,8 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
   const auto closure_type = cursor.word();
   const auto packed = cursor.word();
   const auto mix_weight_offset = cursor.byte(packed, 0u);
-  const auto const_ct = platform::try_const_uint(closure_type);
-  const auto const_mwo = platform::try_const_uint(mix_weight_offset);
+  const auto const_ct = core::device::try_const_uint(closure_type);
+  const auto const_mwo = core::device::try_const_uint(mix_weight_offset);
   const bool unit_mix_weight =
       const_mwo.has_value() &&
       *const_mwo == static_cast<std::uint32_t>(SVM_STACK_INVALID);
@@ -344,7 +346,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       const auto normal_offset = cursor.byte(normal_packed, 0u);
       auto normal =
           stack_load_float3_default(stack, normal_offset, shader_data.N);
-      normal = platform::vector_math::safe_normalize_nonzero_or(normal,
+      normal = core::vector_math::safe_normalize_nonzero_or(normal,
                                                              shader_data.N);
 
       const auto weight = closure_weight * mix_weight;
@@ -411,7 +413,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       const auto normal_offset = cursor.byte(normal_packed, 0u);
       auto normal =
           stack_load_float3_default(stack, normal_offset, shader_data.N);
-      normal = platform::vector_math::safe_normalize_nonzero_or(normal,
+      normal = core::vector_math::safe_normalize_nonzero_or(normal,
                                                              shader_data.N);
       const auto weight = closure_weight * mix_weight;
       translucent_setup(shader_data,
@@ -830,7 +832,7 @@ void node_closure_bsdf_shadow_only(const KernelGlobals &kernel_globals,
                       path_state, transition);
     return;
   }
-  const auto const_ct = platform::try_const_uint(cursor.word_at(0u));
+  const auto const_ct = core::device::try_const_uint(cursor.word_at(0u));
   if (!const_ct) {
     node_closure_bsdf(kernel_globals, cursor, stack, closure_weight, shader_type,
                       kernel_features, node_feature_mask, shader_data,
@@ -885,9 +887,9 @@ void node_closure_bsdf_shadow_only(const KernelGlobals &kernel_globals,
     constexpr std::uint32_t total_words = static_cast<std::uint32_t>(
         sizeof(SVMNodePrincipledBsdfData) / sizeof(std::uint32_t));
 
-    const auto tw_val = platform::try_const_uint(cursor.word_at(thin_wall_word));
-    const auto tw_off = platform::try_const_uint(cursor.word_at(thin_wall_word + 1u));
-    const auto trans_bits = platform::try_const_uint(cursor.word_at(trans_word));
+    const auto tw_val = core::device::try_const_uint(cursor.word_at(thin_wall_word));
+    const auto tw_off = core::device::try_const_uint(cursor.word_at(thin_wall_word + 1u));
+    const auto trans_bits = core::device::try_const_uint(cursor.word_at(trans_word));
     const bool thin_wall_inactive =
         (tw_val && tw_off &&
          (*tw_off & 0xffu) == static_cast<std::uint32_t>(SVM_STACK_INVALID) &&
@@ -901,7 +903,7 @@ void node_closure_bsdf_shadow_only(const KernelGlobals &kernel_globals,
       return;
     }
 
-    const auto alpha_bits = platform::try_const_uint(cursor.word_at(alpha_word));
+    const auto alpha_bits = core::device::try_const_uint(cursor.word_at(alpha_word));
     if (alpha_bits && is_const_float_at_least(*alpha_bits, 1.0f)) {
       cursor.advance(total_words);
       return;

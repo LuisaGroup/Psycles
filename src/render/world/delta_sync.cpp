@@ -1,4 +1,5 @@
 #include <psycles/platform/cost_model.h>
+#include <psycles/core/device/pack.h>
 #include "compiled_scene.h"
 #include "upload_internal.h"
 #include "light_links.h"
@@ -182,17 +183,17 @@ pack_kernel_transform(const Mat4f &matrix) noexcept {
 
 void update_kernel_object_transform(
     ObjectRuntime &objects,
-    std::uint32_t cycles_object_index,
+    std::uint32_t source_object_index,
     const Mat4f &transform) noexcept {
-    if (cycles_object_index >= objects.image.objects.size() ||
-        cycles_object_index >= objects.image.object_flags.size()) {
+    if (source_object_index >= objects.image.objects.size() ||
+        source_object_index >= objects.image.object_flags.size()) {
         return;
     }
-    auto &obj = objects.image.objects[cycles_object_index];
+    auto &obj = objects.image.objects[source_object_index];
     obj.tfm = pack_kernel_transform(transform);
     obj.itfm = pack_kernel_transform(
-        core::inverse_affine_transform(transform));
-    auto &flags = objects.image.object_flags[cycles_object_index];
+        core::transform::inverse_affine(transform));
+    auto &flags = objects.image.object_flags[source_object_index];
     if (transform_has_negative_scale(transform)) {
         flags |= compiler::svm::SD_OBJECT_NEGATIVE_SCALE;
     } else {
@@ -395,18 +396,18 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
                 auto &rec = *upd.record;
                 const auto &tfm = upd.desc->transform;
                 _data->accel.set_transform_on_update(
-                    rec.accel_index, to_luisa(tfm));
+                    rec.accel_index, core::device::pack(tfm));
                 if (_data->shader_runtime && _data->shader_runtime->objects) {
                     update_kernel_object_transform(
                         *_data->shader_runtime->objects,
-                        rec.cycles_object_index,
+                        rec.source_object_index,
                         tfm);
                     updated_objects = true;
                 }
                 if (rec.instance_index < _delta_state->instance_gpu.size()) {
                     _delta_state->instance_gpu[rec.instance_index]
-                        .cycles_world_to_object =
-                        to_luisa(cycles_inverse_transform(tfm));
+                        .world_to_object =
+                        core::device::pack(core::transform::inverse_affine_by_division(tfm));
                     updated_instances = true;
                 }
                 rec.transform = tfm;
@@ -521,11 +522,11 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
         const auto old_intersectable_bvh_max_depth =
             _data->intersectable_light_bvh_max_depth;
 
-        _data->background = to_luisa(analytic_lights.background);
-        if (_data->cycles_background_shader_id != ~0u && _data->shader_runtime) {
+        _data->background = core::device::pack(analytic_lights.background);
+        if (_data->background_shader_id != ~0u && _data->shader_runtime) {
             if (_data->environment_emission_is_constant) {
                 const auto &shader = _data->shader_runtime->compilation.kernel_shaders.at(
-                    _data->cycles_background_shader_id & shaders::shader_mask);
+                    _data->background_shader_id & shaders::shader_mask);
                 const float total_x =
                     _data->background.x + shader.constant_emission.x;
                 const float total_y =
@@ -656,7 +657,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
 
     // Fast Path D: Dynamic material parameter word update.
     if (change_mask == mat_bit) {
-        if ((_data->has_cycles_compat &&
+        if ((_data->has_source_metadata &&
              !_data->tuning.dynamic_material_parameters) ||
             !_data->shader_runtime ||
             !_data->shader_runtime->word_buffer) {

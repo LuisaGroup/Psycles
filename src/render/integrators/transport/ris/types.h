@@ -3,7 +3,7 @@
 #include "../bidir/common.h"
 #include "reservoir.h"
 
-#include <psycles/platform/fast_div.h>
+#include <psycles/core/device/fast_div.h>
 
 namespace psycles::render::detail::ris {
 
@@ -18,7 +18,6 @@ using bidir::kRayEps;
 inline constexpr std::uint32_t kRestirMaxDepth = 12u;
 inline constexpr std::uint32_t kRestirMaxNeighbors = 8u;
 inline constexpr std::uint32_t kRestirMaxPrimBounce = 3u;
-inline constexpr float kRestirCosMin = 1.0e-5f;
 
 // PrimaryHit flags (low 8 bits; bits 8..11 store prim_bounce 1..3)
 inline constexpr std::uint32_t kPrimValid = 1u << 0u;

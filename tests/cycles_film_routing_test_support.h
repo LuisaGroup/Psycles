@@ -54,7 +54,7 @@ inline void record(const PathKernelConfig &config,
   PathSampleContext sample{.invocation = invocation};
   sample.path_flags = flags;
   sample.path_depth = depth;
-  sample.cycles_path_visibility = psycles::render::integrators::transport::state::visibility_camera;
+  sample.path_visibility = psycles::render::integrators::transport::state::visibility_camera;
   sample.path_diffuse_weight = diffuse;
   sample.path_glossy_weight = glossy;
   if (operation == f::surface_nee) {
@@ -65,7 +65,7 @@ inline void record(const PathKernelConfig &config,
     Var<DirectLightTaskCall> task;
     prepare_surface_shadow_pass(task, sample, transport);
     task.path_depth = depth;
-    task.path_visibility = sample.cycles_path_visibility;
+    task.path_visibility = sample.path_visibility;
     state.write(0u, task.path_flags);
     state.write(1u, task.path_depth);
     state.write(2u, task.path_visibility);

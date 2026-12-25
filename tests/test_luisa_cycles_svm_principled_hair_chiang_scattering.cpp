@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace detail = psycles::render::shaders::detail;
+namespace surfaces = psycles::render::surfaces;
 namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t scenario_count = 4u;
@@ -85,14 +85,14 @@ inline constexpr std::uint32_t values_per_scenario = 5u;
         psycles::test_support::DefaultKernelGlobals kernel_globals;
         const auto shader_data = make_shader_data();
         auto closure_value = make_closure();
-        const auto sample = detail::bsdf_hair_chiang_sample(
+        const auto sample = surfaces::bsdf_hair_chiang_sample(
             kernel_globals, closure_value, shader_data, random);
         const auto albedo =
-            detail::bsdf_hair_chiang_albedo(closure_value, shader_data);
+            surfaces::bsdf_hair_chiang_albedo(closure_value, shader_data);
         const auto eval_wo = normalize(make_float3(-0.41f, 0.37f, 0.83f));
-        const auto evaluation = detail::bsdf_hair_chiang_eval(
+        const auto evaluation = surfaces::bsdf_hair_chiang_eval(
             kernel_globals, closure_value, shader_data, eval_wo);
-        detail::bsdf_hair_chiang_blur(closure_value, 0.73f);
+        surfaces::bsdf_hair_chiang_blur(closure_value, 0.73f);
 
         const auto base = scenario * values_per_scenario;
         output.write(base + 0u, make_float4(sample.wo, sample.pdf));

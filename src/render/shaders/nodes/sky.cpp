@@ -116,7 +116,7 @@ sky_radiance_analytic(Cursor &cursor, const KernelGlobals &kg,
       return max(xyz_to_rgb(kg, make_float3(x, y, z)), make_float3(0.0f)) *
              (2.0f * pi / 683.0f);
     };
-  if (const auto ct = platform::try_const_uint(type)) {
+  if (const auto ct = core::device::try_const_uint(type)) {
     return *ct == static_cast<unsigned>(NODE_SKY_PREETHAM) ? emit_preetham()
                                                            : emit_hosek();
   }
@@ -151,7 +151,7 @@ sky_radiance_nishita(Cursor &cursor, const KernelGlobals &kernel_globals,
   const auto earth_intersection_angle = cursor.floating();
   const auto tex_w = cursor.word();
   const auto texture_id = [&]() noexcept -> Expr<std::int32_t> {
-    if (const auto cw = platform::try_const_uint(tex_w)) {
+    if (const auto cw = core::device::try_const_uint(tex_w)) {
       return Expr<std::int32_t>{std::bit_cast<std::int32_t>(*cw)};
     }
     return tex_w.bitcast<std::int32_t>();
@@ -206,7 +206,7 @@ void node_tex_sky(Cursor &cursor, Stack &stack,
   const auto direction_offset = cursor.byte(packed_offsets, 0u);
   const auto output_offset = cursor.byte(packed_offsets, 1u);
   const auto direction = stack_load_float3(stack, direction_offset);
-  if (const auto ct = platform::try_const_uint(sky_type)) {
+  if (const auto ct = core::device::try_const_uint(sky_type)) {
     const Float3 rgb =
         (*ct == static_cast<unsigned>(NODE_SKY_PREETHAM) ||
          *ct == static_cast<unsigned>(NODE_SKY_HOSEK))

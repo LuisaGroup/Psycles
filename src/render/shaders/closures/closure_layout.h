@@ -6,7 +6,7 @@
 // tests/reference/cycles/kernels/cycles_svm_closure_pool_oracle.hip against Cycles 5.2.1 on HIP.
 // Keep the byte offsets, including pointer-field positions, independent of
 // host float3 padding. Pointer values are projected as indices into this pool.
-#define PSYCLES_CYCLES_CLOSURE_LAYOUT_FIELDS(X)                                \
+#define PSYCLES_CLOSURE_LAYOUT_FIELDS(X)                                \
   X(ShaderClosure_sizeof, "ShaderClosure.sizeof", 80u)                         \
   X(ShaderClosure_weight, "ShaderClosure.weight", 0u)                          \
   X(ShaderClosure_type, "ShaderClosure.type", 12u)                             \
@@ -106,6 +106,6 @@
 namespace psycles::render::shaders::detail::closure_layout {
 #define PSYCLES_CLOSURE_LAYOUT_CONSTANT(symbol, source, value)                 \
   inline constexpr std::uint32_t symbol = value;
-PSYCLES_CYCLES_CLOSURE_LAYOUT_FIELDS(PSYCLES_CLOSURE_LAYOUT_CONSTANT)
+PSYCLES_CLOSURE_LAYOUT_FIELDS(PSYCLES_CLOSURE_LAYOUT_CONSTANT)
 #undef PSYCLES_CLOSURE_LAYOUT_CONSTANT
 } // namespace psycles::render::shaders::detail::closure_layout

@@ -12,20 +12,21 @@
 
 #include <luisa/dsl/sugar.h>
 
+#include <psycles/core/device/recording.h>
 #include <psycles/platform/device_features.h>
 
 namespace psycles::platform {
 
 // Recording-time host branch for the CUDA-only L2 prefetch hint
 // (`prefetch.global.L2`). Prefetch changes no state: when the active
-// DeviceFeatureSet has `prefetch_l2` disabled (the default, and always on
+// core::device::FeatureSet has `prefetch_l2` disabled (the default, and always on
 // non-CUDA backends) nothing at all is recorded. The assertion in front of the
 // Luisa call gives runtime protection in addition to Luisa's compile-time
 // unsupported(...) stubs on other backends.
 
 inline void
 maybe_prefetch_l2(const luisa::compute::Expr<std::uint64_t> &device_address) noexcept {
-  const auto &features = active_device_features();
+  const auto &features = core::device::active_features();
   if (!features.prefetch_l2) {
     return;
   }
@@ -38,7 +39,7 @@ template<typename T>
 inline void maybe_prefetch_l2(
     const luisa::compute::Expr<luisa::compute::Buffer<T>> &buffer,
     const luisa::compute::Expr<std::uint32_t> &element_index) noexcept {
-  if (!active_device_features().prefetch_l2) {
+  if (!core::device::active_features().prefetch_l2) {
     return;
   }
   using namespace luisa::compute;
@@ -51,7 +52,7 @@ template<typename T>
 inline void maybe_prefetch_l2(
     const luisa::compute::Buffer<T> &buffer,
     const luisa::compute::Expr<std::uint32_t> &element_index) noexcept {
-  if (!active_device_features().prefetch_l2) {
+  if (!core::device::active_features().prefetch_l2) {
     return;
   }
   maybe_prefetch_l2(luisa::compute::Expr<luisa::compute::Buffer<T>>{buffer},
@@ -62,7 +63,7 @@ template<typename T>
 inline void maybe_prefetch_l2(
     const luisa::compute::BufferView<T> &buffer,
     const luisa::compute::Expr<std::uint32_t> &element_index) noexcept {
-  if (!active_device_features().prefetch_l2) {
+  if (!core::device::active_features().prefetch_l2) {
     return;
   }
   maybe_prefetch_l2(luisa::compute::Expr<luisa::compute::Buffer<T>>{buffer},

@@ -2,6 +2,7 @@
 
 #include "types.h"
 #include "../transport/mlt/batch.h"
+#include "../../schedule/coro/subpath_mode.h"
 #include "../../schedule/memory/buffer_plan.h"
 
 #include <psycles/platform/device_execution.h>
@@ -16,7 +17,14 @@ inline constexpr std::uint32_t mutation_classes = 5u;
 
 struct Shape {
   mlt::Batch batch;
-  bool scalar;
+  scheduler::SubpathMode mode;
+
+  [[nodiscard]] bool scalar() const noexcept {
+    return mode == scheduler::SubpathMode::scalar;
+  }
+  [[nodiscard]] bool queued() const noexcept {
+    return mode == scheduler::SubpathMode::queued;
+  }
 
   [[nodiscard]] static Shape for_render(const RenderMemoryRequest &request) noexcept {
     const bool scalar = platform::execution_policy(request.device).is_scalar_cpu();
@@ -28,7 +36,8 @@ struct Shape {
                        (!request.samples || mutations >= 262144u) ? 4096u : 2048u;
     const auto bootstrap = cfg.mlt_bootstrap_samples == 65536u ? 131072u : cfg.mlt_bootstrap_samples;
     return {mlt::Batch::make(bootstrap, cfg.mlt_num_chains, limit, UINT32_MAX,
-                             request.pixels, request.samples, request.max_bounces), scalar};
+                             request.pixels, request.samples, request.max_bounces),
+            scheduler::select_subpath_mode(request.device, request.scheduler)};
   }
 
   [[nodiscard]] std::uint32_t vertices() const noexcept {
@@ -97,13 +106,15 @@ private:
     request(self.chain_boot_idx, chains);
     request(self.bidir_cam, chains * shape.vertices());
     request(self.bidir_light, chains * shape.vertices());
-    if (!shape.scalar) {
-      request(self.prop_headers, chains);
-      request(self.prop_acc, chains);
-      request(self.chain_mut_info, chains);
-      request(self.mut_queues, chains * mutation_classes);
-      request(self.mut_counts, indirect ? mutation_classes : 0u);
-    }
+    // Visit dormant buffers too. A smaller batch cannot release storage
+    // that the stream may still be reading from the previous submission.
+    const auto proposals = shape.scalar() ? 0u : chains;
+    const auto queued = shape.queued() ? chains : 0u;
+    request(self.prop_headers, proposals);
+    request(self.prop_acc, proposals);
+    request(self.chain_mut_info, queued);
+    request(self.mut_queues, queued * mutation_classes);
+    request(self.mut_counts, queued ? mutation_classes : 0u);
   }
 };
 

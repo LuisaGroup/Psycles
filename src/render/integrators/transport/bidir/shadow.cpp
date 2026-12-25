@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "shadow.h"
+#include "../shift/visibility.h"
 #include "traversal.h"
 #include "../surface/geometry.h"
 #include "../../../world/bindings.h"
@@ -12,7 +13,7 @@ namespace {
   UInt2 id = make_uint2(kInvalidId);
   $if((instance != kInvalidId) & (primitive != kInvalidId)) {
     const auto entry = scene.instance_buffer->read(instance);
-    id = make_uint2(entry.cycles_object_index, entry.cycles_primitive_offset + primitive);
+    id = make_uint2(entry.source_object_index, entry.source_primitive_offset + primitive);
   };
   return id;
 }
@@ -52,17 +53,11 @@ Float3 connection_transmittance(
     const Float3 &start, const Float3 &normal, UInt source_instance, UInt source_primitive,
     const Float3 &end, UInt target_instance, UInt target_primitive, Bool infinite,
     const SurfaceHistory &history) noexcept {
-  const Float3 d = end - start;
-  const Float d2 = dot(d, d);
   Float3 weight = make_float3(0.0f);
-  $if(d2 > 1.0e-12f) {
-    const Float distance = sqrt(d2);
-    const Float3 direction = d / distance;
-    const auto ray = make_ray(offset_ray_origin_dir(start, normal, direction), direction,
-                              0.0f, select(max(distance - 2.0f * kRayEps, 0.0f), kInfDist, infinite));
+  shift::trace_connection(start, normal, end, infinite, [&](const auto &ray) {
     weight = connection_transmittance(scene, params, ray, source_instance, source_primitive,
                                       target_instance, target_primitive, history);
-  };
+  });
   return weight;
 }
 

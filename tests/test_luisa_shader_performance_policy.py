@@ -66,6 +66,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     root = parse_args().root.resolve()
     source_roots = (
+        root / "src" / "core",
         root / "src" / "platform",
         root / "src" / "compiler" / "direct",
         root / "src" / "compiler" / "lowering",
@@ -74,6 +75,7 @@ def main() -> int:
         root / "src" / "render",
         root / "include" / "psycles" / "compiler" / "lowering",
         root / "include" / "psycles" / "render",
+        root / "include" / "psycles" / "core",
         root / "include" / "psycles" / "platform",
     )
     for source_root in source_roots:
@@ -113,7 +115,7 @@ def main() -> int:
                 )
 
     native_normalize_path = (
-        root / "include" / "psycles" / "platform" / "vector_math.h"
+        root / "include" / "psycles" / "core" / "device" / "vector_math.h"
     )
     native_normalize_source = native_normalize_path.read_text(encoding="utf-8")
     for function, required_operation in NATIVE_NORMALIZE_CONTRACT.items():
@@ -122,7 +124,7 @@ def main() -> int:
             or required_operation not in native_normalize_source
         ):
             violations.append(
-                "include/psycles/platform/vector_math.h: missing native "
+                "include/psycles/core/device/vector_math.h: missing native "
                 f"normalization contract {function!r} -> {required_operation!r}"
             )
 

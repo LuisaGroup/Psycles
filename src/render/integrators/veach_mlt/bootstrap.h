@@ -46,7 +46,8 @@ inline void veach_sample_bdpt_path(
   const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_verts, rng);
   const UInt light_cnt = walk.light(light_verts, max_verts, rng);
 
-  // Sample a strategy from the combined reservoir only after both walks.
+  // Veach estimates a path-space target. Keep the reservoir and the
+  // mutation acceptance densities on the same unbounded measure.
   auto consider_candidate = [&](Float3 contrib, UInt s, UInt t, Float2 pix_pos,
                                 Bool use_sampled_v0, const Var<BidirVertexGpu> &sampled_v0) noexcept {
     contrib = sanitize_radiance(contrib);
@@ -109,8 +110,8 @@ inline void veach_sample_bdpt_path(
 
     // s == 0
     $if((t >= min_len) & (t <= max_total) & has_flag(pt, kFlagEmissive)) {
-      connect.emission(pt, t, [&](Float3 value) {
-        consider_candidate(value, 0u, t, make_float2(fx, fy), Bool{false}, dummy_v0);
+      connect.emission(pt, t, [&](const Contribution &value) {
+        consider_candidate(value.rgb, 0u, t, make_float2(fx, fy), Bool{false}, dummy_v0);
       });
     };
 
@@ -118,8 +119,8 @@ inline void veach_sample_bdpt_path(
     $if(t == 1u) {
       UInt s = max(UInt{2u}, min_len - 1u);
       $while(s <= s_lim) {
-        connect.camera(s, [&](Float3 value, const auto &cw) {
-          consider_candidate(value, s, 1u, cw.pixel, Bool{false}, dummy_v0);
+        connect.camera(s, [&](const Contribution &value, const auto &cw) {
+          consider_candidate(value.rgb, s, 1u, cw.pixel, Bool{false}, dummy_v0);
         });
         s += 1u;
       };
@@ -131,16 +132,16 @@ inline void veach_sample_bdpt_path(
 
       // s == 1 (NEE), only if 1 + t >= min_len
       $if(1u + t >= min_len) {
-        connect.light(pt, pt_minus, dir_to_ptm, t, rng, [&](Float3 value, const auto &sampled_end) {
-          consider_candidate(value, 1u, t, make_float2(fx, fy), Bool{true}, sampled_end);
+        connect.light(pt, pt_minus, dir_to_ptm, t, rng, [&](const Contribution &value, const auto &sampled_end) {
+          consider_candidate(value.rgb, 1u, t, make_float2(fx, fy), Bool{true}, sampled_end);
         });
       };
 
       // s >= 2 (surface-to-surface)
       UInt s = max(UInt{2u}, select(min_len - t, UInt{2u}, t >= min_len));
       $while(s <= s_lim) {
-        connect.surfaces(pt, pt_minus, dir_to_ptm, s, t, [&](Float3 value) {
-          consider_candidate(value, s, t, make_float2(fx, fy), Bool{false}, dummy_v0);
+        connect.surfaces(pt, pt_minus, dir_to_ptm, s, t, [&](const Contribution &value) {
+          consider_candidate(value.rgb, s, t, make_float2(fx, fy), Bool{false}, dummy_v0);
         });
         s += 1u;
       };

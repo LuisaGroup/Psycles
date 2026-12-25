@@ -4,21 +4,21 @@
 #error "Include <psycles/render/volumes/volume_phase_set.h> through the Psycles::luisa target."
 #endif
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 
 #include <psycles/render/volumes/volume_phase.h>
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/types.h>
 
 #include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>
+#include <luisa/dsl/sugar.h>
 
 namespace psycles::render {
 
-using namespace platform::device_types;
-
-namespace shaders { class ClosurePool; }
+using namespace core::device::types;
 
 inline constexpr std::uint32_t
     maximum_volume_phase_closures = 8u;
@@ -93,9 +93,27 @@ class VolumePhaseSet final {
         const volumes::phase::Closure &phase,
         Float3 weight) noexcept;
 
-    // Cycles volume_shader_copy_phases. Copy the already allocated, merged
-    // active prefix; never clamp/reallocate weights or recompute sample_weight.
-    void copy_from(const shaders::ClosurePool &closures) noexcept;
+    // Import an already merged prefix. The source emits at most one phase
+    // per entry. Only read parameters for entries that actually carry a phase.
+    // Keep sample weights verbatim, including after a merge.
+    template<typename Read>
+    void assign(Expr<std::uint32_t> size, Read read) noexcept {
+        _count = 0u;
+        const auto maximum = static_cast<unsigned>(
+            std::min(_capacity, std::size_t{maximum_volume_phase_closures}));
+        UInt i = 0u;
+        $while((i < size) & (_count < maximum)) {
+            read(i, [&](const auto &type, const auto &parameters,
+                        const auto &weight, const auto &sample_weight) {
+                _types.write(_count, type);
+                _parameters.write(_count, make_float4(parameters, 0.0f));
+                _weights.write(_count, make_float4(weight, sample_weight));
+                _count += 1u;
+            });
+            i += 1u;
+        };
+        _allocated = _count;
+    }
 
     [[nodiscard]] UInt count() const noexcept;
     [[nodiscard]] VolumePhaseEntry entry(

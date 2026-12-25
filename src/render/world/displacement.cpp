@@ -1,4 +1,5 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
+#include <psycles/core/device/pack.h>
 #include "displacement.h"
 #include "../schedule/svm_compilation_policy.h"
 
@@ -102,7 +103,7 @@ struct DisplacementObjectContext {
 }
 
 [[nodiscard]] std::vector<luisa::float3>
-compute_cycles_vertex_normals(
+compute_vertex_normals(
     const GeometryUpload &upload,
     const std::vector<bool> &triangles) {
     std::vector<luisa::float3> normals(
@@ -122,9 +123,9 @@ compute_cycles_vertex_normals(
     return normals;
 }
 
-void recompute_cycles_displaced_normals(
+void recompute_displaced_normals(
     GeometryUpload &upload,
-    const CyclesMeshDisplacementPlan &plan,
+    const MeshDisplacementPlan &plan,
     const std::vector<luisa::float3> &pre_displacement_vertex_normals) {
     const auto corner_normals =
         (upload.attribute_domains & geometry_normal_corner) != 0u;
@@ -136,7 +137,7 @@ void recompute_cycles_displaced_normals(
                      [](bool value) noexcept { return value; })) {
         return;
     }
-    const auto post = compute_cycles_vertex_normals(upload, recompute);
+    const auto post = compute_vertex_normals(upload, recompute);
     if (!corner_normals) {
         std::vector<bool> done(upload.positions.size(), false);
         for (std::size_t primitive = 0u;
@@ -256,8 +257,8 @@ MeshDisplacementSceneComponent::build(
         DisplacementObjectContext object;
         std::uint32_t geometry_index{};
         std::uint32_t primitive_offset{};
-        std::uint32_t cycles_object_index{};
-        CyclesMeshDisplacementPlan plan;
+        std::uint32_t source_object_index{};
+        MeshDisplacementPlan plan;
         std::vector<luisa::float3> pre_displacement_vertex_normals;
     };
 
@@ -271,7 +272,7 @@ MeshDisplacementSceneComponent::build(
                 ? std::span<const scene::MaterialId>{
                       object_iter->second.instance->material_overrides}
                 : std::span<const scene::MaterialId>{};
-        auto plan = make_cycles_mesh_displacement_plan(
+        auto plan = make_mesh_displacement_plan(
             geometry, snapshot.materials, overrides);
         if (plan.empty()) {
             continue;
@@ -287,10 +288,10 @@ MeshDisplacementSceneComponent::build(
                 "' has displacement but no Cycles object context";
             return result;
         }
-        const auto cycles_obj_iter =
+        const auto source_object_iter =
             scene->shader_runtime->object_identities.instance_indices.find(
                 object_iter->second.instance_id);
-        if (cycles_obj_iter ==
+        if (source_object_iter ==
             scene->shader_runtime->object_identities.instance_indices.end()) {
             result.diagnostic =
                 "geometry '" + geometry.name +
@@ -317,7 +318,7 @@ MeshDisplacementSceneComponent::build(
 
         std::vector<luisa::float3> pre_displacement_vertex_normals;
         if ((upload.attribute_domains & geometry_normal_corner) != 0u) {
-            pre_displacement_vertex_normals = compute_cycles_vertex_normals(
+            pre_displacement_vertex_normals = compute_vertex_normals(
                 upload, std::vector<bool>(upload.triangles.size(), true));
         }
 
@@ -327,7 +328,7 @@ MeshDisplacementSceneComponent::build(
             .object = object_iter->second,
             .geometry_index = geometry_index,
             .primitive_offset = prim_iter->second,
-            .cycles_object_index = cycles_obj_iter->second,
+            .source_object_index = source_object_iter->second,
             .plan = std::move(plan),
             .pre_displacement_vertex_normals =
                 std::move(pre_displacement_vertex_normals)});
@@ -351,12 +352,12 @@ MeshDisplacementSceneComponent::build(
 
         const auto shader_count = static_cast<std::size_t>(
             scene->shader_runtime->compilation.table.shader_count);
-        const auto camera_transform = to_luisa(scene->camera.transform);
-        const auto camera_inverse_transform = to_luisa(
-            core::inverse_affine_transform(scene->camera.transform));
+        const auto camera_transform = core::device::pack(scene->camera.transform);
+        const auto camera_inverse_transform = core::device::pack(
+            core::transform::inverse_affine(scene->camera.transform));
         const auto camera_setup = sensors::make_projection(
             scene->camera, 1u, 1u);
-        const auto camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc);
+        const auto camera_world_to_ndc = core::device::pack(camera_setup.world_to_ndc);
         const auto strategy = svm_compilation_policy(scene->device).strategy;
 
         std::vector<std::uint32_t> displacement_shader_indices;
@@ -398,7 +399,7 @@ MeshDisplacementSceneComponent::build(
               luisa::compute::Buffer<luisa::uint4> evaluation_buffer;
               luisa::compute::Buffer<float> output_buffer;
             DisplacementEvalShader shader;
-            std::uint32_t cycles_object_index{};
+            std::uint32_t source_object_index{};
             std::uint32_t primitive_offset{};
             luisa::float4x4 object_to_world{};
             luisa::float4x4 world_to_object{};
@@ -425,7 +426,7 @@ MeshDisplacementSceneComponent::build(
                     << job.shader(
                            job.evaluation_buffer,
                            job.output_buffer,
-                           job.cycles_object_index,
+                           job.source_object_index,
                            job.primitive_offset,
                            static_cast<luisa::uint>(job.evaluations.size()),
                            job.object_to_world,
@@ -449,12 +450,12 @@ MeshDisplacementSceneComponent::build(
                       upload.positions[vertex] = host_add(
                           upload.positions[vertex], offset);
                   }
-                recompute_cycles_displaced_normals(
+                recompute_displaced_normals(
                     upload, work.plan, work.pre_displacement_vertex_normals);
                 // Cycles regenerates current MikkTSpace after positions and any
                 // affected normals change. ORIGINAL-base bindings remain on the
                 // immutable pre-displacement frames captured above.
-                recompute_cycles_tangent_space(upload, !upload.uv_tangents.empty());
+                recompute_tangent_space(upload, !upload.uv_tangents.empty());
                 result.displaced_geometry_indices.emplace_back(work.geometry_index);
             }
             batch.clear();
@@ -491,7 +492,7 @@ MeshDisplacementSceneComponent::build(
 
             auto shader_iter = shader_cache.find(active_shader_mask);
             if (shader_iter == shader_cache.end()) {
-                const platform::RecordingScope recording{
+                const core::device::RecordingScope recording{
                     scene->device_features, scene->tuning.native_sfu_fast_math,
                     scene->tuning.recording};
                 Kernel1D evaluate =
@@ -503,7 +504,7 @@ MeshDisplacementSceneComponent::build(
                  strategy](
                       luisa::compute::BufferVar<luisa::uint4> records,
                       luisa::compute::BufferVar<float> output_values,
-                    UInt cycles_object_index,
+                    UInt source_object_index,
                     UInt primitive_offset,
                     UInt evaluation_count,
                     luisa::compute::Float4x4 object_to_world,
@@ -540,10 +541,10 @@ MeshDisplacementSceneComponent::build(
                             object_to_world,
                             world_to_object};
 
-                        const UInt cycles_prim = primitive_offset + primitive;
+                        const UInt source_prim = primitive_offset + primitive;
                         const UInt object_flags =
                             scene->shader_runtime->objects->object_flag_buffer->read(
-                                cycles_object_index);
+                                source_object_index);
                         const Expr<Buffer<abi::KernelShader>> kernel_shaders{
                             *scene->shader_runtime->kernel_shader_buffer};
                         const UInt shader_flags =
@@ -570,10 +571,10 @@ MeshDisplacementSceneComponent::build(
                             shader_index | shaders::shader_smooth_normal,
                             shader_flags,
                             object_flags,
-                            cycles_prim,
+                            source_prim,
                             barycentric.x,
                             barycentric.y,
-                            cycles_object_index,
+                            source_object_index,
                             0.5f,
                             0.0f,
                             0.0f,
@@ -592,7 +593,7 @@ MeshDisplacementSceneComponent::build(
                         setup_triangle_shader_data(
                             kg,
                             transforms,
-                            kg.triangle_vertices(cycles_object_index, cycles_prim),
+                            kg.triangle_vertices(source_object_index, source_prim),
                             sd);
                         sd.wi = sd.N;
                         sd.ray_P = sd.P;
@@ -680,9 +681,9 @@ MeshDisplacementSceneComponent::build(
             job.evaluations = std::move(evaluations);
                           job.output.resize(job.evaluations.size() * 3u);
             job.shader = shader_iter->second;
-            job.cycles_object_index = work.cycles_object_index;
+            job.source_object_index = work.source_object_index;
             job.primitive_offset = work.primitive_offset;
-            job.object_to_world = to_luisa(work.object.instance->transform);
+            job.object_to_world = core::device::pack(work.object.instance->transform);
             job.world_to_object = luisa::inverse(job.object_to_world);
             job.dispatch_lanes = static_cast<std::uint32_t>(
                 std::min<std::size_t>(job.evaluations.size(), k_max_dispatch_lanes));
