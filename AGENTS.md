@@ -27,9 +27,10 @@ when changing rendering behavior.
   headers and tests explicitly. A new category needs an ownership check and
   an independent test. Keep first-party files within 2,000 lines.
 - Add plugins through the host registry and the category CMake target.
-  Preserve the public C ABI, serialized values, bridge inputs and CLI keys.
-  Keep format-specific mappings in adapters. Migrate callers and remove old
-  aliases, wrappers and link targets in the same change.
+  Keep the C ABI and external format semantics intact during internal moves.
+  Keep format-specific mappings in adapters. When retiring a project API,
+  CLI option or configuration key, migrate callers, docs and tests together.
+  Remove the old aliases, wrappers and link targets in the same change.
 - Put shared path behavior in `render/integrators/transport`. Give scheduling,
   tiling, queues, replay and allocation policy to `render/schedule`. Use the
   same typed buffer list for planning and allocation. Count retained buffers

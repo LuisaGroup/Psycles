@@ -49,9 +49,9 @@ in the engine and verifies the untouched guard slots of omitted passes.
 
 The shared path uses `render/schedule/pipeline.cpp`. Direct lighting and
 debug preview reuse the primary closest-hit recorder. On the reference
-revision `8dc86939` with LuisaCompute `7b55122b`, all seven custom runners
-below used explicit dispatch loops. Sharing a tracing kernel did not give
-them a common suspension or refill policy.
+revision `8dc86939` with LuisaCompute `7b55122b`, seven independent
+runners used explicit dispatch loops. The table also covers SPPM, which
+shares the main camera path.
 
 | Estimator | Current independent work | Phase boundary |
 | --- | --- | --- |
@@ -59,19 +59,21 @@ them a common suspension or refill policy.
 | PSSMLT | Scalar or Coro camera walk and single-output visibility, plus an explicit queue reference | Bootstrap, primary-sample replay, mutation and acceptance |
 | MMLT | Scalar or Coro camera and light walks, plus an explicit queue reference and a separate connection phase | Depth and strategy selection, bootstrap and chain update |
 | Veach MLT | Coro for direct, bootstrap and full-path proposal walks. Perturbation kernels stay separate | Selection and acceptance |
-| GDPT | Scalar megakernel or explicit base and neighbor queues, with shared scheduling and memory planning | Offset replay, gradient accumulation and Poisson reconstruction |
-| ReSTIR PT | Explicit batched candidate tracing and fused counter clears, with shared scheduling and memory planning | Temporal and spatial reuse and estimator accumulation |
+| GDPT | Scalar megakernel, staged base and four neighbor walks, or explicit queues | Publish base replay records, accumulate gradients and reconstruct with Poisson |
+| ReSTIR PT | Explicit batched candidate tracing with fused counter clears | Temporal and spatial reuse and estimator accumulation |
 | NRC | Serial or staged camera prefix, model inference and delayed resolve | Suffix targets, optimization and EMA publication |
+| SPPM | Photon segments and the shared camera path, with staged fault replay | Build photon maps, gather and update radii |
 
-GDPT and ReSTIR PT use explicit queues. Their factories report zero shared
-Coro frames. Their private queues are counted by the same typed visitors as
-their actual allocations. The distinct traversal and material capabilities
-of each estimator still apply. See the registration and memory tests below.
+GDPT reserves shared frames only for staged walks. ReSTIR PT currently
+reserves its own queues and no Coro frames. For either layout the same
+typed visitor measures and allocates private buffers. SPPM uses the camera
+pipeline with a photon phase. Each estimator declares its own support for
+materials, sensors and traversal.
 
 ## Transport invariants
 
-1. Isolate host compilation, then move shared bidirectional code and NRC model
-   internals out of integrators. Keep installed headers and link surfaces stable.
+1. Keep host compilation independent of LuisaCompute. Put shared bidirectional
+   operations and NRC model internals under `integrators/transport`.
 2. Share queue parity and trace/clear ordering first. Preserve BDPT command
    batching and ReSTIR fused clears. Keep the original branch as the oracle.
 3. Introduce typed camera/light continuations and shadow requests carrying
@@ -226,10 +228,20 @@ Measure setup, the first sample range and subsequent ranges separately.
 A structural scene update or a sampler that first learns the total sample
 count can still rebuild the executor.
 
-BDPT and the MLT walks currently require resident inputs. Call `prepare_resident_subpath` before
-recording a raw traversal. It waits for VT preflight, prepares eager direct
-textures and geometry, and requires all partition cells to fit. It provides
-no page-fault retry or partition streaming.
+[RunnerInstance](../src/render/integrators/registry/runner.h) calls
+`prepare_resident_subpath` before constructing an independent runner.
+BDPT, the MLT variants, GDPT, ReSTIR PT and standalone NRC require resident
+inputs. Enabling the optional NRC pass on PT also requires this preparation
+for the training suffix. Preparation waits for VT preflight and binds all
+textures and geometry. All required partition cells must fit. These walks
+cannot replay page faults. The regular PT and SPPM paths retain their own
+fault handling.
+
+Run `psycles.resident_walks_fallback` and `psycles.resident_walks_vk` to
+compare ReSTIR PT and BDPT with VT, OOC and both enabled against fully
+resident inputs. The USD fixture starts with no resident acceleration
+structures and checks actual texture decodes, geometry imports, sample
+counts and each linear RGB channel.
 
 `schedule/coro/subpath_walk.h` accepts start, intersection and shade recorders.
 A step emits at most one successor. The caller supplies the depth interval.
@@ -292,6 +304,13 @@ acceptance and global normalization.
 
 Run `psycles.veach_proposals_vk`
 to force all 257 chains through the bidirectional proposal with 128 slots.
+
+[GDPT](../src/render/integrators/gdpt/program.h) reuses one frame pool for
+two launches. The base walk publishes its bounce, lighting and visibility
+records by logical lane. Four neighboring paths per base lane replay those
+records after the base phase drains. Subsurface work, shadow visibility
+and reconnection suspend within the walks. Keep the replay records outside
+recyclable frames. Run `psycles.gdpt_subpaths_vk` against the explicit queues.
 
 Keep MLT selection, reconstruction, spatial reuse and optimization outside
 individual ray programs. Drain queues before phase changes. Do not evict
@@ -385,9 +404,10 @@ The MLT splat film also uses its owner's reservation. Integrators must not
 issue private device buffer allocations outside the scheduler's visitors.
 
 [GDPT](../src/render/integrators/gdpt/buffers.h) counts reconstruction
-and gradient storage even on scalar CPU. The queued layout adds one shared
-intersection queue pair for the base and shifted phases. Surface visibility
-and subsurface capacities depend on scene facts. [ReSTIR PT](../src/render/integrators/restir_pt/buffers.h)
+and gradient storage even on scalar CPU. Explicit queues add one shared
+intersection queue pair for both phases. Staged walks keep the successor
+in the frame and share the larger subsurface scratch allocation. Surface
+visibility and subsurface capacities depend on scene facts. [ReSTIR PT](../src/render/integrators/restir_pt/buffers.h)
 budgets current and next reservoirs, previous reservoirs and primary data
 when temporal reuse is enabled, and per-shader emission records. Its device
 queue sizes must fit 32-bit indices before any allocation.

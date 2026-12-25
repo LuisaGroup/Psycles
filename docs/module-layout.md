@@ -49,7 +49,8 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
 | `integrators/sppm` | Private | SPPM plugin, supported paths and per-sample photon and camera ordering |
 | `integrators/transport/photon` | Private | Photon emission, persistent photon maps and gathers |
-| `integrators/transport/ris` | Private | Reservoir sampling, tiled NEE proposals, ReSTIR path records, shifts, replay and reuse |
+| `integrators/transport/ris` | Private | Reservoir sampling, tiled NEE proposals, ReSTIR path records, replay and reuse |
+| `integrators/transport/shift` | Private | Shared geometry, measure conversions and visibility for reconnection and path shifts |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
 | `shaders/nodes` | Reusable node functions | Evaluate graph operations |
 | `shaders/closures` | Closure parameters, tags and storage | Allocate closures and prepare surface and phase parameters, interface optics and energy compensation |

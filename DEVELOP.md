@@ -85,9 +85,11 @@ memory planning and execution examples.
    retained capacity, replacements and growth. Reserve against that same
    description. Cover zero work, limits, resizing and allocation failure.
 4. Test construction through the registry and an actual adapter or application.
-   Verify both enabled and disabled behavior. Keep public C symbols, C structs,
-   serialized scene values, CLI options and Python calls stable. C++ header
-   moves require updating includes and rebuilding consumers.
+   Verify both enabled and disabled behavior. Preserve public C symbols,
+   C structs and external scene semantics across internal moves. For an
+   intentional rename, migrate the in-tree callers, examples and tests,
+   document the new spelling and remove the old entry point. Rebuild
+   consumers after moving installed headers.
 
 ## Engineering invariants
 
