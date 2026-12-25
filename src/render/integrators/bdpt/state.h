@@ -13,7 +13,7 @@ struct BdptWalkStateGpu {
   luisa::uint skip_prim{bidir::kInvalidId};
   luisa::uint rng_state{};
   luisa::uint rng_inc{};
-  luisa::uint prev_is_inf{};
+  luisa::uint history{};
   luisa::uint pad0{};
 };
 
@@ -21,4 +21,4 @@ struct BdptWalkStateGpu {
 
 LUISA_STRUCT(psycles::render::detail::bdpt::BdptWalkStateGpu,
              ray_o, pdf_fwd, ray_d, skip_inst, beta, skip_prim,
-             rng_state, rng_inc, prev_is_inf, pad0){};
+             rng_state, rng_inc, history, pad0){};

@@ -50,6 +50,7 @@ struct Walk {
       ws.pdf_fwd = cam_ray.pdf_we_dir;
       ws.skip_inst = kInvalidId;
       ws.skip_prim = kInvalidId;
+      ws.history = v0.scattered_history;
       ws.rng_state = rng.state;
       ws.rng_inc = rng.inc;
       $if(max_v > 1u) {
@@ -113,6 +114,7 @@ struct Walk {
           ws.pdf_fwd = step.pdf;
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
+          ws.history = step.vertex.scattered_history;
           emit();
         };
       };
@@ -143,7 +145,7 @@ struct Walk {
           ws.pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
           ws.skip_inst = kInvalidId;
           ws.skip_prim = kInvalidId;
-          ws.prev_is_inf = select(0u, 1u, le.is_infinite);
+          ws.history = v0.scattered_history;
           ws.rng_state = rng.state;
           ws.rng_inc = rng.inc;
           emit();
@@ -160,7 +162,7 @@ struct Walk {
       rng.inc = ws.rng_inc;
       const auto ray = make_ray(ws.ray_o, ws.ray_d, 0.0f, kInfDist);
       Var<BidirVertexGpu> prev = vertices.read((cur_idx - 1u) * num_lanes + lane);
-      const SubpathEdge edge{adjoint_importance, ws.prev_is_inf != 0u,
+      const SubpathEdge edge{adjoint_importance, has_flag(prev, kFlagInfiniteLight),
           cur_idx, prev, ws.ray_o, ws.ray_d, ws.beta, ws.pdf_fwd};
       BidirSurfaceContext surf_ctx{scene, params, proj};
       edge.complete(StridedVertices{vertices, lane, num_lanes}, {scene, surf_ctx, params}, hit.t);
@@ -185,7 +187,7 @@ struct Walk {
           ws.pdf_fwd = step.pdf;
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
-          ws.prev_is_inf = 0u;
+          ws.history = step.vertex.scattered_history;
           emit();
         };
       };

@@ -29,9 +29,13 @@ inline Float3 veach_trace_direct_sample(
   $if(cam_ray.valid) {
     const Float3 ray_o = cam_ray.origin;
     const Float3 ray_d = cam_ray.dir;
+    const auto camera_history = SurfaceHistory::camera();
     const auto ray0 = make_ray(ray_o, ray_d, 0.0f, kInfDist);
     const auto hit0 = scheduler::record_intersection(
-        cuts, path_transition::intersect_closest, [&] { return bidir_trace_closest(scene, ray0, UInt{kInvalidId}, UInt{kInvalidId}); });
+        cuts, path_transition::intersect_closest, [&] {
+          return bidir_trace_closest(scene, ray0, UInt{kInvalidId}, UInt{kInvalidId},
+                                     camera_history.traversal_visibility());
+        });
     const Float tri_t0 = select(kInfDist, hit0->committed_ray_t, !hit0->miss());
     const auto al_hit0 = bidir_intersect_analytic_area_light(
         scene, light_meta, params, ray_o, ray_d, tri_t0);
@@ -58,7 +62,6 @@ inline Float3 veach_trace_direct_sample(
       Bool next_is_delta = false;
       Bool do_bsdf_cont = false;
 
-      const auto camera_history = SurfaceHistory::camera();
       SurfaceHistory bounce_history{0u};
       visit_surface_hit(
           scene, surf_ctx, params, ray0, inst0, prim0, bary0, hit_t0, camera_history,
@@ -117,7 +120,9 @@ inline Float3 veach_trace_direct_sample(
       $if(do_bsdf_cont) {
         const auto ray1 = make_ray(next_o, next_d, 0.0f, kInfDist);
         const auto hit1 = scheduler::record_intersection(
-            cuts, path_transition::intersect_bsdf, [&] { return bidir_trace_closest(scene, ray1, inst0, prim0); });
+            cuts, path_transition::intersect_bsdf, [&] {
+              return bidir_trace_closest(scene, ray1, inst0, prim0, bounce_history.traversal_visibility());
+            });
         const Float tri_t1 = select(kInfDist, hit1->committed_ray_t, !hit1->miss());
         const auto al_hit1 = bidir_intersect_analytic_area_light(
             scene, light_meta, params, next_o, next_d, tri_t1);

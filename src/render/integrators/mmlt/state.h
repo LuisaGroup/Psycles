@@ -14,7 +14,7 @@ struct MmltWalkStateGpu {
   luisa::uint cursor{};
   luisa::uint max_verts{};
   luisa::uint replay_seed{};
-  luisa::uint prev_is_inf{};
+  luisa::uint history{};
 };
 
 struct MmltChainStateGpu {
@@ -42,7 +42,7 @@ using Storage = mlt::Buffers<MmltWalkStateGpu, MmltChainStateGpu, mlt::Connectio
 
 LUISA_STRUCT(psycles::render::detail::mmlt::MmltWalkStateGpu,
              ray_o, pdf_fwd, ray_d, skip_inst, beta, skip_prim,
-             cursor, max_verts, replay_seed, prev_is_inf){};
+             cursor, max_verts, replay_seed, history){};
 
 LUISA_STRUCT(psycles::render::detail::mmlt::MmltChainStateGpu,
              cur_L, cur_I, cur_px, cur_py, prop_px, prop_py,

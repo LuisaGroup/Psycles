@@ -14,7 +14,7 @@ struct WfTraceRayGpu {
   luisa::float3 dir{0.0f, 0.0f, 1.0f};
   luisa::uint skip_inst{kInvalidId};
   luisa::uint skip_prim{kInvalidId};
-  luisa::uint pad0{0u};
+  luisa::uint history{0u};
   luisa::uint pad1{0u};
   luisa::uint pad2{0u};
 };
@@ -43,7 +43,7 @@ struct WfShadowItemGpu {
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::WfTraceRayGpu,
-             origin, t_max, dir, skip_inst, skip_prim, pad0, pad1, pad2){};
+             origin, t_max, dir, skip_inst, skip_prim, history, pad1, pad2){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::WfTraceHitGpu,
              bary, t, inst, prim, hit){};
@@ -64,6 +64,7 @@ template<typename State>
   ray.t_max = kInfDist;
   ray.skip_inst = state.skip_inst;
   ray.skip_prim = state.skip_prim;
+  ray.history = state.history;
   return ray;
 }
 

@@ -19,7 +19,8 @@ namespace psycles::render::detail::bidir {
     const std::shared_ptr<SceneData> &scene,
     const Var<luisa::compute::Ray> &ray,
     UInt skip_inst,
-    UInt skip_prim) noexcept;
+    UInt skip_prim,
+    UInt visibility = 0xffu) noexcept;
 
 [[nodiscard]] Var<CommittedHit> bidir_trace_object(
     const std::shared_ptr<SceneData> &scene,

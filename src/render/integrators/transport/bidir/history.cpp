@@ -48,6 +48,14 @@ shaders::PathState SurfaceHistory::shader_state() const noexcept {
           state.diffuse_bounce, state.glossy_bounce, state.transmission_bounce, state.portal_bounce};
 }
 
+UInt SurfaceHistory::traversal_visibility() const noexcept {
+  // A light's initial emission has no scattering class. Unclassified rays
+  // use the full mask. A transmission retains a lobe in the shader state
+  // but must not visit reflection-only objects.
+  const UInt mask = path::to_contract_traversal_visibility(bits & 0xfu);
+  return select(mask, 0xffu, mask == 0u);
+}
+
 SurfaceHistory SurfaceHistory::scatter(const UInt &label, const UInt &shader_flags) const noexcept {
   namespace abi = compiler::svm;
   // The estimator bounds the subpath. Reuse the normal surface transition

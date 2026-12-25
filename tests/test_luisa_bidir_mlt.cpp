@@ -277,7 +277,9 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
 // shader behind the camera, seen via a perfect mirror, must be cyan.
 [[nodiscard]] bool check_light_path(Device &device, b::Engine &engine, b::PathScheduler scheduler) {
   namespace node = psycles::compiler::node_type;
-  for (bool reflected : {false, true}) {
+  struct Case { bool reflected; bool masked; };
+  for (const auto [reflected, masked] : {Case{false, false}, Case{true, false},
+                                         Case{false, true}, Case{true, true}}) {
     auto scene = make_cornell_box(false);
     scene.geometries.clear();
     scene.instances.clear();
@@ -312,6 +314,15 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
     } else {
       plate(1u, 4u, 0.f, 1.f);
     }
+    if (masked) {
+      // A diffuse-only plate lies between the eye and the emitter. In
+      // the mirror case only the reflected ray reaches the camera-only
+      // plate behind the eye. Neither should change the measured RGB.
+      const auto id = reflected ? 3u : 2u;
+      plate(id, 2u, reflected ? 4.2f : 2.f, reflected ? -1.f : 1.f);
+      scene.instances.at(c::InstanceId{id}).visibility_mask = c::visibility_bit(
+          reflected ? c::RayVisibility::camera : c::RayVisibility::diffuse);
+    }
     const auto compiled = engine.compile_scene(scene);
     if (!compiled.ok()) { return false; }
     for (const auto *plugin : {"path", "bdpt", "pssmlt", "mmlt"}) {
@@ -322,7 +333,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
         return false;
       }
       const auto rgb = mean_rgb(rgba);
-      std::cout << plugin << " reflected=" << reflected << " mean="
+      std::cout << plugin << " reflected=" << reflected << " masked=" << masked << " mean="
                 << rgb[0] << "," << rgb[1] << "," << rgb[2] << '\n';
       // One strategy contributes to the specular case, selected randomly
       // by MMLT. The two emitting channels must still be equal per pixel.

@@ -115,6 +115,7 @@ struct Walk {
         ws.pdf_fwd = cr.pdf_we_dir;
         ws.skip_inst = kInvalidId;
         ws.skip_prim = kInvalidId;
+        ws.history = v0.scattered_history;
         ws.cursor = s1_cur;
         ws.max_verts = max_cam;
         ws.replay_seed = rseed;
@@ -176,10 +177,10 @@ struct Walk {
             ws.pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
             ws.skip_inst = kInvalidId;
             ws.skip_prim = kInvalidId;
+            ws.history = v0.scattered_history;
             ws.cursor = cur;
             ws.max_verts = max_l;
             ws.replay_seed = rseed;
-            ws.prev_is_inf = select(0u, 1u, le.is_infinite);
             emit();
           };
         });
@@ -214,7 +215,7 @@ struct Walk {
       const Float3 ray_d = ws.ray_d;
       Var<BidirVertexGpu> prev = verts.read((cur_idx - 1u) * num_lanes + lane);
       const SubpathEdge edge{is_cam ? physical_radiance : adjoint_importance,
-          is_cam ? (cam.is_ortho != 0u) : (ws.prev_is_inf != 0u),
+          is_cam ? (cam.is_ortho != 0u) : has_flag(prev, kFlagInfiniteLight),
           cur_idx, prev, ray_o, ray_d, ws.beta, ws.pdf_fwd};
       const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
       Float distance = select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u);
@@ -265,7 +266,7 @@ struct Walk {
               ws.pdf_fwd = step.pdf;
               ws.skip_inst = hit.inst;
               ws.skip_prim = hit.prim;
-              ws.prev_is_inf = 0u;
+              ws.history = step.vertex.scattered_history;
               emit();
             };
           };

@@ -10,7 +10,8 @@ Var<WfTraceHitGpu> intersect_closest_task(
     const std::shared_ptr<SceneData> &sc,
     const Var<WfTraceRayGpu> &r) noexcept {
   const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
-  const auto q = bidir_trace_closest(sc, ray, r.skip_inst, r.skip_prim);
+  const auto visibility = SurfaceHistory{r.history}.traversal_visibility();
+  const auto q = bidir_trace_closest(sc, ray, r.skip_inst, r.skip_prim, visibility);
   Var<WfTraceHitGpu> out{};
   $if(q->miss()) {
     out.hit = 0u;

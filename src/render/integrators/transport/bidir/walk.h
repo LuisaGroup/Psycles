@@ -40,13 +40,16 @@ struct SubpathRecorder {
       Float pdf_fwd = cam_ray.pdf_we_dir;
       UInt skip_inst = kInvalidId;
       UInt skip_prim = kInvalidId;
+      SurfaceHistory history{v0.scattered_history};
 
       UInt cur_idx = 1u;
       $while(cur_idx < max_verts) {
         const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
         const auto hit = scheduler::record_intersection(
             cuts, camera_queue,
-            [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
+            [&] {
+              return bidir_trace_closest(scene, ray, skip_inst, skip_prim, history.traversal_visibility());
+            });
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
         const auto al_hit = bidir_intersect_analytic_area_light(
             scene, light_meta, params, ray_o, ray_d, tri_t);
@@ -96,6 +99,7 @@ struct SubpathRecorder {
         pdf_fwd = step.pdf;
         skip_inst = hit.inst;
         skip_prim = hit.prim;
+        history.bits = step.vertex.scattered_history;
         cur_idx += 1u;
       };
     };
@@ -121,6 +125,7 @@ struct SubpathRecorder {
         Float pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
         UInt skip_inst = kInvalidId;
         UInt skip_prim = kInvalidId;
+        SurfaceHistory history{v0.scattered_history};
         Bool prev_is_inf = le.is_infinite;
 
         UInt cur_idx = 1u;
@@ -128,7 +133,9 @@ struct SubpathRecorder {
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           const auto hit = scheduler::record_intersection(
               cuts, light_queue,
-              [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
+              [&] {
+                return bidir_trace_closest(scene, ray, skip_inst, skip_prim, history.traversal_visibility());
+              });
           $if(!!hit->miss()) { $break; };
 
           const Float hit_t = hit->committed_ray_t;
@@ -157,6 +164,7 @@ struct SubpathRecorder {
           pdf_fwd = step.pdf;
           skip_inst = hit.inst;
           skip_prim = hit.prim;
+          history.bits = step.vertex.scattered_history;
           prev_is_inf = false;
           cur_idx += 1u;
         };

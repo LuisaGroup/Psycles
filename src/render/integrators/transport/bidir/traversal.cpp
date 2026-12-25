@@ -80,7 +80,8 @@ Var<CommittedHit> bidir_trace_closest(
     const std::shared_ptr<SceneData> &scene,
     const Var<luisa::compute::Ray> &ray,
     UInt skip_inst,
-    UInt skip_prim) noexcept {
+    UInt skip_prim,
+    UInt visibility) noexcept {
   const auto on_surface = [&](auto &candidate) noexcept {
     const auto h = candidate.hit();
     const auto skipped =
@@ -91,7 +92,7 @@ Var<CommittedHit> bidir_trace_closest(
   };
   if (!scene->curve_geometries.empty()) {
     const auto ribbon = make_curve_ribbon_component();
-    return scene->accel->traverse(ray, {.visibility_mask = 0xffu})
+    return scene->accel->traverse(ray, {.visibility_mask = visibility})
         .on_surface_candidate(on_surface)
         .on_procedural_candidate([&](auto &candidate) noexcept {
           handle_curve_candidate(
@@ -103,7 +104,7 @@ Var<CommittedHit> bidir_trace_closest(
   Var<CommittedHit> result{};
   $if(skip_inst == kInvalidId) {
     const auto surface_hit =
-        scene->accel->intersect(ray, {.visibility_mask = 0xffu});
+        scene->accel->intersect(ray, {.visibility_mask = visibility});
     result->inst = surface_hit.inst;
     result->prim = surface_hit.prim;
     result->bary = surface_hit.bary;
@@ -115,7 +116,7 @@ Var<CommittedHit> bidir_trace_closest(
         surface_hit.committed_ray_t, ray->t_max(), surface_hit->miss());
   }
   $else {
-    result = scene->accel->traverse(ray, {.visibility_mask = 0xffu})
+    result = scene->accel->traverse(ray, {.visibility_mask = visibility})
                  .on_surface_candidate(on_surface)
                  .trace();
   };
