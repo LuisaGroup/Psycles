@@ -97,6 +97,7 @@ struct Walk {
       ws.s1_cursor = 0u;
       ws.replay_seed = rseed;
       ws.spec_bounce = 1u;
+      ws.history = SurfaceHistory::camera().bits;
       emit();
     };
   }
@@ -162,8 +163,9 @@ struct Walk {
       Bool keep_going = false;
 
       BidirSurfaceContext surf_ctx{scene, params, proj};
-      bidir_with_ray_hit_svm(
-          scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
+      const SurfaceHistory history{ws.history};
+      visit_surface_hit(
+          scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t, history,
           [&](shaders::ShaderData &sd,
               const shaders::ClosurePool &pool,
               const shaders::TransformState &transforms,
@@ -215,6 +217,7 @@ struct Walk {
                   next_beta = cb;
                   next_pdf = bs.pdf_w;
                   next_spec = bs.is_delta;
+                  ws.history = history.scatter(bs.label, sd.flag).bits;
                   keep_going = true;
                 };
               };

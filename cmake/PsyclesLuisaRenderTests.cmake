@@ -264,6 +264,9 @@ foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_bidir_mlt_${_backend})
         add_test(NAME psycles.mlt_stream_dimensions_${_backend}
             COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --stream-dimensions)
+        add_test(NAME psycles.bidir_light_path_${_backend}
+            COMMAND psycles_luisa_bidir_mlt_tests ${_backend} light_path)
+        set_tests_properties(psycles.bidir_light_path_${_backend} PROPERTIES TIMEOUT 600)
         add_test(NAME psycles.bdpt_samples_${_backend}
             COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --independent-samples)
         set_tests_properties(psycles.bdpt_samples_${_backend} PROPERTIES TIMEOUT 300)

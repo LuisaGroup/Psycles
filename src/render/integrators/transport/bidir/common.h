@@ -63,13 +63,17 @@ struct BidirVertexGpu {
   luisa::uint prim_id{kInvalidId};
   luisa::uint light_dist_idx{kInvalidId};
   luisa::uint packed_type_flags{};
+  luisa::uint incident_history{};
+  luisa::uint scattered_history{};
+  float incident_distance{};
 };
 
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirVertexGpu,
              p, ng, ns, wo, beta, emission, bary, pdf_fwd, pdf_rev,
-             spec_eta, inst_id, prim_id, light_dist_idx, packed_type_flags){};
+             spec_eta, inst_id, prim_id, light_dist_idx, packed_type_flags,
+             incident_history, scattered_history, incident_distance){};
 
 namespace psycles::render::detail::bidir {
 

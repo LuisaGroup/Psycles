@@ -273,6 +273,69 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   return scene;
 }
 
+// RGB encodes (camera, glossy, depth). A first hit must be red. The same
+// shader behind the camera, seen via a perfect mirror, must be cyan.
+[[nodiscard]] bool check_light_path(Device &device, b::Engine &engine, b::PathScheduler scheduler) {
+  namespace node = psycles::compiler::node_type;
+  for (bool reflected : {false, true}) {
+    auto scene = make_cornell_box(false);
+    scene.geometries.clear();
+    scene.instances.clear();
+    c::ShaderGraph graph;
+    const auto path = graph.add_node(node::light_path, "Incident ray");
+    const auto pack = graph.add_node(node::combine_xyz, "Pack");
+    const auto color = graph.add_node(node::vector_to_color, "RGB");
+    const auto emit = graph.add_node(node::emission, "Emission");
+    if (!graph.connect({path, "IsCameraRay"}, pack, "X") ||
+        !graph.connect({path, "IsGlossyRay"}, pack, "Y") ||
+        !graph.connect({path, "RayDepth"}, pack, "Z") ||
+        !graph.connect({pack, "Vector"}, color, "Vector") ||
+        !graph.connect({color, "Color"}, emit, "Color") ||
+        !graph.set_input(emit, "Strength", c::SocketValue::floating(1.0f))) {
+      return false;
+    }
+    graph.set_root(c::ShaderDomain::surface, c::OutputRef{emit, "Closure"});
+    scene.materials.at(c::MaterialId{4u}).shader = std::move(graph);
+    const auto plate = [&](unsigned id, unsigned material, float z, float side) {
+      scene.geometries.emplace(c::GeometryId{id}, make_quad(
+          {{{-8.f * side, -8.f, z}, {8.f * side, -8.f, z},
+            {8.f * side, 8.f, z}, {-8.f * side, 8.f, z}}}, c::MaterialId{material}));
+      scene.instances.emplace(c::InstanceId{id},
+          c::InstanceDesc{.geometry = c::GeometryId{id},
+                          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = id - 1u}});
+    };
+    if (reflected) {
+      scene.materials.at(c::MaterialId{1u}).shader =
+          psycles::test_support::cornell::glossy_graph({1.f, 1.f, 1.f}, 0.f);
+      plate(1u, 1u, 0.f, 1.f);
+      plate(2u, 4u, 5.f, -1.f);
+    } else {
+      plate(1u, 4u, 0.f, 1.f);
+    }
+    const auto compiled = engine.compile_scene(scene);
+    if (!compiled.ok()) { return false; }
+    for (const auto *plugin : {"path", "bdpt", "pssmlt", "mmlt"}) {
+      const c::IntegratorConfig cfg{.plugin_name = plugin, .mlt_bootstrap_samples = 4096u,
+                                    .mlt_num_chains = 128u};
+      std::vector<float> rgba;
+      if (!render_with(scheduler, device, *compiled.scene, cfg, 16u, 12u, 64u, 2u, rgba)) {
+        return false;
+      }
+      const auto rgb = mean_rgb(rgba);
+      std::cout << plugin << " reflected=" << reflected << " mean="
+                << rgb[0] << "," << rgb[1] << "," << rgb[2] << '\n';
+      // One strategy contributes to the specular case, selected randomly
+      // by MMLT. The two emitting channels must still be equal per pixel.
+      const double tolerance = reflected && std::string_view{plugin} == "mmlt" ? .06 : 2.e-4;
+      if (std::abs(rgb[0] - double(!reflected)) > tolerance ||
+          std::abs(rgb[1] - double(reflected)) > tolerance ||
+          std::abs(rgb[2] - double(reflected)) > tolerance ||
+          std::abs(rgb[1] - rgb[2]) > 1.e-6) { return false; }
+    }
+  }
+  return true;
+}
+
 void write_ppm(const std::string &path,
                const std::vector<float> &rgba,
                std::uint32_t width,
@@ -645,6 +708,10 @@ int main(int argc, char **argv) {
       {.next_event_estimation = true, .scheduler = b::PathScheduler::megakernel}};
 
   const std::string_view test = argc > 2 ? argv[2] : "";
+  if (test == "light_path") {
+    return check_light_path(device, compiler_backend,
+        is_cpu ? b::PathScheduler::megakernel : b::PathScheduler::wavefront_staged) ? 0 : 42;
+  }
   if (test == "veach_proposals") {
     for (bool glass : {false, true}) {
       const auto compiled = compiler_backend.compile_scene(make_cornell_box(glass));

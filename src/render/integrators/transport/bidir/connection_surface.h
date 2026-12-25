@@ -12,14 +12,12 @@ struct ConnectionEvaluation {
   Float previous_pdf = 0.0f;
 };
 
-// The scalar and buffered walks use the recorded point. The transposed
-// wavefront path reconstructs it from the triangle, as in its original SVM
-// callback. This choice is resolved while recording the shader.
+// Connections replay the recorded incident position, length and shader
+// history for both local and transposed vertex storage.
 struct ConnectionSurface {
   const std::shared_ptr<SceneData> &scene;
   const BidirSurfaceContext &context;
   const Var<RenderKernelParameters> &params;
-  bool use_recorded_position;
 
   // A camera splat obtains the sensor PDF from the camera model separately.
   [[nodiscard]] ConnectionEvaluation evaluate(

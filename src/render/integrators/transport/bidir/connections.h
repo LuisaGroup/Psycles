@@ -31,7 +31,7 @@ struct ConnectionRecorder {
   const Vertices &cam_verts;
   const Vertices &light_verts;
   bool apply_mis;
-  ConnectionSurface surface{scene, surf_ctx, params, /*use_recorded_position=*/!deferred};
+  ConnectionSurface surface{scene, surf_ctx, params};
 
   template<typename Weight, typename Emit, typename... Args>
   void submit(const ConnectionSegment &edge, Weight weighted, Emit emit, const Args &...args) const noexcept {

@@ -57,8 +57,10 @@ inline Float3 veach_trace_direct_sample(
       Bool next_is_delta = false;
       Bool do_bsdf_cont = false;
 
-      bidir_with_ray_hit_svm(
-          scene, surf_ctx, params, ray0, inst0, prim0, bary0, hit_t0,
+      const auto camera_history = SurfaceHistory::camera();
+      SurfaceHistory bounce_history{0u};
+      visit_surface_hit(
+          scene, surf_ctx, params, ray0, inst0, prim0, bary0, hit_t0, camera_history,
           [&](shaders::ShaderData &sd,
               const shaders::ClosurePool &pool,
               const shaders::TransformState &transforms,
@@ -106,6 +108,7 @@ inline Float3 veach_trace_direct_sample(
                 next_beta = bs.weight;
                 next_pdf = bs.pdf_w;
                 next_is_delta = bs.is_delta;
+                bounce_history = camera_history.scatter(bs.label, sd.flag);
                 do_bsdf_cont = true;
               };
             };
@@ -141,8 +144,8 @@ inline Float3 veach_trace_direct_sample(
         $else {
           if (may_have_emissive_mesh) {
             const Float hit_t1 = hit1->committed_ray_t;
-            bidir_with_ray_hit_svm(
-                scene, surf_ctx, params, ray1, hit1.inst, hit1.prim, hit1.bary, hit_t1,
+            visit_surface_hit(
+                scene, surf_ctx, params, ray1, hit1.inst, hit1.prim, hit1.bary, hit_t1, bounce_history,
                 [&](shaders::ShaderData &sd,
                     const shaders::ClosurePool &,
                     const shaders::TransformState &transforms,

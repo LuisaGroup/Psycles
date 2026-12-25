@@ -27,13 +27,10 @@ ConnectionEvaluation ConnectionSurface::evaluate(
       result.previous_pdf = bidir_convert_pdf(back.pdf_w, from, previous);
     };
   };
-  if (use_recorded_position) {
-    bidir_with_surface_svm_at(scene, context, params, from.p, from.inst_id,
-                              from.prim_id, from.bary, from.wo, shade);
-  } else {
-    bidir_with_surface_svm(scene, context, params, from.inst_id,
-                           from.prim_id, from.bary, from.wo, shade);
-  }
+  const Float3 origin = from.p + from.wo * from.incident_distance;
+  const auto ray = make_ray(origin, -from.wo, 0.0f, kInfDist);
+  visit_surface_hit(scene, context, params, ray, from.inst_id, from.prim_id, from.bary,
+                    from.incident_distance, SurfaceHistory{from.incident_history}, shade);
   return result;
 }
 

@@ -100,8 +100,11 @@ struct SurfaceStep {
     vertex.light_dist_idx = kInvalidId;
     vertex.spec_eta = 1.0f;
 
-    bidir_with_ray_hit_svm(
-        scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance,
+    const SurfaceHistory history{edge.previous.scattered_history};
+    vertex.incident_history = history.bits;
+    vertex.incident_distance = distance;
+    visit_surface_hit(
+        scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance, history,
         [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
             const shaders::TransformState &transforms,
             const shaders::TriangleVertices &verts,
@@ -144,6 +147,7 @@ struct SurfaceStep {
                 beta = weight;
                 pdf = bs.pdf_w;
                 vertex.spec_eta = bs.eta;
+                vertex.scattered_history = history.scatter(bs.label, sd.flag).bits;
                 $if(bs.is_delta) {
                   const UInt delta = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
                   vertex.packed_type_flags = pack_type_flags(kVertSurface, flags | delta);

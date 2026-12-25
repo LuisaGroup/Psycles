@@ -118,9 +118,7 @@ void eval_surface_svm_nodes(
       svm_policy.strategy);
 }
 
-} // namespace
-
-void bidir_with_ray_hit_svm(
+void visit_surface(
     const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters,
@@ -129,12 +127,7 @@ void bidir_with_ray_hit_svm(
     UInt prim_id,
     Float2 bary,
     Float hit_t,
-    const std::function<void(shaders::ShaderData &,
-                             const shaders::ClosurePool &,
-                             const shaders::TransformState &,
-                             const shaders::TriangleVertices &,
-                             const shaders::TriangleNormals &,
-                             Bool backfacing)> &callback) noexcept {
+    const shaders::PathState &state, const SurfaceCallback &callback) noexcept {
   shaders::ClosurePool closures{ctx.closure_cap, ctx.pool_opts};
   shaders::TriangleVertices vertices{};
   shaders::TriangleNormals normals{};
@@ -146,12 +139,36 @@ void bidir_with_ray_hit_svm(
   auto &sd = setup.shader_data;
   sd.closure = &closures;
   const Bool backfacing = (sd.flag & static_cast<unsigned>(abi::SD_BACKFACING)) != 0u;
+  eval_surface_svm_nodes(scene, ctx, setup.transforms, sd, state);
+  callback(sd, closures, setup.transforms, vertices, normals, backfacing);
+}
+
+} // namespace
+
+void visit_surface_hit(
+    const std::shared_ptr<SceneData> &scene, const BidirSurfaceContext &ctx,
+    const Var<RenderKernelParameters> &parameters, const Var<luisa::compute::Ray> &ray,
+    UInt instance, UInt primitive, Float2 bary, Float distance, const SurfaceHistory &history,
+    const SurfaceCallback &callback) noexcept {
+  visit_surface(scene, ctx, parameters, ray, instance, primitive, bary, distance,
+                history.shader_state(), callback);
+}
+
+void bidir_with_ray_hit_svm(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &ctx,
+    const Var<RenderKernelParameters> &parameters,
+    const Var<luisa::compute::Ray> &ray,
+    UInt inst_id,
+    UInt prim_id,
+    Float2 bary,
+    Float hit_t,
+    const SurfaceCallback &callback) noexcept {
   const shaders::PathState state{
       UInt{shaders::path_ray_visibility_camera | shaders::path_ray_visibility_diffuse |
            shaders::path_ray_visibility_glossy | shaders::path_ray_visibility_transmit},
       0u, 1u, 0u, 0u, 0u, 0u, 0u};
-  eval_surface_svm_nodes(scene, ctx, setup.transforms, sd, state);
-  callback(sd, closures, setup.transforms, vertices, normals, backfacing);
+  visit_surface(scene, ctx, parameters, ray, inst_id, prim_id, bary, hit_t, state, callback);
 }
 
 void bidir_with_surface_svm_at(
@@ -163,12 +180,7 @@ void bidir_with_surface_svm_at(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const std::function<void(shaders::ShaderData &,
-                             const shaders::ClosurePool &,
-                             const shaders::TransformState &,
-                             const shaders::TriangleVertices &,
-                             const shaders::TriangleNormals &,
-                             Bool backfacing)> &callback) noexcept {
+    const SurfaceCallback &callback) noexcept {
   $if((inst_id != kInvalidId) & (prim_id != kInvalidId)) {
     const Float3 w = safe_normalize(wi_world);
     const auto synth_ray = make_ray(world_p + w, -w, 0.0f, kInfDist);
@@ -184,12 +196,7 @@ void bidir_with_surface_svm(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const std::function<void(shaders::ShaderData &,
-                             const shaders::ClosurePool &,
-                             const shaders::TransformState &,
-                             const shaders::TriangleVertices &,
-                             const shaders::TriangleNormals &,
-                             Bool backfacing)> &callback) noexcept {
+    const SurfaceCallback &callback) noexcept {
   $if((inst_id != kInvalidId) & (prim_id != kInvalidId)) {
     const Float3 p = bidir_triangle_world_pos(scene, inst_id, prim_id, bary);
     bidir_with_surface_svm_at(scene, ctx, parameters, p, inst_id, prim_id, bary, wi_world, callback);
@@ -221,6 +228,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
           out.weight = max(w, make_float3(0.0f));
           out.pdf_w = ev.pdf;
           out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+          out.label = s.label;
           out.is_delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
           out.is_transmit = (s.label & cc::label_transmit) != 0u;
           out.valid = true;
@@ -290,6 +298,7 @@ Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
         out.weight = max(s.evaluation.sum / s.evaluation.pdf, make_float3(0.0f));
         out.pdf_w = s.evaluation.pdf;
         out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+        out.label = s.label;
         out.is_delta = true;
         out.is_transmit = through;
         out.valid = is_finite3(out.weight) & !is_black(out.weight);
@@ -333,6 +342,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
           out.weight = max(w, make_float3(0.0f));
           out.pdf_w = s.evaluation.pdf;
           out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+          out.label = s.label;
           out.is_delta = true;
           out.is_transmit = want_transmit;
           out.valid = true;

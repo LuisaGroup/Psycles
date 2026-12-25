@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "history.h"
 #include "light.h"
 
 namespace psycles::render::detail::bidir {
@@ -39,6 +40,7 @@ inline void set_light_endpoint(Var<BidirVertexGpu> &v, const LightSample &sample
     const Var<BidirCameraParams> &cam, const Var<BidirCameraRay> &cam_ray) noexcept {
   Var<BidirVertexGpu> v0{};
   set_camera_endpoint(v0, cam, cam_ray.origin);
+  v0.scattered_history = SurfaceHistory::camera().bits;
   v0.wo = make_float3(0.0f);
   v0.beta = make_float3(1.0f);
   v0.pdf_fwd = 1.0f;
@@ -63,6 +65,7 @@ inline void start_emitter(const std::shared_ptr<SceneData> &scene, const BidirLi
     $if(is_finite3(beta0) & !is_black(beta0)) {
       Var<BidirVertexGpu> lv0{};
       set_light_endpoint(lv0, le, le.origin, le.ng);
+      lv0.scattered_history = SurfaceHistory::emitter().bits;
       lv0.wo = le.dir;
       lv0.beta = beta0;
       lv0.pdf_rev = 0.0f;

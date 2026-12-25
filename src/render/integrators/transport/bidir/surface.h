@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.h"
+#include "history.h"
 #include "../../../surfaces/mixture.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
@@ -12,6 +13,7 @@ struct BidirBsdfSample {
   luisa::float3 weight{}; // f * cos / pdf (already adjoint-corrected if importance)
   float pdf_w{};
   float eta{1.0f};
+  luisa::uint label{};
   bool is_delta{};
   bool is_transmit{};
   bool valid{};
@@ -37,7 +39,7 @@ struct BidirDiffGeom {
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfSample,
-             wo, weight, pdf_w, eta, is_delta, is_transmit, valid){};
+             wo, weight, pdf_w, eta, label, is_delta, is_transmit, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfEval,
              f_cos, pdf_w){};
@@ -60,6 +62,18 @@ struct BidirSurfaceContext {
                       CameraProjection projection) noexcept;
 };
 
+using SurfaceCallback = std::function<void(
+    shaders::ShaderData &, const shaders::ClosurePool &, const shaders::TransformState &,
+    const shaders::TriangleVertices &, const shaders::TriangleNormals &, Bool)>;
+
+// Replay the material with a specific incident ray. The storage of closures
+// and attributes ends with the callback and does not cross a suspension.
+void visit_surface_hit(
+    const std::shared_ptr<SceneData> &scene, const BidirSurfaceContext &ctx,
+    const Var<RenderKernelParameters> &parameters, const Var<luisa::compute::Ray> &ray,
+    UInt instance, UInt primitive, Float2 bary, Float distance, const SurfaceHistory &history,
+    const SurfaceCallback &callback) noexcept;
+
 // Compute world-space triangle position for (inst, prim, bary).
 [[nodiscard]] Float3 bidir_triangle_world_pos(
     const std::shared_ptr<SceneData> &scene,
@@ -77,12 +91,7 @@ void bidir_with_surface_svm_at(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const std::function<void(shaders::ShaderData &,
-                             const shaders::ClosurePool &,
-                             const shaders::TransformState &,
-                             const shaders::TriangleVertices &,
-                             const shaders::TriangleNormals &,
-                             Bool backfacing)> &callback) noexcept;
+    const SurfaceCallback &callback) noexcept;
 
 // Evaluate Cycles SVM shader at a surface hit and pass populated ShaderData & ClosurePool to callback.
 void bidir_with_surface_svm(
@@ -93,12 +102,7 @@ void bidir_with_surface_svm(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const std::function<void(shaders::ShaderData &,
-                             const shaders::ClosurePool &,
-                             const shaders::TransformState &,
-                             const shaders::TriangleVertices &,
-                             const shaders::TriangleNormals &,
-                             Bool backfacing)> &callback) noexcept;
+    const SurfaceCallback &callback) noexcept;
 
 // Same, taking a concrete ray + hit distance (used when tracing primary/bounce rays).
 void bidir_with_ray_hit_svm(
@@ -110,12 +114,7 @@ void bidir_with_ray_hit_svm(
     UInt prim_id,
     Float2 bary,
     Float hit_t,
-    const std::function<void(shaders::ShaderData &,
-                             const shaders::ClosurePool &,
-                             const shaders::TransformState &,
-                             const shaders::TriangleVertices &,
-                             const shaders::TriangleNormals &,
-                             Bool backfacing)> &callback) noexcept;
+    const SurfaceCallback &callback) noexcept;
 
 [[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_sample(
     const BidirSurfaceContext &ctx,
