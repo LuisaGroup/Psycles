@@ -205,6 +205,67 @@ end
     }
 }
 
+void check_output_selection() {
+    scene::ShaderGraph graph;
+    const osl::ScriptNode script{
+        .name = "choices",
+        .bytecode = R"oso(OpenShadingLanguage 1.00
+shader choices
+oparam color Tint 0 0 0
+oparam closure color Sheet
+oparam closure color Fog
+oparam closure color Glow
+local closure color phase
+const string clear "transparent"
+const string ray "rayleigh"
+const string emit "emission"
+const color color_value 0.125 0.25 0.5
+code ___main___
+    assign Tint color_value
+    closure Sheet clear
+    closure phase ray
+    mul Fog phase color_value
+    closure Glow emit
+end
+)oso",
+        .inputs = {},
+        .outputs = {{"Tint", SocketType::color}, {"Sheet", SocketType::closure},
+                    {"Fog", SocketType::volume_closure}, {"Glow", SocketType::closure}},
+        .strings = {}};
+    const auto node = script.add_to(graph, "Mixed outputs");
+    const auto emission = graph.add_node(compiler::node_type::emission, "Emit");
+    require(graph.connect({node, "Tint"}, emission, "Color"), "cannot route numeric output");
+    graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{emission, "Closure"});
+    const auto numeric = compile(graph);
+    require(numeric.table.osl_scripts.size() == 1u && !numeric.table.osl_scripts.front().closure_output &&
+                numeric.shader_metadata.at(0u).num_closures == 0u,
+            "unused OSL outputs must not allocate or emit closures");
+
+    graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{node, "Sheet"});
+    graph.set_root(scene::ShaderDomain::volume, scene::OutputRef{node, "Fog"});
+    const auto separate = compile(graph);
+    const auto &meta = separate.shader_metadata.at(0u);
+    require(meta.num_closures == 33u && meta.surface_num_closures == 1u,
+            "surface and volume outputs did not get independent budgets");
+    const auto &entries = separate.table.osl_scripts;
+    require(entries.size() == 2u, "expected separate OSL entry points");
+    for (const auto &entry : entries) {
+        const auto name = entry.closure_output == compiler::svm::SHADER_TYPE_SURFACE ? "Sheet" : "Fog";
+        require(entry.closure_output && entry.params.size() == 1u &&
+                    entry.params.front().kind == osl::ParamKind::closure &&
+                    entry.params.front().is_output && entry.params.front().name == name,
+                "OSL entry selected another closure socket");
+    }
+
+    const auto mix = graph.add_node(compiler::node_type::mix_closure, "Mix");
+    require(graph.connect({node, "Sheet"}, mix, "A") && graph.connect({node, "Glow"}, mix, "B") &&
+                graph.set_input(mix, "Factor", scene::SocketValue::floating(0.25f)), "cannot mix OSL outputs");
+    graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{mix, "Closure"});
+    const auto mixed = compile(graph);
+    require(mixed.table.osl_scripts.size() == 3u && mixed.shader_metadata.at(0u).num_closures == 33u,
+            "independently weighted OSL outputs collapsed into one node");
+}
+
 void check_closure_domain(scene::ShaderDomain domain, SocketType type) {
     scene::ShaderGraph graph;
     const osl::ScriptNode script{
@@ -266,6 +327,7 @@ int main() {
         check_script_analysis_lifetime();
         check_closure_builtins();
         check_volume_variation();
+        check_output_selection();
         check_closure_domain(scene::ShaderDomain::surface, SocketType::closure);
         check_closure_domain(scene::ShaderDomain::volume, SocketType::volume_closure);
         std::cout << "OSL graph sockets, defaults, strings and closure domains passed\n";

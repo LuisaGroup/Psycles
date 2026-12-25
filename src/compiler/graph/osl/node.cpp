@@ -14,8 +14,75 @@ namespace psycles::compiler::osl {
 using namespace compiler::svm;
 
 ScriptGraphNode::ScriptGraphNode(const GraphProperties &source)
-    : _analysis{analyze_script(string_property(source, "Bytecode").value_or(""))},
-      _has_closure_output{boolean_property(source, "HasClosureOutput").value_or(false)} {}
+    : _analysis{analyze_script(string_property(source, "Bytecode").value_or(""))} {}
+
+namespace {
+
+const GraphOutput *linked_closure(const GraphNode &node) noexcept {
+  for (const auto &out : node.outputs) {
+    if (out.type == GraphSocketType::closure && !out.links.empty()) return &out;
+  }
+  return nullptr;
+}
+
+} // namespace
+
+const GraphOutput *ScriptGraphNode::closure_output() const noexcept {
+  return linked_closure(*this);
+}
+
+const ClosureAnalysis &ScriptGraphNode::closures() const noexcept {
+  if (const auto *out = closure_output()) {
+    if (const auto it = _analysis.outputs.find(out->name); it != _analysis.outputs.end()) {
+      return it->second;
+    }
+  }
+  return _analysis.all;
+}
+
+bool ScriptGraphNode::equals(const GraphNode &other) const noexcept {
+  if (!GraphNode::equals(other)) return false;
+  const auto *a = closure_output();
+  const auto *b = linked_closure(other);
+  return a && b ? a->name == b->name : a == b;
+}
+
+void ScriptGraphNode::expand(LoweredGraph &graph) {
+  // Closure weights attach to a graph node. Give each independently linked
+  // closure its own leaf before Mix propagation. Numeric outputs share their
+  // original evaluation and multiple uses of one closure share one leaf.
+  bool occupied = std::any_of(outputs.begin(), outputs.end(), [](const GraphOutput &out) {
+    return out.type != GraphSocketType::closure && !out.links.empty();
+  });
+  for (auto &out : outputs) {
+    if (out.type != GraphSocketType::closure || out.links.empty()) continue;
+    if (!occupied) {
+      occupied = true;
+      continue;
+    }
+    auto copy_inputs = inputs;
+    for (auto &in : copy_inputs) in.link = nullptr;
+    auto copy_outputs = outputs;
+    for (auto &copy : copy_outputs) copy.links.clear();
+    auto *leaf = graph.add_node(type, label, std::move(copy_inputs),
+                                std::move(copy_outputs), special_type, properties);
+    leaf->origin = origin;
+    for (const auto &input : inputs) {
+      if (input.link && !graph.connect(input.link, leaf->input(input.name))) {
+        graph.reject("OSL cannot reconnect input " + input.name);
+        return;
+      }
+    }
+    const auto users = out.links;
+    graph.disconnect(&out);
+    for (auto *user : users) {
+      if (!graph.connect(leaf->output(out.name), user)) {
+        graph.reject("OSL cannot reconnect closure output " + out.name);
+        return;
+      }
+    }
+  }
+}
 
 ShaderNodeType ScriptGraphNode::shader_node_type() const noexcept {
   return NODE_OSL_SCRIPT;
@@ -38,41 +105,44 @@ bool ScriptGraphNode::has_attribute_dependency() const noexcept {
 
 bool ScriptGraphNode::has_volume_support() const noexcept {
   // Both volume-only sockets and generic emission may reach a volume root.
-  return _has_closure_output;
+  return closure_output() != nullptr;
 }
 
 bool ScriptGraphNode::has_surface_transparent() const noexcept {
-  return _has_closure_output && _analysis.has_bytecode &&
-         (_analysis.has_transparent || _analysis.closure_calls == 0u);
+  if (!closure_output() || !_analysis.has_bytecode) return false;
+  const auto &usage = closures();
+  return usage.has_transparent || usage.closure_calls == 0u;
 }
 
 bool ScriptGraphNode::has_surface_emission() const noexcept {
-  return _has_closure_output && _analysis.has_bytecode &&
-         (_analysis.has_emission || _analysis.closure_calls == 0u);
+  if (!closure_output() || !_analysis.has_bytecode) return false;
+  const auto &usage = closures();
+  return usage.has_emission || usage.closure_calls == 0u;
 }
 
 ClosureBudget ScriptGraphNode::closure_budget() const noexcept {
-  if (!_has_closure_output) { return {}; }
-  if (_analysis.has_medium) {
+  if (!closure_output()) { return {}; }
+  const auto &usage = closures();
+  if (usage.has_medium) {
     // OSL absorption and emission update coefficients without allocating.
-    const auto phases = _analysis.has_loop && _analysis.volume_phases != 0u
-                            ? max_closures : std::min(_analysis.volume_phases, max_closures);
+    const auto phases = _analysis.has_loop && usage.volume_phases != 0u
+                            ? max_closures : std::min(usage.volume_phases, max_closures);
     return ClosureBudget::volume(phases);
   }
-  const auto slots = _analysis.has_loop || _analysis.closure_calls == 0u
-                         ? max_closures : std::min(_analysis.closure_slots, max_closures);
+  const auto slots = _analysis.has_loop || usage.closure_calls == 0u
+                         ? max_closures : std::min(usage.closure_slots, max_closures);
   return {.total = slots, .surface = slots};
 }
 
 ClosureUsage ScriptGraphNode::get_surface_closure_usage() const noexcept {
-  if (!_has_closure_output) { return ClosureUsage::none(); }
+  if (!closure_output()) { return ClosureUsage::none(); }
   ClosureUsage usage{};
   usage.principled_mask = 0u;
   return usage;
 }
 
 std::uint32_t ScriptGraphNode::get_feature() const noexcept {
-  return (_has_closure_output ? kernel_feature_node_emission : 0u) |
+  return (closure_output() ? kernel_feature_node_emission : 0u) |
          (_analysis.has_trace ? kernel_feature_node_raytrace : 0u);
 }
 

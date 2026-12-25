@@ -58,7 +58,8 @@ struct OslClosureBounds {
 };
 
 [[nodiscard]] OslClosureBounds
-analyze_osl_shader_closure_bounds(const lc_osl::Shader &shader) noexcept {
+analyze_osl_shader_closure_bounds(const lc_osl::Shader &shader,
+                                  std::string_view selected) noexcept {
   for (const auto &sym : shader.symbols()) {
     if (sym->is_array() && type_contains_closure(sym->type())) {
       return {};
@@ -137,7 +138,7 @@ analyze_osl_shader_closure_bounds(const lc_osl::Shader &shader) noexcept {
   std::uint32_t total = ci_max;
   for (const auto &sym : shader.symbols()) {
     if (sym->tag() == lc_osl::Symbol::Tag::SYM_OUTPUT_PARAM && sym->is_root() &&
-        sym->type() != nullptr && sym->type()->tag() == lc_osl::Type::Tag::CLOSURE) {
+        sym->identifier() == selected && sym->type() != nullptr && sym->type()->tag() == lc_osl::Type::Tag::CLOSURE) {
       const auto it = sym_max.find(sym->identifier());
       if (it != sym_max.end()) {
         total = std::min<std::uint32_t>(max_closures, total + it->second);
@@ -1749,14 +1750,21 @@ protected:
   LUISA_ASSERT(shader != nullptr,
                "Failed to parse exported .oso bytecode for OSL script '{}'.",
                script.script_name);
-  const auto bounds = analyze_osl_shader_closure_bounds(*shader);
+  std::string_view selected;
+  for (const auto &param : script.params) {
+    if (param.is_output && param.kind == ParamKind::closure) {
+      selected = param.name;
+      break;
+    }
+  }
+  const auto bounds = analyze_osl_shader_closure_bounds(*shader, selected);
 
   lc_osl::ShaderGroup group;
   const std::uint32_t layer =
       group.add_layer(script.script_name, shader.get());
   for (const auto &p : script.params) {
     if (p.is_output) {
-      if (p.kind != ParamKind::closure && p.kind != ParamKind::string) {
+      if (p.kind != ParamKind::string) {
         group.mark_output(layer, p.name, p.has_derivatives);
       }
       continue;
@@ -1796,16 +1804,6 @@ protected:
       }
     }
   }
-  if (script.closure_output) {
-    for (const auto &sym : shader->symbols()) {
-      if (sym->tag() == lc_osl::Symbol::Tag::SYM_OUTPUT_PARAM &&
-          sym->is_root() && sym->type() != nullptr &&
-          sym->type()->tag() == lc_osl::Type::Tag::CLOSURE) {
-        group.mark_output(layer, sym->identifier(), false);
-      }
-    }
-  }
-
   xir::Module module;
   auto *fn = module.create_callable(nullptr);
   std::string xir_name = "cycles_osl_" + script.script_name;
@@ -1837,7 +1835,16 @@ protected:
                               script.script_name, msg);
   }
   auto ast = xir::xir_to_ast_translate(*fn, {});
-  const auto mask = translator.emitted_closure_mask();
+  // The translator visits instructions for unused outputs too. The graph
+  // already checked the selected socket's domain before binding this call.
+  auto mask = translator.emitted_closure_mask();
+  if (script.closure_output == svm::SHADER_TYPE_VOLUME) {
+    mask &= medium_tags | closure_tag_bit(ClosureTag::emission);
+  } else if (script.closure_output == svm::SHADER_TYPE_SURFACE) {
+    mask &= ~medium_tags;
+  } else {
+    mask = 0u;
+  }
   CompiledScript compiled{
       .ast = std::move(ast),
       .emitted_closure_mask = mask,

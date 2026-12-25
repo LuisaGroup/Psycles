@@ -11,6 +11,14 @@ static_assert(static_cast<std::uint32_t>(ClosureTag::anisotropic_vdf) < 64u);
   return std::uint64_t{1ull} << static_cast<std::uint32_t>(tag);
 }
 
+inline constexpr auto medium_tags =
+    closure_tag_bit(ClosureTag::absorption) |
+    closure_tag_bit(ClosureTag::henyey_greenstein) |
+    closure_tag_bit(ClosureTag::fournier_forand) |
+    closure_tag_bit(ClosureTag::draine) |
+    closure_tag_bit(ClosureTag::rayleigh) |
+    closure_tag_bit(ClosureTag::anisotropic_vdf);
+
 struct CompiledScript {
   luisa::shared_ptr<const luisa::compute::detail::FunctionBuilder> ast;
   std::uint64_t emitted_closure_mask{0ull};

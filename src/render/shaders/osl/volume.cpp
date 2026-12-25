@@ -88,12 +88,7 @@ void emit_osl_volume(const KernelGlobals &kg, ShaderData &sd, const PathState &p
                      const compiler::osl::CompiledScript &compiled,
                      const EvaluationTransition &transition) noexcept {
   constexpr auto emission = closure_tag_bit(ClosureTag::emission);
-  constexpr auto media = closure_tag_bit(ClosureTag::absorption) |
-                         closure_tag_bit(ClosureTag::henyey_greenstein) |
-                         closure_tag_bit(ClosureTag::fournier_forand) |
-                         closure_tag_bit(ClosureTag::draine) |
-                         closure_tag_bit(ClosureTag::rayleigh) |
-                         closure_tag_bit(ClosureTag::anisotropic_vdf);
+  constexpr auto media = compiler::osl::medium_tags;
   const auto tags = compiled.emitted_closure_mask;
   if ((tags & ~(media | emission)) != 0u) {
     transition.unsupported();

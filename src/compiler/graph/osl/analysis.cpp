@@ -72,12 +72,54 @@ namespace {
   return 2u;
 }
 
+ClosureAnalysis describe_closure(const std::string &resolved_name) {
+  ClosureAnalysis result;
+  result.closure_calls = 1u;
+  const auto medium = volume_closure(resolved_name);
+  if (medium) {
+    result.has_medium = true;
+    if (medium->tag != ClosureTag::absorption) {
+      result.volume_phases = 1u;
+    }
+  } else if (resolved_name != "emission" && resolved_name != "background") {
+    result.closure_slots = oso_closure_slot_cost(resolved_name);
+  }
+  if (resolved_name == "transparent" || resolved_name == "transparent_bsdf") {
+    result.has_transparent = true;
+  } else if (resolved_name == "emission" || resolved_name == "background") {
+    result.has_emission = true;
+  }
+  if (medium || resolved_name == "medium_vdf") {
+    result.invalid_surface_closure = resolved_name;
+  }
+  if (!medium && resolved_name != "emission") {
+    result.invalid_volume_closure = resolved_name.empty() ? "<dynamic>" : resolved_name;
+  }
+  return result;
+}
+
+ClosureAnalysis combine(ClosureAnalysis a, const ClosureAnalysis &b) {
+  if (a.invalid_surface_closure.empty()) a.invalid_surface_closure = b.invalid_surface_closure;
+  if (a.invalid_volume_closure.empty()) a.invalid_volume_closure = b.invalid_volume_closure;
+  a.closure_calls = std::min(max_closures, a.closure_calls + b.closure_calls);
+  a.closure_slots = std::min(max_closures, a.closure_slots + b.closure_slots);
+  a.volume_phases = std::min(max_closures, a.volume_phases + b.volume_phases);
+  a.has_medium |= b.has_medium;
+  a.has_transparent |= b.has_transparent;
+  a.has_emission |= b.has_emission;
+  return a;
+}
+
 } // namespace
 
 ScriptAnalysis analyze_script(std::string_view oso) {
   ScriptAnalysis scan;
   scan.has_bytecode = !oso.empty();
   std::unordered_map<std::string, std::string> string_consts;
+  // Track only values proven by straight-line closure arithmetic. For a
+  // branch, loop or unrecognized closure write retain the whole-script bound.
+  std::unordered_map<std::string_view, ClosureAnalysis> values;
+  bool precise = true;
   bool in_code_section = false;
   std::uint32_t code_pc = 0u;
   auto add_attr = [&](std::string attr) {
@@ -170,6 +212,33 @@ ScriptAnalysis analyze_script(std::string_view oso) {
          head != "add" && head != "assign" && head != "end" && head != "code")) {
       scan.uniform_expression = false;
     }
+    if (!in_code_section && head_idx + 3u < tokens.size() &&
+        tokens[head_idx + 1u] == "closure" && tokens[head_idx + 2u] == "color") {
+      values.try_emplace(tokens[head_idx + 3u]);
+    }
+    if (in_code_section && head_idx + 1u < tokens.size() &&
+        head != "closure" && head != "code") {
+      if (head == "if" || head == "jump" || head == "break" ||
+          head == "continue" || head == "return" || head == "exit") {
+        precise = false;
+      }
+      if (auto dst = values.find(tokens[head_idx + 1u]); dst != values.end()) {
+        const auto input = [&](std::size_t offset) {
+          const auto i = head_idx + offset;
+          if (i < tokens.size()) {
+            if (const auto it = values.find(tokens[i]); it != values.end()) return it->second;
+          }
+          return ClosureAnalysis{};
+        };
+        if (head == "assign") {
+          dst->second = input(2u);
+        } else if (head == "mul" || head == "add") {
+          dst->second = combine(input(2u), input(3u));
+        } else {
+          precise = false;
+        }
+      }
+    }
     if ((head == "param" || head == "oparam") &&
         head_idx + 2u < tokens.size()) {
       std::string_view type_tok = tokens[head_idx + 1u];
@@ -205,7 +274,6 @@ ScriptAnalysis analyze_script(std::string_view oso) {
           std::string{tokens[head_idx + 2u]},
           unquote_oso_string(tokens[head_idx + 3u]));
     } else if (head == "closure") {
-      ++scan.closure_calls;
       std::string resolved_name;
       if (head_idx + 2u < tokens.size()) {
         const auto name_tok = tokens[head_idx + 2u];
@@ -216,25 +284,10 @@ ScriptAnalysis analyze_script(std::string_view oso) {
           resolved_name = it->second;
         }
       }
-      const auto medium = volume_closure(resolved_name);
-      if (medium) {
-        scan.has_medium = true;
-        if (medium->tag != ClosureTag::absorption) {
-          ++scan.volume_phases;
-        }
-      } else if (resolved_name != "emission" && resolved_name != "background") {
-        scan.closure_slots += oso_closure_slot_cost(resolved_name);
-      }
-      if (resolved_name == "transparent" || resolved_name == "transparent_bsdf") {
-        scan.has_transparent = true;
-      } else if (resolved_name == "emission" || resolved_name == "background") {
-        scan.has_emission = true;
-      }
-      if ((medium || resolved_name == "medium_vdf") && scan.invalid_surface_closure.empty()) {
-        scan.invalid_surface_closure = resolved_name;
-      }
-      if (!medium && resolved_name != "emission" && scan.invalid_volume_closure.empty()) {
-        scan.invalid_volume_closure = resolved_name.empty() ? "<dynamic>" : resolved_name;
+      const auto entry = describe_closure(resolved_name);
+      scan.all = combine(std::move(scan.all), entry);
+      if (head_idx + 1u < tokens.size()) {
+        values.insert_or_assign(tokens[head_idx + 1u], entry);
       }
     } else if (head == "trace") {
       scan.has_trace = true;
@@ -271,6 +324,14 @@ ScriptAnalysis analyze_script(std::string_view oso) {
     }
     if (in_code_section && head != "code") {
       ++code_pc;
+    }
+  }
+  if (precise && !scan.has_loop && !values.contains("Ci")) {
+    for (const auto &[name, param] : scan.params) {
+      if (!param.is_output || param.kind != ParamKind::closure) continue;
+      if (const auto it = values.find(name); it != values.end() && it->second.closure_calls) {
+        scan.outputs.emplace(name, it->second);
+      }
     }
   }
   return scan;

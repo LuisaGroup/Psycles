@@ -48,10 +48,12 @@ void ScriptGraphNode::compile(SVMCompiler &compiler) {
   binding.script_name =
       std::string{string_property(this, "ScriptName").value_or("osl_script")};
   binding.oso_bytecode = std::string{*oso};
-  if (_has_closure_output) {
+  const auto *closure = closure_output();
+  if (closure) {
     const bool volume = compiler.output_type() == SHADER_TYPE_VOLUME;
-    const auto &invalid = volume ? _analysis.invalid_volume_closure
-                                 : _analysis.invalid_surface_closure;
+    const auto &usage = closures();
+    const auto &invalid = volume ? usage.invalid_volume_closure
+                                 : usage.invalid_surface_closure;
     if (!invalid.empty()) {
       compiler.fail(binding.script_name + ": unsupported OSL " +
                     (volume ? "volume" : "surface") + " closure '" + invalid + "'");
@@ -119,7 +121,16 @@ void ScriptGraphNode::compile(SVMCompiler &compiler) {
   }
 
   for (const auto &out : outputs) {
-    if (out.links.empty() || out.type == GraphSocketType::closure) {
+    if (out.links.empty()) continue;
+    if (out.type == GraphSocketType::closure) {
+      // Closure parameters identify the live output in the callable cache.
+      // They use a closure list, never an SVM stack slot.
+      ParamBinding param;
+      param.name = out.name;
+      param.kind = ParamKind::closure;
+      param.is_output = true;
+      param.is_linked = true;
+      binding.params.push_back(std::move(param));
       continue;
     }
     ParamBinding param;
@@ -162,8 +173,7 @@ void ScriptGraphNode::compile(SVMCompiler &compiler) {
 
   const auto script_id = compiler.add_osl_script(std::move(binding));
   const auto mix_weight_offset =
-      _has_closure_output ? compiler.closure_mix_weight_offset()
-                         : SVM_STACK_INVALID;
+      closure ? compiler.closure_mix_weight_offset() : SVM_STACK_INVALID;
   compiler.add_node(
       this, NODE_OSL_SCRIPT,
       SVMNodeOslScript{

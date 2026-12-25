@@ -17,11 +17,14 @@ class ScriptGraphNode final : public svm::GraphNode {
   // Graph feature discovery precedes expansion. Analyze the original bytecode
   // at construction so attributes, slot planning and SVM emission agree.
   const ScriptAnalysis _analysis;
-  const bool _has_closure_output;
+  [[nodiscard]] const svm::GraphOutput *closure_output() const noexcept;
+  [[nodiscard]] const ClosureAnalysis &closures() const noexcept;
 
 public:
   explicit ScriptGraphNode(const svm::GraphProperties &properties);
 
+  void expand(svm::LoweredGraph &graph) override;
+  [[nodiscard]] bool equals(const svm::GraphNode &other) const noexcept override;
   [[nodiscard]] svm::ShaderNodeType shader_node_type() const noexcept override;
   [[nodiscard]] bool has_spatial_varying() const noexcept override;
   [[nodiscard]] bool has_volume_spatial_varying() const noexcept override;
