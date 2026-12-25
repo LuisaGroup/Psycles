@@ -8,6 +8,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -29,6 +30,11 @@ class ChannelResolutionTests(unittest.TestCase):
         cls.comparison = load_module(
             pathlib.Path(sys.argv[1]).resolve()
         )
+
+    def test_rejects_blender_argument_prefix(self) -> None:
+        with patch.object(sys, "argv", ["compare_cycles.py", "--", "scene.exr", "out.json", "Combined=a.exr"]):
+            with self.assertRaisesRegex(SystemExit, "expected: cycles.exr"):
+                self.comparison._main()
 
     def test_flat_exr_combined_channels(self) -> None:
         self.assertEqual(

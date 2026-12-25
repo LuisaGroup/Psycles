@@ -255,10 +255,7 @@ def _arguments() -> argparse.Namespace:
         "--psycles-schedulers",
         type=_scheduler_list,
         default=(),
-        help=(
-            "optional comma-separated scheduler matrix; when omitted, "
-            "the renderer's legacy default scheduler is used"
-        ),
+        help="Optional comma-separated scheduler list. Defaults to the renderer's scheduler.",
     )
     parser.add_argument(
         "--wavefront-execution-block-size",
