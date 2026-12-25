@@ -102,7 +102,7 @@ def run(args):
         if mode == "flat":
             cmd.append("--no-light-tree")
         (d / "command.json").write_text(json.dumps(cmd))
-        env = dict(os.environ, PSYCLES_SAMPLE_AUDIT="1", PSYCLES_SVM_BACKEND="vm")
+        env = dict(os.environ, PSYCLES_SAMPLE_AUDIT="1", PSYCLES_SVM_BACKEND="bytecode_vm")
         with (d / "run.log").open("wb") as log:
             subprocess.run(cmd, cwd=d, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
         assert "expected=128 pixels=24576 mismatched=0" in (d / "run.log").read_text(errors="replace")

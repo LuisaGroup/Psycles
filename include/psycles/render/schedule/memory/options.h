@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,6 +13,30 @@ enum class VirtualTexturePrepackMode : std::uint8_t {
   memory = 1u,
   disk = 2u,
 };
+
+namespace detail {
+
+// Parse the same spelling that runtime statistics report. No integer
+// ordinals are accepted at the process boundary.
+template<typename T>
+[[nodiscard]] constexpr std::optional<T> parse_memory_option(
+    std::string_view text, std::string_view (*name)(T) noexcept,
+    std::initializer_list<T> choices) noexcept {
+  for (const auto choice : choices) {
+    if (text == name(choice)) return choice;
+  }
+  return std::nullopt;
+}
+
+} // namespace detail
+
+[[nodiscard]] constexpr std::optional<VirtualTexturePrepackMode>
+parse_virtual_texture_prepack_mode(std::string_view text) noexcept {
+  if (text == "off") return VirtualTexturePrepackMode::off;
+  if (text == "memory") return VirtualTexturePrepackMode::memory;
+  if (text == "disk") return VirtualTexturePrepackMode::disk;
+  return std::nullopt;
+}
 
 enum class VirtualTextureCopyQueueMode : std::uint8_t {
   off = 0u,
@@ -34,6 +59,14 @@ virtual_texture_copy_queue_mode_name(
     return "staged_shader";
   }
   return "off";
+}
+
+[[nodiscard]] constexpr std::optional<VirtualTextureCopyQueueMode>
+parse_virtual_texture_copy_queue_mode(std::string_view text) noexcept {
+  using Mode = VirtualTextureCopyQueueMode;
+  return detail::parse_memory_option(
+      text, virtual_texture_copy_queue_mode_name,
+      {Mode::off, Mode::direct, Mode::staged, Mode::staged_shader});
 }
 
 enum class VirtualTextureCompressionMode : std::uint8_t {
@@ -65,6 +98,14 @@ virtual_texture_compression_mode_name(
   return "off";
 }
 
+[[nodiscard]] constexpr std::optional<VirtualTextureCompressionMode>
+parse_virtual_texture_compression_mode(std::string_view text) noexcept {
+  using Mode = VirtualTextureCompressionMode;
+  return detail::parse_memory_option(
+      text, virtual_texture_compression_mode_name,
+      {Mode::off, Mode::auto_hq, Mode::auto_compact, Mode::bc7, Mode::bc3, Mode::bc1});
+}
+
 enum class VtGpuBcMode : std::uint8_t {
   auto_select = 0u,
   force_ext = 1u,
@@ -90,6 +131,14 @@ virtual_texture_compression_quality_name(
     return "high";
   }
   return "balanced";
+}
+
+[[nodiscard]] constexpr std::optional<VirtualTextureCompressionQuality>
+parse_virtual_texture_compression_quality(std::string_view text) noexcept {
+  using Mode = VirtualTextureCompressionQuality;
+  return detail::parse_memory_option(
+      text, virtual_texture_compression_quality_name,
+      {Mode::fast, Mode::balanced, Mode::high});
 }
 
 // Mip level selection mode for texture lookups. `mip0` samples base mip 0 only;
@@ -125,6 +174,14 @@ virtual_texture_dstorage_mode_name(
   return "off";
 }
 
+[[nodiscard]] constexpr std::optional<VirtualTextureDStorageMode>
+parse_virtual_texture_dstorage_mode(std::string_view text) noexcept {
+  using Mode = VirtualTextureDStorageMode;
+  return detail::parse_memory_option(
+      text, virtual_texture_dstorage_mode_name,
+      {Mode::off, Mode::staging, Mode::direct_atlas, Mode::auto_select});
+}
+
 [[nodiscard]] constexpr std::string_view
 texture_mip_mode_name(TextureMipMode mode) noexcept {
   switch (mode) {
@@ -136,6 +193,14 @@ texture_mip_mode_name(TextureMipMode mode) noexcept {
     return "anisotropic";
   }
   return "mip0";
+}
+
+[[nodiscard]] constexpr std::optional<TextureMipMode>
+parse_texture_mip_mode(std::string_view text) noexcept {
+  using Mode = TextureMipMode;
+  return detail::parse_memory_option(
+      text, texture_mip_mode_name,
+      {Mode::mip0, Mode::isotropic, Mode::anisotropic});
 }
 
 [[nodiscard]] constexpr bool
@@ -225,6 +290,14 @@ ooc_accel_storage_mode_name(OocAccelStorageMode mode) noexcept {
       return "memory";
   }
   return "auto";
+}
+
+[[nodiscard]] constexpr std::optional<OocAccelStorageMode>
+parse_ooc_accel_storage_mode(std::string_view text) noexcept {
+  using Mode = OocAccelStorageMode;
+  return detail::parse_memory_option(
+      text, ooc_accel_storage_mode_name,
+      {Mode::auto_select, Mode::disk, Mode::memory});
 }
 
 struct OocInstancePartitionOptions {

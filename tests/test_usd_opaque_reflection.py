@@ -172,7 +172,7 @@ def run(args):
     results = {}
     env = os.environ.copy()
     env["PSYCLES_SAMPLE_AUDIT"] = "1"
-    env["PSYCLES_SVM_BACKEND"] = "vm"
+    env["PSYCLES_SVM_BACKEND"] = "bytecode_vm"
 
     def check(tag, center, *, width=None, tol=.012, **params):
         folder = root / tag

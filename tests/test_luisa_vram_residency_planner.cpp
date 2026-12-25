@@ -525,28 +525,80 @@ void test_vt_budget_overrides() {
                 second.intersectable_light_bvh_threshold == 16u,
             "Invalid or cross-session recording overrides");
   }
-  SavedVariable mb{"PSYCLES_VIRTUAL_TEXTURE_CACHE_MB"};
-  SavedVariable alias{"PSYCLES_VT_CACHE_MB"};
-  SavedVariable bytes{"PSYCLES_VIRTUAL_TEXTURE_CACHE_BYTES"};
+  SavedVariable mb{"PSYCLES_VT_CACHE_MB"};
+  SavedVariable bytes{"PSYCLES_VT_CACHE_BYTES"};
+  SavedVariable ooc_mb{"PSYCLES_OOC_ACCEL_BUDGET_MB"};
+  SavedVariable ooc_bytes{"PSYCLES_OOC_ACCEL_BUDGET_BYTES"};
+  SavedVariable host{"PSYCLES_VT_HOST_CACHE_MB"};
+  SavedVariable prepack{"PSYCLES_VT_PREPACK_MB"};
+  SavedVariable archives{"PSYCLES_OOC_ACCEL_HOST_MB"};
+  SavedVariable removed_mb{"PSYCLES_VIRTUAL_TEXTURE_CACHE_MB"};
+  SavedVariable removed_bytes{"PSYCLES_VIRTUAL_TEXTURE_CACHE_BYTES"};
   constexpr std::uint64_t MiB = 1ull << 20u;
   const auto resolve = [](std::uint64_t preset) {
-    b::EngineConfig o{};
-    o.virtual_texture_cache.enabled = true;
-    if (preset) o.virtual_texture_cache.gpu_cache_budget_bytes = preset;
-    b::apply_psycles_env_overrides(o);
-    return o.virtual_texture_cache.gpu_cache_budget_bytes;
+    b::EngineConfig config{};
+    config.virtual_texture_cache.gpu_cache_budget_bytes = preset;
+    config.ooc_accel_cache.gpu_budget_bytes = preset;
+    config.virtual_texture_cache.host_decoded_cache_budget_bytes = preset;
+    config.virtual_texture_cache.host_prepacked_cache_budget_bytes = preset;
+    config.ooc_accel_cache.host_archive_budget_bytes = preset;
+    b::apply_psycles_env_overrides(config);
+    return config;
   };
-  require(resolve(0) == 0 && resolve(512 * MiB) == 512 * MiB,
-          "Explicit API cap or auto default lost");
+  removed_mb.set("29");
+  removed_bytes.set("31");
+  const auto check_caps = [&](std::uint64_t preset, std::uint64_t expected) {
+    const auto config = resolve(preset);
+    require(config.virtual_texture_cache.gpu_cache_budget_bytes == expected &&
+                config.ooc_accel_cache.gpu_budget_bytes == expected,
+            "VT and OOC must resolve device budgets in bytes, then MiB, then the API preset");
+  };
+  check_caps(0, 0);
+  check_caps(512 * MiB, 512 * MiB);
   mb.set("91");
-  require(resolve(512 * MiB) == 91 * MiB, "Long-form environment cap ignored");
-  alias.set("23");
-  require(resolve(0) == 23 * MiB, "Short environment alias ignored");
+  ooc_mb.set("91");
+  check_caps(512 * MiB, 91 * MiB);
   bytes.set("1048577");
-  require(resolve(512 * MiB) == MiB + 1, "Byte override was rounded or ignored");
+  ooc_bytes.set("1048577");
+  check_caps(512 * MiB, MiB + 1);
   bytes.set("0");
-  alias.set("17592186044416");
-  require(resolve(512 * MiB) == 91 * MiB, "Overflowing MiB override forced automatic mode");
+  ooc_bytes.set("0");
+  check_caps(512 * MiB, 91 * MiB);
+  for (const auto *key : {&mb, &ooc_mb, &host, &prepack, &archives}) {
+    key->set("17592186044416");
+  }
+  check_caps(512 * MiB, 512 * MiB);
+  const auto overflow = resolve(1234u);
+  require(overflow.virtual_texture_cache.host_decoded_cache_budget_bytes == 1234u &&
+              overflow.virtual_texture_cache.host_prepacked_cache_budget_bytes == 1234u &&
+              overflow.ooc_accel_cache.host_archive_budget_bytes == 1234u,
+          "Overflowing host budgets must preserve the API preset");
+
+  SavedVariable driver{"PSYCLES_ENABLE_DRIVER_OPTIMIZATION"};
+  SavedVariable removed_driver{"PSYCLES_VULKAN_ENABLE_DRIVER_OPTIMIZATION"};
+  SavedVariable svm{"PSYCLES_SVM_BACKEND"};
+  SavedVariable mip{"PSYCLES_TEXTURE_MIP_MODE"};
+  SavedVariable vt_mip{"PSYCLES_VT_MIP_MODE"};
+  SavedVariable direct_mip{"PSYCLES_DIRECT_MIP_MODE"};
+  removed_driver.set("1");
+  svm.set("vm");
+  const auto clean = resolve(0);
+  require(!clean.tuning.enable_driver_optimization.has_value() &&
+              clean.tuning.svm_backend == b::SvmBackendMode::auto_select,
+          "A removed environment spelling changed the render policy");
+  driver.set("0");
+  svm.set("bytecode_vm");
+  mip.set("anisotropic");
+  vt_mip.set("isotropic");
+  const auto requested = resolve(0);
+  require(requested.tuning.enable_driver_optimization == false &&
+              requested.tuning.svm_backend == b::SvmBackendMode::bytecode_vm &&
+              requested.virtual_texture_cache.mip_mode == b::TextureMipMode::isotropic &&
+              requested.direct_texture_mip_mode == b::TextureMipMode::anisotropic,
+          "A store-specific override must not affect the other store");
+  svm.set("direct_jit");
+  require(resolve(0).tuning.svm_backend == b::SvmBackendMode::direct_jit,
+          "Direct JIT selection was not applied");
 }
 
 void test_pass_budget() {

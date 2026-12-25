@@ -15,7 +15,7 @@ Run either renderer with `--list-devices hip` or `--list-devices dx` to list the
 
 Both renderers accept `--device-index N` for an explicit zero-based choice from the list. A HIP visibility mask changes those indices. With the index omitted, HIP prefers a processor supported by LLVM with a compiled HIPRT traversal wrapper, then a discrete GPU and more memory. Specify `HIPRT_GPU_ARCHS` at configure time if you need to limit the HIP build. Include each deployment processor in that list. DX selects a usable DXR 1.1 adapter with the most dedicated memory when available. Hardware ray tracing requires a compatible driver and backend build.
 
-The Blender add-on chooses from the plugins discovered in the configured runtime directory. Automatic selection prefers GPU plugins, then vector and scalar CPU plugins, then unclassified plugins. Ties use alphabetical order. A manual choice takes precedence. After device creation, scheduler and shader policies use the device's reported execution model, vector width and capabilities. `PSYCLES_ENABLE_DRIVER_OPTIMIZATION` selects driver pipeline optimization on devices supporting that option. The old environment variable remains accepted.
+The Blender add-on chooses from the plugins discovered in the configured runtime directory. Automatic selection prefers GPU plugins, then vector and scalar CPU plugins, then unclassified plugins. Ties use alphabetical order. A manual choice takes precedence. After device creation, scheduler and shader policies use the device's reported execution model, vector width and capabilities. `PSYCLES_ENABLE_DRIVER_OPTIMIZATION` selects driver pipeline optimization on devices supporting that option.
 
 For a diagnostic material override, pass both `--debug-material-match <substring>` and `--debug-material-color <r,g,b>`. The match is explicit and applies to prim or material paths. The old `--debug-foliage-color` spelling also requires a match. Normal USD loads derive material overrides from the bound network, and select cameras and lights by schema and authored visibility.
 
@@ -68,11 +68,24 @@ active format. A smaller fixed value produces a warning.
 
 The CLI applies environment overrides after argument parsing. With only
 `PSYCLES_VT_CACHE=1`, a previously unspecified budget stays automatic.
-Positive values for `PSYCLES_VIRTUAL_TEXTURE_CACHE_MB`,
-`PSYCLES_VT_CACHE_MB`, and `PSYCLES_VIRTUAL_TEXTURE_CACHE_BYTES` take
-precedence in that order, last valid value wins. Embedders choose whether
-to call `apply_psycles_env_overrides`. To reproduce fixed runs keep host
-cache, format, resolution, queue and OOC limits constant as well.
+Both VT and OOC accept a device budget in bytes or MiB. A positive byte
+count takes precedence over MiB. Zero, invalid input and overflow leave
+the next valid setting or the API budget in effect. Host budgets accept
+zero so a cache can be explicitly disabled.
+
+| Setting | Environment |
+| --- | --- |
+| VT device budget | `PSYCLES_VT_CACHE_BYTES` or `PSYCLES_VT_CACHE_MB` |
+| OOC device budget | `PSYCLES_OOC_ACCEL_BUDGET_BYTES` or `PSYCLES_OOC_ACCEL_BUDGET_MB` |
+| Host budgets in MiB | `PSYCLES_VT_HOST_CACHE_MB`, `PSYCLES_VT_PREPACK_MB`, `PSYCLES_OOC_ACCEL_HOST_MB` |
+| Physical tile size and statistics | `PSYCLES_VT_TILE_SIZE` and `PSYCLES_VT_STATS` |
+| Prepack and PSO overlap | `PSYCLES_VT_PREPACK_MODE` (`off`, `memory`, `disk`) and `PSYCLES_VT_PREFLIGHT_OVERLAP_PSO` |
+| Texture filtering | `PSYCLES_TEXTURE_MIP_MODE` sets both stores. `PSYCLES_DIRECT_MIP_MODE` and `PSYCLES_VT_MIP_MODE` override one store. Use `mip0`, `isotropic` or `anisotropic`. |
+| Shader execution | `PSYCLES_SVM_BACKEND` accepts `auto`, `bytecode_vm` or `direct_jit` |
+
+Embedders choose whether to call `apply_psycles_env_overrides`. To
+reproduce fixed runs keep host cache, format, resolution, queue and OOC
+limits constant as well.
 
 1. Probe the actual formats and page layout. Reserve tables, staging,
    minimum concurrent mip slots and a bounded initial share for VT while

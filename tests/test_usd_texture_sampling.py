@@ -135,7 +135,7 @@ def run(args):
     print(root, flush=True)
     env = os.environ.copy()
     env["PSYCLES_SAMPLE_AUDIT"] = "1"
-    env["PSYCLES_SVM_BACKEND"] = "vm"
+    env["PSYCLES_SVM_BACKEND"] = "bytecode_vm"
     fixture(root / "colors", False)
     fixture(root / "checker", True)
     stats = {}

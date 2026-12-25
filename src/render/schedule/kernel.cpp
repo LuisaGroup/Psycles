@@ -68,8 +68,8 @@ void prepare_runner_depth(CustomIntegratorRunner *runner, std::uint32_t max_boun
     if (!platform::execution_policy(device).properties.driver_pipeline_optimization) {
         return true;
     }
-    if (tuning.vulkan_enable_driver_optimization.has_value()) {
-        return *tuning.vulkan_enable_driver_optimization;
+    if (tuning.enable_driver_optimization.has_value()) {
+        return *tuning.enable_driver_optimization;
     }
     // The monolithic megakernel retains a runtime-indexed Cycles closure array
     // whose full driver optimization can consume unbounded host memory on a cold
