@@ -32,7 +32,8 @@ HOST = {
     "bridge/usd/graph": {"compiler", "core", "scene"},
 }
 DEVICE_COMPILER = ("compiler/direct/", "compiler/translator.cpp", "compiler/translator.h",
-                   "compiler/osl/device/", "compiler/svm/device/")
+                   "compiler/osl/translator.cpp", "compiler/osl/translator.h",
+                   "compiler/osl/abi.h", "compiler/svm/translator.cpp")
 RENDER_OWNERS = {
     "integrators", "lenses", "lights", "samplers",
     "schedule", "sensors", "shaders", "spectra",
@@ -241,6 +242,7 @@ class ModuleBoundaries(unittest.TestCase):
     def test_public_layout(self):
         for root in (SOURCE, PUBLIC):
             for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
+                          "compiler/osl/device", "compiler/svm/device",
                           "render/math", "render/surfaces", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():

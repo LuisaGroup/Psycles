@@ -1,6 +1,6 @@
 #include "script.h"
 #include <psycles/render/shaders/closures/fresnel.h>
-#include "../../../compiler/osl/device/compile.h"
+#include "../../../compiler/osl/translator.h"
 
 #include "../context/evaluation.h"
 #include "../closures/allocation.h"

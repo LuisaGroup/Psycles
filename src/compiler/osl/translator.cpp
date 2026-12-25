@@ -1,4 +1,4 @@
-#include "compile.h"
+#include "translator.h"
 #include <psycles/core/lookup3.h>
 #include <psycles/core/device/recording.h>
 
