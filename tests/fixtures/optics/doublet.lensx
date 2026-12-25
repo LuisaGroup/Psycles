@@ -1,0 +1,9 @@
+psycles-optics 1 physical
+glass crown sellmeier 1.03961212 0.00600069867 0.231792344 0.0200179144 1.01046945 103.560653
+glass flint abbe 1.62004 36.37
+extinction crown 3 360 0.012 550 0.001 830 0.002
+coating ar 2 1.38 0 98 1.73 0 80
+asphere 0 -44 23 crown ar -0.45 -0.0000015 0 0 0 0
+sphere 4 58 23 flint -
+sphere 6 112 23 air ar
+stop 7 17

@@ -1,0 +1,7 @@
+psycles-optics 1 physical
+fixed
+nominal_focal 50
+transport combined 4 0.125
+glass substrate constant 1.5
+plane 40 40 substrate -
+plane 42 40 air -

@@ -22,11 +22,20 @@ add_library(psycles_host_sensors OBJECT
 add_library(Psycles::host_sensors ALIAS psycles_host_sensors)
 target_link_libraries(psycles_host_sensors PUBLIC psycles_host_headers INTERFACE Psycles::host_core)
 
-add_library(psycles_host_lenses OBJECT src/render/lenses/calibration.cpp)
+add_library(psycles_host_lenses OBJECT
+    src/render/lenses/calibration.cpp
+    src/render/lenses/compile.cpp
+    src/render/lenses/fit.cpp
+    src/render/lenses/paths.cpp
+    src/render/lenses/prescription.cpp
+    src/render/lenses/trace.cpp
+    src/render/lenses/transfer.cpp)
 add_library(Psycles::host_lenses ALIAS psycles_host_lenses)
 target_link_libraries(psycles_host_lenses PUBLIC psycles_host_headers)
 
-add_library(psycles_lens_io OBJECT src/io/lens_prescription.cpp)
+add_library(psycles_lens_io OBJECT
+    src/io/lens_prescription.cpp
+    src/io/optical_prescription.cpp)
 target_link_libraries(psycles_lens_io PRIVATE Psycles::host_lenses)
 
 add_library(psycles_host_lights OBJECT
@@ -183,6 +192,12 @@ if(PSYCLES_BUILD_TESTS)
         Psycles::host_lenses psycles_lens_io)
     add_test(NAME psycles.lens_calibration COMMAND psycles_lens_calibration_tests
         "${PROJECT_SOURCE_DIR}/tests/fixtures/pbrt/biconvex.dat")
+
+    add_executable(psycles_optical_prescription_tests tests/test_optical_prescription.cpp)
+    target_link_libraries(psycles_optical_prescription_tests PRIVATE
+        Psycles::host_lenses psycles_lens_io)
+    add_test(NAME psycles.optical_prescription COMMAND psycles_optical_prescription_tests
+        "${PROJECT_SOURCE_DIR}/tests/fixtures/optics")
 
     # These policy tests have no runtime or backend dependencies.
     add_executable(psycles_plugin_registry_tests tests/test_plugin_registry.cpp)
