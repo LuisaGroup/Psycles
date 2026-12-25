@@ -1,6 +1,6 @@
 # Psycles
 
-**A spectral renderer for scenes larger than VRAM.** Psycles combines virtual texturing (VT), out-of-core geometry (OOC) and end-to-end adaptive subdivision on a single GPU. Built on [LuisaCompute](https://github.com/LuisaGroup/LuisaCompute), it reads Blender, OpenUSD, PBRT-v4 and Smaray SMS scenes.
+**A spectral renderer for scenes larger than VRAM.** Psycles combines virtual texturing (VT), out-of-core geometry (OOC) and end-to-end adaptive subdivision on a single GPU. Built on [LuisaCompute](https://github.com/LuisaGroup/LuisaCompute), it reads Blender, OpenUSD, PBRT-v4 and [Smaray scenes](docs/smaray.md).
 
 [Get started](docs/using-psycles.md) · [Build](BUILD.md) · [Gallery](#render-gallery) · [Benchmarks](docs/vt-benchmark.md)
 

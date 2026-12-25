@@ -1,4 +1,4 @@
-"""Check lossless indexed geometry through the SMS frontend, including both UDIM tiles."""
+"""Check lossless indexed geometry through the Smaray adapter, including both UDIM tiles."""
 import argparse
 import os
 from pathlib import Path
@@ -24,7 +24,7 @@ def film(path):
 
 def run(args, root):
     renderer = args.renderer.resolve()
-    writer = args.writer or renderer.with_name("psycles_frontend_sms_tests" + renderer.suffix)
+    writer = args.writer or renderer.with_name("psycles_bridge_smaray_tests" + renderer.suffix)
     scene = root / "strip.sms"
     subprocess.run([str(writer.resolve()), "--write-indexed-fixture", str(scene)], check=True)
     reference = None

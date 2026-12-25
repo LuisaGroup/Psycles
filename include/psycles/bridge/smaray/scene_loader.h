@@ -11,9 +11,9 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::adapter::sms {
+namespace psycles::adapter::smaray {
 
-struct SmsLoadOptions {
+struct SmarayLoadOptions {
     std::string camera;
     // Explicit shot overrides use exact source paths. An empty set loads all objects.
     std::set<std::string, std::less<>> hidden_objects;
@@ -38,7 +38,7 @@ struct SmsLoadOptions {
 
 [[nodiscard]] bool subdivision_available() noexcept;
 
-struct SmsLoadStats {
+struct SmarayLoadStats {
     std::uint32_t version{};
     std::uint64_t file_bytes{};
     std::uint64_t parsed_bytes{};
@@ -76,7 +76,7 @@ struct SmsLoadStats {
 
 // Optional render metadata at the end of a standalone SMS stream. File
 // settings never cause external files or plugins to be loaded.
-struct SmsRenderSettings {
+struct SmarayRenderSettings {
     std::string configuration;
     std::int32_t filter{};
     float filter_radius{}, shadow_bias{};
@@ -92,15 +92,15 @@ struct SmsRenderSettings {
     float bloom_scale{}, bloom_intensity{}, bloom_threshold{};
 };
 
-struct SmsLoadResult {
+struct SmarayLoadResult {
     bool ok{};
-    SmsLoadStats stats;
+    SmarayLoadStats stats;
     std::vector<std::string> diagnostics;
     std::vector<std::string> aovs;
-    std::optional<SmsRenderSettings> render_settings;
+    std::optional<SmarayRenderSettings> render_settings;
 };
 
-class SmsSceneSession {
+class SmaraySceneSession {
     scene::SceneDatabase _database;
     std::map<std::string, scene::CameraId, std::less<>> _cameras;
     std::map<std::string, scene::MaterialId, std::less<>> _materials;
@@ -116,8 +116,8 @@ public:
     [[nodiscard]] std::optional<scene::MaterialId> find_material(std::string_view name) const noexcept;
 
     // A failed load leaves the previous scene and all lookup tables intact.
-    [[nodiscard]] SmsLoadResult load_sms_file(
-        const std::filesystem::path &path, const SmsLoadOptions &options = {});
+    [[nodiscard]] SmarayLoadResult load_sms_file(
+        const std::filesystem::path &path, const SmarayLoadOptions &options = {});
 };
 
-} // namespace psycles::adapter::sms
+} // namespace psycles::adapter::smaray

@@ -29,7 +29,7 @@ endfunction()
 
 psycles_render_app(psycles_render_pbrt_scene Psycles::bridge_pbrt pbrt/main.cpp)
 target_compile_definitions(psycles_render_pbrt_scene PRIVATE PSYCLES_PBRT_RENDER=1)
-psycles_render_app(psycles_render_sms_scene Psycles::bridge_sms sms/main.cpp)
+psycles_render_app(psycles_render_sms_scene Psycles::bridge_smaray smaray/main.cpp)
 
 if(TARGET OpenImageIO::OpenImageIO)
     target_link_libraries(psycles_render_pbrt_scene PRIVATE OpenImageIO::OpenImageIO)

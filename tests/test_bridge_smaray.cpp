@@ -1,4 +1,4 @@
-#include <psycles/bridge/sms/scene_loader.h>
+#include <psycles/bridge/smaray/scene_loader.h>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -11,7 +11,7 @@
 namespace {
 using namespace psycles;
 using namespace psycles::scene;
-using namespace psycles::adapter::sms;
+using namespace psycles::adapter::smaray;
 namespace fs = std::filesystem;
 
 void check(bool condition, const char *message) {
@@ -195,7 +195,7 @@ struct Writer {
 void run(const fs::path &dir) {
     auto file = dir / "direct.sms";
     Writer{file}.fixture();
-    SmsSceneSession frontend;
+    SmaraySceneSession frontend;
     const auto result = frontend.load_sms_file(file, {.camera = "/camera", .strict = true});
     if (!result.ok) {
         for (const auto &s : result.diagnostics) { std::cerr << s << '\n'; }
@@ -221,7 +221,7 @@ void run(const fs::path &dir) {
     {
         const auto path = dir / "transmission.sms";
         Writer{path}.fixture(false, false, false, {}, 0u, 0, true);
-        SmsSceneSession test;
+        SmaraySceneSession test;
         check(test.load_sms_file(path, {.strict = true}).ok, "partial transmission import");
         const auto &graph = test.snapshot().materials.at(test.find_material("red").value()).shader;
         const auto &mix = *graph.find(graph.root(ShaderDomain::surface).value().node);
@@ -246,7 +246,7 @@ void run(const fs::path &dir) {
         for (bool linear : {false, true}) {
             const auto path = dir / "groom.sms";
             Writer{path}.fixture(false, false, false, {}, 0u, 0, false, flags, linear);
-            SmsSceneSession test;
+            SmaraySceneSession test;
             const auto parsed = test.load_sms_file(path, {.strict = true});
             if (!parsed.ok) {
                 for (const auto &reason : parsed.diagnostics) { std::cerr << reason << '\n'; }
@@ -292,7 +292,7 @@ void run(const fs::path &dir) {
           c.transform.elements[13] == -3.f && c.transform.elements[6] == 1.f, "camera basis and lens");
     {
         const auto sub = dir / "subdivision.sms";
-        SmsSceneSession sub_scene;
+        SmaraySceneSession sub_scene;
         for (auto scheme : {1u, 2u}) {
             Writer{sub}.fixture(false, false, false, {}, scheme, 2);
             const auto coarse = sub_scene.load_sms_file(sub, {.control_mesh_only = true});
@@ -326,8 +326,8 @@ void run(const fs::path &dir) {
             check(rounded == (scheme == 1u), "Catmull-Clark and bilinear geometry differ");
         }
         if (subdivision_available()) {
-            SmsLoadOptions adaptive{.defer_uniform_quads = true};
-            adaptive.adaptive = SmsLoadOptions::Adaptive{1024, 512, 0.25f};
+            SmarayLoadOptions adaptive{.defer_uniform_quads = true};
+            adaptive.adaptive = SmarayLoadOptions::Adaptive{1024, 512, 0.25f};
             const auto view = [&](std::vector<Mat4f> transforms, bool indexed, int level) {
                 Writer{sub}.fixture(false, indexed, false, {}, 1u, level,
                                     false, -1, false, indexed, std::move(transforms));
@@ -357,7 +357,7 @@ void run(const fs::path &dir) {
             const auto small = view({}, true, 1);
             check(small.triangles < near_view.triangles, "full film sets adaptive rate");
             check(view({}, true, 6).triangles == 16384, "never reduce authored refinement");
-            adaptive.adaptive = SmsLoadOptions::Adaptive{1024, 512, 0.25f};
+            adaptive.adaptive = SmarayLoadOptions::Adaptive{1024, 512, 0.25f};
             const auto dense = view({}, false, 1);
             check(dense.adaptive_raised && dense.refined_meshes == 1, "adaptive multi-material");
             const auto &out = sub_scene.snapshot().geometries.begin()->second;

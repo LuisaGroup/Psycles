@@ -9,7 +9,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/bridge/blender/cycles/shader_graph.h
     include/psycles/bridge/pbrt/scene_loader.h
     include/psycles/bridge/registry.h
-    include/psycles/bridge/sms/scene_loader.h
+    include/psycles/bridge/smaray/scene_loader.h
     include/psycles/bridge/usd/graph/builder.h
     include/psycles/bridge/usd/graph/network.h
     include/psycles/bridge/usd/hydra/render_delegate.h

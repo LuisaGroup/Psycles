@@ -33,7 +33,7 @@ def write_sky(path):
 
 def run(args, root):
     renderer = args.renderer.resolve()
-    writer = renderer.with_name("psycles_frontend_sms_tests" + renderer.suffix)
+    writer = renderer.with_name("psycles_bridge_smaray_tests" + renderer.suffix)
     scene = root / "dome.sms"
     subprocess.run([str(writer), "--write-dome-fixture", str(scene)], cwd=root, check=True)
     write_sky(root / "virtual" / "studio.tx")

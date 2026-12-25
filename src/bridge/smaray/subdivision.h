@@ -1,10 +1,10 @@
 #pragma once
 
 #include <psycles/scene/scene.h>
-#include <psycles/bridge/sms/scene_loader.h>
+#include <psycles/bridge/smaray/scene_loader.h>
 #include <span>
 
-namespace psycles::adapter::sms::detail {
+namespace psycles::adapter::smaray::detail {
 
 struct SubdivisionCage {
     unsigned scheme{}, level{};
@@ -22,8 +22,8 @@ struct SubdivisionCage {
                                     const SubdivisionCage &cage,
                                     std::span<const Mat4f> placements,
                                     const scene::CameraDesc &camera,
-                                    const SmsLoadOptions::Adaptive &view,
-                                    SmsLoadStats &stats);
+                                    const SmarayLoadOptions::Adaptive &view,
+                                    SmarayLoadStats &stats);
 
 struct RefinedQuads {
     std::vector<std::array<std::uint32_t, 4>> faces, uv_faces;
@@ -38,4 +38,4 @@ defer_quads(SubdivisionCage cage, bool left_handed, std::string name);
 // triangulation, after interpolation in the original topology.
 [[nodiscard]] RefinedQuads refine_mesh(scene::TriangleMeshDesc &mesh, SubdivisionCage cage);
 
-} // namespace psycles::adapter::sms::detail
+} // namespace psycles::adapter::smaray::detail

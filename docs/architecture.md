@@ -36,7 +36,7 @@ Adapters under `bridge/` translate external formats and normalize input
 spellings. Blender bundle import and normalized Cycles graph conversion
 share `psycles::adapter::blender`. The normalized graph can be used without
 the JSON reader. USD import is independent of the optional Hydra imaging
-delegate. PBRT and SMS loaders produce the same scene contract.
+delegate. PBRT and Smaray loaders produce the same scene contract.
 
 The [standalone C API](../include/psycles/bridge/capi/api.h) is version 1.
 Its [Python binding](../src/bridge/capi/psycles_core.py) covers construction,

@@ -1,7 +1,7 @@
 #include "../common/device.h"
 #include "../common/memory_telemetry.h"
 
-#include <psycles/bridge/sms/scene_loader.h>
+#include <psycles/bridge/smaray/scene_loader.h>
 #include <psycles/io/post_process.h>
 #include <psycles/render/schedule/renderer.h>
 #include "../common/batch_film.h"
@@ -22,14 +22,14 @@
 namespace {
 using namespace psycles;
 using namespace psycles::scene;
-using namespace psycles::adapter::sms;
+using namespace psycles::adapter::smaray;
 using namespace psycles::render;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
 struct Options {
     fs::path input, exr{"combined.exr"}, png{"combined.png"};
-    SmsLoadOptions load;
+    SmarayLoadOptions load;
     apps::RenderDeviceOptions devices;
     unsigned width{960}, height{540}, samples{8}, seed{};
     std::optional<unsigned> bounces, transmission_depth;
@@ -232,8 +232,8 @@ int main(int argc, char **argv) try {
         if (!o.devices.prepare(argv[0])) { return 1; }
         if (o.devices.list_devices) { return 0; }
     }
-    SmsSceneSession frontend;
-    const auto result = frontend.load_sms_file(o.input, o.load);
+    SmaraySceneSession loader;
+    const auto result = loader.load_sms_file(o.input, o.load);
     const auto &s = result.stats;
     for (const auto &d : result.diagnostics) { std::cerr << d << '\n'; }
     std::cout << "SMS v" << s.version << " bytes=" << s.parsed_bytes << "/" << s.file_bytes
@@ -256,7 +256,7 @@ int main(int argc, char **argv) try {
                   << " offscreen=" << s.adaptive_offscreen << " max_level=" << s.adaptive_max_level
                   << " extra_triangles=" << s.adaptive_extra_triangles << std::endl;
     }
-    const auto &scene = frontend.snapshot();
+    const auto &scene = loader.snapshot();
     std::cout << "Scene meshes=" << scene.geometries.size() << " curves=" << scene.curve_geometries.size()
               << " instances=" << scene.instances.size() << " materials=" << scene.materials.size()
               << " images=" << scene.images.size() << " lights=" << scene.lights.size() << '\n';

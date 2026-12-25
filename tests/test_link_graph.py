@@ -85,8 +85,8 @@ def check(build, config, engine, headless, osl=True):
         if model["type"] != "STATIC_LIBRARY":
             raise ValueError("Psycles yyjson must be static")
         verify("psycles_yyjson", set(), set())
-    sms = {"psycles_frontend_sms"} | json_lib
-    verify("psycles_frontend_sms_tests", sms, shared | sms)
+    smaray = {"psycles_bridge_smaray"} | json_lib
+    verify("psycles_bridge_smaray_tests", smaray, shared | smaray)
     if "psycles_frontend_blender" in by_name:
         importer = {"psycles_frontend_blender", "psycles_cycles_graph_objects"} | json_lib
         if "psycles_pbrt_inspect" in by_name:
@@ -182,8 +182,7 @@ def check(build, config, engine, headless, osl=True):
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
         if "psycles_pbrt_inspect" in by_name:
             app = runtime | {"psycles_engine"}
-            for name in ("pbrt", "sms"):
-                bridge = sms if name == "sms" else {"psycles_frontend_pbrt"}
+            for name, bridge in (("pbrt", {"psycles_frontend_pbrt"}), ("sms", smaray)):
                 verify(f"psycles_render_{name}_scene", bridge | {"psycles_engine"},
                        app | bridge, True)
             if "psycles_frontend_blender" in by_name:

@@ -16,7 +16,7 @@ serialized plugin identifiers and CLI switches keep their existing names.
   and emits SVM IR and bytecode. Device SVM evaluation belongs to `render/shaders/svm`.
   Keep Psycles::contract as the compatibility archive. Psycles::core already
   aggregates adapters. Leaf targets link the smaller host archives.
-* PBRT, SMS, USD and Blender adapters produce inputs. Scene preparation owns
+* PBRT, Smaray, USD and Blender adapters produce inputs. Scene preparation owns
   derived geometry, upload and invalidation. Residency owns page lifetime,
   VT/OOC requests and replay eligibility. Neither chooses an estimator.
 * Render owns sensors, spectra, samplers, film, surfaces, lights, volumes,

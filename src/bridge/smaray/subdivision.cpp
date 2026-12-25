@@ -11,14 +11,14 @@
 #include <unordered_map>
 #include <stdexcept>
 
-#ifdef PSYCLES_SMS_WITH_OPENSUBDIV
+#ifdef PSYCLES_SMARAY_WITH_OPENSUBDIV
 #include <opensubdiv/far/primvarRefiner.h>
 #include <opensubdiv/far/topologyDescriptor.h>
 #include <opensubdiv/far/topologyRefinerFactory.h>
 #endif
 
-namespace psycles::adapter::sms::detail {
-#ifdef PSYCLES_SMS_WITH_OPENSUBDIV
+namespace psycles::adapter::smaray::detail {
+#ifdef PSYCLES_SMARAY_WITH_OPENSUBDIV
 namespace {
 namespace Far = OpenSubdiv::Far;
 namespace Sdc = OpenSubdiv::Sdc;
@@ -119,7 +119,7 @@ struct ScreenTransform {
     double near_plane{}, far_plane{}, focal{}, half_x{}, half_y{}, aperture{};
 
     ScreenTransform(const Mat4f &placement, const scene::CameraDesc &camera,
-                    const SmsLoadOptions::Adaptive &view) {
+                    const SmarayLoadOptions::Adaptive &view) {
         const auto &p = placement.elements, &c = camera.transform.elements;
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 4; ++j) {
@@ -192,8 +192,8 @@ struct ScreenTransform {
 unsigned choose_level(const scene::TriangleMeshDesc &mesh,
                       const SubdivisionCage &cage,
                       std::span<const Mat4f> placements, const scene::CameraDesc &camera,
-                      const SmsLoadOptions::Adaptive &view, SmsLoadStats &stats) {
-#ifndef PSYCLES_SMS_WITH_OPENSUBDIV
+                      const SmarayLoadOptions::Adaptive &view, SmarayLoadStats &stats) {
+#ifndef PSYCLES_SMARAY_WITH_OPENSUBDIV
     throw std::runtime_error{"SMS adaptive subdivision requires OpenSubdiv"};
 #else
     ++stats.adaptive_evaluated;
@@ -264,7 +264,7 @@ unsigned choose_level(const scene::TriangleMeshDesc &mesh,
 }
 
 RefinedQuads refine_mesh(scene::TriangleMeshDesc &mesh, SubdivisionCage cage) {
-#ifndef PSYCLES_SMS_WITH_OPENSUBDIV
+#ifndef PSYCLES_SMARAY_WITH_OPENSUBDIV
     (void)cage;
     throw std::runtime_error{"SMS subdivision requires OpenSubdiv or explicit control mode for " + mesh.name};
 #else
@@ -449,4 +449,4 @@ defer_quads(SubdivisionCage cage, bool left_handed, std::string name) {
     return std::make_shared<UniformQuads>(std::move(cage), left_handed, std::move(name));
 }
 
-} // namespace psycles::adapter::sms::detail
+} // namespace psycles::adapter::smaray::detail

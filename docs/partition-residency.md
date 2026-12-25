@@ -48,7 +48,7 @@ A direct leaf stores its padded bounds in two 16-byte words. The `bounds` layout
 
 For UVs and tangents the `split` options keep intermediate high bits in groups of eight 16-bit integers. The bit counts above describe the payload per vertex. Each group of 64 vertices also needs one 16-byte header. A tangent group has a separate 16-byte owner record. Use the logged byte totals for comparisons, including the padding at the start of the overflow stream. Generated coordinate lookups can retrieve the owner without decoding a tangent. The fast position reader does no extra work for these options.
 
-Run `tests/test_sms_indexed_packing.py` with the SMS renderer to compare a subdivided strip, UV seam, primary depth and lighting passes. `cycles_svm_geometry_runtime` checks the raw words and spatial links on device. For numerical comparisons, pass `--no-fast-math` to `psycles_render_sms_scene` in both runs. The default enables shader fast math. Compiler changes to reassociation and contraction can affect reflected and transmitted paths even with identical decoded data.
+Run `tests/test_smaray_indexed_packing.py` with the Smaray renderer to compare a subdivided strip, UV seam, primary depth and lighting passes. `cycles_svm_geometry_runtime` checks the raw words and spatial links on device. For numerical comparisons, pass `--no-fast-math` to `psycles_render_sms_scene` in both runs. The default enables shader fast math. Compiler changes to reassociation and contraction can affect reflected and transmitted paths even with identical decoded data.
 
 ## Global VT admission
 
@@ -62,7 +62,7 @@ active format. A smaller fixed value produces a warning.
 
 | Entry | Enable with automatic budget | Fixed example |
 | --- | --- | --- |
-| PBRT and SMS | `--vt-mib auto` | `--vt-mib 1024` |
+| PBRT and Smaray | `--vt-mib auto` | `--vt-mib 1024` |
 | USD | `--vt-budget-mb auto` | `--vt-budget-mb 1024` |
 | Blender | `--virtual-texture-cache` | `--virtual-texture-cache --vt-cache-mb 1024` |
 

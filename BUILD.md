@@ -143,13 +143,13 @@ cmake -S . -B build -G Ninja \
 
 ## Build Targets & Module Layout
 
-The Blender JSON importer and SMS curve settings use a private static yyjson
+The Blender JSON importer and Smaray curve settings use a private static yyjson
 library. CMake accepts a static `yyjson::yyjson` package from `yyjson_DIR`.
 It can also compile `yyjson.c` from the checked-out LuisaCompute dependencies
 without configuring a device backend. Set `PSYCLES_YYJSON_SOURCE_DIR` to a
 standalone yyjson source tree to select it explicitly, including for
 `BUILD_SHARED_LIBS=ON`. A source-only host checkout needs one of these
-providers for the complete SMS test suite. Scene and compiler checks can run
+providers for the complete Smaray test suite. Scene and compiler checks can run
 without either.
 
 With CMake 3.26, create an empty `.cmake/api/v1/query/codemodel-v2` file inside the build directory before configure to enable the link graph check. Newer versions request the model automatically.
@@ -163,7 +163,7 @@ With CMake 3.26, create an empty `.cmake/api/v1/query/codemodel-v2` file inside 
 - `psycles_blender` (`src/bridge/blender/plugin/`) & `src/bridge/blender/addon/psycles/`: in-process C ABI v2 bridge (`PsyclesRenderParams`, `psycles_session_update_camera`) and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Spectrum/Sampler/Caustics UI, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport rendering).
 - Scene applications in `apps/` share argument handling, film output and memory reporting in `apps/common/`.
   - `psycles_pbrt_inspect` reads PBRT files without loading a renderer.
-  - `psycles_render_pbrt_scene` and `psycles_render_sms_scene` render PBRT and SMS scenes.
+  - `psycles_render_pbrt_scene` and `psycles_render_sms_scene` render PBRT and Smaray scenes.
   - `psycles_render_blender_scene` and `psycles_render_usd_scene` are enabled by their respective import bridges.
 
 ---

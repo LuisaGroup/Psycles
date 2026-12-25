@@ -31,7 +31,7 @@ function(psycles_windows_runtime)
     # Luisa discovers its backends at run time. Query each configured
     # plugin separately so even private imported targets (Embree, TBB)
     # resolve in the directory where the SDK was selected.
-    set(consumers psycles_capi psycles_blender psycles_frontend_sms psycles_frontend_usd
+    set(consumers psycles_capi psycles_blender psycles_bridge_smaray psycles_frontend_usd
         psycles_render_sms_scene psycles_render_usd_scene psycles_usd_face_bindings_tests
         ${_psycles_backend_targets})
     set(linked)
@@ -98,7 +98,7 @@ set(dumpbin [==[@PSYCLES_DUMPBIN@]==])
         if(TARGET ZLIB::ZLIB)
             add_dependencies(psycles_frontend_pbrt psycles_windows_runtime)
         endif()
-        foreach(target IN ITEMS psycles_engine psycles_usd_import_objects psycles_frontend_sms)
+        foreach(target IN ITEMS psycles_engine psycles_usd_import_objects psycles_bridge_smaray)
             if(TARGET ${target})
                 add_dependencies(${target} psycles_windows_runtime)
             endif()

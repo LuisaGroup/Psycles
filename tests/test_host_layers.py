@@ -508,7 +508,7 @@ class ModuleBoundaries(unittest.TestCase):
         errors = []
         for path, deps in self.graph.items():
             rel = relative(path)
-            reader = rel.startswith(("bridge/pbrt/", "bridge/sms/", "bridge/blender/cycles/",
+            reader = rel.startswith(("bridge/pbrt/", "bridge/smaray/", "bridge/blender/cycles/",
                                      "bridge/blender/import/", "bridge/usd/import/"))
             for _, name in INCLUDE.findall(self.files[path]):
                 if reader and name.startswith(("pxr/imaging/", "luisa/")):

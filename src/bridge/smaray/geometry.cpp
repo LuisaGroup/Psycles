@@ -5,17 +5,17 @@
 #include <cstring>
 #include <numeric>
 
-namespace psycles::adapter::sms {
+namespace psycles::adapter::smaray {
 bool subdivision_available() noexcept {
-#ifdef PSYCLES_SMS_WITH_OPENSUBDIV
+#ifdef PSYCLES_SMARAY_WITH_OPENSUBDIV
     return true;
 #else
     return false;
 #endif
 }
-} // namespace psycles::adapter::sms
+} // namespace psycles::adapter::smaray
 
-namespace psycles::adapter::sms::detail {
+namespace psycles::adapter::smaray::detail {
 namespace {
 
 struct Primvar {
@@ -464,4 +464,4 @@ void Import::read_curves(GeometryId id) {
     obj.place(*this, id);
 }
 
-} // namespace psycles::adapter::sms::detail
+} // namespace psycles::adapter::smaray::detail

@@ -1,15 +1,20 @@
-# Rendering an SMS v3 scene
+# Rendering a Smaray scene (.sms v3)
 
 `psycles_render_sms_scene` opens the original archive through
-`Psycles::frontend_sms` and builds a shared Psycles scene. The renderer
+`Psycles::bridge_smaray` and builds a shared Psycles scene. The renderer
 uses the archive's camera paths, placements, per-face materials, UVs, and
 embedded images. An optional texture root resolves missing archive keys,
 including external environment maps. Valid embedded images take precedence.
 
+C++ callers include `<psycles/bridge/smaray/scene_loader.h>` and use
+`psycles::adapter::smaray::SmaraySceneSession::load_sms_file`. The adapter
+owns file decoding and scene conversion. The `--sms` input option selects
+the archive. The `sms` caustics algorithm belongs to manifold transport.
+
 Build with OpenImageIO for image output. Uniform refinement also requires the
 OpenSubdiv CPU library. CMake looks for its config package when
 `PSYCLES_SMS_OPENSUBDIV` is on. Set `OpenSubdiv_DIR` when the package lives
-outside the normal search path. The `frontend_sms` test covers the binary
+outside the normal search path. The `psycles.bridge_smaray` test covers the binary
 reader, topology, material wiring, and recovery from invalid input.
 
 ## Inspect and render

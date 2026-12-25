@@ -134,16 +134,18 @@ if(PSYCLES_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pbrt/materials")
 endif()
 
-add_library(psycles_frontend_sms
-    src/bridge/sms/scene_loader.cpp
-    src/bridge/sms/geometry.cpp
-    src/bridge/sms/subdivision.cpp
-    src/bridge/sms/texture.cpp
-    src/bridge/sms/material.cpp)
-add_library(Psycles::bridge_sms ALIAS psycles_frontend_sms)
-add_library(Psycles::frontend_sms ALIAS psycles_frontend_sms)
-target_compile_features(psycles_frontend_sms PUBLIC cxx_std_20)
-target_link_libraries(psycles_frontend_sms PUBLIC Psycles::contract)
+add_library(psycles_bridge_smaray
+    src/bridge/smaray/scene_loader.cpp
+    src/bridge/smaray/geometry.cpp
+    src/bridge/smaray/subdivision.cpp
+    src/bridge/smaray/texture.cpp
+    src/bridge/smaray/material.cpp)
+add_library(Psycles::bridge_smaray ALIAS psycles_bridge_smaray)
+# Preserve the two published CMake link names for consumers of the SMS format.
+add_library(Psycles::bridge_sms ALIAS psycles_bridge_smaray)
+add_library(Psycles::frontend_sms ALIAS psycles_bridge_smaray)
+target_compile_features(psycles_bridge_smaray PUBLIC cxx_std_20)
+target_link_libraries(psycles_bridge_smaray PUBLIC Psycles::contract)
 # The reader can inspect ordinary polygon and curve scenes without OpenSubdiv.
 # Refined surfaces require the CPU evaluator. Do not silently load the cage.
 option(PSYCLES_SMS_OPENSUBDIV "Evaluate authored SMS subdivision with OpenSubdiv" ON)
@@ -153,28 +155,28 @@ if(PSYCLES_SMS_OPENSUBDIV)
         if(TARGET ${_osd_cpu})
             # Some SDKs bundle a different OpenImageIO. Confine the SDK's
             # header search path to the translation unit using the evaluator.
-            target_link_libraries(psycles_frontend_sms PRIVATE "$<LINK_ONLY:${_osd_cpu}>")
-            set_property(SOURCE src/bridge/sms/subdivision.cpp APPEND PROPERTY
+            target_link_libraries(psycles_bridge_smaray PRIVATE "$<LINK_ONLY:${_osd_cpu}>")
+            set_property(SOURCE src/bridge/smaray/subdivision.cpp APPEND PROPERTY
                 INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_INCLUDE_DIRECTORIES>")
-            target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_WITH_OPENSUBDIV)
+            target_compile_definitions(psycles_bridge_smaray PRIVATE PSYCLES_SMARAY_WITH_OPENSUBDIV)
             break()
         endif()
     endforeach()
 endif()
 if(TARGET OpenImageIO::OpenImageIO)
-    target_link_libraries(psycles_frontend_sms PRIVATE OpenImageIO::OpenImageIO)
+    target_link_libraries(psycles_bridge_smaray PRIVATE OpenImageIO::OpenImageIO)
 endif()
 if(WIN32)
-    set_target_properties(psycles_frontend_sms PROPERTIES
+    set_target_properties(psycles_bridge_smaray PROPERTIES
         WINDOWS_EXPORT_ALL_SYMBOLS ON
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
 if(PSYCLES_BUILD_TESTS)
-    add_executable(psycles_frontend_sms_tests tests/test_frontend_sms.cpp)
-    target_link_libraries(psycles_frontend_sms_tests PRIVATE Psycles::bridge_sms)
-    set_target_properties(psycles_frontend_sms_tests PROPERTIES
+    add_executable(psycles_bridge_smaray_tests tests/test_bridge_smaray.cpp)
+    target_link_libraries(psycles_bridge_smaray_tests PRIVATE Psycles::bridge_smaray)
+    set_target_properties(psycles_bridge_smaray_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-    add_test(NAME frontend_sms COMMAND psycles_frontend_sms_tests)
+    add_test(NAME psycles.bridge_smaray COMMAND psycles_bridge_smaray_tests)
 endif()
 
 if(PSYCLES_ENABLE_USD)

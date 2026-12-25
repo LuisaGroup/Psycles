@@ -30,7 +30,7 @@ A private integrator needs no installed headers.
 | Raster sampling, detector response, AOVs and film | `render/sensors` |
 | Apertures, optical projection, transmission and differentials | `render/lenses` |
 | Random sequences, wavelengths, conversion and spectral LUTs | `render/samplers`, `render/spectra` |
-| Blender and Cycles, PBRT, SMS, USD and Hydra, C and Python APIs | `bridge` |
+| Blender and Cycles, PBRT, Smaray, USD and Hydra, C and Python APIs | `bridge` |
 | Shipped programs, development utilities, regression fixtures | `apps`, `tools`, `tests` respectively |
 
 The [module map](docs/module-layout.md) gives the detailed boundaries.

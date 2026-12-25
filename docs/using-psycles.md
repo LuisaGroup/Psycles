@@ -33,7 +33,7 @@ The example writes a 96 × 64 PNG, a linear EXR with extra surface data and a JS
 | Blender | [Extension](../src/bridge/blender/addon/psycles/) or `psycles_render_blender_scene` | F12 and viewport integration. The standalone CLI consumes an exported scene package. [Cycles compatibility](cycles-compatibility.md) tracks tested shader nodes, passes and gaps. |
 | OpenUSD | `psycles_render_usd_scene` | Composed stages, instances, curves, volumes, UDIMs and Ptex. Material translation includes UsdPreviewSurface and subsets of [OpenPBR via MaterialX](usd_openpbr.md), [PxrSurface](usd_pxr_surface.md) and MDL. Check importer diagnostics, particularly for layered materials and proprietary nodes. |
 | [PBRT-v4](pbrt-v4.md) | `psycles_pbrt_inspect`, `psycles_render_pbrt_scene` | Native parsing, includes, spectra, participating media and [PBRT material models](pbrt-materials.md). The CLI runs Psycles transport. It records the requested PBRT integrator and sampler and reports substitutions. Some analytic shapes are tessellated. |
-| [Smaray SMS v3](sms.md) | `psycles_render_sms_scene` | Native binary input, authored subdivision with OpenSubdiv, static grooms and separate reflection and transmission limits. Some absorption and scattering inputs remain unsupported. |
+| [Smaray SMS v3](smaray.md) | `psycles_render_sms_scene` | Native binary input, authored subdivision with OpenSubdiv, static grooms and separate reflection and transmission limits. Some absorption and scattering inputs remain unsupported. |
 | Embedding | [C++ scene types](../include/psycles/scene/scene.h), [C ABI](../include/psycles/bridge/capi/api.h), [Python](../src/bridge/capi/psycles_core.py) | Construct and update a scene database, compile a session and request film passes. Available settings depend on the binding. |
 
 For Python, add the installed `bin/` to `sys.path` and call `import psycles_core`.
@@ -118,7 +118,7 @@ Virtual texturing (VT) and out-of-core acceleration structures (OOC) are opt-in.
 
 | Frontend | Automatic | Fixed at 1 GiB |
 | --- | --- | --- |
-| PBRT and SMS | `--vt-mib auto` | `--vt-mib 1024` |
+| PBRT and Smaray | `--vt-mib auto` | `--vt-mib 1024` |
 | USD | `--vt-budget-mb auto` | `--vt-budget-mb 1024` |
 | Blender CLI | `--virtual-texture-cache` | `--virtual-texture-cache --vt-cache-mb 1024` |
 
@@ -126,7 +126,7 @@ A fixed cap limits the atlas and slot data. The planner still has to allocate a 
 
 ### Rendering in one process
 
-The PBRT, USD and SMS batch tools can divide a frame into film windows. Each window reuses the same compiled kernels, acceleration structures, wavefront queues and texture cache. Each window uses the original camera and full-frame coordinates. The output sink receives each pixel once.
+The PBRT, USD and Smaray batch tools can divide a frame into film windows. Each window reuses the same compiled kernels, acceleration structures, wavefront queues and texture cache. Each window uses the original camera and full-frame coordinates. The output sink receives each pixel once.
 
 | Option | Behavior |
 | --- | --- |

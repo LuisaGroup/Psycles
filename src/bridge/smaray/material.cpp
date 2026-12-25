@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <numbers>
 
-namespace psycles::adapter::sms::detail {
+namespace psycles::adapter::smaray::detail {
 namespace {
 
 namespace nt = compiler::node_type;
@@ -664,4 +664,4 @@ void Import::build_materials() {
     r.seek(stats.parsed_bytes);
 }
 
-} // namespace psycles::adapter::sms::detail
+} // namespace psycles::adapter::smaray::detail

@@ -10,7 +10,7 @@
 #include <OpenImageIO/imageio.h>
 #endif
 
-namespace psycles::adapter::sms::detail {
+namespace psycles::adapter::smaray::detail {
 namespace {
 
 using Bytes = std::vector<std::uint8_t>;
@@ -211,4 +211,4 @@ ImageId Import::image(const std::string &pattern, Vec4f fallback) {
     return id;
 }
 
-} // namespace psycles::adapter::sms::detail
+} // namespace psycles::adapter::smaray::detail

@@ -22,7 +22,7 @@ directory shared by both trees unless the public column says otherwise.
 | `bridge/blender/cycles` | Normalized Blender node graph adapter | Convert normalized inputs without a JSON dependency |
 | `bridge/usd/graph` | USD network builder | Convert Preview Surface, MaterialX, MDL and Pxr networks without opening a stage or loading the USD SDK |
 | `bridge/usd/import`, `bridge/usd/hydra` | Scene loader and optional delegate | Keep stage reading independent of imaging and the engine |
-| `bridge/pbrt`, `bridge/sms` | Loaders | Format conversion |
+| `bridge/pbrt`, `bridge/smaray` | Loaders | Convert PBRT and Smaray (.sms) inputs |
 | `bridge/capi` | `api.h` | Native sessions, viewport tasks and the `psycles_core.py` binding |
 | `compiler/graph` | Graph and program construction | Graph normalization, differentiation, constant folding and material lowering |
 | `compiler/svm` | IR and bytecode | Host encoding and validation. The private device translator selects the VM recorder |

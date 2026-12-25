@@ -1,14 +1,14 @@
 #pragma once
 
 #include "reader.h"
-#include <psycles/bridge/sms/scene_loader.h>
+#include <psycles/bridge/smaray/scene_loader.h>
 
 #include <cmath>
 #include <functional>
 #include <utility>
 #include <variant>
 
-namespace psycles::adapter::sms::detail {
+namespace psycles::adapter::smaray::detail {
 
 using namespace scene;
 using Parameter = std::variant<std::monostate, std::int32_t, float, Vec4f, std::string>;
@@ -41,9 +41,9 @@ struct Texture {
 
 struct Import {
     Reader r;
-    const SmsLoadOptions &options;
-    SmsLoadResult &result;
-    SmsLoadStats &stats;
+    const SmarayLoadOptions &options;
+    SmarayLoadResult &result;
+    SmarayLoadStats &stats;
     SceneDelta delta;
     std::map<std::string, CameraId, std::less<>> cameras;
     std::map<std::string, MaterialId, std::less<>> materials;
@@ -66,7 +66,7 @@ struct Import {
     // references to SceneDelta entries, survive vector growth while parsing.
     std::vector<std::function<void(const CameraDesc &)>> pending_subdivision;
 
-    Import(const std::filesystem::path &file, const SmsLoadOptions &opts, SmsLoadResult &out)
+    Import(const std::filesystem::path &file, const SmarayLoadOptions &opts, SmarayLoadResult &out)
         : r{file}, options{opts}, result{out}, stats{out.stats} {}
 
     MaterialId material(const std::string &name) {
@@ -104,4 +104,4 @@ struct Import {
     [[nodiscard]] ImageId image(const std::string &pattern, Vec4f fallback);
 };
 
-} // namespace psycles::adapter::sms::detail
+} // namespace psycles::adapter::smaray::detail

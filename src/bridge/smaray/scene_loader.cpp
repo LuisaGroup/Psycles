@@ -4,12 +4,12 @@
 #include <array>
 #include <numbers>
 
-#if defined(PSYCLES_SMS_HAS_YYJSON)
+#if defined(PSYCLES_SMARAY_HAS_YYJSON)
 #include <memory>
 #include <yyjson.h>
 #endif
 
-namespace psycles::adapter::sms {
+namespace psycles::adapter::smaray {
 namespace detail {
 
 Graph Import::read_graph() {
@@ -229,7 +229,7 @@ static void resolve_curve_settings(Import &job) {
     if (!job.stats.curve_records || !job.result.render_settings) { return; }
     const auto &json = job.result.render_settings->configuration;
     if (json.empty()) { return; }
-#if defined(PSYCLES_SMS_HAS_YYJSON)
+#if defined(PSYCLES_SMARAY_HAS_YYJSON)
     std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> doc{
         yyjson_read(json.data(), json.size(), 0), yyjson_doc_free};
     if (!doc || !yyjson_is_obj(yyjson_doc_get_root(doc.get()))) {
@@ -258,7 +258,7 @@ static void resolve_curve_settings(Import &job) {
         g.linear_radii = false;
     }
 #else
-    job.r.fail("SMS curve settings require yyjson");
+    job.r.fail("Smaray curve settings require yyjson");
 #endif
 }
 
@@ -373,20 +373,20 @@ void Import::read_scene() {
 
 } // namespace detail
 
-std::optional<scene::CameraId> SmsSceneSession::find_camera(std::string_view name) const noexcept {
+std::optional<scene::CameraId> SmaraySceneSession::find_camera(std::string_view name) const noexcept {
     const auto it = _cameras.find(name);
     if (it == _cameras.end()) { return {}; }
     return it->second;
 }
 
-std::optional<scene::MaterialId> SmsSceneSession::find_material(std::string_view name) const noexcept {
+std::optional<scene::MaterialId> SmaraySceneSession::find_material(std::string_view name) const noexcept {
     const auto it = _materials.find(name);
     if (it == _materials.end()) { return {}; }
     return it->second;
 }
 
-SmsLoadResult SmsSceneSession::load_sms_file(const std::filesystem::path &path, const SmsLoadOptions &options) {
-    SmsLoadResult out;
+SmarayLoadResult SmaraySceneSession::load_sms_file(const std::filesystem::path &path, const SmarayLoadOptions &options) {
+    SmarayLoadResult out;
     try {
         if (!(options.meters_per_unit > 0.f && std::isfinite(options.meters_per_unit))) {
             throw std::runtime_error{"invalid SMS meters per unit"};
@@ -422,4 +422,4 @@ SmsLoadResult SmsSceneSession::load_sms_file(const std::filesystem::path &path, 
     return out;
 }
 
-} // namespace psycles::adapter::sms
+} // namespace psycles::adapter::smaray

@@ -1,4 +1,4 @@
-"""Check scalar and vector depth layouts through the SMS renderer and progressive EXR writer."""
+"""Check scalar and vector depth layouts through the Smaray renderer and progressive EXR writer."""
 import argparse
 import os
 from pathlib import Path
@@ -7,12 +7,12 @@ import tempfile
 
 import numpy as np
 
-from test_sms_indexed_packing import film
+from test_smaray_indexed_packing import film
 
 
 def run(args, root):
     renderer = args.renderer.resolve()
-    writer = args.writer or renderer.with_name("psycles_frontend_sms_tests" + renderer.suffix)
+    writer = args.writer or renderer.with_name("psycles_bridge_smaray_tests" + renderer.suffix)
     scene = root / "depth.sms"
     subprocess.run([str(writer.resolve()), "--write-indexed-fixture", str(scene)], check=True)
 
