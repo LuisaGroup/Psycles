@@ -1037,11 +1037,11 @@ private:
     using Data = SVMNodePrincipledBsdfData;
     const auto mode = string_property(this, "ThinWallScattering");
     if (!mode || mode == "AUTO") {
-      return open_pbr_layers() ? Data::sheet_multi : Data::sheet_cycles;
+      return open_pbr_layers() ? Data::sheet_multi : Data::sheet_default;
     }
     if (mode == "SINGLE") { return Data::sheet_single; }
     if (mode == "MULTI") { return Data::sheet_multi; }
-    if (mode == "CYCLES") { return Data::sheet_cycles; }
+    if (mode == "CYCLES") { return Data::sheet_default; }
     return std::nullopt;
   }
 
@@ -1346,7 +1346,7 @@ public:
               ? ClosureUsage::principled_sheet_multi
               : mode == SVMNodePrincipledBsdfData::sheet_single
                     ? ClosureUsage::principled_sheet_single
-                    : ClosureUsage::principled_sheet_cycles;
+                    : ClosureUsage::principled_sheet_default;
           if (open_pbr_layers()) {
             usage.principled_mask |= ClosureUsage::principled_open_pbr_layers;
           }

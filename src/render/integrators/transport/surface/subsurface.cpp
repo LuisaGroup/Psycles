@@ -274,7 +274,7 @@ struct BeamIntersection {
                                   const TriangleGeometryComponent &triangles) {
     const auto &scene=path.invocation.config.scene;
     auto &pending=path.pending_subsurface_hit;
-    const BeamReader reader{scene->cycles_bsdf_table_buffer,surfaces::bsdf_lut::total_size+pending.diffusion_table-1u};
+    const BeamReader reader{scene->bsdf_lut_buffer,surfaces::bsdf_lut::total_size+pending.diffusion_table-1u};
     const surfaces::BeamDiffusion<BeamReader> model{reader};
     const Bool invert=reader.load(unsigned(beam::from_reflectance))>0.f;
     const bool spectral=path.is_spectral();

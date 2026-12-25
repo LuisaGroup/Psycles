@@ -589,18 +589,18 @@ CompiledSceneDataResult compile_scene_data(
                          i, image.resource_id, binding.texture_slot, binding.sampler);
           }
       }
-      auto cycles_bsdf_values =
-          make_cycles_bsdf_table_values(snapshot.shader_color_space);
+      auto bsdf_lut_values =
+          make_bsdf_lut(snapshot.shader_color_space);
       if (snapshot.measured_brdf_tables) {
           const auto &tables = *snapshot.measured_brdf_tables;
-          cycles_bsdf_values.insert(cycles_bsdf_values.end(), tables.begin(), tables.end());
+          bsdf_lut_values.insert(bsdf_lut_values.end(), tables.begin(), tables.end());
       }
-      data->cycles_bsdf_table_buffer =
-          data->device.create_buffer<float>(cycles_bsdf_values.size());
-      auto cycles_color_values =
+      data->bsdf_lut_buffer =
+          data->device.create_buffer<float>(bsdf_lut_values.size());
+      auto color_lut_values =
           shaders::color::build_color_table_host();
-      data->cycles_color_nodes_table = data->device.create_buffer<luisa::float4>(
-          cycles_color_values.size());
+      data->color_nodes_lut = data->device.create_buffer<luisa::float4>(
+          color_lut_values.size());
 
     state.attribute_residency = build_scene_attribute_residency_plan(
         snapshot,
@@ -676,10 +676,10 @@ CompiledSceneDataResult compile_scene_data(
             data->device.create_buffer<luisa::float2>(links.contributions.size()));
         *state.stream << data->light_contributions->copy_from(links.contributions.data());
     }
-      *state.stream << data->cycles_bsdf_table_buffer.copy_from(
-                           luisa::span{cycles_bsdf_values})
-                    << data->cycles_color_nodes_table.copy_from(
-                           luisa::span{cycles_color_values});
+      *state.stream << data->bsdf_lut_buffer.copy_from(
+                           luisa::span{bsdf_lut_values})
+                    << data->color_nodes_lut.copy_from(
+                           luisa::span{color_lut_values});
     state.ambient_occlusion_scene->upload_distance(
         *state.stream, data, snapshot.ambient_occlusion_distance);
     upload_shader_runtime(*state.stream, *data->shader_runtime);

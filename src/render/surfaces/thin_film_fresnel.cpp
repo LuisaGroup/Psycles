@@ -171,10 +171,10 @@ lookup_sensitivity(const BsdfTableReader &services,
   constexpr float two_pi = 6.28318530717958647692f;
   constexpr auto size = surfaces::bsdf_lut::thin_film_table_size;
   const auto coordinate = two_pi * optical_path_difference / 60000.0f;
-  return {.real = cycles_table_1d(
+  return {.real = sample_lut_1d(
               services, coordinate,
               UInt{surfaces::bsdf_lut::thin_film_offset + Channel * size}, size),
-          .imaginary = cycles_table_1d(
+          .imaginary = sample_lut_1d(
               services, coordinate,
               UInt{surfaces::bsdf_lut::thin_film_offset + (Channel + 3u) * size},
               size)};

@@ -25,8 +25,8 @@ void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,Expr<unsigned> 
     const Bool valid=pool.allocate_extra(a,1u);
     $if(valid) {
         const UInt offset=surfaces::bsdf_lut::total_size+table-1u;
-        const Float eta=kg.cycles_bsdf_data(offset+unsigned(beam::ior));
-        const Float norm=kg.cycles_bsdf_data(offset+unsigned(beam::exit_normalization));
+        const Float eta=kg.bsdf_lut_data(offset+unsigned(beam::ior));
+        const Float norm=kg.bsdf_lut_data(offset+unsigned(beam::exit_normalization));
         const auto t=core::sampling::make_orthonormals(normal).tangent;
         pool.set_type(a.index,closure::type_scattering_fresnel_exit);
         pool.set_normal(a.index,normal);

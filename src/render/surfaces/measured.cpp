@@ -22,7 +22,7 @@ struct DeviceTable {
     UInt base;
 
     [[nodiscard]] Float load(UInt index) const noexcept {
-        return globals.cycles_bsdf_data(surfaces::bsdf_lut::total_size+base+index);
+        return globals.bsdf_lut_data(surfaces::bsdf_lut::total_size+base+index);
     }
     [[nodiscard]] UInt index(Float v) const noexcept { return cast<std::uint32_t>(v); }
     [[nodiscard]] Float scalar(UInt v) const noexcept { return cast<float>(v); }

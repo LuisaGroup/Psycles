@@ -440,14 +440,14 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                   $if(is_multi) {
                     const auto mu = dot(shader_data.wi, spec_N);
                     const auto table_roughness = sqrt(sqrt(ax * ay));
-                    const auto energy = table_detail::cycles_table_2d(
+                    const auto energy = table_detail::sample_lut_2d(
                         kernel_globals, table_roughness, mu,
                         UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
                     const auto missing_factor = (1.0f - energy) / energy;
                     microfacet.energy_scale = 1.0f + missing_factor;
                     const auto c = max(entry.color_arg, make_float3(0.0f));
                     $if(!all(c == make_float3(1.0f))) {
-                      const auto avg_e = table_detail::cycles_table_1d(
+                      const auto avg_e = table_detail::sample_lut_1d(
                           kernel_globals, table_roughness,
                           UInt{surfaces::bsdf_lut::ggx_eavg_offset}, 32u);
                       const auto ms_fres =

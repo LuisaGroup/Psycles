@@ -50,7 +50,7 @@ private:
   Bool _film_is_rec709;
 
 public:
-  [[nodiscard]] Float cycles_bsdf_data(
+  [[nodiscard]] Float bsdf_lut_data(
       Expr<std::uint32_t>) const noexcept override {
     return 0.0f;
   }

@@ -62,7 +62,7 @@ void append_node(std::vector<std::uint32_t> &words, NodeTexCoord type,
 
 class ProbeKernelGlobals final : public shaders::KernelGlobals {
 public:
-  [[nodiscard]] Float cycles_bsdf_data(
+  [[nodiscard]] Float bsdf_lut_data(
       Expr<std::uint32_t>) const noexcept override {
     return 0.0f;
   }

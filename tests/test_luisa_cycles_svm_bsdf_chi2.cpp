@@ -64,7 +64,7 @@ public:
   }
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 };
@@ -211,9 +211,9 @@ void setup_sheen_closure(const TableKernelGlobals &kg,
                          Expr<float> sample_weight) noexcept {
   const auto cos_ni = dot(N, wi);
   const auto sb = mapping::make_orthonormals_safe_tangent(N, wi);
-  const auto a = table_detail::cycles_table_2d(
+  const auto a = table_detail::sample_lut_2d(
       kg, cos_ni, roughness, UInt{tables::sheen_ltc_offset}, 32u, 32u);
-  const auto b = table_detail::cycles_table_2d(
+  const auto b = table_detail::sample_lut_2d(
       kg, cos_ni, roughness, UInt{tables::sheen_ltc_offset + 32u * 32u}, 32u,
       32u);
   const auto slot = pool.allocate(closure::type_sheen, make_float3(weight));
@@ -813,7 +813,7 @@ template <Family Fam>
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
 
-  const auto table_values = table_detail::make_cycles_bsdf_table_values(
+  const auto table_values = table_detail::make_bsdf_lut(
       psycles::scene::ShaderColorSpace{});
   auto table_buf = device.create_buffer<float>(table_values.size());
   stream << table_buf.copy_from(table_values.data()) << synchronize();

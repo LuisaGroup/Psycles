@@ -166,7 +166,7 @@ class SceneKernelGlobals final
     [[nodiscard]] std::span<const compiler::osl::ScriptBinding>
     osl_scripts() const noexcept override;
 
-      [[nodiscard]] Float cycles_bsdf_data(
+      [[nodiscard]] Float bsdf_lut_data(
           Expr<std::uint32_t> index) const noexcept override;
       [[nodiscard]] const luisa::compute::Buffer<luisa::float4> *
       color_nodes_table() const noexcept override;

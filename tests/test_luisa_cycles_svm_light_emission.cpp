@@ -31,7 +31,7 @@ class TableKernelGlobals final
 public:
   explicit TableKernelGlobals(const BufferFloat &table) : _table{table} {}
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> i) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> i) const noexcept override {
     return _table.read(i);
   }
 };
@@ -153,7 +153,7 @@ bool production_lamp(Device &device, Stream &stream) {
   records[case_count].flags = SD_HAS_CONSTANT_EMISSION;
   records[case_count + 1u].flags = SD_HAS_CONSTANT_EMISSION;
   records[case_count + 1u].constant_emission = {0.25f, -0.5f, 2.0f};
-  const auto table = render_detail::make_cycles_bsdf_table_values({});
+  const auto table = render_detail::make_bsdf_lut({});
   std::array<KernelObject, 1u> objects{};
   objects[0].tfm = objects[0].itfm =
       PackedTransform{{1.0f, 0.0f, 0.0f, 0.0f},
@@ -170,7 +170,7 @@ bool production_lamp(Device &device, Stream &stream) {
   runtime.kernel_shader_buffer = upload(records);
   runtime.objects->object_buffer = upload(objects);
   runtime.objects->object_flag_buffer = upload(flags);
-  scene->cycles_bsdf_table_buffer = upload(table);
+  scene->bsdf_lut_buffer = upload(table);
   std::array<float, case_count + 2u> cosine{};
   for (auto i = 0u; i < case_count; ++i) {
     cosine[i] = light_emission_cases[i].cosine;
@@ -233,7 +233,7 @@ bool run(int argc, char **argv) {
   auto stream = device.create_stream(StreamTag::COMPUTE);
   const auto image = psycles::test_support::make_light_emission_image();
   const auto table =
-      psycles::render::detail::make_cycles_bsdf_table_values({});
+      psycles::render::detail::make_bsdf_lut({});
   auto words = device.create_buffer<unsigned>(image.size());
   auto tables = device.create_buffer<float>(table.size());
   auto cosines = device.create_buffer<float>(case_count);

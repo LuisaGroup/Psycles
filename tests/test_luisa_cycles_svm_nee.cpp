@@ -96,8 +96,8 @@ bool run(const char *program, const char *backend) {
       abi::pack_geometry_normal({0.0f, 0.0f, 1.0f})};
   runtime.geometry->attribute_normal_buffer =
       upload(device, stream, std::span{normals});
-  const auto table = make_cycles_bsdf_table_values({});
-  scene->cycles_bsdf_table_buffer = upload(device, stream, std::span{table});
+  const auto table = make_bsdf_lut({});
+  scene->bsdf_lut_buffer = upload(device, stream, std::span{table});
   auto cosine_buffer = upload(device, stream, std::span<const float>{cosines});
 
   PathKernelConfig config{

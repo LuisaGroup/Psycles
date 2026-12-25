@@ -114,7 +114,7 @@ class TableSentinelKernelGlobals final
     : public psycles::test_support::DefaultKernelGlobals {
 public:
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     /* Cycles 5.2.1 uses distinct 4096-entry tables for the negative
      * dielectric exponent domain and the non-negative generalized
      * Schlick domain. Constant sentinels make the selected address range

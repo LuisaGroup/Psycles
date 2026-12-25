@@ -145,9 +145,9 @@ void SceneKernelGlobals::project_surface_footprint(
       _parameters.camera_raster_to_camera, make_float3(0.0f, 0.0f, 0.0f));
   // `_world_to_camera` uses Blender -Z while `camera_raster_to_camera`
   // uses Cycles +Z (`near_clip`).
-  const Float z_cycles = -P_cam.z;
+  const Float forward_depth = -P_cam.z;
   const Float persp_ratio = integrators::transport::differentials::perspective_footprint_scale(
-      plane_cam.z, z_cycles);
+      plane_cam.z, forward_depth);
   const Bool pinhole_valid =
       (_camera_projection == CameraProjection::perspective)
           ? (can_pinhole_proj & (persp_ratio > 0.0f))
@@ -472,7 +472,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
           mip_desc.z, UInt(b.sampler & image_interpolation_mask)));
     }
     if ((b.sampler & image_interpolation_mask) == 2u) {
-      return expand_channels(sample_cycles_texture_2d_bicubic(
+      return expand_channels(sample_texture_2d_bicubic(
           texture, sample_uv, [&](Float u, Float v) noexcept {
             return texture.sample(make_float2(u, v));
           }));

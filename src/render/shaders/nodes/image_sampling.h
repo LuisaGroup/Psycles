@@ -54,7 +54,7 @@ template<typename TextureHeap>
   // own device image layer performs the equivalent storage-orientation
   // adaptation below the SVM handler.
   sample_uv.y = 1.0f - sample_uv.y;
-  return ::psycles::render::detail::sample_cycles_texture_2d(
+  return ::psycles::render::detail::sample_texture_2d(
       textures, resource_handle, sample_uv,
       image_sampling_family(interpolation),
       image_sampling_extension(extension));
@@ -122,7 +122,7 @@ template<typename TextureHeap, typename ImageBindingBuffer>
         const luisa::compute::UInt interpolation =
             binding.sampler & scene_detail::image_interpolation_mask;
         $if(interpolation == 2u) {
-          result = scene_detail::sample_cycles_texture_2d_bicubic(
+          result = scene_detail::sample_texture_2d_bicubic(
               texture, sample_uv,
               [&](luisa::compute::Float u, luisa::compute::Float v) noexcept {
                 return texture.sample(luisa::compute::make_float2(u, v));

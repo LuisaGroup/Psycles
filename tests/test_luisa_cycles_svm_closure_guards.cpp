@@ -28,7 +28,7 @@ class Globals final
  public:
   Globals(Expr<Buffer<float>> table, unsigned flags) noexcept
       : _table{table}, _flags{flags} {}
-  Float cycles_bsdf_data(Expr<unsigned> offset) const noexcept override {
+  Float bsdf_lut_data(Expr<unsigned> offset) const noexcept override {
     return _table.read(offset);
   }
   Bool caustics_reflective() const noexcept override {
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
   }
   auto words = device.create_buffer<unsigned>(image.size());
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values({});
+      psycles::render::detail::make_bsdf_lut({});
   auto table = device.create_buffer<float>(table_values.size());
   auto values = device.create_buffer<luisa::float4>(8u * 4u);
   auto metadata = device.create_buffer<luisa::uint4>(8u * 2u);

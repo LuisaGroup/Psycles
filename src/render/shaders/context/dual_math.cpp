@@ -10,7 +10,7 @@ namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 
-Dual3 normalize_dual_cycles(const Dual3 &value) noexcept {
+Dual3 normalize_dual(const Dual3 &value) noexcept {
   const Float length_squared = dot(value.val, value.val);
   const Float inverse_length = rsqrt(length_squared);
   const Float inverse_derivative =

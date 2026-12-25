@@ -39,13 +39,13 @@ sheen_setup_result(const KernelGlobals &kernel_globals,
   const auto basis = core::sampling::make_orthonormals_safe_tangent(
       normal, shader_data.wi);
   const auto cosine = dot(normal, shader_data.wi);
-  const auto transform_a = table_detail::cycles_table_2d(
+  const auto transform_a = table_detail::sample_lut_2d(
       kernel_globals, cosine, canonical_roughness,
       UInt{surfaces::bsdf_lut::sheen_ltc_offset}, 32u, 32u);
-  const auto transform_b = table_detail::cycles_table_2d(
+  const auto transform_b = table_detail::sample_lut_2d(
       kernel_globals, cosine, canonical_roughness,
       UInt{surfaces::bsdf_lut::sheen_ltc_offset + 32u * 32u}, 32u, 32u);
-  const auto albedo = table_detail::cycles_table_2d(
+  const auto albedo = table_detail::sample_lut_2d(
       kernel_globals, cosine, canonical_roughness,
       UInt{surfaces::bsdf_lut::sheen_ltc_offset + 2u * 32u * 32u}, 32u, 32u);
   return {

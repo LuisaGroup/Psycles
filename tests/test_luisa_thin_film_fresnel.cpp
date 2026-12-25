@@ -58,7 +58,7 @@ public:
       : _table{table} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 };
@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  const auto table = make_cycles_bsdf_table_values(ShaderColorSpace{});
+  const auto table = make_bsdf_lut(ShaderColorSpace{});
   auto table_buffer = device.create_buffer<float>(table.size());
   auto input_buffer = device.create_buffer<luisa::float4>(inputs.size());
   auto output_buffer =

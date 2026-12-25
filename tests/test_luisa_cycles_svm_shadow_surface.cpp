@@ -34,7 +34,7 @@ class TableKernelGlobals final
 public:
   explicit TableKernelGlobals(const BufferFloat &table) : _table{table} {}
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> i) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> i) const noexcept override {
     return _table.read(i);
   }
 };
@@ -143,7 +143,7 @@ bool run(int argc, char **argv) {
   auto stream = device.create_stream(StreamTag::COMPUTE);
   const auto image = psycles::test_support::make_shadow_surface_image();
   const auto table =
-      psycles::render::detail::make_cycles_bsdf_table_values({});
+      psycles::render::detail::make_bsdf_lut({});
   auto words = device.create_buffer<unsigned>(image.size());
   auto tables = device.create_buffer<float>(table.size());
   auto cosines = device.create_buffer<float>(case_count);

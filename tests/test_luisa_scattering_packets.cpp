@@ -59,7 +59,7 @@ class Globals final : public psycles::test_support::DefaultKernelGlobals {
     const render::SpectrumInstance &spec;
 public:
     Globals(const BufferFloat &t,const render::SpectrumInstance &s):tables(t),spec(s) {}
-    Float cycles_bsdf_data(Expr<unsigned> i) const noexcept override {
+    Float bsdf_lut_data(Expr<unsigned> i) const noexcept override {
         return tables.read(i-render::surfaces::bsdf_lut::total_size);
     }
     const render::SpectrumInstance *spectrum() const noexcept override { return &spec; }
@@ -578,7 +578,7 @@ class Lookup final: public psycles::test_support::DefaultKernelGlobals {
     const render::SpectrumInstance &s;
 public:
     Lookup(const BufferFloat &data,const render::SpectrumInstance &spec):t(data),s(spec){}
-    Float cycles_bsdf_data(Expr<unsigned> i) const noexcept override { return t.read(i); }
+    Float bsdf_lut_data(Expr<unsigned> i) const noexcept override { return t.read(i); }
     const render::SpectrumInstance *spectrum() const noexcept override { return &s; }
     bool has_dispersive_materials() const noexcept override { return true; }
     bool xyz3_rough_dispersion() const noexcept override { return true; }
@@ -624,7 +624,7 @@ bool check(Device &device,bool radiance,unsigned trials) {
     auto stream=device.create_stream();
     render::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
-    const auto stock=render::detail::make_cycles_bsdf_table_values(psycles::scene::ShaderColorSpace{});
+    const auto stock=render::detail::make_bsdf_lut(psycles::scene::ShaderColorSpace{});
     std::vector<float> data(stock.begin(),stock.end());
     if (data.size()!=tables::total_size || spec->dimension()!=3u) { return false; }
     auto append=[&](const std::vector<float> &record) {

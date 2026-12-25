@@ -702,14 +702,14 @@ SceneKernelGlobals::osl_scripts() const noexcept {
   return {};
 }
 
-Float SceneKernelGlobals::cycles_bsdf_data(
+Float SceneKernelGlobals::bsdf_lut_data(
     Expr<std::uint32_t> index) const noexcept {
-  return _scene->cycles_bsdf_table_buffer->read(index);
+  return _scene->bsdf_lut_buffer->read(index);
 }
 
 const luisa::compute::Buffer<luisa::float4> *
 SceneKernelGlobals::color_nodes_table() const noexcept {
-  return _scene->cycles_color_nodes_table ? &_scene->cycles_color_nodes_table
+  return _scene->color_nodes_lut ? &_scene->color_nodes_lut
                                           : nullptr;
 }
 
@@ -805,11 +805,11 @@ shaders::Dual3 SceneKernelGlobals::primitive_tangent_derivative(
     value.dx = make_float3(-value.dx.y, value.dx.x, 0.0f);
     value.dy = make_float3(-value.dy.y, value.dy.x, 0.0f);
     const auto object = object_record(*_scene, shader_data.object);
-    value = shaders::detail::normalize_dual_cycles(transform_direction_transposed(
+    value = shaders::detail::normalize_dual(transform_direction_transposed(
         shaders::detail::unpack_transform(object.itfm), value));
     result = dual_cross_left(
         shader_data.N,
-        shaders::detail::normalize_dual_cycles(
+        shaders::detail::normalize_dual(
             dual_cross_right(value, shader_data.N)));
   };
   return result;

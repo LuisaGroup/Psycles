@@ -54,7 +54,7 @@ public:
   [[nodiscard]] bool may_have_thin_film() const noexcept override {
     return _may_have_thin_film;
   }
-  [[nodiscard]] Float cycles_bsdf_data(Expr<std::uint32_t>) const noexcept override {
+  [[nodiscard]] Float bsdf_lut_data(Expr<std::uint32_t>) const noexcept override {
     ++_table_reads;
     return 0.0f;
   }

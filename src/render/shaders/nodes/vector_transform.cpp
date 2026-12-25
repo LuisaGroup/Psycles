@@ -103,16 +103,16 @@ void object_normal_transform(Dual3 &value,
   const Bool is_object = shader_data.object != object_none;
   if (object_motion_enabled) {
     $if(object_has_motion(shader_data)) {
-      value = normalize_dual_cycles(transform(shader_data.ob_itfm_motion,
+      value = normalize_dual(transform(shader_data.ob_itfm_motion,
                                               value));
     }
     $elif(is_object) {
-      value = normalize_dual_cycles(transform(transform_state.fetch_world_to_object(),
+      value = normalize_dual(transform(transform_state.fetch_world_to_object(),
                                               value));
     };
   } else {
     $if(is_object) {
-      value = normalize_dual_cycles(transform(transform_state.fetch_world_to_object(),
+      value = normalize_dual(transform(transform_state.fetch_world_to_object(),
                                               value));
     };
   }

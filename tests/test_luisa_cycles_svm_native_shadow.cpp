@@ -105,8 +105,8 @@ bool run(const char *program, const char *backend, bool no_cache) {
   runtime.kernel_shader_buffer =
       upload(device, stream, std::span{shader_records});
   scene->instance_buffer = upload(device, stream, std::span{instances});
-  const auto table = make_cycles_bsdf_table_values({});
-  scene->cycles_bsdf_table_buffer = upload(device, stream, std::span{table});
+  const auto table = make_bsdf_lut({});
+  scene->bsdf_lut_buffer = upload(device, stream, std::span{table});
   const auto words = make_native_shadow_image();
   runtime.word_buffer = upload(device, stream, std::span{words});
   runtime.kernel_features = abi::kernel_feature_path_tracing;

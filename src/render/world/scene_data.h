@@ -74,8 +74,8 @@ struct SceneData {
     std::uint32_t world_visibility_mask{
         scene::all_ray_visibility};
     std::uint32_t world_max_bounces{1024u};
-          Buffer<float> cycles_bsdf_table_buffer;
-      Buffer<luisa::float4> cycles_color_nodes_table;
+          Buffer<float> bsdf_lut_buffer;
+      Buffer<luisa::float4> color_nodes_lut;
     std::shared_ptr<SpectrumCache> spectrum_cache;
     bool has_dispersive_materials{false};
     [[nodiscard]] std::uint32_t kernel_shader_count() const noexcept {

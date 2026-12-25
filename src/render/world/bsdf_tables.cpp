@@ -11,7 +11,7 @@
 
 namespace psycles::render::detail {
 
-luisa::vector<float> make_cycles_bsdf_table_values(
+luisa::vector<float> make_bsdf_lut(
     const scene::ShaderColorSpace &color_space) {
     using namespace surfaces::bsdf_lut;
     static_assert(std::size(table_ggx_E) == ggx_e_size);

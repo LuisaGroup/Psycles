@@ -242,10 +242,10 @@ principled_generalized_schlick_fresnel(
 [[nodiscard]] MultiGgxEnergyAdjustment reflection_energy_at(
     const shaders::KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> table_roughness,
     Expr<luisa::float3> average_fresnel) noexcept {
-    const auto energy = table_detail::cycles_table_2d(
+    const auto energy = table_detail::sample_lut_2d(
         kernel_globals, table_roughness, mu,
         UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
-    const auto average_energy = table_detail::cycles_table_1d(
+    const auto average_energy = table_detail::sample_lut_1d(
         kernel_globals, table_roughness,
         UInt{surfaces::bsdf_lut::ggx_eavg_offset}, 32u);
     return multi_ggx_energy_adjustment(energy, average_energy,
@@ -279,7 +279,7 @@ struct GlassDirectionalEnergy {
         average_offset = surfaces::bsdf_lut::ggx_glass_inv_eavg_offset;
     };
     const auto z = sqrt(abs((lookup_ior - 1.0f) / (lookup_ior + 1.0f)));
-    const auto energy = table_detail::cycles_table_3d(
+    const auto energy = table_detail::sample_lut_3d(
         kernel_globals, table_roughness, mu, z, energy_offset, 16u, 16u, 16u);
     return {energy, z, average_offset};
 }
@@ -293,7 +293,7 @@ struct GlassDirectionalEnergy {
         sqrt(sqrt(microfacet.alpha_x * microfacet.alpha_y));
     const auto [energy, z, average_offset] = glass_directional_energy(
         kernel_globals, mu, table_roughness, microfacet.ior);
-    const auto average_energy = table_detail::cycles_table_2d(
+    const auto average_energy = table_detail::sample_lut_2d(
         kernel_globals, table_roughness, z, average_offset, 16u, 16u);
 
     Float3 average_fresnel = make_float3(1.0f);
@@ -324,9 +324,9 @@ struct GlassDirectionalEnergy {
     const auto z = sqrt(abs((ior - 1.0f) / (ior + 1.0f)));
     const auto offset = select(UInt{surfaces::bsdf_lut::ggx_glass_e_offset},
                                UInt{surfaces::bsdf_lut::ggx_glass_inv_e_offset}, ior < 1.0f);
-    const auto dielectric = table_detail::cycles_table_3d(
+    const auto dielectric = table_detail::sample_lut_3d(
         kernel_globals, roughness, mu, z, offset, 16u, 16u, 16u);
-    const auto mirror = table_detail::cycles_table_2d(
+    const auto mirror = table_detail::sample_lut_2d(
         kernel_globals, roughness, mu, UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
     const auto loss = max(0.0f, min(1.0f - mirror, 1.0f - dielectric));
     return {1.0f + loss / max(mirror, 1.0e-6f), loss};

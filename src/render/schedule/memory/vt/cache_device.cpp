@@ -641,7 +641,7 @@ Float4 VirtualTextureCache::Impl::sample_2d_dynamic(
         }
         auto tex = direct_heap->tex2d(desc.direct_texture_slot);
         $if(interp == 2u) {
-          result = sample_cycles_texture_2d_bicubic(
+          result = sample_texture_2d_bicubic(
               tex, uv, [&](Float u, Float v) noexcept {
                 return tex.sample(make_float2(u, v));
               });

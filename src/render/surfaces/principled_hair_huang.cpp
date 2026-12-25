@@ -263,7 +263,7 @@ microfacet_visible(Expr<luisa::float3> wi, Expr<luisa::float3> wo,
   const auto z = sqrt(abs((eta - 1.0f) / (eta + 1.0f)));
   UInt offset = surfaces::bsdf_lut::ggx_glass_e_offset;
   $if(eta < 1.0f) { offset = surfaces::bsdf_lut::ggx_glass_inv_e_offset; };
-  return 1.0f / table_detail::cycles_table_3d(kernel_globals,
+  return 1.0f / table_detail::sample_lut_3d(kernel_globals,
                                               square_root_roughness, cosine, z,
                                               offset, 16u, 16u, 16u);
 }

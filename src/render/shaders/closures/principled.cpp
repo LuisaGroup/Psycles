@@ -890,7 +890,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
               using Data = SVMNodePrincipledBsdfData;
               const auto modes = usage.principled_mask & ClosureUsage::principled_sheet_modes;
               const auto uses_model = [&](unsigned flag, unsigned option) -> Bool {
-                if (modes == 0u) { return option == Data::sheet_cycles; }
+                if (modes == 0u) { return option == Data::sheet_default; }
                 if ((modes & flag) == 0u) { return false; }
                 if (modes == flag) { return true; }
                 const auto bits = cursor.byte(closure_options, Data::options_byte);
@@ -903,7 +903,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                   transmission_weight * weight, transmission_weight * transmitted,
                   open_pbr,
                   uses_model(ClosureUsage::principled_sheet_multi, Data::sheet_multi),
-                  uses_model(ClosureUsage::principled_sheet_cycles, Data::sheet_cycles),
+                  uses_model(ClosureUsage::principled_sheet_default, Data::sheet_default),
                   valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y,
                   ior, window_ior, reflective_caustics, refractive_caustics, specular.f0_tint,
                   specular.reflectance_scale, sheet_tint,

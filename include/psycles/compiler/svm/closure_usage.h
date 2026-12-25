@@ -54,9 +54,9 @@ struct ClosureUsage {
   static constexpr std::uint32_t principled_open_pbr_layers = 1u << 27u;
   static constexpr std::uint32_t principled_sheet_single = 1u << 28u;
   static constexpr std::uint32_t principled_sheet_multi = 1u << 29u;
-  static constexpr std::uint32_t principled_sheet_cycles = 1u << 30u;
+  static constexpr std::uint32_t principled_sheet_default = 1u << 30u;
   static constexpr std::uint32_t principled_sheet_modes =
-      principled_sheet_single | principled_sheet_multi | principled_sheet_cycles;
+      principled_sheet_single | principled_sheet_multi | principled_sheet_default;
   static constexpr std::uint32_t principled_all = (1u << 31u) - 1u;
 
   static constexpr std::uint32_t diffuse_lambertian = 1u << 0u;

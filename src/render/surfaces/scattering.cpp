@@ -167,7 +167,7 @@ struct OpticalReader {
     using UInt=luisa::compute::UInt;
     const shaders::KernelGlobals &kg;
     UInt base;
-    Float load(UInt i) const { return kg.cycles_bsdf_data(base+i); }
+    Float load(UInt i) const { return kg.bsdf_lut_data(base+i); }
     static UInt index(Float v) { return cast<unsigned>(v); }
     static UInt min(UInt a,UInt b) { return luisa::compute::min(a,b); }
     static Float max(Float a,Float b) { return luisa::compute::max(a,b); }

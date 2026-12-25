@@ -56,7 +56,7 @@ public:
       : _table{&table} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 };
@@ -182,7 +182,7 @@ make_shader_data(shaders::ClosurePool *closure) noexcept {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =
@@ -292,7 +292,7 @@ public:
       : _table{&table} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 
@@ -572,7 +572,7 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =

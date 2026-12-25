@@ -113,7 +113,7 @@ void principled_thin_wall_setup(
     luisa::compute::Expr<luisa::float3> transmitted_weight,
     luisa::compute::Expr<bool> open_pbr_sheet,
     luisa::compute::Expr<bool> dielectric_energy,
-    luisa::compute::Expr<bool> cycles_energy,
+    luisa::compute::Expr<bool> default_sheet_energy,
     luisa::compute::Expr<luisa::float3> normal,
     luisa::compute::Expr<luisa::float3> tangent,
     luisa::compute::Expr<float> alpha_x,

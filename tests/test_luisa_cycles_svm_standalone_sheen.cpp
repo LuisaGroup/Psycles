@@ -71,7 +71,7 @@ public:
       : _table{&table}, _valid{valid} {}
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return select(0.0f, _table->read(index), _valid);
   }
 };
@@ -198,7 +198,7 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::render::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_bsdf_lut(
           psycles::scene::ShaderColorSpace{});
 
   auto low_microfiber = microfiber_words;

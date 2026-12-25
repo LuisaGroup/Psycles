@@ -401,7 +401,7 @@ void test_linear_slot_invariance(Device &device, Stream &stream) {
         $if((ma != vt_invalid_page) | (mb != vt_invalid_page)) {
           count.atomic(0u).fetch_add(1u);
         };
-        const auto actual = sample_cycles_texture_2d(
+        const auto actual = sample_texture_2d(
             direct_heap, 0u, pos, encode_image_sampling_family(handles[0].interpolation),
             encode_image_sampling_extension(handles[0].extension));
         values.write(i, make_float4(ca.x, ca.y, cb.x, cb.y));
@@ -575,7 +575,7 @@ void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
           $if(miss != vt_invalid_page) { misses.atomic(0u).fetch_add(1u); };
           const auto interp = encode_image_sampling_family(handles[b].interpolation);
           const auto ext = encode_image_sampling_extension(handles[b].extension);
-          const auto dir_val = sample_cycles_texture_2d(direct_heap, b, uv, interp, ext);
+          const auto dir_val = sample_texture_2d(direct_heap, b, uv, interp, ext);
           vt_res.write(b * count + i, vt_val);
           dir_res.write(b * count + i, dir_val);
         }
@@ -776,7 +776,7 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
             const auto ext =
                 encode_image_sampling_extension(handles[b].extension);
             const auto vr =
-                sample_cycles_texture_2d(direct_heap, b, uv, interp, ext);
+                sample_texture_2d(direct_heap, b, uv, interp, ext);
             const auto out_idx = b * n_uv + u_idx;
             out_c.write(out_idx, vc);
             out_d.write(out_idx, vd);

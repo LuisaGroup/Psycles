@@ -161,7 +161,7 @@ void preview_specular_setup(
                 // roughness. Table coordinates are perceptual roughness.
                 const auto alpha = clamp(roughness, 0.001f, 1.0f);
                 const auto mu = clamp(dot(shader_data.wi, normal), 0.0f, 1.0f);
-                const auto energy = table_detail::cycles_table_2d(
+                const auto energy = table_detail::sample_lut_2d(
                     kernel_globals, sqrt(alpha), mu,
                     UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
                 const MicrofacetParam param{
@@ -615,7 +615,7 @@ void principled_thin_wall_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     const PathState &path_state, Expr<luisa::float3> weight,
     Expr<luisa::float3> transmitted_weight, Expr<bool> open_pbr_sheet,
-    Expr<bool> dielectric_energy, Expr<bool> cycles_energy,
+    Expr<bool> dielectric_energy, Expr<bool> default_sheet_energy,
     Expr<luisa::float3> normal, Expr<luisa::float3> tangent,
     Expr<float> alpha_x, Expr<float> alpha_y, Expr<float> ior, Expr<float> window_ior,
     Expr<bool> reflective_caustics, Expr<bool> refractive_caustics,
@@ -623,7 +623,7 @@ void principled_thin_wall_setup(
     Expr<luisa::float3> transmission_tint,
     Expr<float> thin_film_thickness, Expr<float> thin_film_ior) noexcept {
     const auto cosine = dot(normal, shader_data.wi);
-    const auto cycles_window = [&] {
+    const auto default_window = [&] {
         return principled_thin_glass_fresnel(
             kernel_globals, cosine, ior, reflective_caustics, refractive_caustics,
             specular_tint, transmission_tint, thin_film_thickness, thin_film_ior);
@@ -631,7 +631,7 @@ void principled_thin_wall_setup(
     const auto fresnel = [&] {
         if (!kernel_globals.closure_usage().has_principled(
                 ClosureUsage::principled_open_pbr_layers)) {
-            return cycles_window();
+            return default_window();
         }
         ThinGlassFresnel value{make_float3(0.0f), make_float3(0.0f)};
         $if(open_pbr_sheet & (thin_film_thickness <= table_detail::thin_film_thickness_cutoff)) {
@@ -639,7 +639,7 @@ void principled_thin_wall_setup(
                                             reflective_caustics, refractive_caustics,
                                             specular_tint, transmission_tint);
         }
-        $else { value = cycles_window(); };
+        $else { value = default_window(); };
         return value;
     }();
 
@@ -647,7 +647,7 @@ void principled_thin_wall_setup(
     const auto modes = kernel_globals.closure_usage().principled_mask &
                        ClosureUsage::principled_sheet_modes;
     const bool may_return_energy = (modes & ClosureUsage::principled_sheet_multi) != 0u;
-    const bool may_use_cycles = modes == 0u || (modes & ClosureUsage::principled_sheet_cycles) != 0u;
+    const bool may_use_default_sheet = modes == 0u || (modes & ClosureUsage::principled_sheet_default) != 0u;
     if (shader_data.closure != nullptr && may_return_energy) {
         $if(dielectric_energy & (alpha_x * alpha_y > 2.0e-10f)) {
             energy = thin_glass_energy(kernel_globals, abs(cosine), window_ior, alpha_x, alpha_y);
@@ -673,8 +673,8 @@ void principled_thin_wall_setup(
                 if (may_return_energy) {
                     microfacet.energy_scale = energy.reflected_scale;
                 }
-                if (may_use_cycles) {
-                    $if(cycles_energy) {
+                if (may_use_default_sheet) {
+                    $if(default_sheet_energy) {
                         preserve_multi_ggx_reflection_energy(
                             kernel_globals, pool, allocated, shader_data.wi, normal,
                             microfacet, specular_tint);
@@ -697,11 +697,11 @@ void principled_thin_wall_setup(
         const auto ior_squared = square(ior);
         // Adobe OpenPBR uses the reflected NDF, flipped about the
         // surface. Cycles also scales both axes with the relative IOR.
-        const auto cycles_scale = sqrt(3.4f * max(ior - 1.0f, 0.0f) * square(ior - 0.5f) /
+        const auto default_roughness_scale = sqrt(3.4f * max(ior - 1.0f, 0.0f) * square(ior - 0.5f) /
                                        (ior_squared * ior));
         // Each OpenPBR axis can exceed one even when the RMS is bounded.
         const auto transmitted_axis = [&](Expr<float> axis) {
-            return select(clamp(axis * cycles_scale, 0.0f, 1.0f), axis, open_pbr_sheet);
+            return select(clamp(axis * default_roughness_scale, 0.0f, 1.0f), axis, open_pbr_sheet);
         };
         const auto transmission_alpha_x = transmitted_axis(alpha_x);
         const auto transmission_alpha_y = transmitted_axis(alpha_y);
@@ -735,8 +735,8 @@ void principled_thin_wall_setup(
                     if (may_return_energy) {
                         pool.set_thin_glass_scatter(allocated.index, energy.transmitted_scatter);
                     }
-                    if (may_use_cycles) {
-                        $if(cycles_energy) {
+                    if (may_use_default_sheet) {
+                        $if(default_sheet_energy) {
                             preserve_multi_ggx_reflection_energy(
                                 kernel_globals, pool, allocated,
                                 reflect_direction(shader_data.wi, normal),

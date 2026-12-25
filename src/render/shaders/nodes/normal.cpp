@@ -190,7 +190,7 @@ void evaluate_tangent_derivative(Stack &stack,
                             object_motion_enabled);
     tangent = dual_cross_left(
         shader_data.N,
-        normalize_dual_cycles(dual_cross_right(tangent, shader_data.N)));
+        normalize_dual(dual_cross_right(tangent, shader_data.N)));
   };
   stack_store_dual3(stack, tangent_offset, tangent);
 }

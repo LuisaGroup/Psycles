@@ -85,7 +85,7 @@ public:
   }
 
   [[nodiscard]] Float
-  cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
+  bsdf_lut_data(Expr<std::uint32_t> index) const noexcept override {
     return _table->read(index);
   }
 
@@ -153,9 +153,9 @@ void setup_sheen(const TableKernelGlobals &kg, shaders::ClosurePool &pool,
                  Expr<float> sample_weight) noexcept {
   const auto cos_ni = dot(N, wi);
   const auto sb = mapping::make_orthonormals_safe_tangent(N, wi);
-  const auto a = table_detail::cycles_table_2d(
+  const auto a = table_detail::sample_lut_2d(
       kg, cos_ni, roughness, UInt{tables::sheen_ltc_offset}, 32u, 32u);
-  const auto b = table_detail::cycles_table_2d(
+  const auto b = table_detail::sample_lut_2d(
       kg, cos_ni, roughness, UInt{tables::sheen_ltc_offset + 32u * 32u}, 32u,
       32u);
   const auto slot = pool.allocate(closure::type_sheen, make_float3(weight));
@@ -1166,7 +1166,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
           };
           $case(4u) {
             constexpr float alpha = 0.36f;
-            const Float e = table_detail::cycles_table_2d(
+            const Float e = table_detail::sample_lut_2d(
                 kg, sqrt(alpha), dot(wi, N), UInt{tables::ggx_e_offset}, 32u, 32u);
             const auto s = pool.allocate(closure::type_microfacet_ggx, make_float3(1.0f));
             pool.set_normal(s.index, N);
@@ -1182,7 +1182,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
             constexpr float alpha = 0.36f;
             constexpr float ior = 1.5f;
             const Float z = sqrt(abs((ior - 1.0f) / (ior + 1.0f)));
-            const Float e = table_detail::cycles_table_3d(
+            const Float e = table_detail::sample_lut_3d(
                 kg, sqrt(alpha), dot(wi, N), z, UInt{tables::ggx_glass_e_offset},
                 16u, 16u, 16u);
             const auto s = pool.allocate(closure::type_microfacet_ggx_glass, make_float3(1.0f));
@@ -1262,7 +1262,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                           .T = basis.tangent});
           };
           $case(11u) {
-            const auto alb = table_detail::cycles_table_2d(
+            const auto alb = table_detail::sample_lut_2d(
                 kg, dot(N, wi), 0.5f,
                 UInt{tables::sheen_ltc_offset + 2u * 32u * 32u}, 32u, 32u);
             weight = make_float3(alb);
@@ -1448,7 +1448,7 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
     const auto table_values =
-        table_detail::make_cycles_bsdf_table_values(c::ShaderColorSpace{});
+        table_detail::make_bsdf_lut(c::ShaderColorSpace{});
     auto table_buf = device.create_buffer<float>(table_values.size());
     stream << table_buf.copy_from(table_values.data()) << synchronize();
 

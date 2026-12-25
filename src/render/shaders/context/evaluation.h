@@ -300,7 +300,7 @@ void stack_store_int(Stack &stack, luisa::compute::Expr<std::uint32_t> offset,
                      luisa::compute::Expr<std::int32_t> value) noexcept;
 
 [[nodiscard]] Dual3 safe_normalize_dual(const Dual3 &value) noexcept;
-[[nodiscard]] Dual3 normalize_dual_cycles(const Dual3 &value) noexcept;
+[[nodiscard]] Dual3 normalize_dual(const Dual3 &value) noexcept;
 [[nodiscard]] Dual3
 shading_position_dual(const ShaderData &shader_data) noexcept;
 [[nodiscard]] TriangleNormals
@@ -604,9 +604,9 @@ public:
   explicit DelegatingKernelGlobals(const KernelGlobals &inner) noexcept
       : _inner{inner} {}
 
-  [[nodiscard]] luisa::compute::Float cycles_bsdf_data(
+  [[nodiscard]] luisa::compute::Float bsdf_lut_data(
       luisa::compute::Expr<std::uint32_t> index) const noexcept override {
-    return _inner.cycles_bsdf_data(index);
+    return _inner.bsdf_lut_data(index);
   }
   [[nodiscard]] luisa::compute::Bool caustics_reflective() const noexcept override {
     return _inner.caustics_reflective();
