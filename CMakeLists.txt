@@ -395,7 +395,7 @@ if(PSYCLES_ENABLE_LUISA)
                 TEST_STEM
                     luisa_fallback_parity
                 LIBRARIES
-                    Psycles::engine)
+                    Psycles::engine Psycles::host_lights)
 
             psycles_add_luisa_backend_test(
                 TARGET

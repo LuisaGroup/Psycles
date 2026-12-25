@@ -11,7 +11,7 @@ set_target_properties(psycles_optical_ray_probe PROPERTIES
 
 if(TARGET Psycles::engine)
     add_executable(psycles_optical_ray_bench tools/optics/ray_bench.cpp)
-    target_link_libraries(psycles_optical_ray_bench PRIVATE Psycles::engine)
+    target_link_libraries(psycles_optical_ray_bench PRIVATE Psycles::engine Psycles::lens_io)
     target_include_directories(psycles_optical_ray_bench PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/render/lenses/optics/device")
     target_compile_features(psycles_optical_ray_bench PRIVATE cxx_std_20)

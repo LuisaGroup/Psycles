@@ -189,6 +189,9 @@ def check(build, config, engine, headless, osl=True):
         runtime = dsl | categories | portable
         verify("psycles_engine", categories | portable | compiler | {"psycles_luisa"}, runtime, True)
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
+        if "psycles_optical_ray_bench" in by_name:
+            verify("psycles_optical_ray_bench", {"psycles_engine"} | lenses,
+                   runtime | {"psycles_engine"} | lenses, True)
         if "psycles_pbrt_inspect" in by_name:
             app = runtime | {"psycles_engine"}
             for name, bridge in (("pbrt", pbrt), ("sms", smaray)):
