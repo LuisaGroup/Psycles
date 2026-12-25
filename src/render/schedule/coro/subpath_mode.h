@@ -21,4 +21,10 @@ enum class SubpathMode { scalar, queued, staged };
   }
 }
 
+[[nodiscard]] inline std::uint32_t staged_subpath_capacity(
+    const luisa::compute::Device &device, PathScheduler scheduler,
+    std::uint32_t capacity) noexcept {
+  return select_subpath_mode(device, scheduler) == SubpathMode::staged ? capacity : 0u;
+}
+
 } // namespace psycles::render::detail::scheduler

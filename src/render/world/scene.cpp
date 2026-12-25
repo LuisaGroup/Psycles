@@ -22,6 +22,7 @@
 #include <psycles/render/integrators/integrator.h>
 #include "../integrators/transport/integrator_limits.h"
 #include "../integrators/transport/sppm/memory.h"
+#include "../schedule/coro/subpath_mode.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include <psycles/render/shaders/nodes/color_nodes.h>
@@ -370,6 +371,8 @@ CompiledSceneDataResult compile_scene_data(
     const bool volume_enabled =
         data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u;
     const bool sppm_enabled = initial_render.integrator.sppm.enabled;
+    const auto photon_capacity = sppm_enabled
+        ? scheduler::staged_subpath_capacity(data->device, options.scheduler, frames) : 0u;
     const bool caustics_active = sppm_enabled ||
         (!initial_render.integrator.caustics_solver.empty() &&
          (initial_render.integrator.reflective_caustics ||
@@ -455,6 +458,7 @@ CompiledSceneDataResult compile_scene_data(
                 .lights = snapshot.lights.size(),
                 .caster_triangles = caustics_caster_tri_count,
                 .surface_receivers = true,
+                .staged_frames = photon_capacity,
             }).retained;
         }
     }
@@ -743,7 +747,7 @@ CompiledSceneDataResult compile_scene_data(
         if (sppm_enabled && film_pixels) {
             const auto request = sppm::BufferRequest::for_scene(
                 *data, initial_render.integrator.sppm, film_pixels,
-                want_sppm_pass, want_sppm_vol_pass);
+                want_sppm_pass, want_sppm_vol_pass, photon_capacity);
             data->vram_plan.stage_d_inputs.sppm_bytes = sppm::plan(request).retained;
         }
         data->vram_plan.initial_ledger = build_stage_lifetime_ledger(

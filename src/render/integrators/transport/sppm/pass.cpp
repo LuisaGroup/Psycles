@@ -1,4 +1,5 @@
 #include "photon_map.h"
+#include "../../../schedule/coro/subpath_mode.h"
 #include "../../../schedule/queues/warp_append_task_queue.h"
 
 #include "../../../schedule/memory/ooc/accel_cache.h"
@@ -73,7 +74,10 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
                                    bool record_volume)
     : _scene{path.scene}, _settings{path.sppm},
       _buffers{sppm::BufferRequest::for_scene(*_scene, _settings, options.render_pixel_count,
-                                               record_pass, record_volume)},
+                                               record_pass, record_volume,
+                                               scheduler::staged_subpath_capacity(
+                                                   _scene->device, options.scheduler,
+                                                   options.wavefront_frame_capacity))},
       _ris_candidates{std::clamp(_settings.ris_candidates, 1u, 128u)} {
     _buffers.reserve(_scene->device);
     const auto pixels = _buffers.pixels;
@@ -574,6 +578,23 @@ void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream
             if (domain != 0u && _scene->has_caustics_receivers) {
                 stream << _clear_domain_scratch().dispatch(std::max(_buffers.hash_mask + 1u, _buffers.photons));
             }
+            if (_staged) {
+                // The scheduler drains all miss queues before the CSR phase.
+                // Only the domain boundary needs host-visible diagnostics.
+                if (domain != 0u) { stream << _clear_retry().dispatch(1u); }
+                _staged->dispatch(stream, _buffers.photons, camera.parameters, camera.sample_first,
+                                  _buffers.lights, _buffers.light_meta,
+                                  static_cast<unsigned>(_light_indices.size()), domain, _ris_candidates);
+                stream << _buffers.counters.copy_to(counters.data()) << synchronize();
+                if (counters[unsupported]) {
+                    throw std::runtime_error("SPPM encountered an unsupported caster closure");
+                }
+                if (counters[retry] > max_replays) {
+                    throw std::runtime_error("SPPM could not make the required VT or geometry pages resident");
+                }
+                build_domain_csr(stream, domain);
+                return counters[retry];
+            }
             auto *input = &_buffers.retry_a;
             auto *output = &_buffers.retry_b;
             std::uint32_t pending = _buffers.photons;
@@ -593,7 +614,7 @@ void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream
                 }
                 pending = counters[retry];
                 if (!pending) { break; }
-                if (++rounds > 256u) {
+                if (++rounds > max_replays) {
                     throw std::runtime_error("SPPM could not make the required VT or geometry pages resident");
                 }
                 if (_scene->virtual_texture_cache) { _scene->virtual_texture_cache->service_aux_misses(stream); }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../memory/subpath_frames.h"
 #include "../stage_policy.h"
 #include "../transitions.h"
 #include "../wavefront_config.h"
@@ -39,7 +40,8 @@ public:
   template<typename Recorder>
   void compile(luisa::compute::Device &device, Recorder record, const char *label,
                const PathKernelExecutorConfig &execution,
-               std::initializer_list<const char *> refill = {path_transition::intersect_closest}) {
+               std::initializer_list<const char *> refill = {path_transition::intersect_closest},
+               SubpathFrames frames = {}) {
     using namespace luisa::compute;
     LUISA_ASSERT(!_scalar && !_staged, "Subpath program was already compiled.");
     if (!uses_staged_subpath(execution.scheduler)) {
@@ -55,6 +57,11 @@ public:
                  "Invalid frame capacity or block size for staged subpath '{}'.", label);
     coro::WavefrontCoroSchedulerConfig config;
     configure_wavefront(config, execution, block_size);
+    _frame_bytes = static_cast<std::uint32_t>(program.frame().frame_type()->size());
+    if (frames.capacity) {
+      config.thread_count = std::min(config.thread_count, frames.admit(_frame_bytes));
+      LUISA_ASSERT(config.thread_count, "Subpath '{}' cannot admit one Coro frame.", label);
+    }
     configure_staged_frames(config, execution);
     LUISA_ASSERT(refill.size() > 0u, "Missing subpath admission point for '{}'.", label);
     for (const auto *name : refill) {
@@ -65,7 +72,6 @@ public:
     }
     _subroutines = static_cast<std::uint32_t>(program.subroutine_count());
     _capacity = config.thread_count;
-    _frame_bytes = static_cast<std::uint32_t>(program.frame().frame_type()->size());
     LUISA_INFO("Psycles subpath '{}': subroutines={} frame_bytes={} capacity={} compact={}.",
                label, _subroutines, _frame_bytes, _capacity, config.frame_buffer_compaction);
     _staged = std::make_unique<Staged>(device, program, config);

@@ -46,6 +46,15 @@ def stats(log, key):
     return json.loads(rows[-1])
 
 
+def photon_counts(log):
+    # The same random addresses must produce the same complete photons,
+    # including through a capacity refill and any number of page faults.
+    rows = re.findall(r"SPPM (volume )?iteration=(\d+) emitted=(\d+) through=(\d+) "
+                      r"(?:in_medium|receiver_hits)=(\d+) photons=(\d+)", log)
+    assert len(rows) == 12, rows
+    return rows
+
+
 def run(args):
     args.renderer = args.renderer.resolve(strict=True)
     args.out = (args.out or Path(tempfile.mkdtemp(prefix="psycles-replay-"))).resolve()
@@ -58,12 +67,20 @@ def run(args):
     vt = ("--vt-budget-mb", "8", "--vt-compression", "off",
           "--vt-copy-queue", "direct", "--vt-tile-size", "128")
     resident = render(args, "resident", **options)
+    if args.scheduler == "wavefront-staged":
+        program = re.search(r"Psycles subpath 'sppm_photons': subroutines=(\d+) "
+                            r"frame_bytes=(\d+) capacity=(\d+)", resident[3])
+        assert program, "missing staged SPPM photon program"
+        routines, stride, capacity = map(int, program.groups())
+        assert routines >= 2 and stride and 0 < capacity <= 32768 < options["photons"]
     assert min(resident[1].mean(), resident[2].mean()) > .01
+    counts = photon_counts(resident[3])
     for name, flags in (("mesh", ooc), ("pages", vt), ("both", ooc + vt)):
         test = render(args, name, extra=flags, **options)
         for expected, actual in zip(resident[:3], test[:3]):
             np.testing.assert_allclose(actual, expected, rtol=5.e-5, atol=2.e-6)
         log = test[3]
+        assert photon_counts(log) == counts, (name, counts, photon_counts(log))
         if name != "pages":
             assert stats(log, "PSYCLES_OOC_ACCEL_STATS_JSON")["blas_imports"] > 0
         assert re.search(r"SPPM iteration=.*replays=[1-9]", log)

@@ -11,6 +11,7 @@
 #include "builder.h"
 #include "memory/ooc/instance_partition_cache.h"
 #include "executor.h"
+#include "coro/subpath_mode.h"
 #include "scheduler_tiling.h"
 #include <psycles/core/fast_div.h>
 #include "session.h"
@@ -938,7 +939,9 @@ void DeviceSession::initialize(const RenderSettings &settings,
             // independently of the settings used when compiling the scene.
             const auto request = sppm::BufferRequest::for_scene(
                 *_scene, signature.sppm, signature.sppm_pixels,
-                signature.sppm_pass, signature.sppm_volume_pass);
+                signature.sppm_pass, signature.sppm_volume_pass,
+                scheduler::staged_subpath_capacity(_scene->device, _options.scheduler,
+                                                   signature.wavefront_frame_capacity));
             upcoming_sppm_bytes = sppm::replacement_growth(
                 request, _sppm ? _sppm->storage_bytes() : 0u);
         }

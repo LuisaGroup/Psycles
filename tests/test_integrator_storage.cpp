@@ -251,6 +251,23 @@ void check_sppm(Device &device) {
               !minimal.caster_tri_cache && minimal.cell_offsets.size() == 17u &&
               minimal.lights.size() == 1u && minimal.counters.size() == 18u,
           "SPPM single-block layout");
+  // The staged map reuses one Coro arena across both domains. Retry IDs
+  // stay in frames, so neither of the two legacy queues should be live.
+  auto staged = request;
+  staged.staged_frames = 8u;
+  sppm::Buffers photons{staged};
+  photons.reserve(device);
+  const auto plan = photons.frames;
+  require(plan.capacity == 8u && plan.admit(32u) == 8u && plan.admit(1024u) < 8u &&
+              plan.admit(1024u) && plan.live_bytes(plan.admit(1024u), 1024u) <= plan.budget,
+          "SPPM recorded frame width did not constrain admission");
+  require(!photons.retry_a && !photons.retry_b &&
+              photons.plan().current == simple - 2u * 13u * sizeof(std::uint32_t) &&
+              sppm::plan(staged).retained == photons.plan().current + plan.budget,
+          "SPPM charged both retry queues and staged frames");
+  staged.staged_frames = 16384u;
+  require(sppm::Buffers{staged}.frames.capacity == 13u,
+          "SPPM capacity exceeds logical photon count");
   const auto first = minimal.progress.handle();
   minimal.reserve(device);
   require(minimal.progress.handle() == first, "SPPM unnecessarily replaced a live allocation");

@@ -223,7 +223,7 @@ Measure setup, the first sample range and subsequent ranges separately.
 A structural scene update or a sampler that first learns the total sample
 count can still rebuild the executor.
 
-This version handles resident inputs. Call `prepare_resident_subpath` before
+BDPT and the MLT walks currently require resident inputs. Call `prepare_resident_subpath` before
 recording a raw traversal. It waits for VT preflight, prepares eager direct
 textures and geometry, and requires all partition cells to fit. It provides
 no page-fault retry or partition streaming.
@@ -386,8 +386,24 @@ uses the same visitors. The early estimate includes a possible surface
 guiding domain until object flags are known. After scene upload, use actual
 receiver, light and caster counts. Scene-owned light and caster records
 are already charged to Stage C. The pass owns its private triangle cache,
-per-domain photon records and guiding arrays, shared scratch, counters,
-retry lists and optional film planes.
+per-domain photon records and guiding arrays, shared scratch, counters and
+optional film planes.
+
+Staged SPPM uses one Coro program for surface and volume photons. Each
+`photon_segment` continuation advances the next visibility segment. A fault
+suspends on the missing VT page, acceleration structure or instance cell
+using the same bindings as the eye path. Resume regenerates the attempt
+from its logical photon ID, iteration and domain. Publish the photon,
+guiding weights and estimator counters only on success. The retry limit
+is 256 per photon. A domain finishes before its CSR is built and both
+maps finish before the eye pass. The radius update stays at the iteration
+boundary.
+
+The frame plan caps concurrent photons at the smaller of the logical
+launch and executor capacity. The recorded frame width can further lower
+this limit. The scalar and explicit wavefront paths keep the two retry
+queues instead. Run `psycles.sppm_replay_vk` with the USD CLI, NumPy and
+OpenImageIO to check refill and forced misses against resident output.
 
 For a reset, recompute the photon layout from the new kernel signature.
 The executor releases the previous map and drains its stream before

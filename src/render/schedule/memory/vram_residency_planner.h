@@ -225,15 +225,9 @@ struct WavefrontMemoryEstimate {
   std::uint64_t transient_scratch_bytes{0ull};
 };
 
-/// Structural estimator for wavefront coroutine state, scheduler queues,
-/// DirectLightTaskQueue, and ShadowIntersectionBatchStorage per active frame.
-[[nodiscard]] constexpr WavefrontMemoryEstimate estimate_wavefront_bytes(
+[[nodiscard]] constexpr std::uint64_t estimate_coro_frame_bytes(
     const WavefrontMemoryEstimateInput &in) noexcept {
-  if (!in.enabled || in.frame_capacity == 0u) {
-    return {};
-  }
-  const std::uint64_t coro_and_sched =
-      in.known_coro_frame_bytes > 0ull
+  return in.known_coro_frame_bytes > 0ull
           ? (in.known_coro_frame_bytes + 64ull)
           : (512ull +
              (in.spectral_enabled ? 192ull : 0ull) +
@@ -241,6 +235,16 @@ struct WavefrontMemoryEstimate {
              (in.ptex_enabled ? 48ull : 0ull) +
              (in.subsurface_enabled ? 96ull : 0ull) +
              (in.caustics_active ? 128ull : 0ull));
+}
+
+/// Structural estimator for wavefront coroutine state, scheduler queues,
+/// DirectLightTaskQueue, and ShadowIntersectionBatchStorage per active frame.
+[[nodiscard]] constexpr WavefrontMemoryEstimate estimate_wavefront_bytes(
+    const WavefrontMemoryEstimateInput &in) noexcept {
+  if (!in.enabled || in.frame_capacity == 0u) {
+    return {};
+  }
+  const auto coro_and_sched = estimate_coro_frame_bytes(in);
   const std::uint64_t dl_and_shadow =
       192ull +
       (in.has_fallback_light_shader ? 16ull : 0ull) +

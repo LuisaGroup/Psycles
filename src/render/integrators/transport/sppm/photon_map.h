@@ -4,6 +4,7 @@
 #include "pass.h"
 #include "../../../schedule/builder.h"
 #include "../../../schedule/executor.h"
+#include "../../../schedule/coro/subpath_program.h"
 
 #include <memory>
 #include <optional>
@@ -15,6 +16,10 @@ class CausticPhotonMap final : public SppmPass {
     using Counter = sppm::Buffers::Counter;
     using enum sppm::Buffers::Counter;
     using GuidingDomainBuffers = sppm::Buffers::GuidingDomainBuffers;
+    static constexpr std::uint32_t max_replays = 256u;
+    using PhotonProgram = scheduler::SubpathProgram<
+        RenderKernelParameters, luisa::uint, Buffer<luisa::uint>, Buffer<luisa::float2>,
+        luisa::uint, luisa::uint, luisa::uint>;
     using EmitShader = Shader1D<RenderKernelParameters, luisa::uint,
                                 Buffer<luisa::uint>, Buffer<luisa::float2>, luisa::uint,
                                 Buffer<luisa::uint>, Buffer<luisa::uint>, luisa::uint,
@@ -34,6 +39,7 @@ class CausticPhotonMap final : public SppmPass {
     Shader1D<Buffer<luisa::uint>> _csr_add_offsets;
     Shader1D<Buffer<luisa::float4>, Buffer<luisa::uint>> _csr_scatter;
     EmitShader _emit;
+    std::optional<PhotonProgram> _staged;
     std::optional<Shader1D<RenderKernelParameters>> _init_prior;
     std::optional<Shader1D<Buffer<float>, Buffer<float>, Buffer<luisa::uint>, Buffer<luisa::uint>, Buffer<luisa::uint>, Buffer<float>, luisa::uint>> _reduce_blocks;
     std::optional<Shader1D<Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>, luisa::uint>> _build_super_cdf;
@@ -60,7 +66,9 @@ public:
     CausticPhotonMap(const PathKernelConfig &path, const PathKernelExecutorConfig &options,
                      bool record_pass, bool record_volume);
     [[nodiscard]] std::uint64_t storage_bytes() const noexcept override {
-        return _buffers.plan().current;
+        const auto frames = _staged ? scheduler::SubpathFrames::live_bytes(
+            _staged->capacity(), _staged->frame_bytes()) : 0u;
+        return _buffers.plan().current + frames;
     }
     [[nodiscard]] const Buffer<luisa::float4> *radiance(bool volume) const noexcept override {
         const auto &film = volume ? _buffers.volume_radiance : _buffers.radiance;

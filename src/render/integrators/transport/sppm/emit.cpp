@@ -1,4 +1,6 @@
 #include "photon_map.h"
+#include "../../../schedule/coro/coro_transitions.h"
+#include "../../../schedule/coro/residency.h"
 #include "../../../shaders/context/transform.h"
 #include "../../../schedule/queues/warp_append_task_queue.h"
 #include "../caustics/manifold_walk_core.h"
@@ -1049,18 +1051,15 @@ void CausticPhotonMap::compile_emitter(
     const auto block_count = _buffers.block_count;
     const auto super_count = _buffers.super_count;
     const MediumDomain media{*_scene, _settings.volume_radius};
-    Kernel1D emitter = [&](Var<RenderKernelParameters> parameters, UInt iteration,
-                           BufferUInt lights, BufferFloat2 light_meta, UInt light_count,
-                           BufferUInt indices, BufferUInt out, UInt round,
-                           UInt active_count, UInt domain, UInt ris_candidates) noexcept {
-        set_block_size(64u);
-        UInt id = dispatch_x();
-        $if(id >= active_count) { $return(); };
-        $if(round != 0u) { id = indices.read(id); };
+    // Both execution modes record the same attempt. The photon ID, iteration
+    // and domain determine its complete random stream, including RIS.
+    const auto record = [&](PathCoroutineCutPolicy cuts, PhotonAttempt &attempt,
+                            Var<RenderKernelParameters> &parameters, UInt iteration,
+                            BufferUInt &lights, BufferFloat2 &light_meta, UInt light_count,
+                            UInt id, UInt domain, UInt ris_candidates) noexcept {
         const auto volume = _buffers.volume_records ? (domain != 0u) : def(false);
         const auto salt = select(0x79c58a1bu, 0x36bd712fu, volume);
         PhotonSampler random{platform::lookup3::hash(id, iteration, parameters.seed ^ salt)};
-        PhotonAttempt attempt;
         Var<CausticTaskCall> task{};
         task.rng_hash = random.key;
         task.sample_index = iteration;
@@ -1401,6 +1400,9 @@ void CausticPhotonMap::compile_emitter(
                     };
                 }
                 $while(valid & !attempt.missed()) {
+                    // No ray query is live at this boundary. Each continuation
+                    // advances one surface edge or the volume connection.
+                    maybe_suspend(cuts, path_transition::photon_segment);
                     const auto transfer = visibility_segment(
                         path, shadow, ctx, task, parameters, caster.inst, caster.prim,
                         caster_part_gid, from, dir, distance, connection, attempt,
@@ -1597,28 +1599,7 @@ void CausticPhotonMap::compile_emitter(
                 };
             };
         };
-        $if(attempt.missed()) {
-            if (_scene->virtual_texture_cache) {
-                $if(attempt.vt != vt_invalid_page) {
-                    _scene->virtual_texture_cache->record_aux_miss(attempt.vt);
-                };
-            }
-            if (_scene->ooc_accel_cache) {
-                $if(attempt.geometry != ooc_invalid_geometry) {
-                    _scene->ooc_accel_cache->record_aux_miss(attempt.geometry);
-                };
-            }
-            if (_scene->ooc_instance_partition_cache) {
-                $if(attempt.partition != ooc_part_invalid_id) {
-                    _scene->ooc_instance_partition_cache->record_aux_miss(attempt.partition);
-                };
-            }
-            const auto index = warp_append_slot(
-                _buffers.counters, static_cast<std::uint32_t>(retry),
-                _scene->device.compute_warp_size());
-            out.write(index, id);
-        }
-        $else {
+        $if(!attempt.missed()) {
             const auto record_emitted = [&](const GuidingDomainBuffers &g) noexcept {
                 $if(has_guiding_block) {
                     warp_atomic_histogram_add(
@@ -1654,6 +1635,102 @@ void CausticPhotonMap::compile_emitter(
                 count_active(found_receiver, attempt.received);
             };
         };
+    };
+
+    if (_buffers.frames.capacity) {
+        const scheduler::ReplayStages replay{
+            .textures = path.enable_virtual_texture_cache && _scene->virtual_texture_cache &&
+                        _scene->virtual_texture_cache->has_virtual_images(),
+            .geometry = path.enable_ooc_accel_cache && _scene->ooc_accel_cache &&
+                        _scene->ooc_accel_cache->has_ooc_geometries(),
+            .partitions = path.enable_ooc_instance_partition &&
+                          _scene->ooc_instance_partition_cache != nullptr};
+        auto &program = _staged.emplace();
+        program.compile(_scene->device, [&](PathCoroutineCutPolicy cuts) {
+            return [&, cuts](Var<RenderKernelParameters> parameters, UInt iteration,
+                             BufferUInt lights, BufferFloat2 light_meta, UInt light_count,
+                             UInt domain, UInt ris_candidates) noexcept {
+                const UInt id = dispatch_x();
+                const auto run = [&](PhotonAttempt &attempt) noexcept {
+                    record(cuts, attempt, parameters, iteration, lights, light_meta,
+                           light_count, id, domain, ris_candidates);
+                };
+                if (!replay.active()) {
+                    PhotonAttempt attempt;
+                    run(attempt);
+                    return;
+                }
+                UInt rounds = 0u;
+                $loop {
+                    PhotonAttempt attempt;
+                    run(attempt);
+                    $if(!attempt.missed()) { $break; };
+                    rounds += 1u;
+                    if (_settings.statistics) {
+                        _buffers.counters->atomic(unsigned(retry)).fetch_max(rounds);
+                    }
+                    $if(rounds > max_replays) {
+                        _buffers.counters->atomic(unsigned(retry)).fetch_max(rounds);
+                        $break;
+                    };
+                    if (replay.textures) {
+                        $if(attempt.vt != vt_invalid_page) {
+                            scheduler::wait_texture(attempt.vt);
+                        };
+                    }
+                    if (replay.geometry) {
+                        $if(attempt.geometry != ooc_invalid_geometry) {
+                            scheduler::wait_geometry(attempt.geometry);
+                        };
+                    }
+                    if (replay.partitions) {
+                        $if(attempt.partition != ooc_part_invalid_id) {
+                            scheduler::wait_partition(*_scene->ooc_instance_partition_cache,
+                                                      attempt.partition);
+                        };
+                    }
+                };
+            };
+        }, "sppm_photons", options, {path_transition::photon_segment}, _buffers.frames);
+        if (replay.active() && options.on_before_register_extensions) {
+            options.on_before_register_extensions();
+        }
+        program.bind_residency(replay, *_scene);
+        return;
+    }
+
+    Kernel1D emitter = [&](Var<RenderKernelParameters> parameters, UInt iteration,
+                           BufferUInt lights, BufferFloat2 light_meta, UInt light_count,
+                           BufferUInt indices, BufferUInt out, UInt round,
+                           UInt active_count, UInt domain, UInt ris_candidates) noexcept {
+        set_block_size(64u);
+        UInt id = dispatch_x();
+        $if(id >= active_count) { $return(); };
+        $if(round != 0u) { id = indices.read(id); };
+        PhotonAttempt attempt;
+        record(PathCoroutineCutPolicy::none, attempt, parameters, iteration, lights, light_meta,
+               light_count, id, domain, ris_candidates);
+        $if(attempt.missed()) {
+            if (_scene->virtual_texture_cache) {
+                $if(attempt.vt != vt_invalid_page) {
+                    _scene->virtual_texture_cache->record_aux_miss(attempt.vt);
+                };
+            }
+            if (_scene->ooc_accel_cache) {
+                $if(attempt.geometry != ooc_invalid_geometry) {
+                    _scene->ooc_accel_cache->record_aux_miss(attempt.geometry);
+                };
+            }
+            if (_scene->ooc_instance_partition_cache) {
+                $if(attempt.partition != ooc_part_invalid_id) {
+                    _scene->ooc_instance_partition_cache->record_aux_miss(attempt.partition);
+                };
+            }
+            const auto index = warp_append_slot(
+                _buffers.counters, static_cast<std::uint32_t>(retry),
+                _scene->device.compute_warp_size());
+            out.write(index, id);
+        }
     };
     _emit = _scene->device.compile(emitter, options.shader_option);
 }
