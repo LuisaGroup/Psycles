@@ -60,22 +60,27 @@ shares the main camera path.
 | MMLT | Scalar or Coro camera and light walks, plus an explicit queue reference and a separate connection phase | Depth and strategy selection, bootstrap and chain update |
 | Veach MLT | Coro for direct, bootstrap and full-path proposal walks. Perturbation kernels stay separate | Selection and acceptance |
 | GDPT | Scalar megakernel, staged base and four neighbor walks, or explicit queues | Publish base replay records, accumulate gradients and reconstruct with Poisson |
-| ReSTIR PT | Explicit batched candidate tracing with fused counter clears | Temporal and spatial reuse and estimator accumulation |
+| ReSTIR PT | Batched primary pass and scalar or Coro indirect candidates, with an explicit queue reference | Finalize visibility, apply temporal and spatial reuse and accumulate |
 | NRC | Serial or staged camera prefix, model inference and delayed resolve | Suffix targets, optimization and EMA publication |
 | SPPM | Photon segments and the shared camera path, with staged fault replay | Build photon maps, gather and update radii |
 
-GDPT reserves shared frames only for staged walks. ReSTIR PT reserves
-private queues and no Coro frames. The same typed visitor measures and
-allocates the private buffers for either layout.
+GDPT and ReSTIR PT reserve shared frames only for staged walks. The
+same typed visitor measures and allocates private buffers for each layout.
 
 ReSTIR PT prepares its [candidate shaders](../src/render/integrators/restir_pt/candidates.cpp)
 during executor construction. The [candidate walk](../src/render/integrators/restir_pt/walk.cpp)
-borrows the current sample, filter and camera inputs. It resolves smooth
-visibility before the next bounce can read the GI reservoir. It drains
+borrows the current sample, filter and camera inputs. The primary pass
+compacts surviving rays. Each indirect walk uses its logical index in
+that list to recover the original pixel. All modes [shade the same bounce](../src/render/integrators/restir_pt/bounce.h)
+and resolve smooth visibility before the next bounce reads the GI reservoir.
+Only the explicit queue mode allocates a smooth shadow queue. The walk drains
 deep and delayed direct visibility after the last bounce, then finalizes
 both reservoirs. The [integrator](../src/render/integrators/restir_pt/plugin.cpp)
 owns temporal and spatial reuse, the film write and the history swap.
 The candidate buffers have no access to history or film.
+Run `psycles.restir_subpaths_vk` to compare explicit, serial and staged
+walks on a nonzero crop, with and without reuse. The fallback backend
+uses the serial recorder for staged requests.
 
 SPPM uses the camera pipeline with a photon phase. Each estimator declares
 its own support for materials, sensors and traversal.
@@ -431,8 +436,10 @@ intersection queue pair for both phases. Staged walks keep the successor
 in the frame and share the larger subsurface scratch allocation. Surface
 visibility and subsurface capacities depend on scene facts. [ReSTIR PT](../src/render/integrators/restir_pt/buffers.h)
 budgets current and next reservoirs, previous reservoirs and primary data
-when temporal reuse is enabled, and per-shader emission records. Its device
-queue sizes must fit 32-bit indices before any allocation.
+when temporal reuse is enabled, and per-pixel emission records. Deep
+and delayed direct shadows have separate bounds. The explicit walk
+also needs one smooth ray and payload per pixel. Device queue sizes
+must fit 32-bit indices before any allocation.
 [The storage test](../tests/test_integrator_storage.cpp) exercises fresh
 reservations, growth, retained storage and history rotation on a real device.
 

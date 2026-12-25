@@ -306,7 +306,7 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertNotRegex(body, r"\b(?:compile\w*|ensure_\w*kernel\w*|initialize)\s*\(", family)
         walk = root / "restir_pt/walk.cpp"
         self.assertNotRegex(walk.read_text(encoding="utf-8"), r"\b(?:compile\w*|initialize)\s*\(")
-        for name in ("candidates.cpp", "candidates.h", "walk.cpp", "walk.h"):
+        for name in ("bounce.h", "candidates.cpp", "candidates.h", "walk.cpp", "walk.h"):
             stage = root / "restir_pt" / name
             for dep in self.graph[stage]:
                 self.assertNotIn(dep, {root / "transport/ris/replay.h", root / "transport/ris/reuse.h"},

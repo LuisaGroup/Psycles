@@ -1,6 +1,7 @@
 #include "cornell_scene.h"
 #include "independent_samples.h"
 #include "integrator_fixture.h"
+#include "subpath_output.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
@@ -60,6 +61,50 @@ bool check_sample_isolation(Device &device) {
   return ok;
 }
 
+// The crop is wider than the frame pool and has an odd number of lanes.
+// The queued implementation stays independent of both recorder modes.
+bool check_subpaths(Device &device) {
+  using Scheduler = b::PathScheduler;
+  constexpr unsigned spp = 3u, capacity = 64u;
+  b::Engine compiler{Device{device.impl_shared()}, {.next_event_estimation = true}};
+  const auto compiled = compiler.compile_scene(make_cornell_box(true, true));
+  if (!compiled.ok()) { return false; }
+  for (const bool reuse : {false, true}) {
+    c::RenderSettings settings{.full_extent = {27u, 21u}, .window = {4u, 3u, 19u, 15u},
+                               .seed = reuse ? 113u : 42u, .pixel_filter = c::PixelFilter::box,
+                               .filter_width = 1.0f};
+    settings.passes = {{.kind = c::PassKind::combined, .channels = 4u},
+                       {.kind = c::PassKind::sample_count, .channels = 1u}};
+    auto &integrator = settings.integrator;
+    integrator.caustics_solver.clear();
+    integrator.max_bounces = integrator.diffuse_bounces = 6u;
+    integrator.glossy_bounces = integrator.transmission_bounces = 6u;
+    integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
+    integrator.integrator_config = {.plugin_name = "restir_pt",
+                                    .restir_spatial_rounds = reuse ? 2u : 0u,
+                                    .restir_temporal_reuse = reuse};
+    std::vector<float> reference;
+    for (auto schedule : {Scheduler::wavefront, Scheduler::megakernel, Scheduler::wavefront_staged}) {
+      b::EngineConfig execution{.next_event_estimation = true, .scheduler = schedule,
+                                .wavefront_frame_capacity = capacity,
+                                .wavefront_tail_megakernel_threshold = 0u};
+      execution.tuning.dump_coroutine_frame = true;
+      b::Engine renderer{Device{device.impl_shared()}, execution};
+      auto session = renderer.create_session(*compiled.scene, settings);
+      if (!session) { return false; }
+      psycles::io::MemoryOutputSink output;
+      if (!session->render_samples({.first = 5u, .count = spp, .offset = 0u, .total = 8u}, output) ||
+          output.cancelled() ||
+          !psycles::test_support::compare_subpath_output(
+              output, settings, spp, reuse ? "ReSTIR PT reuse" : "ReSTIR PT candidates",
+              schedule, capacity, false, reference)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -77,6 +122,10 @@ int main(int argc, char **argv) {
 
   if (argc > 2 && std::string{argv[2]} == "--independent-samples") {
     return check_sample_isolation(device) ? 0 : 13;
+  }
+
+  if (argc > 2 && std::string{argv[2]} == "--subpaths") {
+    return check_subpaths(device) ? 0 : 14;
   }
 
   // Test 1: Registry includes restir_pt

@@ -338,7 +338,10 @@ foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_restir_pt_${_backend})
         add_test(NAME psycles.restir_samples_${_backend}
             COMMAND psycles_luisa_restir_pt_tests ${_backend} --independent-samples)
-        set_tests_properties(psycles.restir_samples_${_backend} PROPERTIES TIMEOUT 300)
+        add_test(NAME psycles.restir_subpaths_${_backend}
+            COMMAND psycles_luisa_restir_pt_tests ${_backend} --subpaths)
+        set_tests_properties(psycles.restir_samples_${_backend} psycles.restir_subpaths_${_backend}
+            PROPERTIES TIMEOUT 300)
         set_tests_properties(
             psycles.luisa_restir_pt_${_backend}
             PROPERTIES TIMEOUT 300)

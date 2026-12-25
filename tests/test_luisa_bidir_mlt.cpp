@@ -1,6 +1,7 @@
 #include "cornell_scene.h"
 #include "independent_samples.h"
 #include "integrator_fixture.h"
+#include "subpath_output.h"
 
 #include "../src/render/integrators/bdpt/buffers.h"
 #include "../src/render/integrators/mmlt/state.h"
@@ -659,7 +660,6 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
     modes.push_back({Scheduler::wavefront_staged, 128u, true});
   }
   for (auto [schedule, capacity, change_depth] : modes) {
-    const auto mode = b::path_scheduler_name(schedule);
     b::Engine renderer{
         Device{device.impl_shared()},
         {.next_event_estimation = true, .scheduler = schedule,
@@ -693,50 +693,9 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
             {.first = 5u, .count = spp, .offset = 0u, .total = 8u}, output) || output.cancelled()) {
       return false;
     }
-    const auto *image = output.find(c::PassKind::combined);
-    const auto *counts = output.find(c::PassKind::sample_count);
-    if (!image || !counts || image->pixels.size() != width * height * 4u ||
-        counts->pixels.size() != width * height) {
+    if (!psycles::test_support::compare_subpath_output(
+            output, settings, spp, label, schedule, capacity, change_depth, reference)) {
       return false;
-    }
-    float maximum = 0.f;
-    unsigned signal = 0u;
-    double signed_sum = 0.;
-    for (unsigned i = 0u; i < width * height; ++i) {
-      const auto x = i % width, y = i / width;
-      const bool inside = x >= window.x && y >= window.y &&
-                          x < window.x + window.width && y < window.y + window.height;
-      if (counts->pixels[i] != (inside ? float(spp) : 0.f)) { return false; }
-      for (unsigned ch = 0u; ch < 4u; ++ch) {
-        const auto k = 4u * i + ch;
-        const auto sample = image->pixels[k];
-        if (!std::isfinite(sample) || (!inside && sample != 0.f)) { return false; }
-        if (ch < 3u && sample > 0.f) { ++signal; }
-        if (reference.empty()) { continue; }
-        const float delta = std::abs(sample - reference[k]);
-        const float scale = std::max(std::abs(sample), std::abs(reference[k]));
-        // The RGB splat reduction uses atomics. Alpha and sample counts
-        // must be exact even when the order of additions changes.
-        const float bound = ch == 3u ? 0.f : 1.e-5f + 2.e-5f * scale;
-        if (delta > bound) {
-          std::cerr << label << " mismatch seed=" << seed << " pixel=(" << x << ',' << y
-                    << ") channel=" << ch << " queued=" << reference[k]
-                    << " capacity=" << capacity << " " << mode << "=" << sample
-                    << " delta=" << delta << " bound=" << bound << '\n';
-          return false;
-        }
-        signed_sum += sample - reference[k];
-        maximum = std::max(maximum, delta);
-      }
-    }
-    if (!signal) { return false; }
-    if (reference.empty()) {
-      reference = image->pixels;
-    } else {
-      std::cout << "[PASS] " << label << " subpaths " << mode << " seed=" << seed
-                << " depth_update=" << change_depth
-                << " capacity=" << capacity << " origin=(" << window.x << ','
-                << window.y << ") max_abs=" << maximum << " signed_sum=" << signed_sum << '\n';
     }
   }
   return true;
