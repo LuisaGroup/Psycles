@@ -68,7 +68,8 @@ psycles_device_component(nodes
 if(PSYCLES_ENABLE_OSL)
     psycles_device_component(osl_shaders
         osl/script.cpp
-        osl/surface.cpp)
+        osl/surface.cpp
+        osl/volume.cpp)
 endif()
 
 psycles_device_component(shader_context

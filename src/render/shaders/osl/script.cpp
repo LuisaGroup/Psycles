@@ -444,12 +444,18 @@ void eval_one_osl_script(const compiler::osl::ScriptBinding &script, Stack &stac
     }
   }
 
-  if (script.closure_output && shader_type == SHADER_TYPE_SURFACE &&
+  if (script.closure_output &&
       closures && compiled.emitted_closure_mask != 0ull &&
       compiled.max_emitted_closures != 0u) {
     $if(mix_weight != 0.0f) {
-      emit_osl_surface(kernel_globals, shader_data, path_state,
-                       node_feature_mask, mix_weight, *closures, compiled);
+      if (shader_type == SHADER_TYPE_SURFACE) {
+        emit_osl_surface(kernel_globals, shader_data, path_state,
+                         node_feature_mask, mix_weight, *closures, compiled);
+      } else if (shader_type == SHADER_TYPE_VOLUME &&
+                 (kernel_features & kernel_feature_volume) != 0u) {
+        emit_osl_volume(kernel_globals, shader_data, path_state, node_feature_mask,
+                        mix_weight, *closures, compiled, transition);
+      }
     };
   }
 }
@@ -473,6 +479,12 @@ void node_osl_script(Cursor &cursor, Stack &stack,
   }
 
   auto run_script = [&](const compiler::osl::ScriptBinding &script) noexcept {
+    // A VM table can contain both entries of the same OSL script. Avoid
+    // recording the other domain's closure path for this shader invocation.
+    if (script.closure_output && *script.closure_output != shader_type) {
+      transition.unsupported();
+      return;
+    }
     const Float mix_weight =
         script.closure_output
             ? stack_load_float_default(stack, mix_weight_offset, 1.0f)

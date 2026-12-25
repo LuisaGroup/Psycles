@@ -1,4 +1,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/osl/script.h>
+#include <psycles/render/spectra/cache.h>
+#include <psycles/render/spectra/spectrum.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/compiler/graph/shader_program.h>
@@ -323,6 +326,218 @@ end
          << out_buf.copy_to(&host_out) << synchronize();
   require(near_f3(host_out.xyz(), luisa::make_float3(17.5f, 1.45f, 2.0f)),
           "dynamic inputs / initexpr / isconnected mismatch");
+}
+
+namespace render = psycles::render;
+
+class VolumeGlobals final : public psycles::test_support::DefaultKernelGlobals {
+  const render::SpectrumInstance *_spectrum;
+
+public:
+  explicit VolumeGlobals(const render::SpectrumInstance *spectrum) noexcept
+      : _spectrum{spectrum} {}
+
+  const render::SpectrumInstance *spectrum() const noexcept override {
+    return _spectrum;
+  }
+  std::optional<Float> object_volume_density(Expr<unsigned> object) const noexcept override {
+    return select(2.0f, 1.0f, object == shaders::object_none);
+  }
+};
+
+// Both graphs have the same medium. Keep the outer Mix non-trivial to catch
+// missing weights and applying the OSL expression's multiplier twice.
+scene::ShaderGraph volume_graph(bool scripted, bool emission_only = false) {
+  using scene::SocketValue;
+  scene::ShaderGraph graph;
+  scene::OutputRef a;
+  if (scripted) {
+    const compiler::osl::ScriptNode script{
+        .name = "medium",
+        .bytecode = R"oso(OpenShadingLanguage 1.00
+shader medium
+oparam	closure color	Volume
+local	closure color	s
+local	closure color	a
+local	closure color	e
+const	string	hg	"henyey_greenstein"
+const	string	absorb	"absorption"
+const	string	emit	"emission"
+const	color	sigma_s	0.25 0.125 0.5
+const	color	sigma_a	0.125 0.25 0.25
+const	color	radiance	0.5 0.25 0.125
+const	float	g	-0.375
+code ___main___
+	closure		s hg g
+	mul		s s sigma_s
+	closure		a absorb
+	mul		a a sigma_a
+	closure		e emit
+	mul		e e radiance
+	add		Volume s a
+	add		Volume Volume e
+end
+)oso",
+        .inputs = {},
+        .outputs = {{"Volume", scene::SocketType::volume_closure}},
+        .strings = {}};
+    a = {script.add_to(graph, "OSL medium"), "Volume"};
+  } else {
+    const auto node = graph.add_node(compiler::node_type::volume_coefficients, "Native");
+    require(graph.set_input(node, "ScatterCoefficients", SocketValue::vector({0.25f, 0.125f, 0.5f})) &&
+                graph.set_input(node, "AbsorptionCoefficients", SocketValue::vector({0.125f, 0.25f, 0.25f})) &&
+                graph.set_input(node, "EmissionCoefficients", SocketValue::vector({0.5f, 0.25f, 0.125f})) &&
+                graph.set_input(node, "Anisotropy", SocketValue::floating(-0.375f)),
+            "could not configure native HG medium");
+    a = {node, "Volume"};
+  }
+  if (emission_only) {
+    graph.set_root(scene::ShaderDomain::volume, a);
+    return graph;
+  }
+  const auto b = graph.add_node(compiler::node_type::volume_coefficients, "Other");
+  const auto mix = graph.add_node(compiler::node_type::mix_volume, "Volume Mix");
+  require(graph.set_input(b, "ScatterCoefficients", SocketValue::vector({0.0f, 0.0f, 0.0f})) &&
+              graph.set_input(b, "AbsorptionCoefficients", SocketValue::vector({0.0625f, 0.125f, 0.25f})) &&
+              graph.set_input(b, "EmissionCoefficients", SocketValue::vector({0.125f, 0.25f, 0.375f})) &&
+              graph.set_input(mix, "Factor", SocketValue::floating(0.75f)) &&
+              graph.connect(a, mix, "A") && graph.connect({b, "Volume"}, mix, "B"),
+          "failed to wire volume Mix");
+  graph.set_root(scene::ShaderDomain::volume, scene::OutputRef{mix, "Volume"});
+  return graph;
+}
+
+using VolumeSamples = std::array<luisa::float4, 4u * 7u>;
+
+VolumeSamples evaluate_volume(Device &device, Stream &stream,
+                              compiler::SvmBackendStrategy strategy,
+                              const scene::ShaderGraph &graph,
+                              const render::SpectrumInstance *spectrum,
+                              std::uint32_t mask = shaders::kernel_feature_node_mask_volume) {
+  const auto compiled = compile_graph(graph);
+  require((compiled.kernel_features & shaders::kernel_feature_volume) != 0u,
+          "volume feature missing from the compiled graph");
+  const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_VOLUME);
+  auto words = device.create_buffer<std::uint32_t>(compiled.table.words.size());
+  stream << words.copy_from(compiled.table.words.data());
+  VolumeSamples result{};
+  auto values = device.create_buffer<luisa::float4>(result.size());
+  const auto kernel = device.compile<1u>([&](BufferUInt word_buf, BufferFloat4 out) noexcept {
+    // World, scaled object, same object without closure storage, shadow.
+    const UInt lane = dispatch_x();
+    const auto normal = make_float3(0.0f, 0.0f, 1.0f);
+    const auto id = make_float4x4(1.0f);
+    const VolumeGlobals kg{spectrum};
+    shaders::ClosurePool pool{8u, {.spectral_dim = spectrum ? spectrum->dimension() : 0u}};
+    $if(lane == 2u) { pool.set_left(0u); };
+    auto sd = make_test_shader_data(
+        make_float3(0.0f), normal, normal, shaders::shader_data_is_volume_shader_eval,
+        select(1u, shaders::object_none, lane == 0u), 0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f), make_float3(0.0f, 1.0f, 0.0f), &pool);
+    sd.type = static_cast<unsigned>(compiler_svm::PRIMITIVE_VOLUME);
+    sd.prim = shaders::primitive_none;
+    sd.flag = shaders::shader_data_is_volume_shader_eval;
+    sd.closure_transparent_extinction = make_float3(0.0f);
+    sd.closure_emission_background = make_float3(0.0f);
+    if (spectrum) {
+      sd.spectrum = spectrum;
+      sd.wavelengths = spectrum->sample_wavelengths(0.375f);
+      sd.spectral_extinction.emplace(spectrum->zero());
+      sd.spectral_scatter.emplace(spectrum->zero());
+      sd.spectral_emission_background.emplace(spectrum->zero());
+    }
+    const shaders::TransformState transforms{id, id, id, id};
+    const shaders::PathState path{
+        select(shaders::path_ray_visibility_camera, shaders::path_ray_visibility_shadow, lane == 3u),
+        0u};
+    compiler::translate_svm_nodes_assume_valid({
+        .kernel_globals = kg,
+        .table = compiled.table,
+        .words = word_buf,
+        .shader_type = compiler_svm::SHADER_TYPE_VOLUME,
+        .kernel_features = compiled.kernel_features,
+        .node_feature_mask = mask,
+        .node_types_used = usage.node_types_used,
+        .transform_state = transforms,
+        .shader_data = sd,
+        .path_state = path,
+        .stack_size = std::max(1u, usage.peak_stack_usage),
+        .noise_usage = usage.noise_usage}, strategy);
+
+    const UInt offset = lane * 7u;
+    out.write(offset, make_float4(sd.closure_transparent_extinction, pool.count().cast<float>()));
+    out.write(offset + 1u, make_float4(sd.closure_emission_background,
+                                     (sd.flag & (shaders::shader_data_emission |
+                                                 shaders::shader_data_extinction |
+                                                 shaders::shader_data_scatter)).cast<float>()));
+    Float4 first = make_float4(0.0f);
+    Float4 tags = make_float4(0.0f);
+    $if(pool.count() > 0u) {
+      const auto phase = pool.volume_common(0u);
+      first = make_float4(phase.weight, pool.volume_henyey_greenstein_g(0u));
+      tags.x = phase.type.cast<float>();
+    };
+    out.write(offset + 2u, first);
+    out.write(offset + 3u, tags);
+    out.write(offset + 4u, spectrum ? sd.spectral_extinction->vec4() : make_float4(0.0f));
+    out.write(offset + 5u, spectrum ? sd.spectral_scatter->vec4() : make_float4(0.0f));
+    out.write(offset + 6u, spectrum ? sd.spectral_emission_background->vec4() : make_float4(0.0f));
+  });
+  stream << kernel(words, values).dispatch(4u)
+         << values.copy_to(result.data()) << synchronize();
+  return result;
+}
+
+void test_volume_closures(Device &device, Stream &stream, compiler::SvmBackendStrategy strategy) {
+  const scene::ShaderColorSpace cs{};
+  render::SpectrumCache cache{device, stream, cs};
+  const auto hero = render::SpectrumRegistry::instance().create(cache, {.plugin_name = "hero_4"});
+  for (const bool spectral : {false, true}) {
+    const auto *spec = spectral ? hero.get() : nullptr;
+    const auto actual = evaluate_volume(device, stream, strategy, volume_graph(true), spec);
+    const auto reference = evaluate_volume(device, stream, strategy, volume_graph(false), spec);
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+      for (std::size_t c = 0; c < 4; ++c) {
+        if (!near_f(actual[i][c], reference[i][c], 2.0e-6f)) {
+          throw std::runtime_error{"OSL volume differs from native row " + std::to_string(i) +
+              " channel " + std::to_string(c) + ": " + std::to_string(actual[i][c]) +
+              " vs " + std::to_string(reference[i][c])};
+        }
+      }
+    }
+    for (unsigned lane = 0; lane < 4u; ++lane) {
+      const auto *v = actual.data() + lane * 7u;
+      const auto density = lane == 0u ? 1.0f : 2.0f;
+      const bool retained = lane != 2u;
+      const auto flags = shaders::shader_data_extinction |
+          (retained ? shaders::shader_data_scatter : 0u) |
+          (lane == 3u ? 0u : shaders::shader_data_emission);
+      require(near_f3(v[0].xyz(), luisa::float3{0.140625f, 0.1875f, 0.375f} * density) &&
+                  v[0].w == (retained ? 1.0f : 0.0f),
+              "incorrect volume extinction or phase count");
+      require(near_f3(v[1].xyz(), luisa::float3{0.21875f, 0.25f, 0.3125f} *
+                      (lane == 3u ? 0.0f : density)) && v[1].w == static_cast<float>(flags),
+              "incorrect volume emission or flags");
+      require(near_f3(v[2].xyz(), luisa::float3{0.0625f, 0.03125f, 0.125f} *
+                      (retained ? density : 0.0f)) &&
+                  v[2].w == (retained ? -0.375f : 0.0f) &&
+                  v[3].x == (retained ? static_cast<float>(compiler_svm::CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID) : 0.0f),
+              "incorrect OSL HG parameters");
+      if (spectral) {
+        for (unsigned c = 0; c < 4u; ++c) {
+          require(v[4][c] > 0.0f && (retained ? v[5][c] > 0.0f : v[5][c] == 0.0f) &&
+                      (lane != 3u ? v[6][c] > 0.0f : v[6][c] == 0.0f),
+                  "missing or leaked spectral contribution");
+        }
+      }
+    }
+  }
+  const auto emission = evaluate_volume(device, stream, strategy, volume_graph(true, true),
+                                        nullptr, shaders::kernel_feature_node_emission);
+  require(emission[0].w == 0.0f && near_f3(emission[0].xyz(), luisa::float3{0.0f}) &&
+              near_f3(emission[1].xyz(), {0.5f, 0.25f, 0.125f}) &&
+              emission[1].w == static_cast<float>(shaders::shader_data_emission),
+          "emission-only OSL evaluation wrote extinction or allocated phases");
 }
 
 void test_closures_and_mix_weight(Device &device, Stream &stream,
@@ -982,6 +1197,9 @@ int main(int argc, char **argv) {
       test_closures_and_mix_weight(device, stream, strategy, true);
       std::cout << "[" << backend << "/" << sname
                 << "] closures_and_mix_weight passed\n";
+      test_volume_closures(device, stream, strategy);
+      std::cout << "[" << backend << "/" << sname
+                << "] volume_closures RGB and hero_4 passed\n";
       test_transform_backfacing_raytype(device, stream, strategy);
       std::cout << "[" << backend << "/" << sname
                 << "] transform_backfacing_raytype passed\n";

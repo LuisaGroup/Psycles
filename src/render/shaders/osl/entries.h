@@ -34,4 +34,10 @@ void emit_osl_surface(const KernelGlobals &kernel_globals,
                       const luisa::compute::Var<compiler::osl::ClosureList> &closures,
                       const compiler::osl::CompiledScript &compiled) noexcept;
 
+void emit_osl_volume(const KernelGlobals &kg, ShaderData &sd, const PathState &path,
+                     std::uint32_t node_feature_mask, luisa::compute::Expr<float> mix,
+                     const luisa::compute::Var<compiler::osl::ClosureList> &closures,
+                     const compiler::osl::CompiledScript &compiled,
+                     const EvaluationTransition &transition) noexcept;
+
 } // namespace psycles::render::shaders::detail
