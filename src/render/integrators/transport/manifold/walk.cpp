@@ -7,12 +7,12 @@
 #include <psycles/render/shaders/closures/microfacet_fresnel.h>
 #include "../surface/mixture.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
-#include "../lights/area.h"
+#include "../lighting/area.h"
 #include "../../../schedule/builder.h"
 #include "../direct/emission.h"
 #include "../../../shaders/context/shadow.h"
 
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>
@@ -1174,7 +1174,7 @@ Bool run_newton_walk(
             $else {
               const auto proj_ray = make_ray(
                   prev_p, dir_vec / dir_len, kRayEps,
-                  lights::distant_ray_length);
+                  lighting::distant_ray_length);
               const auto proj_target_cobj =
                   walk_config.allow_any_caster_projection
                       ? UInt{kTargetAnyCausticsCaster}
@@ -1252,7 +1252,7 @@ Bool check_chain_visibility(
   };
   $if(vis_ok) {
     Float3 to_light_dir = task.light_dir;
-    Float tmax = lights::distant_ray_length;
+    Float tmax = lighting::distant_ray_length;
     $if(!is_distant) {
       const auto off = task.light_p - last_v.p;
       const auto dist = length(off);
@@ -1282,7 +1282,7 @@ LightTangentBasis compute_light_tangent_basis(
     Expr<bool> is_area,
     Expr<bool> is_distant) noexcept {
   Float3 last_wo = task.light_dir;
-  Float last_dist = lights::distant_ray_length;
+  Float last_dist = lighting::distant_ray_length;
   $if(!is_distant) {
     const auto off = task.light_p - conv_plast;
     last_dist = max(length(off), 1.0e-6f);
@@ -1338,7 +1338,7 @@ LightFactorResult evaluate_light_factor(
   }
   $elif(light.type == static_cast<std::uint32_t>(LightType::cylinder)) {
     out.ok = dot(-light_basis.last_wo, task.light_normal) > 0.0f;
-    scalar_eval_over_pdf = lights::analytic::sampling::inverse_pi /
+    scalar_eval_over_pdf = lighting::analytic::sampling::inverse_pi /
                            max(task.light_area_pdf, 1.0e-20f);
   }
   $elif(is_distant) {
@@ -1356,17 +1356,17 @@ LightFactorResult evaluate_light_factor(
   $else {
     const auto spot = light.type == static_cast<std::uint32_t>(LightType::spot);
     const auto normalize_power = (light.flags & light_flag_normalize) != 0u;
-    const auto pt_factor = lights::analytic::sampling::point_eval_factor(
+    const auto pt_factor = lighting::analytic::sampling::point_eval_factor(
         light_gpu_radius(light), normalize_power);
     Float atten = 1.0f;
     Bool side_ok = (light_gpu_radius(light) == 0.0f) |
                    (dot(-light_basis.last_wo, task.light_normal) > 0.0f);
     $if(spot) {
-      const auto l_tfm = lights::analytic::sampling::light_linear_transform(
+      const auto l_tfm = lighting::analytic::sampling::light_linear_transform(
           light_gpu_axis_x(light), light_gpu_axis_y(light), light_gpu_axis_z(light), light_gpu_axis_scale(light));
-      const auto local_ray = lights::analytic::sampling::spot_light_to_local(
+      const auto local_ray = lighting::analytic::sampling::spot_light_to_local(
           -light_basis.last_wo, l_tfm);
-      atten = lights::analytic::sampling::spot_light_attenuation(
+      atten = lighting::analytic::sampling::spot_light_attenuation(
           local_ray, light.spot);
     };
     out.ok = side_ok & (atten > 0.0f);

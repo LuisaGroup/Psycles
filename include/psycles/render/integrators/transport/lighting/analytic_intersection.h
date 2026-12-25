@@ -1,14 +1,14 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/lights/analytic_intersection.h> through the Psycles::luisa target."
+#error "Include <psycles/render/integrators/transport/lighting/analytic_intersection.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/integrators/transport/lights/area_sampling.h>
+#include <psycles/render/integrators/transport/lighting/area_sampling.h>
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::lights::analytic::intersection {
+namespace psycles::render::lighting::analytic::intersection {
 
 struct AreaIntersection {
     // Geometric hit only. A zero spread/spot evaluation remains a transparent
@@ -47,7 +47,7 @@ intersect_point_geometry(
     luisa::compute::Float spot_cap) noexcept {
     using namespace luisa::compute;
     namespace sampling =
-        lights::analytic::sampling;
+        lighting::analytic::sampling;
 
     sampling::RayPrimitiveIntersection geometry{
         .valid = false,
@@ -154,7 +154,7 @@ intersect_point(
     luisa::compute::Bool had_transmission) noexcept {
     using namespace luisa::compute;
     namespace sampling =
-        lights::analytic::sampling;
+        lighting::analytic::sampling;
 
     auto result =
         intersect_point_geometry(
@@ -207,7 +207,7 @@ intersect_spot(
     luisa::compute::Bool had_transmission) noexcept {
     using namespace luisa::compute;
     namespace sampling =
-        lights::analytic::sampling;
+        lighting::analytic::sampling;
 
     PointIntersection result{
         .valid = false,
@@ -295,7 +295,7 @@ intersect_area(
     luisa::compute::Bool opaque_backface = false) noexcept {
     using namespace luisa::compute;
     namespace sampling =
-        lights::analytic::sampling;
+        lighting::analytic::sampling;
 
     const auto normal = -axis_z;
     const auto direction_normal =
@@ -364,4 +364,4 @@ intersect_area(
             evaluation_factor};
 }
 
-}// namespace psycles::render::lights::analytic::intersection
+}// namespace psycles::render::lighting::analytic::intersection

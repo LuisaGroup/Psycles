@@ -13,7 +13,7 @@
 #include <set>
 #include <string_view>
 
-#include <psycles/render/integrators/transport/lights/background_sampling.h>
+#include <psycles/render/integrators/transport/lighting/background_sampling.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/fast_math.h>
 #include <psycles/platform/device_features.h>
@@ -144,10 +144,10 @@ void build_background_cdf_block_256(
 
 BackgroundBakeRay background_bake_ray(
     Float u, Float v, std::uint32_t width, std::uint32_t height) noexcept {
-  const auto direction = lights::background::equirectangular_to_direction(u, v);
-  const auto du = lights::background::equirectangular_to_direction(
+  const auto direction = lighting::background::equirectangular_to_direction(u, v);
+  const auto du = lighting::background::equirectangular_to_direction(
       u + 1.0f / width, v);
-  const auto dv = lights::background::equirectangular_to_direction(
+  const auto dv = lighting::background::equirectangular_to_direction(
       u, v + 1.0f / height);
   return {direction, 0.5f * (length(du - direction) + length(dv - direction))};
 }
@@ -185,7 +185,7 @@ namespace {
             set_block_size(16u, 16u, 1u);
             const auto coordinate = dispatch_id().xy();
             if (data->background_equal_area_frame && width < data->background_equal_area_source_width) {
-                const auto weight = lights::background::integrated_importance(
+                const auto weight = lighting::background::integrated_importance(
                     coordinate, data->background_equal_area_source_width, width,
                     [&](UInt x, UInt y) noexcept {
                         const auto uv = (make_float2(cast<float>(x), cast<float>(y)) + 0.5f) /

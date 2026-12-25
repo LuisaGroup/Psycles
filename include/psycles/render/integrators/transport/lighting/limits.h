@@ -1,14 +1,14 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/lights/limits.h> through the Psycles::luisa target."
+#error "Include <psycles/render/integrators/transport/lighting/limits.h> through the Psycles::luisa target."
 #endif
 
 #include <limits>
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::lights {
+namespace psycles::render::lighting {
 
 // Cycles uses FLT_MAX as ShaderData::ray_length for distant lamps. This is a
 // shading sentinel, not a traversal endpoint: shadow rays continue to use the
@@ -27,4 +27,4 @@ inline constexpr auto distant_ray_length =
     return bounce > max_bounces;
 }
 
-}// namespace psycles::render::lights
+}// namespace psycles::render::lighting

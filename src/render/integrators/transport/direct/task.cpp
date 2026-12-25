@@ -1,5 +1,5 @@
 #include "task.h"
-#include "../lights/links.h"
+#include "../lighting/links.h"
 #include "../../../schedule/builder.h"
 #include "../../../sensors/film/film.h"
 #include "../../../sensors/film/accumulator.h"

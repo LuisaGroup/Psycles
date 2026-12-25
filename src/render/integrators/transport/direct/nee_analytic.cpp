@@ -1,12 +1,12 @@
-#include "../lights/cylinder.h"
+#include "../lighting/cylinder.h"
 #include "../../../schedule/builder.h"
 
-#include "../lights/area.h"
+#include "../lighting/area.h"
 #include "trace.h"
 
-#include <psycles/render/integrators/transport/lights/analytic_intersection.h>
+#include <psycles/render/integrators/transport/lighting/analytic_intersection.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/integrators/transport/lights/limits.h>
+#include <psycles/render/integrators/transport/lighting/limits.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
@@ -48,7 +48,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
             UInt light_index = selected_light.index;
             Var<LightGpu> light = scene->light_buffer->read(light_index);
             const auto reached_max_bounces =
-                lights::select_reached_max_bounces(
+                lighting::select_reached_max_bounces(
                     path_depth, light.max_bounces);
             Float3 wi = make_float3(0.0f);
             Float3 light_radiance = make_float3(0.0f);
@@ -94,7 +94,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     Bool normalize_power =
                         (light.flags & light_flag_normalize) != 0u;
                     const auto distant_sample =
-                        lights::analytic::sampling::sample_distant_light(
+                        lighting::analytic::sampling::sample_distant_light(
                             light_gpu_axis_z(light),
                             light_gpu_angle(light),
                             light_sample.xy(),
@@ -107,7 +107,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                         (light_gpu_power(light) * distant_sample.evaluation_factor);
                     light_position = -wi;
                     light_normal = -wi;
-                    light_distance = lights::distant_ray_length;
+                    light_distance = lighting::distant_ray_length;
                     light_valid = true;
                 }
                 $else {
@@ -124,7 +124,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                          shaders::closure::runtime_bsdf_has_transmission) != 0u;
                     const auto normalize_power =
                         (light.flags & light_flag_normalize) != 0u;
-                    lights::analytic::sampling::FiniteLightSample finite_sample{
+                    lighting::analytic::sampling::FiniteLightSample finite_sample{
                         .valid = false,
                         .direction = make_float3(0.0f),
                         .position = light_gpu_position(light),
@@ -136,7 +136,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     const auto spot =
                         light.type == static_cast<std::uint32_t>(LightType::spot);
                     $if(spot) {
-                        finite_sample = lights::analytic::sampling::sample_spot_light(
+                        finite_sample = lighting::analytic::sampling::sample_spot_light(
                             hit_position,
                             _context.shading.shading_normal,
                             has_transmission,
@@ -152,7 +152,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                             normalize_power);
                     }
                     $else {
-                        finite_sample = lights::analytic::sampling::sample_point_light(
+                        finite_sample = lighting::analytic::sampling::sample_point_light(
                             hit_position,
                             _context.shading.shading_normal,
                             has_transmission,
@@ -221,7 +221,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                         return (scene->light_type_mask & (1u << static_cast<unsigned>(type))) != 0u;
                     };
                     const auto normalized = (light.flags & light_flag_normalize) != 0u;
-                    namespace intersect = lights::analytic::intersection;
+                    namespace intersect = lighting::analytic::intersection;
                     if (has(LightType::area)) {
                         $if(light.type == static_cast<unsigned>(LightType::area)) {
                             accept_hit(intersect::intersect_area(

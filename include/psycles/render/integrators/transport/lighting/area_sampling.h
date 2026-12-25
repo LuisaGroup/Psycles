@@ -1,10 +1,10 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/lights/area_sampling.h> through the Psycles::luisa target."
+#error "Include <psycles/render/integrators/transport/lighting/area_sampling.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 
 namespace psycles::render {
 
@@ -31,13 +31,13 @@ class AreaLightSampling {
 
   public:
     [[nodiscard]]
-    lights::analytic::sampling::FiniteLightSample
+    lighting::analytic::sampling::FiniteLightSample
     from_segment(
         const AreaLightSampleInput
             &input) const noexcept;
 
     [[nodiscard]]
-    lights::analytic::sampling::FiniteLightSample
+    lighting::analytic::sampling::FiniteLightSample
     from_position(
         const AreaLightSampleInput
             &input) const noexcept;
@@ -46,7 +46,7 @@ class AreaLightSampling {
     // intersected the authored area primitive. This applies the same spread
     // clamp as from_position without resampling the known hit point.
     [[nodiscard]]
-    lights::analytic::sampling::FiniteLightSample
+    lighting::analytic::sampling::FiniteLightSample
     from_intersection(
         const AreaLightSampleInput
             &input,

@@ -1,4 +1,4 @@
-#include <psycles/render/integrators/transport/lights/area_sampling.h>
+#include <psycles/render/integrators/transport/lighting/area_sampling.h>
 
 #include <limits>
 
@@ -7,7 +7,7 @@ namespace psycles::render {
 using namespace luisa::compute;
 
 namespace sampling =
-    lights::analytic::sampling;
+    lighting::analytic::sampling;
 
 namespace {
 

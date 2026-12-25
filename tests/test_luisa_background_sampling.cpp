@@ -1,6 +1,6 @@
 #include "../src/render/integrators/transport/events/background_portal.h"
 
-#include <psycles/render/integrators/transport/lights/background_sampling.h>
+#include <psycles/render/integrators/transport/lighting/background_sampling.h>
 #include <psycles/render/world/lights/background_distribution.h>
 
 #include <array>
@@ -15,7 +15,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace background = psycles::render::lights::background;
+namespace background = psycles::render::lighting::background;
 using psycles::render::detail::BackgroundPortalSampling;
 using psycles::render::detail::LightGpu;
 

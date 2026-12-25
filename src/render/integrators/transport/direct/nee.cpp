@@ -1,7 +1,7 @@
 #include <psycles/core/constants.h>
 #include <psycles/platform/device_execution.h>
-#include "../lights/links.h"
-#include "../lights/visibility.h"
+#include "../lighting/links.h"
+#include "../lighting/visibility.h"
 #include <psycles/core/device/lookup3.h>
 #include <psycles/core/device/directions.h>
 #include "../../../schedule/builder.h"

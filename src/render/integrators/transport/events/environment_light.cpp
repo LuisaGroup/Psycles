@@ -4,7 +4,7 @@
 
 #include <psycles/core/device/lookup3.h>
 
-#include <psycles/render/integrators/transport/lights/background_sampling.h>
+#include <psycles/render/integrators/transport/lighting/background_sampling.h>
 #include <psycles/render/integrators/transport/state.h>
 
 #include <utility>
@@ -17,7 +17,7 @@ class PathEnvironmentLightComponent final
 
   private:
     [[nodiscard]] static
-    lights::background::BackgroundSample
+    lighting::background::BackgroundSample
     _sample_direction(
         const std::shared_ptr<
             SceneData> &scene,
@@ -26,14 +26,14 @@ class PathEnvironmentLightComponent final
         Float2 random,
         const Var<RenderKernelParameters> &parameters) noexcept {
         if (scene->background_equal_area_frame) {
-            return lights::background::sample_equal_area(
+            return lighting::background::sample_equal_area(
                 distribution.conditional, distribution.marginal,
                 scene->background_map_width, *scene->background_equal_area_frame, random);
         }
         const auto &portal_offset = parameters.analytic_light_count;
         const auto &portal_count = parameters.portal_count;
         if (scene->background_portal_weight <= 0.0f) {
-            return lights::background::sample(
+            return lighting::background::sample(
                 distribution.conditional,
                 distribution.marginal,
                 scene->background_map_width,
@@ -68,8 +68,8 @@ class PathEnvironmentLightComponent final
         Float3 direction = make_float3(0.0f);
         Float result_pdf = 0.0f;
         $if(total_weight <= 0.0f) {
-            direction = lights::background::sample_uniform_sphere(random);
-            result_pdf = lights::background::uniform_sphere_pdf;
+            direction = lighting::background::sample_uniform_sphere(random);
+            result_pdf = lighting::background::uniform_sphere_pdf;
         }
         $elif(random.x < portal_probability) {
             const auto portal_random = make_float2(
@@ -83,13 +83,13 @@ class PathEnvironmentLightComponent final
             direction = portal.direction;
             result_pdf = portal_probability * portal.pdf;
             if (scene->background_guided_sun_weight > 0.0f) {
-                result_pdf += sun_probability * lights::background::sun_pdf(
+                result_pdf += sun_probability * lighting::background::sun_pdf(
                     parameters.background_guided_sun_axis,
                     scene->background_guided_sun_radius,
                     direction);
             }
             if (scene->background_map_weight > 0.0f) {
-                result_pdf += map_probability * lights::background::map_pdf(
+                result_pdf += map_probability * lighting::background::map_pdf(
                     distribution.conditional,
                     distribution.marginal,
                     scene->background_map_width,
@@ -103,7 +103,7 @@ class PathEnvironmentLightComponent final
                 (random.x - portal_probability) /
                     max(sun_probability, 1.0e-20f),
                 random.y);
-            const auto sun = lights::background::sample_sun(
+            const auto sun = lighting::background::sample_sun(
                 parameters.background_guided_sun_axis,
                 scene->background_guided_sun_radius,
                 sun_random);
@@ -116,7 +116,7 @@ class PathEnvironmentLightComponent final
                 reference,
                 direction);
             if (scene->background_map_weight > 0.0f) {
-                result_pdf += map_probability * lights::background::map_pdf(
+                result_pdf += map_probability * lighting::background::map_pdf(
                     distribution.conditional,
                     distribution.marginal,
                     scene->background_map_width,
@@ -128,7 +128,7 @@ class PathEnvironmentLightComponent final
             const auto map_random = make_float2(
                 (random.x - sun_cdf) / max(map_probability, 1.0e-20f),
                 random.y);
-            const auto map = lights::background::sample_map(
+            const auto map = lighting::background::sample_map(
                 distribution.conditional,
                 distribution.marginal,
                 scene->background_map_width,
@@ -143,7 +143,7 @@ class PathEnvironmentLightComponent final
                 reference,
                 direction);
             if (scene->background_guided_sun_weight > 0.0f) {
-                result_pdf += sun_probability * lights::background::sun_pdf(
+                result_pdf += sun_probability * lighting::background::sun_pdf(
                     parameters.background_guided_sun_axis,
                     scene->background_guided_sun_radius,
                     direction);
@@ -161,14 +161,14 @@ class PathEnvironmentLightComponent final
         Float3 direction,
         const Var<RenderKernelParameters> &parameters) noexcept {
         if (scene->background_equal_area_frame) {
-            return lights::background::equal_area_pdf(
+            return lighting::background::equal_area_pdf(
                 distribution.conditional, distribution.marginal,
                 scene->background_map_width, *scene->background_equal_area_frame, direction);
         }
         const auto &portal_offset = parameters.analytic_light_count;
         const auto &portal_count = parameters.portal_count;
         if (scene->background_portal_weight <= 0.0f) {
-            return lights::background::pdf(
+            return lighting::background::pdf(
                 distribution.conditional,
                 distribution.marginal,
                 scene->background_map_width,
@@ -193,20 +193,20 @@ class PathEnvironmentLightComponent final
         const auto total_weight =
             portal_weight + scene->background_map_weight +
             scene->background_guided_sun_weight;
-        Float result = lights::background::uniform_sphere_pdf;
+        Float result = lighting::background::uniform_sphere_pdf;
         $if(total_weight > 0.0f) {
             const auto inverse_total = 1.0f / total_weight;
             result = portal_weight * inverse_total * portal.pdf;
             if (scene->background_guided_sun_weight > 0.0f) {
                 result += scene->background_guided_sun_weight * inverse_total *
-                          lights::background::sun_pdf(
+                          lighting::background::sun_pdf(
                               parameters.background_guided_sun_axis,
                               scene->background_guided_sun_radius,
                               direction);
             }
             if (scene->background_map_weight > 0.0f) {
                 result += scene->background_map_weight * inverse_total *
-                          lights::background::map_pdf(
+                          lighting::background::map_pdf(
                               distribution.conditional,
                               distribution.marginal,
                               scene->background_map_width,

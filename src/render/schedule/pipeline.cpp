@@ -1,6 +1,6 @@
 #include <psycles/platform/device_execution.h>
-#include "../integrators/transport/lights/links.h"
-#include "../integrators/transport/lights/visibility.h"
+#include "../integrators/transport/lighting/links.h"
+#include "../integrators/transport/lighting/visibility.h"
 #include <psycles/render/shaders/nodes/noise.h>
 #include "builder.h"
 #include "../integrators/transport/volume/boundary.h"

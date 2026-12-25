@@ -2,7 +2,7 @@
 
 #include "../../../world/scene_data.h"
 
-#include <psycles/render/integrators/transport/lights/area_sampling.h>
+#include <psycles/render/integrators/transport/lighting/area_sampling.h>
 
 namespace psycles::render::detail {
 

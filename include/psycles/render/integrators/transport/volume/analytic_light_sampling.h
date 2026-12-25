@@ -4,7 +4,7 @@
 #error "Include <psycles/render/integrators/transport/volume/analytic_light_sampling.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 
 namespace psycles::render {
 
@@ -35,19 +35,19 @@ class VolumeAnalyticLightSampling {
 
   public:
     [[nodiscard]]
-    lights::analytic::sampling::FiniteLightSample
+    lighting::analytic::sampling::FiniteLightSample
     point(
         const VolumePointLightSampleInput
             &input) const noexcept;
 
     [[nodiscard]]
-    lights::analytic::sampling::FiniteLightSample
+    lighting::analytic::sampling::FiniteLightSample
     spot_from_segment(
         const VolumeSpotLightSampleInput
             &input) const noexcept;
 
     [[nodiscard]]
-    lights::analytic::sampling::FiniteLightSample
+    lighting::analytic::sampling::FiniteLightSample
     spot_from_position(
         const VolumeSpotLightSampleInput
             &input) const noexcept;

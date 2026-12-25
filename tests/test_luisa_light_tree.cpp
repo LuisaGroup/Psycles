@@ -2,8 +2,8 @@
 #include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
 #include "../src/render/world/shader_scene.h"
-#include "../src/render/integrators/transport/lights/tree.h"
-#include "../src/render/integrators/transport/lights/importance.h"
+#include "../src/render/integrators/transport/lighting/tree.h"
+#include "../src/render/integrators/transport/lighting/importance.h"
 #include "../src/render/world/lights/tree_upload.h"
 #include "../src/render/world/lights/sampling.h"
 #include "../src/render/world/lights/mesh.h"

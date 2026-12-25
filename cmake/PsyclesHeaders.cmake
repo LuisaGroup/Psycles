@@ -154,14 +154,14 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_math.h
         include/psycles/render/integrators/integrator.h
-        include/psycles/render/integrators/transport/lights/analytic_intersection.h
-        include/psycles/render/integrators/transport/lights/analytic_parameters.h
-        include/psycles/render/integrators/transport/lights/analytic_sampling.h
-        include/psycles/render/integrators/transport/lights/area_sampling.h
-        include/psycles/render/integrators/transport/lights/background_sampling.h
-        include/psycles/render/integrators/transport/lights/limits.h
-        include/psycles/render/integrators/transport/lights/spherical_triangle.h
-        include/psycles/render/integrators/transport/lights/triangle_sampling.h
+        include/psycles/render/integrators/transport/lighting/analytic_intersection.h
+        include/psycles/render/integrators/transport/lighting/analytic_parameters.h
+        include/psycles/render/integrators/transport/lighting/analytic_sampling.h
+        include/psycles/render/integrators/transport/lighting/area_sampling.h
+        include/psycles/render/integrators/transport/lighting/background_sampling.h
+        include/psycles/render/integrators/transport/lighting/limits.h
+        include/psycles/render/integrators/transport/lighting/spherical_triangle.h
+        include/psycles/render/integrators/transport/lighting/triangle_sampling.h
         include/psycles/render/integrators/transport/phase/distribution.h
         include/psycles/render/integrators/transport/phase/mixture.h
         include/psycles/render/integrators/transport/ray_differential.h

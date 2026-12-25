@@ -1,4 +1,4 @@
-add_subdirectory(lights)
+add_subdirectory(lighting)
 add_subdirectory(surface)
 add_subdirectory(volume)
 

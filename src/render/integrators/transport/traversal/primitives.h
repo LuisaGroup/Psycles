@@ -2,7 +2,7 @@
 
 #include <psycles/platform/device_execution.h>
 #include "scene.h"
-#include "../lights/links.h"
+#include "../lighting/links.h"
 
 #include "../../../world/geometry/curve_intersection.h"
 #include "../../../world/geometry/indexed_quad_traversal.h"

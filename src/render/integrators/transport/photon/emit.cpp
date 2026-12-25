@@ -11,18 +11,18 @@
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../../sensors/footprint.h"
-#include "../lights/area.h"
+#include "../lighting/area.h"
 #include "../../../shaders/context/environment.h"
-#include <psycles/render/integrators/transport/lights/background_sampling.h>
+#include <psycles/render/integrators/transport/lighting/background_sampling.h>
 #include "../volume/boundary.h"
 #include "../volume/shadow.h"
-#include "../lights/links.h"
+#include "../lighting/links.h"
 #include "../traversal/shadow_intersection.h"
 #include "../../../shaders/context/emission.h"
 #include "../../../schedule/memory/vt/cache.h"
 
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
-#include <psycles/render/integrators/transport/lights/limits.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/limits.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>
@@ -275,7 +275,7 @@ struct PhotonAttempt {
 
 struct IncidentLight {
     Float3 wi{make_float3(0.f)};
-    Float distance{lights::distant_ray_length};
+    Float distance{lighting::distant_ray_length};
     Float factor{0.f};
 };
 
@@ -291,7 +291,7 @@ struct IncidentLight {
         };
     }
     $else {
-        const auto l = lights::analytic::sampling::sample_distant_light(
+        const auto l = lighting::analytic::sampling::sample_distant_light(
             light_gpu_axis_z(light), light_gpu_angle(light), xi, (light.flags & light_flag_normalize) != 0u);
         s.wi = l.direction;
         s.factor = l.evaluation_factor / l.conditional_pdf;
@@ -342,7 +342,7 @@ struct CasterChoice {
     const auto size = path.scene->background_map_width;
     const auto uniform = (random.bits() & 63u) == 0u;
     const auto xi = random.pair();
-    const auto draw = lights::background::sample_equal_area(
+    const auto draw = lighting::background::sample_equal_area(
         map.conditional, map.marginal, size, frame, xi);
     // A small uniform mixture supplies support at seams and on very dim
     // texels where the exclusive float CDF can have coincident endpoints.
@@ -350,11 +350,11 @@ struct CasterChoice {
     light.wi = draw.direction;
     Float map_pdf = draw.pdf;
     $if(uniform) {
-        light.wi = lights::background::sample_uniform_sphere(xi);
-        map_pdf = lights::background::equal_area_pdf(
+        light.wi = lighting::background::sample_uniform_sphere(xi);
+        map_pdf = lighting::background::equal_area_pdf(
             map.conditional, map.marginal, size, frame, light.wi);
     };
-    light.factor = 64.0f / (63.0f * map_pdf + lights::background::uniform_sphere_pdf);
+    light.factor = 64.0f / (63.0f * map_pdf + lighting::background::uniform_sphere_pdf);
     return light;
 }
 
@@ -1249,7 +1249,7 @@ void CausticPhotonMap::compile_emitter(
                     if (_buffers.caster_tri_cache) {
                         $if(l_c.type != unsigned(LightType::area)) {
                             const auto cached = (*_buffers.caster_tri_cache)->read(cand_tri_idx);
-                            const auto dl = lights::analytic::sampling::sample_distant_light(
+                            const auto dl = lighting::analytic::sampling::sample_distant_light(
                                 light_gpu_axis_z(l_c), light_gpu_angle(l_c), light_uv_c,
                                 (l_c.flags & light_flag_normalize) != 0u);
                             const auto factor_c = dl.evaluation_factor / dl.conditional_pdf;

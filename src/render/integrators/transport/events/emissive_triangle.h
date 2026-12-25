@@ -3,7 +3,7 @@
 #include "../../../schedule/builder.h"
 #include "../surface/geometry/triangle.h"
 
-#include <psycles/render/integrators/transport/lights/triangle_sampling.h>
+#include <psycles/render/integrators/transport/lighting/triangle_sampling.h>
 
 #include <memory>
 #include <optional>

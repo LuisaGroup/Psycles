@@ -1,6 +1,6 @@
 // Inspect production device consumers, not a host light evaluator. Parameters
 // owned by Cycles scene synchronization must not record per-ray trigonometry.
-#include <psycles/render/integrators/transport/lights/area_sampling.h>
+#include <psycles/render/integrators/transport/lighting/area_sampling.h>
 #include <psycles/render/integrators/transport/volume/light_interval.h>
 #include <luisa/luisa-compute.h>
 
@@ -10,7 +10,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::render;
-namespace sampling = lights::analytic::sampling;
+namespace sampling = lighting::analytic::sampling;
 
 unsigned count(Function function, bool cosine, std::set<std::uint64_t> &seen) {
   if (!seen.insert(function.hash()).second) { return 0; }

@@ -423,7 +423,7 @@ public:
               const auto coin_u = next_float();
               const auto stop_u = next_float();
               const auto seed_ray = make_ray(
-                  cur_p, cur_dir, kRayEps, lights::distant_ray_length);
+                  cur_p, cur_dir, kRayEps, lighting::distant_ray_length);
               const auto h = trace_mnee_surface(
                   scene, seed_ray, skip_inst, skip_prim,
                   surface_ray::invalid_primitive,
@@ -699,7 +699,7 @@ public:
                   const auto seg_d = max(length(seg_vec), 1.0e-6f);
                   const auto cam_ray = make_ray(
                       p_prev, seg_vec / seg_d, kRayEps,
-                      lights::distant_ray_length);
+                      lighting::distant_ray_length);
                   MnTraceHit dummy_h{.hit = true,
                                      .inst = vi.inst,
                                      .prim = vi.prim,

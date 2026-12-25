@@ -2,7 +2,7 @@
 
 #include "../events/environment_light.h"
 
-#include <psycles/render/integrators/transport/lights/limits.h>
+#include <psycles/render/integrators/transport/lighting/limits.h>
 
 #include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/world/lights/distribution.h>
@@ -191,7 +191,7 @@ class PathVolumeEnvironmentLightComponent final
             0u;
         $if(selected_environment &
             visible_to_volume &
-            !lights::select_reached_max_bounces(
+            !lighting::select_reached_max_bounces(
                 event.bounce.sample.path_depth,
                 _config.scene->world_max_bounces) &
             (segment_length > 0.0f)) {

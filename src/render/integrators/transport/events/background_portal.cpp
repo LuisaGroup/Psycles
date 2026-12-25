@@ -1,14 +1,14 @@
 #include "background_portal.h"
 
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
-#include <psycles/render/integrators/transport/lights/area_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/area_sampling.h>
 
 #include <utility>
 
 namespace psycles::render::detail {
 namespace {
 
-namespace sampling = lights::analytic::sampling;
+namespace sampling = lighting::analytic::sampling;
 
 [[nodiscard]] Bool possible_from(Var<LightGpu> light,
                                  Float3 reference) noexcept {

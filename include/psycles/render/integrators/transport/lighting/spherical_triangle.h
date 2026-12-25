@@ -1,12 +1,12 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/lights/spherical_triangle.h> through the Psycles::luisa target."
+#error "Include <psycles/render/integrators/transport/lighting/spherical_triangle.h> through the Psycles::luisa target."
 #endif
 
 #include <psycles/core/device/spherical.h>
 
-namespace psycles::render::lights::spherical {
+namespace psycles::render::lighting::spherical {
 
 struct TriangleDirectionalPdf {
     luisa::compute::Float value;
@@ -293,4 +293,4 @@ sample_triangle(luisa::compute::Float3 reference,
             .valid = valid};
 }
 
-} // namespace psycles::render::lights::spherical
+} // namespace psycles::render::lighting::spherical

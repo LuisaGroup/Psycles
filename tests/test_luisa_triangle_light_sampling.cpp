@@ -1,4 +1,4 @@
-#include <psycles/render/integrators/transport/lights/triangle_sampling.h>
+#include <psycles/render/integrators/transport/lighting/triangle_sampling.h>
 #include <psycles/render/integrators/transport/volume/light_interval.h>
 
 #include <algorithm>

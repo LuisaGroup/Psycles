@@ -1,12 +1,12 @@
 #include "../../../world/geometry/indexed_quad_access.h"
-#include "../lights/cylinder.h"
+#include "../lighting/cylinder.h"
 #include "../../../schedule/builder.h"
 #include <psycles/platform/device_execution.h>
 #include "../../../shaders/context/shader_identity.h"
 #include "../surface/geometry/curve_primitive.h"
 #include "../surface/geometry/triangle_primitive.h"
 
-#include <psycles/render/integrators/transport/lights/analytic_intersection.h>
+#include <psycles/render/integrators/transport/lighting/analytic_intersection.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
@@ -176,7 +176,7 @@ class ClosestEventStageImpl final
                                 const auto normalize_power =
                                     (light.flags & light_flag_normalize) != 0u;
                                 const auto candidate =
-                                    lights::analytic::intersection::intersect_area(
+                                    lighting::analytic::intersection::intersect_area(
                                         ray_origin,
                                         ray_direction,
                                         ray_t_min,
@@ -211,7 +211,7 @@ class ClosestEventStageImpl final
                                     (light.flags & light_flag_sphere) != 0u;
                                 const auto normalize_power =
                                     (light.flags & light_flag_normalize) != 0u;
-                                lights::analytic::intersection::PointIntersection
+                                lighting::analytic::intersection::PointIntersection
                                     candidate{
                                         .valid = false,
                                         .distance = 0.0f,
@@ -227,7 +227,7 @@ class ClosestEventStageImpl final
                                             LightType::spot);
                                     $if(is_spot) {
                                         candidate =
-                                            lights::analytic::intersection::
+                                            lighting::analytic::intersection::
                                                 intersect_spot(
                                                     ray_origin,
                                                     ray_direction,
@@ -247,7 +247,7 @@ class ClosestEventStageImpl final
                                     }
                                     $else {
                                         candidate =
-                                            lights::analytic::intersection::
+                                            lighting::analytic::intersection::
                                                 intersect_point(
                                                     ray_origin,
                                                     ray_direction,
@@ -266,7 +266,7 @@ class ClosestEventStageImpl final
                                     };
                                 } else if (has_spot) {
                                     candidate =
-                                        lights::analytic::intersection::
+                                        lighting::analytic::intersection::
                                             intersect_spot(
                                                 ray_origin,
                                                 ray_direction,
@@ -285,7 +285,7 @@ class ClosestEventStageImpl final
                                                 had_transmission);
                                 } else if (has_point) {
                                     candidate =
-                                        lights::analytic::intersection::
+                                        lighting::analytic::intersection::
                                             intersect_point(
                                                 ray_origin,
                                                 ray_direction,

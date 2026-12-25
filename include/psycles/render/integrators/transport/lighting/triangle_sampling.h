@@ -1,7 +1,7 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/lights/triangle_sampling.h> through the Psycles::luisa target."
+#error "Include <psycles/render/integrators/transport/lighting/triangle_sampling.h> through the Psycles::luisa target."
 #endif
 
 #include <luisa/dsl/sugar.h>

@@ -12,7 +12,7 @@
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 #include "../../schedule/host_profiler_hook.h"
-#include "../transport/lights/tree.h"
+#include "../transport/lighting/tree.h"
 
 #include <psycles/core/fast_div.h>
 #include <psycles/compiler/svm/closure_usage.h>

@@ -1,6 +1,6 @@
 #include "cycles_light_parameters_fixture.h"
 #include "../src/render/world/lights/analytic.h"
-#include <psycles/render/integrators/transport/lights/area_sampling.h>
+#include <psycles/render/integrators/transport/lighting/area_sampling.h>
 #include <psycles/render/integrators/transport/volume/analytic_light_sampling.h>
 #include <psycles/render/integrators/transport/volume/light_interval.h>
 #include <luisa/luisa-compute.h>
@@ -15,7 +15,7 @@ using namespace luisa::compute;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 namespace f = psycles::test_support::light_parameters;
-namespace sampling = lights::analytic::sampling;
+namespace sampling = lighting::analytic::sampling;
 namespace scene = psycles::scene;
 
 auto prepare_scene(const std::vector<f::Record> &records) {

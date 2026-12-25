@@ -1,17 +1,17 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/lights/analytic_sampling.h> through the Psycles::luisa target."
+#error "Include <psycles/render/integrators/transport/lighting/analytic_sampling.h> through the Psycles::luisa target."
 #endif
 
 #include <psycles/core/constants.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/render/integrators/transport/lights/analytic_parameters.h>
+#include <psycles/render/integrators/transport/lighting/analytic_parameters.h>
 #include <psycles/core/device/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::lights::analytic::sampling {
+namespace psycles::render::lighting::analytic::sampling {
 
 inline constexpr float pi = 3.1415926535897932f;
 inline constexpr float inverse_pi = 0.3183098861837907f;
@@ -1063,4 +1063,4 @@ point_has_competing_bsdf_technique(
     return use_mis & (radius > 0.0f);
 }
 
-}// namespace psycles::render::lights::analytic::sampling
+}// namespace psycles::render::lighting::analytic::sampling

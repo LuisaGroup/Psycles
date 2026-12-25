@@ -2,7 +2,7 @@
 #include "../src/render/integrators/transport/events/environment_light.h"
 
 #include <luisa/luisa-compute.h>
-#include <psycles/render/integrators/transport/lights/background_sampling.h>
+#include <psycles/render/integrators/transport/lighting/background_sampling.h>
 
 #include <algorithm>
 #include <array>
@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support;
-namespace bg = psycles::render::lights::background;
+namespace bg = psycles::render::lighting::background;
 namespace detail = psycles::render::detail;
 constexpr auto count = unsigned(background_sun_randoms.size());
 

@@ -1,5 +1,5 @@
 #include "importance.h"
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 
 #include <cmath>
 #include <cstdint>
@@ -570,11 +570,11 @@ void spot_parameters(
             1.0f)) -
             acos(clamp(state.cos_theta_u, -1.0f, 1.0f))));
     $if (light.spot.cone_half_angle >= 0.f) {
-        state.energy *= lights::analytic::sampling::angular_cone_attenuation(
+        state.energy *= lighting::analytic::sampling::angular_cone_attenuation(
             cosine_minimum_outgoing, state.theta_e, light.spot.spot_smooth);
     } $else {
         const auto cosine_delta = cosine_minimum_outgoing - cos(state.theta_e);
-        state.energy *= lights::analytic::sampling::smoothstepf(cosine_delta * light.spot.spot_smooth);
+        state.energy *= lighting::analytic::sampling::smoothstepf(cosine_delta * light.spot.spot_smooth);
     };
 }
 

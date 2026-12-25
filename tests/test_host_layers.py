@@ -252,6 +252,7 @@ class ModuleBoundaries(unittest.TestCase):
             for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
                           "compiler/osl/device", "compiler/svm/device",
                           "render/integrators/transport/bssrdf",
+                          "render/integrators/transport/lights",
                           "render/integrators/transport/bsdf", "render/volumes", "render/lights",
                           "render/math", "render/surfaces", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
@@ -526,7 +527,7 @@ class ModuleBoundaries(unittest.TestCase):
                 if rel.startswith("render/shaders/") and (
                         surface_scattering(target) or target.startswith((
                             "render/integrators/transport/subsurface/", "render/integrators/transport/volume/",
-                            "render/integrators/transport/phase/", "render/integrators/transport/lights/",
+                            "render/integrators/transport/phase/", "render/integrators/transport/lighting/",
                             "render/integrators/transport/direct/", "render/integrators/transport/mis/"))):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/samplers/") and target.startswith(
@@ -539,7 +540,7 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/lenses/") and target.startswith(
                         ("render/sensors/", "render/schedule/", "render/world/lights/",
-                         "render/integrators/transport/lights/")):
+                         "render/integrators/transport/lighting/")):
                     errors.append(f"{rel} -> {target}")
                 if (not rel.startswith("render/integrators/") and
                         dep.is_relative_to(SOURCE / "render/integrators") and

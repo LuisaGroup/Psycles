@@ -2,7 +2,7 @@
 
 #include "../../../world/geometry/triangle_self_map.h"
 #include "instance_partition_cache.h"
-#include "../../../integrators/transport/lights/links.h"
+#include "../../../integrators/transport/lighting/links.h"
 #include <psycles/platform/device_execution.h>
 #include "partition_heat.h"
 #include "partition_proxy_bvh.h"

@@ -2,7 +2,7 @@
 
 #if !defined(PSYCLES_WITH_LUISA)
 #error                                                                         \
-    "Include <psycles/render/integrators/transport/lights/background_sampling.h> through the Psycles::luisa target."
+    "Include <psycles/render/integrators/transport/lighting/background_sampling.h> through the Psycles::luisa target."
 #endif
 
 #include <cstdint>
@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::lights::background {
+namespace psycles::render::lighting::background {
 
 inline constexpr float pi = 3.14159265358979323846f;
 inline constexpr float two_pi = 6.28318530717958647692f;
@@ -387,4 +387,4 @@ sample(const Conditional &conditional,
     return {.direction = direction, .pdf = result_pdf};
 }
 
-} // namespace psycles::render::lights::background
+} // namespace psycles::render::lighting::background

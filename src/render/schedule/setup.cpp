@@ -6,7 +6,7 @@
 #include "../shaders/context/environment.h"
 #include "../integrators/transport/volume/guiding_filter.h"
 
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
 

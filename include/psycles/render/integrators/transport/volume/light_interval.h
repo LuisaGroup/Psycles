@@ -5,7 +5,7 @@
 #endif
 
 #include <psycles/render/integrators/transport/volume/direct_sampling.h>
-#include <psycles/render/integrators/transport/lights/analytic_parameters.h>
+#include <psycles/render/integrators/transport/lighting/analytic_parameters.h>
 
 #include <luisa/dsl/sugar.h>
 

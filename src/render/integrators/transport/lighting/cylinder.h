@@ -2,16 +2,16 @@
 
 #include "../../../world/types.h"
 #include <psycles/scene/scene.h>
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 
 namespace psycles::render::detail::cylinder_light {
 using namespace luisa::compute;
-using lights::analytic::sampling::FiniteLightSample;
+using lighting::analytic::sampling::FiniteLightSample;
 
 inline constexpr auto type =
     static_cast<std::uint32_t>(scene::LightType::cylinder);
 inline constexpr auto bit = 1u << type;
-inline constexpr auto tau = 2.0f * lights::analytic::sampling::pi;
+inline constexpr auto tau = 2.0f * lighting::analytic::sampling::pi;
 
 // Local coordinates are length fraction [-.5,.5] and unit circle (cos,sin).
 // The dual basis also handles nonuniform scale, reflection and shear.
@@ -62,7 +62,7 @@ struct Frame {
             .direction = direction, .position = point, .normal = normal,
             .uv = texcoord, .distance = distance,
             .conditional_pdf = select(0.0f, pdf, valid),
-            .evaluation_factor = lights::analytic::sampling::inverse_pi};
+            .evaluation_factor = lighting::analytic::sampling::inverse_pi};
 }
 
 [[nodiscard]] inline FiniteLightSample sample(

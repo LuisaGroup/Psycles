@@ -1,10 +1,10 @@
-#include <psycles/render/integrators/transport/lights/analytic_intersection.h>
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
-#include <psycles/render/integrators/transport/lights/area_sampling.h>
-#include <psycles/render/integrators/transport/lights/limits.h>
+#include <psycles/render/integrators/transport/lighting/analytic_intersection.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/area_sampling.h>
+#include <psycles/render/integrators/transport/lighting/limits.h>
 #include "luisa_light_parameter_constants.h"
 #include "../src/render/world/lights/cylinder.h"
-#include "../src/render/integrators/transport/lights/cylinder.h"
+#include "../src/render/integrators/transport/lighting/cylinder.h"
 
 #include <algorithm>
 #include <array>
@@ -25,9 +25,9 @@ using psycles::render::make_area_light_parameters;
 using psycles::render::make_spot_light_parameters;
 using psycles::test_support::light_parameter_constant;
 namespace analytic_light =
-    psycles::render::lights::analytic::sampling;
+    psycles::render::lighting::analytic::sampling;
 namespace analytic_intersection =
-    psycles::render::lights::analytic::intersection;
+    psycles::render::lighting::analytic::intersection;
 namespace light_math =
     psycles::render::lights;
 

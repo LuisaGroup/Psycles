@@ -1,9 +1,9 @@
 #include "direct_light.h"
-#include "../lights/links.h"
+#include "../lighting/links.h"
 
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
-#include "../lights/area.h"
-#include "../lights/cylinder.h"
+#include "../lighting/area.h"
+#include "../lighting/cylinder.h"
 #include "../direct/task.h"
 #include "environment_light.h"
 #include "mesh_light.h"
@@ -12,9 +12,9 @@
 #include "../../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/spectra/value.h>
-#include <psycles/render/integrators/transport/lights/limits.h>
+#include <psycles/render/integrators/transport/lighting/limits.h>
 
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/integrators/transport/volume/analytic_light_sampling.h>
@@ -156,7 +156,7 @@ class AnalyticVolumeLightProvider final
             (light.flags &
              light_flag_normalize) != 0u;
         const auto distant_sample =
-            lights::analytic::sampling::
+            lighting::analytic::sampling::
                 sample_distant_light(
                     light_gpu_axis_z(light),
                     light_gpu_angle(light),
@@ -183,7 +183,7 @@ class AnalyticVolumeLightProvider final
             -direction,
             make_float2(0.5f),
             -direction,
-            lights::distant_ray_length,
+            lighting::distant_ray_length,
             valid);
         _result.direction =
             select(
@@ -227,7 +227,7 @@ class AnalyticVolumeLightProvider final
     void _commit_finite_sample(
         Var<LightGpu> light,
         UInt light_index,
-        const lights::analytic::sampling::
+        const lighting::analytic::sampling::
             FiniteLightSample &finite,
         Bool active) const noexcept {
         auto radiance =
@@ -890,7 +890,7 @@ class PathVolumeDirectLightingComponent final
                 0u;
             const auto eligible =
                 visible_to_volume &
-                !lights::select_reached_max_bounces(
+                !lighting::select_reached_max_bounces(
                     event.bounce.sample.path_depth,
                     light.max_bounces) &
                 (segment_length > 0.0f);

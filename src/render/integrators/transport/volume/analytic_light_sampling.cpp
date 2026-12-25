@@ -5,7 +5,7 @@ namespace psycles::render {
 using namespace luisa::compute;
 
 namespace sampling =
-    lights::analytic::sampling;
+    lighting::analytic::sampling;
 
 sampling::FiniteLightSample
 VolumeAnalyticLightSampling::point(

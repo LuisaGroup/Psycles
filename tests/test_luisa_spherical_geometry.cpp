@@ -1,5 +1,5 @@
 #include <psycles/core/device/spherical.h>
-#include <psycles/render/integrators/transport/lights/spherical_triangle.h>
+#include <psycles/render/integrators/transport/lighting/spherical_triangle.h>
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace spherical = psycles::render::lights::spherical;
+namespace spherical = psycles::render::lighting::spherical;
 
 constexpr std::array radii{1.0e-7f,
                            1.0e-4f,

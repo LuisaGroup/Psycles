@@ -2,7 +2,7 @@
 #include "trace.h"
 #include "../events/environment_light.h"
 
-#include <psycles/render/integrators/transport/lights/limits.h>
+#include <psycles/render/integrators/transport/lighting/limits.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
@@ -66,7 +66,7 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
                 };
             }
             const auto reached_max_bounces =
-                lights::select_reached_max_bounces(
+                lighting::select_reached_max_bounces(
                     sample.path_depth,
                     config.scene->world_max_bounces);
             $if(!reached_max_bounces & light.valid) {

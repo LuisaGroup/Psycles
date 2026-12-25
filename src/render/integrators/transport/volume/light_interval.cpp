@@ -1,6 +1,6 @@
 #include <psycles/render/integrators/transport/volume/light_interval.h>
 
-#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 
 #include <limits>
 
@@ -443,7 +443,7 @@ VolumeLightInterval::spot(
     const VolumeSpotIntervalInput
         &input) const noexcept {
     namespace sampling =
-        lights::analytic::sampling;
+        lighting::analytic::sampling;
     const auto transform =
         sampling::light_linear_transform(
             input.axis_x,
@@ -485,7 +485,7 @@ VolumeLightInterval::area(
     const VolumeAreaIntervalInput
         &input) const noexcept {
     namespace sampling =
-        lights::analytic::sampling;
+        lighting::analytic::sampling;
     const auto normal =
         -input.axis_z;
     const auto origin =
