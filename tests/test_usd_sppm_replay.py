@@ -59,6 +59,8 @@ def run(args):
     args.renderer = args.renderer.resolve(strict=True)
     args.out = (args.out or Path(tempfile.mkdtemp(prefix="psycles-replay-"))).resolve()
     os.environ.update(PSYCLES_OOC_ACCEL_INITIAL_RESIDENT="0", PSYCLES_OOC_ACCEL_PIN_AUX="0")
+    if args.scheduler == "wavefront-staged":
+        os.environ["PSYCLES_DUMP_COROUTINE_FRAME"] = "1"
     # More virtual pages than physical tiles. The transparent textured
     # occluder is between the emitter and the first specular interaction.
     options = dict(width=80, photons=32803, spp=6, volume_depth=0,
@@ -73,6 +75,12 @@ def run(args):
         assert program, "missing staged SPPM photon program"
         routines, stride, capacity = map(int, program.groups())
         assert routines >= 2 and stride and 0 < capacity <= 32768 < options["photons"]
+        segment = re.search(r"Psycles Coro node 'sppm_photons' index=(\d+) "
+                            r"name='photon_segment' read=(\d+)", resident[3])
+        assert segment and 0 < int(segment[2]) <= stride
+        writes = re.findall(r"Psycles Coro edge 'sppm_photons' from=\d+ "
+                            rf"to={segment[1]} write=(\d+)", resident[3])
+        assert writes and all(0 < int(size) <= stride for size in writes)
     assert min(resident[1].mean(), resident[2].mean()) > .01
     counts = photon_counts(resident[3])
     for name, flags in (("mesh", ooc), ("pages", vt), ("both", ooc + vt)):

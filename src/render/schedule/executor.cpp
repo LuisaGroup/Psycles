@@ -16,6 +16,7 @@
 #include <psycles/platform/cost_model.h>
 #include "scheduler_tiling.h"
 #include "wavefront_config.h"
+#include "coro/frame_io.h"
 #include "coro/residency.h"
 #include "memory/ooc/accel_cache.h"
 #include "memory/geometry_replay.h"
@@ -983,6 +984,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
     }
     auto scheduler = std::make_unique<RenderSchedulers::Wavefront>(
                     device, coroutine, scheduler_config);
+    if (config.tuning.dump_coroutine_frame) {
+        scheduler::log_frame_io("path_wavefront", coroutine.frame(), coroutine.graph(),
+                                scheduler->frame_io_plan());
+    }
     const auto pso_t1 = VtProfileRecorder::steady_ns();
     if (vt_active) {
         shadow_path.scene->virtual_texture_cache->record_pso_compile_event(
@@ -1206,6 +1211,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
     }
     auto scheduler = std::make_unique<RenderSchedulers::Wavefront>(
                     device, coroutine, scheduler_config);
+    if (config.tuning.dump_coroutine_frame) {
+        scheduler::log_frame_io("path_staged", coroutine.frame(), coroutine.graph(),
+                                scheduler->frame_io_plan());
+    }
     const auto pso_t1 = VtProfileRecorder::steady_ns();
     if (vt_active) {
         staged_path.scene->virtual_texture_cache->record_pso_compile_event(

@@ -16,6 +16,7 @@ psycles_engine_component(queues
     queues/surface_queue.cpp)
 
 psycles_engine_component(schedule
+    coro/frame_io.cpp
     env_config.cpp
     executor.cpp
     kernel.cpp

@@ -4,6 +4,7 @@
 #include "../stage_policy.h"
 #include "../transitions.h"
 #include "../wavefront_config.h"
+#include "frame_io.h"
 
 #include <luisa/core/logging.h>
 #include <luisa/coro/schedulers/wavefront.h>
@@ -75,6 +76,10 @@ public:
     LUISA_INFO("Psycles subpath '{}': subroutines={} frame_bytes={} capacity={} compact={}.",
                label, _subroutines, _frame_bytes, _capacity, config.frame_buffer_compaction);
     _staged = std::make_unique<Staged>(device, program, config);
+    if (execution.tuning.dump_coroutine_frame) {
+      LUISA_INFO("Psycles subpath '{}' frame layout:\n{}", label, program.frame().dump());
+      log_frame_io(label, program.frame(), program.graph(), _staged->frame_io_plan());
+    }
   }
 
   template<typename Stages, typename Scene>
