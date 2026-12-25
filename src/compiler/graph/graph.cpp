@@ -491,7 +491,7 @@ GraphOutput *LoweredGraph::root(GraphDomain domain) const noexcept {
 GraphNode *LoweredGraph::add_node(
     std::string type, std::string label, std::vector<GraphInput> inputs,
     std::vector<GraphOutput> outputs, GraphNodeSpecialType node_special_type,
-    std::map<std::string, scene::SocketValue, std::less<>> properties) {
+    GraphProperties properties) {
   auto node = make_graph_node(type);
   node->id = _next_node_id++;
   node->type = std::move(type);

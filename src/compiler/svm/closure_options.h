@@ -5,6 +5,7 @@
 #pragma once
 
 #include "../graph/graph.h"
+#include "../graph/properties.h"
 #include "compiler_internal.h"
 
 #include <optional>
@@ -25,9 +26,6 @@ template<typename T>
   }
   return std::nullopt;
 }
-
-[[nodiscard]] std::optional<std::string_view> string_property(
-    const GraphNode *node, std::string_view name) noexcept;
 
 [[nodiscard]] bool
 enum_token_is(std::string_view value,

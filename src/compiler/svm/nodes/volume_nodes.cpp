@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "volume_nodes.h"
+#include "../../graph/properties.h"
 #include "../compiler_internal.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
@@ -22,19 +23,6 @@ template <typename T>
     return std::nullopt;
   }
   if (const auto *value = std::get_if<T>(&input->value->value)) {
-    return *value;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<std::string_view>
-string_property(const GraphNode *node, std::string_view name) noexcept {
-  const auto iter = node->properties.find(name);
-  if (iter == node->properties.end() ||
-      iter->second.type != scene::SocketType::string) {
-    return std::nullopt;
-  }
-  if (const auto *value = std::get_if<std::string>(&iter->second.value)) {
     return *value;
   }
   return std::nullopt;
