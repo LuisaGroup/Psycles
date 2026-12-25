@@ -9,8 +9,6 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/fast_math.h>
 
-#include <initializer_list>
-#include <utility>
 
 #include "ashikhmin_shirley.h"
 #include "hair.h"
@@ -30,35 +28,13 @@ namespace psycles::render::shaders::detail {
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
 
+using surfaces::closure_cases;
+using surfaces::closure_enabled;
+
 namespace {
 
-[[nodiscard]] constexpr bool closure_enabled(ClosureTypeMask mask,
-                                             std::uint32_t type) noexcept {
-  return type < 64u && (mask & (ClosureTypeMask{1u} << type)) != 0u;
-}
-
-// Cycles uses several labels for one body. Filter labels at JIT time, then
-// record that body once; this helper creates no device callable or predicate.
-template <typename Body>
-void closure_cases(ClosureTypeMask mask,
-                   std::initializer_list<std::uint32_t> types,
-                   Body&& body) noexcept {
-  luisa::vector<std::uint32_t> enabled;
-  enabled.reserve(types.size());
-  for (auto type : types) {
-    if (closure_enabled(mask, type)) {
-      enabled.emplace_back(type);
-    }
-  }
-  if (!enabled.empty()) {
-    luisa::compute::detail::SwitchCaseStmtBuilder{
-        luisa::span<const std::uint32_t>{enabled}} %
-        std::forward<Body>(body);
-  }
-}
-
 template<typename Body>
-void scattering_cases(ClosureTypeMask mask,Body &&body) noexcept {
+void scattering_cases(surfaces::ClosureTypeMask mask,Body &&body) noexcept {
   closure_cases(mask, {closure_type::type_scattering_dielectric,
                        closure_type::type_scattering_thin_dielectric,
                        closure_type::type_scattering_conductor,
@@ -71,9 +47,9 @@ void scattering_cases(ClosureTypeMask mask,Body &&body) noexcept {
                 std::forward<Body>(body));
 }
 
-[[nodiscard]] constexpr ClosureTypeMask
+[[nodiscard]] constexpr surfaces::ClosureTypeMask
 closure_bit(std::uint32_t type) noexcept {
-  return ClosureTypeMask{1u} << type;
+  return surfaces::ClosureTypeMask{1u} << type;
 }
 
 /* Exact CLOSURE_IS_BSDF_MICROFACET interval members, including the two
@@ -228,7 +204,7 @@ void transport_value(BsdfTransport transport, const KernelGlobals &kg,
                                         const ShaderData &shader_data,
                                         const ShaderClosureCommon &closure,
                                         Expr<luisa::float3> direction,
-                                        Expr<bool> is_eval, ClosureTypeMask types) noexcept {
+                                        Expr<bool> is_eval, surfaces::ClosureTypeMask types) noexcept {
   Float result = 1.0f;
   Bool adjust = !all(closure.N == shader_data.N) & !is_curve(kernel_globals, shader_data);
   if (closure_enabled(types, closure_type::type_frame_diffuse)) {
@@ -388,7 +364,7 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
                        ShaderData &shader_data,
                        Expr<std::uint32_t> closure_index,
                        Expr<luisa::float3> random,
-                       ClosureTypeMask closure_types,
+                       surfaces::ClosureTypeMask closure_types,
     BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
@@ -586,7 +562,7 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
 BsdfRoughnessEta bsdf_roughness_eta(const ClosurePool &pool,
                                     Expr<std::uint32_t> closure_index,
                                     Expr<luisa::float3> wo,
-                                    ClosureTypeMask closure_types) noexcept {
+                                    surfaces::ClosureTypeMask closure_types) noexcept {
   const auto common = pool.common(closure_index);
   BsdfRoughnessEta result{.roughness = make_float2(1.0f), .eta = 1.0f};
   $switch(common.type) {
@@ -660,7 +636,7 @@ BsdfRoughnessEta bsdf_roughness_eta(const ClosurePool &pool,
 
 UInt bsdf_label(const KernelGlobals &kernel_globals, const ClosurePool &pool,
                 Expr<std::uint32_t> closure_index, Expr<luisa::float3> wo,
-                ClosureTypeMask closure_types) noexcept {
+                surfaces::ClosureTypeMask closure_types) noexcept {
   const auto common = pool.common(closure_index);
   UInt result = closure_type::label_none;
   $switch(common.type) {
@@ -818,7 +794,7 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
                          ShaderData &shader_data,
                          Expr<std::uint32_t> closure_index,
                          Expr<luisa::float3> wo,
-                         ClosureTypeMask closure_types,
+                         surfaces::ClosureTypeMask closure_types,
     BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
@@ -983,50 +959,11 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
   return result;
 }
 
-void bsdf_blur(ClosurePool &pool, Expr<std::uint32_t> closure_index,
-               Expr<float> roughness, ClosureTypeMask closure_types) noexcept {
-  const auto common = pool.common(closure_index);
-  $switch(common.type) {
-    closure_cases(closure_types,
-                  {closure_type::type_microfacet_ggx,
-                   closure_type::type_microfacet_ggx_refraction,
-                   closure_type::type_microfacet_ggx_glass,
-                   closure_type::type_thin_glass_transmission,
-                   closure_type::type_microfacet_beckmann,
-                   closure_type::type_microfacet_beckmann_refraction,
-                   closure_type::type_microfacet_beckmann_glass},
-                  [&] {
-                    pool.blur_microfacet_roughness(closure_index, roughness);
-                  });
-
-    if (closure_enabled(closure_types, closure_type::type_ashikhmin_shirley)) {
-      $case(closure_type::type_ashikhmin_shirley) {
-        pool.blur_microfacet_roughness(closure_index, roughness);
-      };
-    }
-    if (closure_enabled(closure_types, closure_type::type_hair_chiang)) {
-      $case(closure_type::type_hair_chiang) {
-        auto closure = pool.chiang_hair(closure_index);
-        bsdf_hair_chiang_blur(closure, roughness);
-        pool.set_chiang_hair_param(closure_index, closure.param);
-      };
-    }
-    if (closure_enabled(closure_types, closure_type::type_hair_huang)) {
-      $case(closure_type::type_hair_huang) {
-        auto closure = pool.huang_hair(closure_index);
-        bsdf_hair_huang_blur(closure, roughness);
-        pool.set_huang_hair(closure_index, closure.param, closure.extra);
-      };
-    }
-    $default{};
-  };
-}
-
 Float3 bsdf_albedo(const KernelGlobals &kernel_globals,
                    const ShaderData &shader_data,
                    Expr<std::uint32_t> closure_index, Expr<bool> reflection,
                    Expr<bool> transmission,
-                   ClosureTypeMask closure_types) noexcept {
+                   surfaces::ClosureTypeMask closure_types) noexcept {
   const auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
   Float3 result = common.weight;
@@ -1108,7 +1045,7 @@ BsdfSpectralSample bsdf_sample_spectral(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<std::uint32_t> closure_index, Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
-    ClosureTypeMask closure_types,
+    surfaces::ClosureTypeMask closure_types,
     BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
@@ -1242,7 +1179,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<std::uint32_t> closure_index, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
-    ClosureTypeMask closure_types,
+    surfaces::ClosureTypeMask closure_types,
     BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);

@@ -6,6 +6,7 @@ psycles_device_component(closures
     closures/closure_dispatch.cpp
     closures/microfacet.cpp
     closures/microfacet_nodes.cpp
+    closures/prepare.cpp
     closures/scattering.cpp
     closures/sheen.cpp
     closures/subsurface_exit.cpp

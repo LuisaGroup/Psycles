@@ -1,4 +1,5 @@
 #include "../../../sensors/film/light_pass.h"
+#include "../../../shaders/closures/prepare.h"
 #include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../../../schedule/builder.h"
@@ -254,7 +255,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                     (((sd.flag & unsigned(abi::SD_HOLDOUT)) != 0u) |
                      ((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u)) &
                     ((path_flags & integrators::transport::state::flag_transparent_background) != 0u)) {
-                    const auto weight = shaders::detail::surface_shader_apply_holdout(sd);
+                    const auto weight = shaders::closure::apply_holdout(sd);
                     if (sample.is_spectral()) {
                         const auto weight_spec =
                             sample.spectrum().decode_reflectance(

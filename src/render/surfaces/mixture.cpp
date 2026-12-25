@@ -30,41 +30,6 @@ namespace closure = ::psycles::render::shaders::closure;
   return closure::is_bsdf_or_bssrdf(type);
 }
 
-Float3 surface_shader_apply_holdout(ShaderData &sd) noexcept {
-  namespace abi = compiler::svm;
-  Float3 weight = make_float3(0.0f);
-  $if((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u) {
-    $if(((sd.flag & unsigned(abi::SD_TRANSPARENT)) != 0u) &
-        ((sd.flag & unsigned(abi::SD_HAS_ONLY_VOLUME)) == 0u)) {
-      weight = make_float3(1.0f) - sd.closure_transparent_extinction;
-      if (sd.closure != nullptr) {
-        UInt index = 0u;
-        $while(index < sd.closure->count()) {
-          $if(sd.closure->common(index).type != unsigned(abi::CLOSURE_BSDF_TRANSPARENT_ID)) {
-            sd.closure->set_type(index, unsigned(abi::NBUILTIN_CLOSURES));
-          };
-          index += 1u;
-        };
-      }
-      // Keep the original integer subtraction, not a set-difference rewrite.
-      // Cycles 5.2.1 SD_CLOSURE_FLAGS does not include SD_TRANSPARENT.
-      sd.flag &= ~unsigned(abi::SD_CLOSURE_FLAGS - (abi::SD_TRANSPARENT | abi::SD_BSDF));
-    }
-    $else { weight = make_float3(1.0f); };
-  }
-  $else {
-    if (sd.closure != nullptr) {
-      UInt index = 0u;
-      $while(index < sd.closure->count()) {
-        const auto sc = sd.closure->common(index);
-        $if(sc.type == unsigned(abi::CLOSURE_HOLDOUT_ID)) { weight += sc.weight; };
-        index += 1u;
-      };
-    }
-  };
-  return weight;
-}
-
 namespace {
 
 [[nodiscard]] SurfaceShaderBsdfEval zero_evaluation(
@@ -163,7 +128,7 @@ surface_shader_exclude(Expr<std::uint32_t> type,
     Expr<std::uint32_t> light_shader_flags, SurfaceShaderBsdfEval result,
     Expr<float> sum_pdf, Expr<float> sum_sample_weight,
     Expr<float> sum_pdf_roughness_squared,
-    ClosureTypeMask closure_types, BsdfTransport transport,
+    surfaces::ClosureTypeMask closure_types, BsdfTransport transport,
     Expr<bool> selected_atom,
     std::optional<SampledSpectrum> initial_lane_pdf = std::nullopt,
     UInt *contributing_sides = nullptr) noexcept {
@@ -268,50 +233,11 @@ surface_shader_exclude(Expr<std::uint32_t> type,
 
 } // namespace
 
-void surface_shader_initialize_closures(
-    ClosurePool &pool, Expr<std::uint32_t> path_visibility,
-    Expr<std::uint32_t> path_flag) noexcept {
-  const auto stores_closures =
-      ((path_visibility & path_ray_visibility_shadow) == 0u) &
-      ((path_flag & (path_ray_terminate | path_ray_emission)) == 0u);
-  pool.set_left(select(
-      0u, static_cast<std::uint32_t>(pool.capacity()), stores_closures));
-}
-
-void surface_shader_prepare_closures(
-    ShaderData &shader_data, Expr<float> blur_roughness,
-    ClosureTypeMask closure_types) noexcept {
-  $if(blur_roughness > 0.0f) {
-    auto &pool = *shader_data.closure;
-    if (pool.capacity() <= 1u) {
-      $if(pool.count() != 0u) {
-        const auto t = pool.closure_type(0u);
-        $if(closure::is_bsdf(t)) {
-          bsdf_blur(pool, 0u, blur_roughness, closure_types);
-        };
-      };
-    } else {
-      UInt index = 0u;
-      $while(index < pool.count()) {
-        const auto t = pool.closure_type(index);
-        $if(closure::is_bsdf(t)) {
-          bsdf_blur(pool, index, blur_roughness, closure_types);
-        };
-        index += 1u;
-      };
-    }
-    shader_data.flag |= select(
-        0u, shader_data_bsdf_has_eval,
-        blur_roughness * blur_roughness >
-            closure::microfacet_singular_alpha_product);
-  };
-}
-
 SurfaceShaderBsdfEval
 surface_shader_bsdf_eval(const KernelGlobals &kernel_globals,
                          ShaderData &shader_data, Expr<luisa::float3> wo,
                          Expr<std::uint32_t> light_shader_flags,
-                         ClosureTypeMask closure_types, BsdfTransport transport,
+                         surfaces::ClosureTypeMask closure_types, BsdfTransport transport,
                          UInt *contributing_sides) noexcept {
   const bool spectral = shader_data.spectral_active();
   const std::uint32_t spectral_dim =
@@ -442,7 +368,7 @@ SurfaceShaderBsdfSample
 surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
                                    ShaderData &shader_data,
                                    const SurfaceShaderClosurePick &pick,
-                                   ClosureTypeMask closure_types, BsdfTransport transport) noexcept {
+                                   surfaces::ClosureTypeMask closure_types, BsdfTransport transport) noexcept {
   const auto &pool = *shader_data.closure;
   const auto common = pool.common(pick.index);
   const bool spectral = shader_data.spectral_active();
@@ -565,7 +491,7 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
 BsdfPdfPair surface_shader_bsdf_pdf_pair(const KernelGlobals &kg,
                                            ShaderData &forward,
                                            ShaderData &reverse,
-                                           ClosureTypeMask types,
+                                           surfaces::ClosureTypeMask types,
                                            ClosureDomain domain) noexcept {
   auto fwd = physical_radiance;
   auto rev = adjoint_importance;
@@ -580,7 +506,7 @@ BsdfPdfPair surface_shader_bsdf_pdf_pair(const KernelGlobals &kg,
 BsdfPdfPair surface_shader_bsdf_atom_pair(
     const KernelGlobals &kg, ShaderData &forward, ShaderData &reverse,
     Expr<unsigned> forward_index, Expr<unsigned> reverse_index,
-    ClosureTypeMask types, ClosureDomain domain) noexcept {
+    surfaces::ClosureTypeMask types, ClosureDomain domain) noexcept {
   const auto mass = [&](ShaderData &sd, Expr<unsigned> index, Expr<luisa::float3> wo,
                         BsdfTransport transport) {
     transport.domain = domain;

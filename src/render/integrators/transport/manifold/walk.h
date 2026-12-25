@@ -172,7 +172,7 @@ struct CausticsSpectralContext {
   std::optional<SampledWavelengths> swl;
   luisa::compute::UInt *vt_miss_page{nullptr};
   SceneKernelGlobals kg_caster;
-  shaders::detail::ClosureTypeMask caster_closure_types{};
+  surfaces::ClosureTypeMask caster_closure_types{};
   shaders::ClosurePool::Options caster_pool_opts{};
   std::size_t closure_cap{2u};
 };

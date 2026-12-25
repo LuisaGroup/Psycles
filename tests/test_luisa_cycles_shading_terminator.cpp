@@ -18,8 +18,8 @@ namespace shaders = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
 constexpr unsigned count = unsigned(f::inputs.size()), input_rows = 6u;
 constexpr unsigned observed_rows = f::bump_terms;
-constexpr auto closure_mask = (shaders::detail::ClosureTypeMask{1u} << closure::type_diffuse) |
-                              (shaders::detail::ClosureTypeMask{1u} << closure::type_translucent);
+constexpr auto closure_mask = (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_diffuse) |
+                              (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_translucent);
 static_assert(shaders::shader_data_use_bump_map_correction == f::bump_map_correction);
 
 struct Oracle {

@@ -1,4 +1,5 @@
 #include "surface.h"
+#include "../../../shaders/closures/prepare.h"
 
 #include "../manifold/walk.h"
 #include "../../../world/geometry/curve_intersection.h"
@@ -29,7 +30,7 @@ BidirSurfaceContext::BidirSurfaceContext(
          true,
          true,
          PathShaderDomain::surface_only},
-      closure_types{shaders::detail::closure_types_for_kernel_features(
+      closure_types{shaders::closure::types_for_kernel_features(
           scene->shader_runtime->kernel_features)},
       pool_opts{closure_pool_options_for_kg(kg, 0u)},
       closure_cap{std::clamp<std::size_t>(
@@ -92,7 +93,7 @@ void eval_surface_svm_nodes(
     const shaders::PathState &path_state) noexcept {
   const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
-    shaders::detail::surface_shader_initialize_closures(
+    shaders::closure::initialize(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   compiler::lowering::translate_svm_nodes_assume_valid(

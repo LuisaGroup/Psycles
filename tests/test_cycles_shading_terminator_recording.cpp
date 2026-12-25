@@ -12,7 +12,7 @@ namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
-constexpr auto diffuse_mask = shaders::detail::ClosureTypeMask{1u} << closure::type_diffuse;
+constexpr auto diffuse_mask = psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_diffuse;
 
 // This is a recording-time counter, not device instrumentation. The returned
 // frequency remains a dynamic object-buffer read, so constant folding cannot

@@ -10,6 +10,7 @@
 #include <set>
 
 #include "../src/render/surfaces/bsdf.h"
+#include "../src/render/shaders/closures/prepare.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 namespace {
@@ -17,7 +18,7 @@ using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
 namespace bsdf = shaders::detail;
 namespace closure = psycles::render::shaders::closure;
-using Mask = bsdf::ClosureTypeMask;
+using Mask = psycles::render::surfaces::ClosureTypeMask;
 constexpr Mask bit(unsigned tag) { return Mask{1u} << tag; }
 constexpr std::array<unsigned, 3u> ggx{closure::type_microfacet_ggx,
                                        closure::type_microfacet_ggx_refraction,
@@ -77,7 +78,7 @@ bool check(unsigned mode, Mask mask) {
                      bsdf::bsdf_label(kg, pool, index, wo, mask).cast<float>());
         break;
       case 4:
-        bsdf::bsdf_blur(pool, index, 0.7f, mask);
+        shaders::closure::blur(pool, index, 0.7f, mask);
         break;
     }
   };

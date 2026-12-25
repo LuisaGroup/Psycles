@@ -51,7 +51,7 @@ inline constexpr float half_pi = 1.57079632679489661923f;
 inline constexpr float two_pi = 6.28318530717958647692f;
 inline constexpr float pi = 3.14159265358979323846f;
 
-constexpr Usage make_usage(detail::ClosureTypeMask mask,
+constexpr Usage make_usage(psycles::render::surfaces::ClosureTypeMask mask,
                            std::uint32_t fresnel_mask) noexcept {
   Usage u = Usage::none();
   u.surface_closure_mask = mask;
@@ -505,7 +505,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
 template <RgbFamily Fam>
 [[nodiscard]] bool run_rgb_family(
     Device &device, Stream &stream, const Buffer<float> &table_buf,
-    std::span<const RgbCaseInfo> cases, detail::ClosureTypeMask mask,
+    std::span<const RgbCaseInfo> cases, psycles::render::surfaces::ClosureTypeMask mask,
     Usage usage, bool thin_film, std::uint32_t seed_salt) {
   constexpr std::uint32_t spc = 512u;
   const std::uint32_t n_cases = static_cast<std::uint32_t>(cases.size());
@@ -738,7 +738,7 @@ template <RgbFamily Fam>
       {"sheen_microfiber", false}, {"ashikhmin_velvet", true},
       {"diffuse_toon", false}, {"glossy_toon", false},
   }};
-  constexpr detail::ClosureTypeMask simple_mask =
+  constexpr psycles::render::surfaces::ClosureTypeMask simple_mask =
       Usage::bit(closure::type_diffuse) | Usage::bit(closure::type_translucent) |
       Usage::bit(closure::type_oren_nayar) |
       Usage::bit(closure::type_rough_translucent) |
@@ -757,7 +757,7 @@ template <RgbFamily Fam>
       {"beckmann_refl_aniso", true}, {"ashikhmin_shirley_iso", true},
       {"ashikhmin_shirley_aniso", true},
   }};
-  constexpr detail::ClosureTypeMask refl_mask =
+  constexpr psycles::render::surfaces::ClosureTypeMask refl_mask =
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_microfacet_beckmann) |
       Usage::bit(closure::type_ashikhmin_shirley);
@@ -775,7 +775,7 @@ template <RgbFamily Fam>
       {"ggx_glass_exit", true}, {"beckmann_glass_enter", true},
       {"thin_glass_transmission", true},
   }};
-  constexpr detail::ClosureTypeMask trans_mask =
+  constexpr psycles::render::surfaces::ClosureTypeMask trans_mask =
       Usage::bit(closure::type_microfacet_ggx_refraction) |
       Usage::bit(closure::type_microfacet_ggx_glass) |
       Usage::bit(closure::type_microfacet_beckmann_glass) |
@@ -791,7 +791,7 @@ template <RgbFamily Fam>
       {"hair_reflection", false}, {"hair_transmission", false},
       {"hair_chiang_nocoat", false}, {"hair_chiang_coat", false},
   }};
-  constexpr detail::ClosureTypeMask hair_mask =
+  constexpr psycles::render::surfaces::ClosureTypeMask hair_mask =
       Usage::bit(closure::type_hair_reflection) |
       Usage::bit(closure::type_hair_transmission) |
       Usage::bit(closure::type_hair_chiang);
@@ -802,7 +802,7 @@ template <RgbFamily Fam>
   constexpr std::array<RgbCaseInfo, 1u> mix_cases{{
       {"surface_shader_mixture", false},
   }};
-  constexpr detail::ClosureTypeMask mix_mask =
+  constexpr psycles::render::surfaces::ClosureTypeMask mix_mask =
       Usage::bit(closure::type_diffuse) |
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_sheen);
@@ -827,7 +827,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
   const c::ShaderColorSpace cs{};
   b::SpectrumCache spec_cache{device, stream, cs};
   constexpr std::uint32_t samples_per_case = 256u;
-  constexpr detail::ClosureTypeMask spec_mask =
+  constexpr psycles::render::surfaces::ClosureTypeMask spec_mask =
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_microfacet_ggx_glass) |
       Usage::bit(closure::type_microfacet_beckmann_glass) |
@@ -1086,7 +1086,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
 [[nodiscard]] bool run_part_c(Device &device, Stream &stream,
                               const Buffer<float> &table_buf,
                               std::string_view backend) {
-  constexpr detail::ClosureTypeMask alb_mask =
+  constexpr psycles::render::surfaces::ClosureTypeMask alb_mask =
       Usage::bit(closure::type_diffuse) | Usage::bit(closure::type_translucent) |
       Usage::bit(closure::type_oren_nayar) |
       Usage::bit(closure::type_rough_translucent) |

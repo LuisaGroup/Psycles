@@ -51,7 +51,7 @@ namespace psycles::render::detail::bidir {
 
 struct BidirSurfaceContext {
   SceneKernelGlobals kg;
-  shaders::detail::ClosureTypeMask closure_types{};
+  surfaces::ClosureTypeMask closure_types{};
   shaders::ClosurePool::Options pool_opts{};
   std::size_t closure_cap{2u};
   std::vector<std::uint8_t> shader_mask;

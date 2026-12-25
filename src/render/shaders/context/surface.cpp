@@ -1,4 +1,5 @@
 #include "surface.h"
+#include "../closures/prepare.h"
 #include <psycles/platform/vector_math.h>
 #include "../../schedule/svm_compilation_policy.h"
 
@@ -143,7 +144,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
     SceneKernelGlobals _kernel_globals;
     std::unique_ptr<shaders::ClosurePool> _closures;
     std::unique_ptr<shaders::ShaderData> _shader_data;
-    shaders::detail::ClosureTypeMask _closure_types;
+    surfaces::ClosureTypeMask _closure_types;
     SurfacePopulationQuery _preparation_query;
     bool _include_aov_roughness{};
     const SpectrumInstance *_spectrum{nullptr};
@@ -181,7 +182,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
       result.aov.normal = _shader_data->N;
       $if(query.include_aov) {
         constexpr auto bit = [](std::uint32_t t) constexpr noexcept {
-          return shaders::detail::ClosureTypeMask{1u} << t;
+          return surfaces::ClosureTypeMask{1u} << t;
         };
         constexpr auto glossy_or_glass_mask =
             bit(closure::type_microfacet_ggx) |
@@ -307,11 +308,11 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
       const auto closure_index = pick.index;
       const auto common = _closures->common(closure_index);
       constexpr auto bssrdf_mask =
-          (shaders::detail::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
-          (shaders::detail::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
-          (shaders::detail::ClosureTypeMask{1u} <<
+          (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
+          (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
+          (surfaces::ClosureTypeMask{1u} <<
            closure::type_bssrdf_random_walk_legacy) |
-          (shaders::detail::ClosureTypeMask{1u} <<
+          (surfaces::ClosureTypeMask{1u} <<
            closure::type_bssrdf_random_walk_skin);
       const auto has_subsurface =
           ((_scene->shader_runtime->kernel_features &
@@ -509,7 +510,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
                     .compact_64b_slots = compact_64b});
           }()},
           _closure_types{
-              shaders::detail::closure_types_for_kernel_features(
+              shaders::closure::types_for_kernel_features(
                   _scene->shader_runtime->kernel_features) &
               (_kernel_globals.closure_usage().surface_closure_mask |
                (((_scene->shader_runtime->kernel_features &
@@ -624,7 +625,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         const auto svm_policy = svm_compilation_policy(
             _scene->device, _scene->tuning.simd_svm_chunk_groups,
             _scene->tuning.simd_svm_chunk_weight);
-        shaders::detail::surface_shader_initialize_closures(
+        shaders::closure::initialize(
             *_closures, path_state.visibility, path_state.flag);
         compiler::lowering::translate_svm_nodes_assume_valid(
             with_shader_tuning(
@@ -673,7 +674,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
           *_has_sms_eligible_closure = eligible;
         }
         if (may_filter_glossy) {
-          shaders::detail::surface_shader_prepare_closures(
+          shaders::closure::prepare(
               *_shader_data, context.query.glossy_filter_roughness,
               _closure_types);
         }

@@ -58,7 +58,7 @@ struct SurfacePopulationContext {
 struct SurfaceState {
     const shaders::KernelGlobals &kernel_globals;
     shaders::ShaderData &shader_data;
-    shaders::detail::ClosureTypeMask closure_types;
+    surfaces::ClosureTypeMask closure_types;
 };
 
 struct UpperHemisphereGuard {

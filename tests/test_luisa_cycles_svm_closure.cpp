@@ -993,7 +993,7 @@ make_shader_data(Expr<luisa::float3> normal,
             kernel_globals, shader_data, 0u,
             make_float3(0.7956017255783081f, 0.0f,
                         0.6058201789855957f),
-            shaders::detail::all_closure_types);
+            psycles::render::surfaces::all_closure_types);
         output.write(12u, make_float4(direct.value, direct.pdf));
         meta.write(0u, type);
         meta.write(1u, closures.count());

@@ -17,11 +17,11 @@ namespace psycles::render::shaders::detail {
 // Only the isolated subsurface entry sampler omits the table provider.
 [[nodiscard]] BsdfSample scattering_sample(
     const ShaderData &sd, const ShaderClosureCommon &common, const ScatteringParam &p,
-    luisa::compute::Expr<luisa::float3> random, ClosureTypeMask types, BsdfTransport transport,
+    luisa::compute::Expr<luisa::float3> random, surfaces::ClosureTypeMask types, BsdfTransport transport,
     const KernelGlobals *kg = nullptr) noexcept;
 [[nodiscard]] BsdfEvaluation scattering_eval(
     const ShaderData &sd, const ShaderClosureCommon &common, const ScatteringParam &p,
-    luisa::compute::Expr<luisa::float3> next, ClosureTypeMask types, BsdfTransport transport,
+    luisa::compute::Expr<luisa::float3> next, surfaces::ClosureTypeMask types, BsdfTransport transport,
     const KernelGlobals &kg) noexcept;
 
 // Evaluate the optical functions at the wavelength packet before BSDF
@@ -29,10 +29,10 @@ namespace psycles::render::shaders::detail {
 void scattering_sample_spectral(BsdfSpectralSample &result,const KernelGlobals &kg,
     const ShaderData &sd,const ShaderClosureCommon &common,ScatteringParam p,
     luisa::compute::Expr<luisa::float3> random,const SpectrumInstance &spectrum,
-    const SampledWavelengths &swl,ClosureTypeMask types,BsdfTransport transport) noexcept;
+    const SampledWavelengths &swl,surfaces::ClosureTypeMask types,BsdfTransport transport) noexcept;
 void scattering_eval_spectral(BsdfSpectralEvaluation &result,const KernelGlobals &kg,
     const ShaderData &sd,const ShaderClosureCommon &common,ScatteringParam p,
     luisa::compute::Expr<luisa::float3> next,const SpectrumInstance &spectrum,
-    const SampledWavelengths &swl,ClosureTypeMask types,BsdfTransport transport) noexcept;
+    const SampledWavelengths &swl,surfaces::ClosureTypeMask types,BsdfTransport transport) noexcept;
 
 } // namespace psycles::render::shaders::detail

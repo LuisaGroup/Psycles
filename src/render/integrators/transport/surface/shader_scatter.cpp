@@ -54,10 +54,10 @@ namespace path = integrators::transport::state;
 
 namespace {
 constexpr auto classic_bssrdf_mask =
-    (native::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
-    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
-    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_legacy) |
-    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_skin);
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_legacy) |
+    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_skin);
 
 struct SubsurfacePick {
   Bool selected = false;
@@ -69,11 +69,11 @@ struct SubsurfacePick {
 // spatial BSSRDF and carries the sampled dielectric f*cos/pdf factor once.
 [[nodiscard]] SubsurfacePick select_subsurface(
     SurfaceSample &out,const shaders::ShaderData &sd,const native::SurfaceShaderClosurePick &pick,
-    native::ClosureTypeMask types) noexcept {
+    surfaces::ClosureTypeMask types) noexcept {
   const auto &pool=*sd.closure;
   const auto sc=pool.common(pick.index);
   SubsurfacePick result;
-  constexpr auto beam=native::ClosureTypeMask{1u}<<closure::type_scattering_subsurface;
+  constexpr auto beam=surfaces::ClosureTypeMask{1u}<<closure::type_scattering_subsurface;
   if ((types&beam)!=0u) {
     $if(sc.type==closure::type_scattering_subsurface) {
       const auto params=pool.scattering(pick.index);
@@ -816,7 +816,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
       }
     };
     constexpr auto bssrdf_mask = classic_bssrdf_mask |
-        (native::ClosureTypeMask{1u} << closure::type_scattering_subsurface);
+        (surfaces::ClosureTypeMask{1u} << closure::type_scattering_subsurface);
     const bool has_subsurface =
         ((features & shaders::kernel_feature_subsurface) != 0u) &&
         ((population.closure_types & bssrdf_mask) != 0ull);

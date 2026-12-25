@@ -1,5 +1,6 @@
 #include <psycles/platform/recording.h>
 #include "walk.h"
+#include "../../../shaders/closures/prepare.h"
 #include <psycles/platform/vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 
@@ -102,7 +103,7 @@ CausticsSpectralContext::CausticsSpectralContext(
                 vt_miss_page_in,
                 nullptr,
                 spectral ? eval.spectrum.get() : nullptr},
-      caster_closure_types{shaders::detail::closure_types_for_kernel_features(
+      caster_closure_types{shaders::closure::types_for_kernel_features(
           eval.scene->shader_runtime->kernel_features)},
       caster_pool_opts{
           closure_pool_options_for_kg(kg_caster, spectral ? spec_dim : 0u)},
@@ -446,7 +447,7 @@ void evaluate_masked_svm(
                          : masked_entry_usage(*scene, shader_mask);
   const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
-    shaders::detail::surface_shader_initialize_closures(
+    shaders::closure::initialize(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   compiler::lowering::translate_svm_nodes_assume_valid(

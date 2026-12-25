@@ -149,7 +149,7 @@ inline constexpr std::array<CaseDesc, case_count> kCases{{
     {case_surface_shader_mixture, Family::mixture, "surface_shader_mixture", Domain::upper, false},
 }};
 
-constexpr Usage make_usage(detail::ClosureTypeMask mask,
+constexpr Usage make_usage(psycles::render::surfaces::ClosureTypeMask mask,
                            std::uint32_t fresnel_mask) noexcept {
   Usage u = Usage::none();
   u.surface_closure_mask = mask;
@@ -157,7 +157,7 @@ constexpr Usage make_usage(detail::ClosureTypeMask mask,
   return u;
 }
 
-inline constexpr detail::ClosureTypeMask kSimpleMask =
+inline constexpr psycles::render::surfaces::ClosureTypeMask kSimpleMask =
     Usage::bit(closure::type_diffuse) |
     Usage::bit(closure::type_translucent) |
     Usage::bit(closure::type_oren_nayar) |
@@ -168,7 +168,7 @@ inline constexpr detail::ClosureTypeMask kSimpleMask =
     Usage::bit(closure::type_glossy_toon);
 inline constexpr Usage kSimpleUsage = make_usage(kSimpleMask, 0u);
 
-inline constexpr detail::ClosureTypeMask kMicrofacetMask =
+inline constexpr psycles::render::surfaces::ClosureTypeMask kMicrofacetMask =
     Usage::bit(closure::type_microfacet_ggx) |
     Usage::bit(closure::type_microfacet_ggx_refraction) |
     Usage::bit(closure::type_microfacet_ggx_glass) |
@@ -180,13 +180,13 @@ inline constexpr Usage kMicrofacetUsage = make_usage(
     kMicrofacetMask, Usage::fresnel_none | Usage::fresnel_dielectric |
                          Usage::fresnel_conductor | Usage::fresnel_anisotropic);
 
-inline constexpr detail::ClosureTypeMask kHairMask =
+inline constexpr psycles::render::surfaces::ClosureTypeMask kHairMask =
     Usage::bit(closure::type_hair_reflection) |
     Usage::bit(closure::type_hair_transmission) |
     Usage::bit(closure::type_hair_chiang);
 inline constexpr Usage kHairUsage = make_usage(kHairMask, 0u);
 
-inline constexpr detail::ClosureTypeMask kMixMask =
+inline constexpr psycles::render::surfaces::ClosureTypeMask kMixMask =
     Usage::bit(closure::type_diffuse) |
     Usage::bit(closure::type_microfacet_ggx) |
     Usage::bit(closure::type_sheen);
@@ -510,7 +510,7 @@ inline constexpr std::array<float, 8u> kGLWeights{{
     0.3626837834f, 0.3137066459f, 0.2223810345f, 0.1012285363f}};
 
 template <Family Fam>
-[[nodiscard]] auto make_integrate_kernel(detail::ClosureTypeMask mask,
+[[nodiscard]] auto make_integrate_kernel(psycles::render::surfaces::ClosureTypeMask mask,
                                          Usage usage) {
   return Kernel1D<Buffer<float>, std::uint32_t, std::uint32_t, std::uint32_t,
                   float, float, Buffer<float>>{
@@ -566,7 +566,7 @@ template <Family Fam>
 }
 
 template <Family Fam>
-[[nodiscard]] auto make_sample_kernel(detail::ClosureTypeMask mask,
+[[nodiscard]] auto make_sample_kernel(psycles::render::surfaces::ClosureTypeMask mask,
                                       Usage usage) {
   return Kernel1D<Buffer<float>, std::uint32_t, std::uint32_t, std::uint32_t,
                   float, float, std::uint32_t, Buffer<std::uint32_t>>{
@@ -688,7 +688,7 @@ template <Family Fam>
                               const Buffer<float> &table_buf,
                               Buffer<float> &probs_buf,
                               Buffer<std::uint32_t> &hist_buf,
-                              detail::ClosureTypeMask mask, Usage usage) {
+                              psycles::render::surfaces::ClosureTypeMask mask, Usage usage) {
   const auto opt = ShaderOption{.enable_cache = false, .enable_fast_math = true};
   const auto integrate_shader =
       device.compile(make_integrate_kernel<Fam>(mask, usage), opt);

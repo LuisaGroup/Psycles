@@ -4,6 +4,7 @@
 #include <psycles/compiler/svm/compiler.h>
 
 #include "../src/render/surfaces/bsdf.h"
+#include "../src/render/shaders/closures/prepare.h"
 #include "../src/render/surfaces/microfacet_energy.h"
 #include "../src/render/surfaces/microfacet_scattering.h"
 #include "../src/render/surfaces/principled_hair_chiang.h"
@@ -44,32 +45,32 @@ inline constexpr std::uint32_t value_count =
 inline constexpr std::uint32_t meta_count =
     modifier_meta_base + modifier_meta_count;
 inline constexpr auto closure_mask =
-    (detail::ClosureTypeMask{1u} << closure::type_diffuse) |
-    (detail::ClosureTypeMask{1u} << closure::type_microfacet_beckmann) |
-    (detail::ClosureTypeMask{1u} << closure::type_hair_chiang) |
-    (detail::ClosureTypeMask{1u} << closure::type_ray_portal) |
-    (detail::ClosureTypeMask{1u} << closure::type_microfacet_ggx_glass);
+    (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_diffuse) |
+    (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_microfacet_beckmann) |
+    (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_hair_chiang) |
+    (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_ray_portal) |
+    (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_microfacet_ggx_glass);
 inline constexpr auto modifier_closure_mask =
-    (detail::ClosureTypeMask{1u} << closure::type_diffuse) |
-    (detail::ClosureTypeMask{1u} << closure::type_rough_translucent);
-inline constexpr auto diffuse_only_mask = detail::ClosureTypeMask{1u}
+    (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_diffuse) |
+    (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_rough_translucent);
+inline constexpr auto diffuse_only_mask = psycles::render::surfaces::ClosureTypeMask{1u}
                                           << closure::type_diffuse;
 
-constexpr bool closure_enabled(detail::ClosureTypeMask mask,
+constexpr bool closure_enabled(psycles::render::surfaces::ClosureTypeMask mask,
                                std::uint32_t type) noexcept {
-  return (mask & (detail::ClosureTypeMask{1u} << type)) != 0u;
+  return (mask & (psycles::render::surfaces::ClosureTypeMask{1u} << type)) != 0u;
 }
 
 constexpr auto no_optional_features_mask =
-    detail::closure_types_for_kernel_features(0u);
-constexpr auto ordinary_hair_mask = detail::closure_types_for_kernel_features(
+    shaders::closure::types_for_kernel_features(0u);
+constexpr auto ordinary_hair_mask = shaders::closure::types_for_kernel_features(
     shaders::kernel_feature_hair);
-constexpr auto principled_hair_mask = detail::closure_types_for_kernel_features(
+constexpr auto principled_hair_mask = shaders::closure::types_for_kernel_features(
     shaders::kernel_feature_hair |
     shaders::kernel_feature_node_principled_hair);
-constexpr auto subsurface_mask = detail::closure_types_for_kernel_features(
+constexpr auto subsurface_mask = shaders::closure::types_for_kernel_features(
     shaders::kernel_feature_subsurface);
-constexpr auto portal_mask = detail::closure_types_for_kernel_features(
+constexpr auto portal_mask = shaders::closure::types_for_kernel_features(
     shaders::kernel_feature_node_portal);
 static_assert(!closure_enabled(no_optional_features_mask, closure::type_ray_portal));
 static_assert(closure_enabled(portal_mask, closure::type_ray_portal));
@@ -378,7 +379,7 @@ void assign(detail::BsdfSample &destination,
         pool, allocated.index, common.N, closure_mask);
     const auto label = detail::bsdf_label(kernel_globals, pool, allocated.index,
                                           common.N, closure_mask);
-    detail::bsdf_blur(pool, allocated.index, 0.73f, closure_mask);
+    shaders::closure::blur(pool, allocated.index, 0.73f, closure_mask);
 
     Float4 blurred = make_float4(0.0f);
     $if((scenario == 1u) | (scenario == 2u) | (scenario == 5u)) {
@@ -540,7 +541,7 @@ void assign(detail::BsdfSample &destination,
             pool, allocated.index, sample.wo, diffuse_only_mask);
         const auto specular_roughness =
             detail::bsdf_get_specular_roughness_squared(pool, allocated.index);
-        detail::bsdf_blur(pool, allocated.index, 0.73f, diffuse_only_mask);
+        shaders::closure::blur(pool, allocated.index, 0.73f, diffuse_only_mask);
 
         values.write(0u, make_float4(sample.value, sample.pdf));
         values.write(1u, make_float4(evaluation.value, evaluation.pdf));
