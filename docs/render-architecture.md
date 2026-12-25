@@ -277,7 +277,17 @@ proposals. The bootstrap draws camera first. A proposal draws light first,
 uses no roulette, and only draws camera samples when the light prefix
 succeeds. Each cut has a unique queue name. Direct sampling, bootstrap and
 proposals share one arena. Store RNG and normalization by logical chain.
-The queued comparison remains available. Run `psycles.veach_proposals_vk`
+
+During a staged Veach mutation, each chain selects a strategy locally.
+Lens, caustic and multichain proposals suspend at retrace and reconnection.
+The manifold proposal suspends before each directional solve so the Newton
+system stays local to that continuation. The full proposal cuts before
+endpoint visibility and the two-pass density calculation. No proposal
+queue, counter or strategy tag buffer is allocated in this mode. The
+reference uses five explicit queues. Both implementations drain before
+acceptance and global normalization.
+
+Run `psycles.veach_proposals_vk`
 to force all 257 chains through the bidirectional proposal with 128 slots.
 
 Keep MLT selection, reconstruction, spatial reuse and optimization outside

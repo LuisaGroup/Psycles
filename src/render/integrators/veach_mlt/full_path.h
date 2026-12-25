@@ -476,6 +476,7 @@ inline Float veach_mutate_bidir_full(
 
     // 3. Special endpoints (s_add==0, NEE s_add==1, camera splat t_add==1) & connection visibility.
     $if(ok) {
+      maybe_suspend(cuts, path_transition::veach_proposal_connect);
       $if(s_add == 0u) {
         const auto v0_p = prop_verts.read(prop_base + 0u);
         $if(!veach_has_flag(v0_p, kFlagEmissive) | veach_is_delta(v0_p)) {
@@ -570,6 +571,7 @@ inline Float veach_mutate_bidir_full(
 
     // 4. Evaluate exact bidirectional R_gen ratio in a 2-pass loop.
     $if(ok) {
+      maybe_suspend(cuts, path_transition::veach_proposal_density);
       prop_hdr.len = new_len;
       Float3 C_y = make_float3(0.0f);
       Float R_y = 0.0f;

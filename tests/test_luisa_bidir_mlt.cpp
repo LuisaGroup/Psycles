@@ -376,7 +376,7 @@ bool check_veach_storage(Device &device) {
   const b::RenderMemoryRequest defaults{device, cfg, 5000u, Scheduler::wavefront_staged};
   const auto max_batch = veach::Shape::for_render(defaults);
   if (max_batch.batch.bootstrap != 131072u ||
-      max_batch.batch.chains != (max_batch.scalar ? 4096u : 5000u)) { return false; }
+      max_batch.batch.chains != (max_batch.scalar() ? 4096u : 5000u)) { return false; }
 
   cfg.mlt_bootstrap_samples = 19u;
   cfg.mlt_num_chains = 17u;
@@ -387,8 +387,8 @@ bool check_veach_storage(Device &device) {
   const auto film_bytes = 13u * 3u * sizeof(float);
   veach::Buffers storage;
   if (impl::plan_integrator_memory(direct).peak() != film_bytes ||
-      impl::planned_wavefront_frames(direct, 4096u) != (small.scalar ? 0u : 4096u) ||
-      impl::planned_wavefront_frames(indirect, 4096u) != (large.scalar ? 0u : 4096u) ||
+      impl::planned_wavefront_frames(direct, 4096u) != (small.scalar() ? 0u : 4096u) ||
+      impl::planned_wavefront_frames(indirect, 4096u) != (large.scalar() ? 0u : 4096u) ||
       impl::uses_wavefront_frames({device, cfg, 13u, Scheduler::wavefront, 2u, 4u})) {
     return false;
   }
@@ -400,9 +400,28 @@ bool check_veach_storage(Device &device) {
   storage.reserve(device, large);
   const auto shrink = storage.plan(small);
   if (shrink.current != grow.retained || shrink.additional || shrink.retained != grow.retained ||
-      bool(storage.mut_counts) == large.scalar || storage.bidir_cam.size() != 17u * 6u ||
+      storage.chain_mut_info || storage.mut_queues || storage.mut_counts ||
+      bool(storage.prop_headers) == large.scalar() || bool(storage.prop_acc) == large.scalar() ||
+      storage.bidir_cam.size() != 17u * 6u ||
       storage.chain_verts.size() != 2u * 17u * impl::bidir::kVeachMaxVerts) { return false; }
-  return true;
+
+  // Only the explicit wavefront reference needs per-class queues. This
+  // request adds exactly those buffers and any missing proposal records.
+  const b::RenderMemoryRequest queued_req{device, cfg, 13u, Scheduler::wavefront, 2u, 4u};
+  const auto queued = veach::Shape::for_render(queued_req);
+  const auto queue_bytes = 17u * (sizeof(luisa::int4) + veach::mutation_classes * sizeof(luisa::uint)) +
+                           veach::mutation_classes * sizeof(luisa::uint);
+  const auto proposal_bytes = 17u * (sizeof(impl::bidir::VeachPathHeaderGpu) + sizeof(float));
+  const auto delta = storage.plan(queued);
+  if (!queued.queued() || delta.additional != queue_bytes + (large.scalar() ? proposal_bytes : 0u) ||
+      delta.peak() != impl::plan_integrator_memory(queued_req).peak()) { return false; }
+  storage.reserve(device, queued);
+  if (!storage.chain_mut_info || !storage.mut_queues || !storage.mut_counts ||
+      storage.mut_queues.size() != 17u * veach::mutation_classes ||
+      storage.mut_counts.size() != veach::mutation_classes ||
+      storage.chain_mut_info.size() != 17u) { return false; }
+  const auto reuse = storage.plan(large);
+  return !reuse.additional && reuse.current == delta.retained && reuse.retained == delta.retained;
 }
 
 template<typename Storage>
@@ -556,7 +575,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
   cfg.mlt_bootstrap_samples = 521u;
   cfg.mlt_num_chains = 257u;
   if (proposals_only) {
-    // Put every chain in the full-path mutation queue. The last chain
+    // Give every chain a full-path proposal. The last chain
     // must survive refill and update its own RNG and normalization.
     cfg.veach_bidir_prob = 1.0f;
     cfg.veach_lens_prob = 0.0f;

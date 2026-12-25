@@ -6,6 +6,7 @@
 #include "../transport/bidir/traversal.h"
 #include "../transport/bidir/walk.h"
 #include "manifold.h"
+#include "../../schedule/coro/subpath_walk.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -309,7 +310,8 @@ inline void veach_retrace_camera_chain(
     UInt len,
     UInt target_idx,
     Float2 new_pix,
-    Bool &out_ok) noexcept {
+    Bool &out_ok,
+    PathCoroutineCutPolicy cuts, const char *ray_stage) noexcept {
   out_ok = false;
   $if((new_pix.x >= 0.0f) & (new_pix.x < cast<float>(cam.window_w)) &
       (new_pix.y >= 0.0f) & (new_pix.y < cast<float>(cam.window_h))) {
@@ -332,6 +334,7 @@ inline void veach_retrace_camera_chain(
       Bool ok = true;
       Int vi_idx = cast<int>(len) - 2;
       $while((vi_idx >= cast<int>(target_idx)) & ok) {
+        maybe_suspend(cuts, ray_stage);
         const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
         const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
@@ -424,6 +427,28 @@ inline void veach_retrace_camera_chain(
   };
 }
 
+// A finite analytic emitter has no triangle to skip. An infinite emitter
+// retains its direction and uses the same visibility segment in both mutations.
+[[nodiscard]] inline Bool veach_reconnect_prefix(
+    const std::shared_ptr<SceneData> &scene, const BufferVar<VeachVertexGpu> &vertices,
+    UInt base, Int endpoint, PathCoroutineCutPolicy cuts, const char *stage) noexcept {
+  Bool visible = true;
+  $if(endpoint >= 1) {
+    visible = scheduler::record_intersection(cuts, stage, [&] {
+      const auto vp = vertices.read(base + cast<luisa::uint>(endpoint - 1));
+      const auto v = vertices.read(base + cast<luisa::uint>(endpoint));
+      const Bool infinite = veach_is_infinite(vp);
+      const Bool analytic = (vp.prim_id != kInvalidId) & ((vp.prim_id & kAnalyticLightTag) != 0u);
+      const Float3 target = select(vp.p, v.p + safe_normalize(-vp.ng) * 100.0f, infinite);
+      const UInt inst = select(vp.inst_id, UInt{kInvalidId}, infinite | analytic);
+      const UInt prim = select(vp.prim_id, UInt{kInvalidId}, infinite | analytic);
+      return bidir_test_visibility(scene, v.p, v.ng, v.inst_id, v.prim_id,
+                                   target, vp.ng, inst, prim, infinite);
+    });
+  };
+  return visible;
+}
+
 // 1. Lens Perturbation
 inline Float veach_mutate_lens(
     const std::shared_ptr<SceneData> &scene,
@@ -439,7 +464,8 @@ inline Float veach_mutate_lens(
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
     Int a,
-    samplers::pcg::Stream &rng) noexcept {
+    samplers::pcg::Stream &rng,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float acc = 0.0f;
   const UInt len = cur_hdr.len;
   Float dx = 0.0f, dy = 0.0f;
@@ -453,21 +479,10 @@ inline Float veach_mutate_lens(
   Bool trace_ok = false;
   veach_retrace_camera_chain(scene, surf_ctx, light_meta, params, cam, cur_verts, cur_base,
                              prop_verts, prop_base, len, cast<luisa::uint>(a),
-                             new_pix, trace_ok);
+                             new_pix, trace_ok, cuts, path_transition::veach_lens_ray);
   $if(trace_ok) {
-    Bool vis_ok = true;
-    $if(a >= 1) {
-      const auto vp = prop_verts.read(prop_base + cast<luisa::uint>(a - 1));
-      const auto va = prop_verts.read(prop_base + cast<luisa::uint>(a));
-      const Bool vp_inf = veach_is_infinite(vp);
-      const Bool vp_analytic = (vp.prim_id != kInvalidId) & ((vp.prim_id & kAnalyticLightTag) != 0u);
-      const Float3 vp_p = select(vp.p, va.p + safe_normalize(-vp.ng) * 100.0f, vp_inf);
-      const UInt vp_inst = select(vp.inst_id, UInt{kInvalidId}, vp_inf | vp_analytic);
-      const UInt vp_prim = select(vp.prim_id, UInt{kInvalidId}, vp_inf | vp_analytic);
-      vis_ok = bidir_test_visibility(
-          scene, va.p, va.ng, va.inst_id, va.prim_id,
-          vp_p, vp.ng, vp_inst, vp_prim, vp_inf);
-    };
+    const Bool vis_ok = veach_reconnect_prefix(
+        scene, prop_verts, prop_base, a, cuts, path_transition::veach_lens_connect);
     $if(vis_ok) {
       Float3 S_unch = make_float3(1.0f);
       $if(a > 0) {
@@ -530,7 +545,8 @@ inline Float veach_mutate_caustic(
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
     Int a,
-    samplers::pcg::Stream &rng) noexcept {
+    samplers::pcg::Stream &rng,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float acc = 0.0f;
   const UInt len = cur_hdr.len;
   veach_copy_path(prop_verts, prop_base, cur_verts, cur_base, len);
@@ -546,6 +562,7 @@ inline Float veach_mutate_caustic(
   Bool ok = true;
   Int vi_idx = a + 1;
   $while((vi_idx <= cast<int>(len) - 2) & ok) {
+    maybe_suspend(cuts, path_transition::veach_caustic_ray);
     const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
     const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
     $if(!!hit->miss()) { ok = false; $break; };
@@ -595,6 +612,7 @@ inline Float veach_mutate_caustic(
   };
 
   $if(ok) {
+    maybe_suspend(cuts, path_transition::veach_caustic_connect);
     const auto vr = prop_verts.read(prop_base + len - 2u);
     const auto cw = bidir_camera_sample_wi(cam, vr.p);
     $if(cw.valid & (cw.dist > 1.0e-5f)) {
@@ -804,7 +822,8 @@ inline Float veach_mutate_multichain(
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
     Int b,
-    samplers::pcg::Stream &rng) noexcept {
+    samplers::pcg::Stream &rng,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float acc = 0.0f;
   const UInt len = cur_hdr.len;
   $if((b >= 0) & (b <= cast<int>(len) - 3)) {
@@ -837,6 +856,7 @@ inline Float veach_mutate_multichain(
         Bool ok = true;
         Int vi_idx = cast<int>(len) - 2;
         $while((vi_idx >= b) & ok) {
+          maybe_suspend(cuts, path_transition::veach_multichain_ray);
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
           const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
@@ -938,19 +958,8 @@ inline Float veach_mutate_multichain(
         };
 
         $if(ok) {
-          Bool vis_ok = true;
-          $if(b >= 1) {
-            const auto vp = prop_verts.read(prop_base + cast<luisa::uint>(b - 1));
-            const auto vb = prop_verts.read(prop_base + cast<luisa::uint>(b));
-            const Bool vp_inf = veach_is_infinite(vp);
-            const Bool vp_analytic = (vp.prim_id != kInvalidId) & ((vp.prim_id & kAnalyticLightTag) != 0u);
-            const Float3 vp_p = select(vp.p, vb.p + safe_normalize(-vp.ng) * 100.0f, vp_inf);
-            const UInt vp_inst = select(vp.inst_id, UInt{kInvalidId}, vp_inf | vp_analytic);
-            const UInt vp_prim = select(vp.prim_id, UInt{kInvalidId}, vp_inf | vp_analytic);
-            vis_ok = bidir_test_visibility(
-                scene, vb.p, vb.ng, vb.inst_id, vb.prim_id,
-                vp_p, vp.ng, vp_inst, vp_prim, vp_inf);
-          };
+          const Bool vis_ok = veach_reconnect_prefix(
+              scene, prop_verts, prop_base, b, cuts, path_transition::veach_multichain_connect);
           $if(vis_ok) {
             Float3 S_unch = make_float3(1.0f);
             $if(b > 0) {
@@ -1022,7 +1031,8 @@ inline Float veach_mutate_manifold(
     UInt work_base,
     Int c,
     Int b,
-    samplers::pcg::Stream &rng) noexcept {
+    samplers::pcg::Stream &rng,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float acc = 0.0f;
   const UInt len = cur_hdr.len;
   const Int m_spec = b - c - 1;
@@ -1043,8 +1053,9 @@ inline Float veach_mutate_manifold(
     // 1. Re-trace camera subwalk E S* -> prop.v[b]
     Bool trace_ok = false;
     veach_retrace_camera_chain(scene, surf_ctx, light_meta, params, cam, cur_verts, cur_base,
-                               prop_verts, prop_base, len, ub, new_pix, trace_ok);
+                               prop_verts, prop_base, len, ub, new_pix, trace_ok, cuts, path_transition::veach_manifold_ray);
     $if(trace_ok) {
+      maybe_suspend(cuts, path_transition::veach_manifold_forward);
       // 2. Forward manifold walk from cur.v[c+1..b-1] onto prop.v[b]
       UInt zi = 0u;
       $while(zi <= um + 1u) {
@@ -1070,12 +1081,14 @@ inline Float veach_mutate_manifold(
         };
 
         // 3. Verify anchor edge visibility (v[c], v[c+1])
+        maybe_suspend(cuts, path_transition::veach_manifold_connect);
         const auto vc = prop_verts.read(prop_base + uc);
         const auto vc1 = prop_verts.read(prop_base + uc + 1u);
         const Bool vis_ca = bidir_test_visibility(
             scene, vc.p, vc.ng, vc.inst_id, vc.prim_id,
             vc1.p, vc1.ng, vc1.inst_id, vc1.prim_id, false);
         $if(vis_ca) {
+          maybe_suspend(cuts, path_transition::veach_manifold_reverse);
           // 4. Two-way reversibility check: reverse manifold walk back to cur.v[b]
           work_buf.write(work_base + 0u, cur_verts.read(cur_base + uc));
           j = 1u;

@@ -77,6 +77,104 @@ inline void accept_proposal(
   };
 }
 
+// Chain indices remain logical addresses across compaction. Only a full
+// proposal contributes a normalization sample, including rejected paths.
+template<typename Observe>
+[[nodiscard]] inline Float sample_proposal(
+    const std::shared_ptr<SceneData> &scene, const BidirSurfaceContext &surf_ctx,
+    const BidirLightMeta &light_meta, const scene::IntegratorConfig &cfg,
+    const Var<RenderKernelParameters> &params, const Var<BidirCameraParams> &cam,
+    const BufferVar<VeachVertexGpu> &chain_verts, UInt cur_base, UInt prop_base,
+    const Var<VeachPathHeaderGpu> &cur_hdr, Var<VeachPathHeaderGpu> &prop_hdr,
+    const BufferVar<VeachVertexGpu> &work_verts, UInt wbase,
+    const BufferVar<BidirVertexGpu> &bidir_cam, const BufferVar<BidirVertexGpu> &bidir_light,
+    UInt bidir_base, UInt max_verts, samplers::pcg::Stream &rng,
+    PathCoroutineCutPolicy cuts, Observe &&observe) noexcept {
+  prop_hdr.len = 0u;
+  prop_hdr.lum = 0.0f;
+  prop_hdr.radiance = make_float3(0.0f);
+  Float acc = 0.0f;
+
+  const auto choice = choose_mutation(chain_verts, cur_base, cur_hdr.len, cfg, rng);
+
+  $if(choice.x == 0) {
+    Float norm_est = 0.0f;
+    acc = veach_mutate_bidir_full(
+        scene, surf_ctx, light_meta, params, cam, cfg,
+        UInt{kVeachIndirectMinLen}, max_verts,
+        bidir_cam, bidir_light, bidir_base,
+        chain_verts, cur_base, cur_hdr,
+        chain_verts, prop_base, prop_hdr,
+        norm_est, rng, cuts);
+    observe(norm_est);
+  }
+  $elif(choice.x == 1) {
+    acc = veach_mutate_lens(
+        scene, surf_ctx, light_meta, params, cam, cfg,
+        chain_verts, cur_base, cur_hdr,
+        chain_verts, prop_base, prop_hdr,
+        choice.y, rng, cuts);
+  }
+  $elif(choice.x == 2) {
+    acc = veach_mutate_caustic(
+        scene, surf_ctx, light_meta, params, cam, cfg,
+        chain_verts, cur_base, cur_hdr,
+        chain_verts, prop_base, prop_hdr,
+        choice.y, rng, cuts);
+  }
+  $elif(choice.x == 3) {
+    acc = veach_mutate_multichain(
+        scene, surf_ctx, light_meta, params, cam, cfg,
+        chain_verts, cur_base, cur_hdr,
+        chain_verts, prop_base, prop_hdr,
+        choice.y, rng, cuts);
+  }
+  $elif(choice.x == 4) {
+    acc = veach_mutate_manifold(
+        scene, surf_ctx, light_meta, params, cam, cfg,
+        chain_verts, cur_base, cur_hdr,
+        chain_verts, prop_base, prop_hdr,
+        work_verts, wbase, choice.y, choice.z, rng, cuts);
+  };
+  return acc;
+}
+
+inline void propose_chain(
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
+    const BidirLightMeta &light_meta, const scene::IntegratorConfig &cfg,
+    const BufferVar<VeachPathHeaderGpu> &cur_hdrs,
+    const BufferVar<VeachPathHeaderGpu> &prop_hdrs,
+    const BufferFloat &prop_acc, const BufferVar<VeachVertexGpu> &chain_verts,
+    const BufferVar<BidirVertexGpu> &bidir_cam, const BufferVar<BidirVertexGpu> &bidir_light,
+    const BufferUInt &rng_state, const BufferVar<VeachVertexGpu> &work_verts,
+    const BufferFloat2 &norm_sum_buf, const BufferUInt &norm_cnt_buf,
+    const Var<RenderKernelParameters> &params, const Var<BidirCameraParams> &cam,
+    UInt chains, UInt max_verts, UInt c, PathCoroutineCutPolicy cuts) noexcept {
+  const auto cur_hdr = cur_hdrs.read(c);
+  // Acceptance has the same length guard. Inactive chains consume no random
+  // dimensions and never publish proposals or normalization estimates.
+  $if(cur_hdr.len >= kVeachIndirectMinLen) {
+    BidirSurfaceContext surf_ctx{scene, params, proj};
+    samplers::pcg::Stream rng{};
+    rng.state = rng_state.read(c);
+    rng.inc = ((c + 1u) << 1u) | 1u;
+    Var<VeachPathHeaderGpu> prop_hdr{};
+    const Float acc = sample_proposal(
+        scene, surf_ctx, light_meta, cfg, params, cam,
+        chain_verts, c * kVeachMaxVerts, (chains + c) * kVeachMaxVerts, cur_hdr, prop_hdr,
+        work_verts, c * (kMaxManifoldChain + 2u), bidir_cam, bidir_light, c * max_verts,
+        max_verts, rng, cuts, [&](Float sample) {
+          Float2 sum = norm_sum_buf.read(c);
+          kahan_add_dsl(sum, sample);
+          norm_sum_buf.write(c, sum);
+          norm_cnt_buf.write(c, norm_cnt_buf.read(c) + 1u);
+        });
+    prop_hdrs.write(c, prop_hdr);
+    prop_acc.write(c, acc);
+    rng_state.write(c, rng.state);
+  };
+}
+
 // A dispatch lane owns one selected chain. Selection and acceptance remain
 // separate launches. Index the proposal, normalization and RNG state by
 // chain even when a continuation resumes on a different physical lane.
