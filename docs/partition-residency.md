@@ -17,7 +17,7 @@ Both renderers accept `--device-index N` for an explicit zero-based choice from 
 
 The Blender add-on chooses from the plugins discovered in the configured runtime directory. Automatic selection prefers GPU plugins, then vector and scalar CPU plugins, then unclassified plugins. Ties use alphabetical order. A manual choice takes precedence. After device creation, scheduler and shader policies use the device's reported execution model, vector width and capabilities. `PSYCLES_ENABLE_DRIVER_OPTIMIZATION` selects driver pipeline optimization on devices supporting that option.
 
-For a diagnostic material override, pass both `--debug-material-match <substring>` and `--debug-material-color <r,g,b>`. The match is explicit and applies to prim or material paths. The old `--debug-foliage-color` spelling also requires a match. Normal USD loads derive material overrides from the bound network, and select cameras and lights by schema and authored visibility.
+For a diagnostic material override, pass both `--debug-material-match <substring>` and `--debug-material-color <r,g,b>`. The match is explicit and applies to prim or material paths. Normal USD loads derive material overrides from the bound network, and select cameras and lights by schema and authored visibility.
 
 ## Film allocation
 

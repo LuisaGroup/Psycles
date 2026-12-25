@@ -13,6 +13,10 @@ def reject(message, *options):
 
 if __name__ == "__main__":
     reject("Unknown option: --legacy-ptex-lod", "--legacy-ptex-lod")
+    reject("Invalid --mip-mode", "--mip-mode", "aniso")
+    reject("Invalid --vt-copy-queue", "--vt-copy-queue", "stage")
+    reject("Unknown option: --debug-foliage-color", "--debug-foliage-color", "1,0,0")
+    reject("Specify --debug-material-match", "--debug-material-color", "1,0,0")
     reject("Unknown option: --box-filter", "--box-filter")
     reject("Unknown option: --spectral-mode", "--spectral-mode", "hero4")
     for old in ("none", "hero4", "hero8"):

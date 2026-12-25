@@ -300,19 +300,12 @@ void print_usage(const char *argv0) {
         } else if (a == "--vt-copy-queue") {
             const auto v = next_val(a);
             if (!v) return false;
-            using Mode = VirtualTextureCopyQueueMode;
-            bool found = false;
-            for (auto mode : {Mode::off, Mode::direct, Mode::staged, Mode::staged_shader}) {
-                if (*v == virtual_texture_copy_queue_mode_name(mode)) {
-                    args.vt_copy_queue = mode;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
+            const auto mode = parse_virtual_texture_copy_queue_mode(*v);
+            if (!mode) {
                 std::cerr << "Invalid --vt-copy-queue (expected off|direct|staged|staged_shader)\n";
                 return false;
             }
+            args.vt_copy_queue = *mode;
         } else if (a == "--vt-compression") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -379,17 +372,13 @@ void print_usage(const char *argv0) {
         } else if (a == "--mip-mode") {
             const auto v = next_val(a);
             if (!v) return false;
-            if (*v == "mip0") {
-                args.mip_mode = TextureMipMode::mip0;
-            } else if (*v == "isotropic") {
-                args.mip_mode = TextureMipMode::isotropic;
-            } else if (*v == "anisotropic" || *v == "aniso") {
-                args.mip_mode = TextureMipMode::anisotropic;
-            } else {
+            const auto mode = parse_texture_mip_mode(*v);
+            if (!mode) {
                 std::cerr << "Invalid --mip-mode (expected mip0|isotropic|anisotropic): "
                           << *v << '\n';
                 return false;
             }
+            args.mip_mode = *mode;
         } else if (a == "--ptex-max-aniso") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -590,7 +579,7 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.debug_material_match = *v;
-        } else if (a == "--debug-material-color" || a == "--debug-foliage-color") {
+        } else if (a == "--debug-material-color") {
             const auto v = next_val(a);
             if (!v) return false;
             std::array<float, 3u> rgb{};
@@ -964,7 +953,7 @@ void print_usage(const char *argv0) {
     }
     if (args.debug_material_color.has_value() != !args.debug_material_match.empty()) {
         std::cerr << "Specify --debug-material-match <prim-or-material-substring> together with "
-                     "--debug-material-color <r,g,b> (formerly --debug-foliage-color).\n";
+                     "--debug-material-color <r,g,b>.\n";
         return false;
     }
     if (args.usd_path.empty() && args.inspect_ptex_path.empty()) {
