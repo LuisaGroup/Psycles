@@ -508,6 +508,10 @@ def export_depsgraph_with_hash(
             )
             continue
 
+        if obj.type == "CURVES":
+            records.add_native_curves(instances, object_instance, source_object_index, stream)
+            continue
+
         if obj.type not in {"MESH", "CURVE", "SURFACE", "FONT", "META"}:
             continue
 

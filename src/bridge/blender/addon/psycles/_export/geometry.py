@@ -1,4 +1,4 @@
-"""Evaluate Blender meshes and particle hair and write their geometry sections."""
+"""Evaluate Blender meshes, native curves and particle hair and write their geometry sections."""
 
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ from .particle_hair import (
     particle_hair_systems as _particle_hair_systems,
 )
 from .shader_nodes import GeometryRequests
+
+
+_CURVE_SHAPES = {"RIBBONS": "RIBBON", "THICK": "THICK", "THICK_LINEAR": "THICK_LINEAR"}
 
 
 def _cycles_uint_to_float(value: int) -> float:
@@ -474,9 +477,7 @@ def extract_particle_hair_geometry(
         return None
     return {
         "name": f"{obj.name}.particle_hair",
-        "shape": {"RIBBONS": "RIBBON", "THICK": "THICK", "THICK_LINEAR": "THICK_LINEAR"}[
-            shape
-        ],
+        "shape": _CURVE_SHAPES[shape],
         "subdivisions": int(subdivisions),
         "key_count": len(keys) // 4,
         "curve_count": curve_index,
@@ -498,5 +499,192 @@ def extract_particle_hair_geometry(
         "random": write_array(stream, randoms),
         "material_slots": [
             material_name(slot.material) for slot in obj.material_slots
+        ],
+    }
+
+
+def _vec_hash_uint2_zero_to_float(count: int) -> np.ndarray[Any, Any]:
+    """Vectorized hash_uint2(i, 0) / UINT32_MASK matching hashing.py."""
+    seed = np.uint32(0xDEADBEEF + (2 << 2) + 13)
+    a = seed + np.arange(count, dtype=np.uint32)
+    b = np.full(count, seed, dtype=np.uint32)
+    c = np.full(count, seed, dtype=np.uint32)
+    with np.errstate(over="ignore"):
+        def rotl(v: np.ndarray[Any, Any], k: int) -> np.ndarray[Any, Any]:
+            return (v << np.uint32(k)) | (v >> np.uint32(32 - k))
+
+        c = (c ^ b) - rotl(b, 14)
+        a = (a ^ c) - rotl(c, 11)
+        b = (b ^ a) - rotl(a, 25)
+        c = (c ^ b) - rotl(b, 16)
+        a = (a ^ c) - rotl(c, 4)
+        b = (b ^ a) - rotl(a, 14)
+        c = (c ^ b) - rotl(b, 24)
+    return (c.astype(np.float64) / np.float64(hashing.UINT32_MASK)).astype(
+        np.float32
+    )
+
+
+def extract_native_curves_geometry(
+    obj: Any,
+    stream: Any,
+    shape: str,
+    subdivisions: int,
+    material_name: MaterialNames,
+    requested_color_attributes: set[str],
+) -> dict[str, Any] | None:
+    """Export an evaluated Blender CURVES object vectorized with NumPy."""
+    curves_data = obj.data
+    if curves_data is None:
+        return None
+    curve_count = len(curves_data.curves)
+    point_count = len(curves_data.points)
+    if curve_count == 0 or point_count == 0:
+        return None
+
+    points_length = np.empty(curve_count, dtype=np.int32)
+    curves_data.curves.foreach_get("points_length", points_length)
+
+    pos_attr = curves_data.attributes.get("position")
+    if pos_attr is None:
+        return None
+    positions = np.empty(point_count * 3, dtype=np.float32)
+    pos_attr.data.foreach_get("vector", positions)
+    positions = positions.reshape(point_count, 3)
+
+    rad_attr = curves_data.attributes.get("radius")
+    if rad_attr is not None and rad_attr.domain == "POINT":
+        radii = np.empty(point_count, dtype=np.float32)
+        rad_attr.data.foreach_get("value", radii)
+    elif rad_attr is not None and rad_attr.domain == "CURVE":
+        curve_radii = np.empty(curve_count, dtype=np.float32)
+        rad_attr.data.foreach_get("value", curve_radii)
+        radii = np.repeat(curve_radii, points_length)
+    else:
+        radii = np.full(point_count, 0.005, dtype=np.float32)
+
+    material_slot_count = max(len(obj.material_slots), 1)
+    mat_attr = curves_data.attributes.get("material_index")
+    if mat_attr is not None and mat_attr.domain == "CURVE":
+        curve_mat_slots = np.empty(curve_count, dtype=np.int32)
+        mat_attr.data.foreach_get("value", curve_mat_slots)
+        np.clip(curve_mat_slots, 0, material_slot_count - 1, out=curve_mat_slots)
+    else:
+        curve_mat_slots = np.zeros(curve_count, dtype=np.int32)
+
+    valid_curves = points_length >= 2
+    if not np.all(valid_curves):
+        if not np.any(valid_curves):
+            return None
+        keep_pts = np.repeat(valid_curves, points_length)
+        positions = positions[keep_pts]
+        radii = radii[keep_pts]
+        points_length = points_length[valid_curves]
+        curve_mat_slots = curve_mat_slots[valid_curves]
+        curve_count = int(points_length.shape[0])
+        point_count = int(positions.shape[0])
+    else:
+        valid_curves = None
+
+    curve_first_key = np.empty(curve_count, dtype=np.uint32)
+    curve_first_key[0] = 0
+    if curve_count > 1:
+        np.cumsum(points_length[:-1], out=curve_first_key[1:])
+
+    keys = np.empty((point_count, 4), dtype=np.float32)
+    keys[:, :3] = positions
+    keys[:, 3] = radii
+
+    deltas = positions[1:] - positions[:-1]
+    seg_len = np.sqrt(np.sum(deltas * deltas, axis=1, dtype=np.float32), dtype=np.float32)
+    if curve_count > 1:
+        seg_len[curve_first_key[1:].astype(np.int64) - 1] = 0.0
+    cum = np.empty(point_count, dtype=np.float64)
+    cum[0] = 0.0
+    if point_count > 1:
+        np.cumsum(seg_len, out=cum[1:])
+
+    first_i64 = curve_first_key.astype(np.int64)
+    last_i64 = np.empty(curve_count, dtype=np.int64)
+    if curve_count > 1:
+        last_i64[:-1] = first_i64[1:] - 1
+    last_i64[-1] = point_count - 1
+    curve_start = cum[first_i64]
+    lengths = (cum[last_i64] - curve_start).astype(np.float32)
+
+    start_per_pt = np.repeat(curve_start, points_length)
+    len_per_pt = np.repeat(lengths, points_length)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        intercepts = np.where(
+            len_per_pt > 0.0, (cum - start_per_pt) / len_per_pt, 0.0
+        ).astype(np.float32)
+
+    randoms = _vec_hash_uint2_zero_to_float(curve_count)
+    segment_count = int(point_count - curve_count)
+
+    uv_layers_data: list[dict[str, Any]] = []
+    color_attributes_data: list[dict[str, Any]] = []
+    for attr in curves_data.attributes:
+        if attr.name.startswith(".") or attr.domain != "CURVE":
+            continue
+        if attr.data_type == "FLOAT2":
+            buf = np.empty(len(curves_data.curves) * 2, dtype=np.float32)
+            attr.data.foreach_get("vector", buf)
+            uv = buf.reshape(-1, 2)
+            if valid_curves is not None:
+                uv = uv[valid_curves]
+            uv_layers_data.append(
+                {
+                    "name": attr.name,
+                    "values": write_ndarray(stream, uv),
+                }
+            )
+        elif (
+            attr.data_type in {"FLOAT_COLOR", "BYTE_COLOR"}
+            and attr.name in requested_color_attributes
+        ):
+            buf = np.empty(len(curves_data.curves) * 4, dtype=np.float32)
+            attr.data.foreach_get("color", buf)
+            col = buf.reshape(-1, 4)
+            if valid_curves is not None:
+                col = col[valid_curves]
+            color_attributes_data.append(
+                {
+                    "name": attr.name,
+                    "values": write_ndarray(stream, col),
+                }
+            )
+
+    uv_names = [layer["name"] for layer in uv_layers_data]
+    default_uv_layer = str(getattr(curves_data, "surface_uv_map", "") or "")
+    if default_uv_layer not in uv_names:
+        if "surface_uv_coordinate" in uv_names:
+            default_uv_layer = "surface_uv_coordinate"
+        elif "UVMap" in uv_names:
+            default_uv_layer = "UVMap"
+        else:
+            default_uv_layer = uv_names[0] if uv_names else None
+
+    return {
+        "name": f"{obj.name}.curves",
+        "shape": _CURVE_SHAPES[shape],
+        "subdivisions": int(subdivisions),
+        "key_count": int(point_count),
+        "curve_count": int(curve_count),
+        "segment_count": int(segment_count),
+        "keys": write_ndarray(stream, keys),
+        "curve_first_key": write_ndarray(stream, curve_first_key),
+        "curve_material_slots": write_ndarray(
+            stream, curve_mat_slots.astype(np.uint32, copy=False)
+        ),
+        "default_uv_layer": default_uv_layer,
+        "uv_layers": uv_layers_data,
+        "color_attributes": color_attributes_data,
+        "intercept": write_ndarray(stream, intercepts),
+        "length": write_ndarray(stream, lengths),
+        "random": write_ndarray(stream, randoms),
+        "material_slots": [
+            material_name(slot.material)
+            for slot in obj.material_slots
         ],
     }

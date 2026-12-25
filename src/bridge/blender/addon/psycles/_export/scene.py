@@ -7,7 +7,11 @@ from typing import Any
 import bpy
 
 from . import build_identity, manifest
-from .geometry import extract_particle_hair_geometry, object_has_particle_hair
+from .geometry import (
+    extract_native_curves_geometry,
+    extract_particle_hair_geometry,
+    object_has_particle_hair,
+)
 from .instances import cycles_object_is_geometry, extract_geometry_instance, extract_light
 from .objects import ParticleSourceRegistry, uses_light_linking
 from .shader_nodes import (
@@ -117,6 +121,30 @@ class SceneExport:
             instance, kind, geometry_index, object_index, self.light_groups,
             self.particle_sources.capture(instance), self.view_layer,
         )
+
+    def add_native_curves(
+        self, instances: Any, instance: Any, object_index: int | None, stream: Any
+    ) -> None:
+        # Cycles assigns the hair geometry itself the object index. Particle
+        # systems instead get a separate index in addition to their emitter.
+        if object_index is None:
+            return
+        obj = instance.object
+        slots = tuple(
+            slot.material.as_pointer() if slot.material is not None else 0
+            for slot in obj.material_slots
+        )
+        key = ("curves", obj.data.as_pointer(), slots, self.curve_shape, self.curve_subdivisions)
+        index = self.curve_indices.get(key)
+        if index is None:
+            data = extract_native_curves_geometry(
+                obj, stream, self.curve_shape, self.curve_subdivisions,
+                self.material_name, self.requests.curve_colors(obj),
+            )
+            if data is None:
+                return
+            index = self.add_curves(key, data)
+        instances.append(self.placement(instance, "CURVE", index, object_index))
 
     def add_particle_hair(
         self, instances: Any, instance: Any, original: Any, object_index: int, stream: Any

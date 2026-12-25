@@ -16,6 +16,7 @@ import pathlib
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 import weakref
@@ -735,6 +736,122 @@ def test_viewport_delayed_cancel_and_main_thread_delivery(mod: Any) -> None:
             os.environ["PSYCLES_TEST_VIEWPORT_STEP_DELAY_MS"] = prev_delay
 
 
+def _native_hair_scene() -> None:
+    _clear_scene_datablocks()
+    scene = bpy.context.scene
+    scene.render.engine = "PSYCLES"
+    scene.render.resolution_x, scene.render.resolution_y = 160, 120
+    scene.render.resolution_percentage = 100
+    scene.render.use_border = scene.render.use_crop_to_border = False
+    scene.render.film_transparent = True
+    scene.cycles.samples = scene.cycles.preview_samples = 16
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    scene.cycles_curves.shape = "RIBBONS"
+    camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(camera)
+    camera.location = (0, 0, 5)
+    camera.data.lens = 50
+    scene.camera = camera
+
+    data = bpy.data.hair_curves.new("Strands")
+    data.add_curves([3, 3])
+    xyz = np.array([(x, y, 0) for x in (-0.7, 0.7) for y in (-0.9, 0, 0.9)], np.float32)
+    data.attributes["position"].data.foreach_set("vector", xyz.ravel())
+    radius = data.attributes.new("radius", "FLOAT", "POINT")
+    radius.data.foreach_set("value", np.array([0.18, 0.12, 0.06, 0.06, 0.12, 0.18], np.float32))
+    for name, rgb in (("Red", (1, 0, 0)), ("Green", (0, 1, 0))):
+        material = bpy.data.materials.new(name)
+        material.use_nodes = True
+        tree = material.node_tree
+        tree.nodes.clear()
+        output = tree.nodes.new("ShaderNodeOutputMaterial")
+        emission = tree.nodes.new("ShaderNodeEmission")
+        emission.inputs["Color"].default_value = (*rgb, 1)
+        tree.links.new(emission.outputs[0], output.inputs["Surface"])
+        data.materials.append(material)
+    index = data.attributes.new("material_index", "INT", "CURVE")
+    index.data.foreach_set("value", np.array([1, 0], np.int32))
+    obj = bpy.data.objects.new("Hair", data)
+    obj.location.x = 0.18
+    scene.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+
+
+def _native_hair_viewport(mod: Any) -> np.ndarray:
+    """Drive the actual view_update and frame delivery without a window."""
+    class Harness:
+        def report(self, kind: Any, message: str) -> None:
+            raise AssertionError(message)
+
+        def tag_redraw(self) -> None:
+            pass
+
+    graph = bpy.context.evaluated_depsgraph_get()
+    assert graph.mode == "VIEWPORT"
+    cam = graph.scene.camera.evaluated_get(graph)
+    context = SimpleNamespace(
+        region=SimpleNamespace(width=160, height=120),
+        space_data=SimpleNamespace(clip_start=cam.data.clip_start, clip_end=cam.data.clip_end),
+        region_data=SimpleNamespace(
+            view_perspective="CAMERA",
+            is_perspective=True,
+            view_matrix=cam.matrix_world.inverted(),
+            window_matrix=cam.calc_matrix_camera(graph, x=160, y=120),
+        ),
+    )
+    harness = Harness()
+    state = mod.engine._ViewportState(weakref.ref(harness))
+    harness._vp_state = state
+    try:
+        mod.engine.PsyclesRenderEngine.view_update(harness, context, graph)
+        deadline = time.monotonic() + 300
+        while state.task is not None and time.monotonic() < deadline:
+            mod.engine._viewport_timer_tick()
+            time.sleep(0.01)
+        assert state.task is None and state.rgba is not None, state.status
+        assert state.rendered_samples == 16, state.status
+        return state.rgba.reshape(120, 160, 4).copy()
+    finally:
+        mod.engine.cancel_all_viewports(wait=True)
+
+
+def test_native_hair(mod: Any, out_dir: pathlib.Path) -> None:
+    _native_hair_scene()
+    scene = bpy.context.scene
+    scene.psycles.scheduler = "AUTO"
+    fmt = scene.render.image_settings
+    if hasattr(fmt, "media_type"):
+        fmt.media_type = "IMAGE"
+    fmt.file_format, fmt.color_depth, fmt.color_mode = "OPEN_EXR", "32", "RGBA"
+    for backend in ("vk", "fallback"):
+        if backend not in mod.bridge.probe_backends():
+            continue
+        scene.psycles.backend = backend
+        path = out_dir / f"hair_{backend}.exr"
+        scene.render.filepath = str(path)
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(str(path), check_existing=False)
+        try:
+            frame = np.empty((120, 160, 4), np.float32)
+            image.pixels.foreach_get(frame.ravel())
+        finally:
+            bpy.data.images.remove(image)
+        mod.scene_cache.clear_all()
+        viewport = _native_hair_viewport(mod)
+        for pixels in (frame, viewport):
+            assert np.isfinite(pixels).all()
+            # The offset moves both center lines eight pixels to the right.
+            for x, channel in ((57, 1), (119, 0)):
+                center = pixels[56:64, x - 1:x + 1]
+                assert center[:, :, channel].mean() > 0.8
+                assert center[:, :, 1 - channel].mean() < 0.05
+                assert center[:, :, 3].mean() > 0.95
+                assert pixels[56:64, x - 9, 3].mean() < 0.05
+            assert pixels[:, 75:85, 3].max() == 0.0
+        print(f"[PASS] Native CURVES in F12 and viewport on {backend}")
+
+
 def test_unregister(mod: Any) -> None:
     addon_utils.disable(_EXT_MODULE, default_set=False)
     cls = _find_panel("CYCLES_MATERIAL_PT_surface")
@@ -823,6 +940,7 @@ def main() -> int:
             test_synthetic_multipass_and_border(mod, args.out_dir)
             test_scene_cache_and_invalidation(mod, args.out_dir)
             test_viewport_delayed_cancel_and_main_thread_delivery(mod)
+            test_native_hair(mod, args.out_dir)
         if args.suite in ("all", "b"):
             assert args.bmw27 is not None, "--bmw27 required for suite b"
             test_bmw27_render(mod, args.bmw27, args.out_dir, args.samples)

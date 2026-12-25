@@ -1040,6 +1040,7 @@ if(PSYCLES_BUILD_TESTS)
                 generated_images
                 missing_images
                 particle_hair
+                native_curves
                 cycles_identity
                 cycles_output
                 muted_nodes)
