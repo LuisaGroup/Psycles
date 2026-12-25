@@ -120,7 +120,7 @@ constexpr float anisotropy = 0.25f;
   const eon::Model model{probe.roughness};
   bool ok = true;
   const unsigned lanes = spectral ? 4u : 3u;
-  const auto near = [&](std::string_view what, double value, double target,
+  const auto check_value = [&](std::string_view what, double value, double target,
                         unsigned row, unsigned lane) {
     if (std::isfinite(value) && std::abs(value - target) <= 8.0e-5) { return; }
     if (ok) {
@@ -137,22 +137,22 @@ constexpr float anisotropy = 0.25f;
     const double fraction = probe.thin ? 0.5 * (1.0 + (transmit ? anisotropy : -anisotropy)) : 1.0;
     const auto *v = rows.data() + i * stride;
     const double sample_mu = transmit ? -v[3].w : v[3].w;
-    near("hemisphere", sample_mu > 0.0 && sample_mu <= 1.0 ? 1.0 : 0.0, 1.0, i, 0u);
-    near("eval PDF", v[3].x, fraction * mu / eon::pi, i, 0u);
-    near("sample PDF", v[3].y, fraction * sample_mu / eon::pi, i, 0u);
-    near("replay PDF", v[3].z, v[3].y, i, 0u);
-    near("closure count", v[4].x, probe.thin ? 2u : 1u, i, 0u);
-    near("picked closure", v[4].y, transmit ? 1u : 0u, i, 0u);
-    near("label", v[4].z, closure::label_diffuse |
+    check_value("hemisphere", sample_mu > 0.0 && sample_mu <= 1.0 ? 1.0 : 0.0, 1.0, i, 0u);
+    check_value("eval PDF", v[3].x, fraction * mu / eon::pi, i, 0u);
+    check_value("sample PDF", v[3].y, fraction * sample_mu / eon::pi, i, 0u);
+    check_value("replay PDF", v[3].z, v[3].y, i, 0u);
+    check_value("closure count", v[4].x, probe.thin ? 2u : 1u, i, 0u);
+    check_value("picked closure", v[4].y, transmit ? 1u : 0u, i, 0u);
+    check_value("label", v[4].z, closure::label_diffuse |
          (transmit ? closure::label_transmit : closure::label_reflect), i, 0u);
     for (unsigned lane = 0u; lane < lanes; ++lane) {
       const double rho = probe.color[spectral ? 0u : lane];
       const auto expected = [&](double cosine) {
         return probe.layer * fraction * model.projected(rho, 1.0, cosine, cosine);
       };
-      near("eval", v[0][lane], expected(mu), i, lane);
-      near("sample", v[1][lane], expected(sample_mu), i, lane);
-      near("replay", v[2][lane], v[1][lane], i, lane);
+      check_value("eval", v[0][lane], expected(mu), i, lane);
+      check_value("sample", v[1][lane], expected(sample_mu), i, lane);
+      check_value("replay", v[2][lane], v[1][lane], i, lane);
       flux[lane] += v[0][lane] * (2.0 * eon::pi / steps);
     }
   }
@@ -160,7 +160,7 @@ constexpr float anisotropy = 0.25f;
   for (unsigned lane = 0u; lane < lanes; ++lane) {
     const double rho = probe.color[spectral ? 0u : lane];
     const double target = probe.layer * model.reflectance(rho, 1.0);
-    near("hemisphere integral", flux[lane], target, steps, lane);
+    check_value("hemisphere integral", flux[lane], target, steps, lane);
     std::cout << ' ' << flux[lane] << '/' << target;
   }
   std::cout << '\n';
