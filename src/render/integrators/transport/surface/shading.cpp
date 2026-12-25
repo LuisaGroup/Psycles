@@ -1,5 +1,6 @@
 #include "../../../sensors/film/light_pass.h"
 #include "../../../shaders/closures/prepare.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../../../schedule/builder.h"
@@ -255,7 +256,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 $if(!bounce.subsurface_exit &
                     (((sd.flag & unsigned(abi::SD_HOLDOUT)) != 0u) |
                      ((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u)) &
-                    ((path_flags & integrators::transport::state::flag_transparent_background) != 0u)) {
+                    ((path_flags & path_flag::transparent_background) != 0u)) {
                     const auto weight = shaders::closure::apply_holdout(sd);
                     if (sample.is_spectral()) {
                         const auto weight_spec =
@@ -283,7 +284,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         const auto preparation = populated_surface->preparation();
         final_shading_normal = preparation.shading_normal;
         $if(bounce.subsurface_exit) {
-          path_flags &= ~integrators::transport::state::flag_subsurface;
+          path_flags &= ~path_flag::subsurface;
         };
         if (config.surface_closure_count_histogram_enabled) {
             sample.record_surface_closure_count(
@@ -388,7 +389,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                                 1.0f));
                     }
                     path_flags |=
-                        integrators::transport::state::flag_single_pass_done;
+                        path_flag::single_pass_done;
                 };
             };
         };

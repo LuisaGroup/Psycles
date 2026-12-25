@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/scene.h>
 
@@ -164,7 +165,7 @@ int main(int argc, char **argv) {
             const ImageGlobals globals{textures, bindings};
             const shaders::TransformState transforms{identity, identity, identity,
                                                  identity};
-            const shaders::PathState state{0u, shaders::path_ray_emission};
+            const shaders::PathState state{0u, psycles::render::path_flag::emission};
             shaders::EvaluationResult result;
             shaders::eval_nodes(globals, words, svm_abi::SHADER_TYPE_SURFACE, features,
                             shaders::kernel_feature_node_mask_surface_light, used,

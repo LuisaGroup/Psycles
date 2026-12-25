@@ -1,4 +1,5 @@
 #include "cycles_ray_portal_fixture.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/context/shader.h>
 #include "../src/render/integrators/transport/surface/ray_portal.h"
 #include "../src/render/integrators/transport/surface/mixture.h"
@@ -84,7 +85,7 @@ public:
         .P = make_float3(7.0f, 8.0f, 9.0f), .D = make_float3(0.0f, 0.0f, 1.0f),
         .tmin = 0.125f, .tmax = 10.0f, .dP = 0.25f,
         .throughput = make_float3(0.2f, 0.4f, 0.8f), .isect_object = 0u,
-        .path = {.flag = path::flag_reflect | path::flag_transparent_background,
+        .path = {.flag = psycles::render::path_flag::reflect | psycles::render::path_flag::transparent_background,
                  .visibility = path::visibility_diffuse, .bounce = 0u,
                  .diffuse_bounce = 1u, .glossy_bounce = 2u,
                  .transmission_bounce = 3u, .transparent_bounce = transition.y,

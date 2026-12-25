@@ -1,6 +1,7 @@
 #include "tree.h"
 #include "importance.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/render/world/lights/distribution.h>
 #include <psycles/render/world/lights/tree.h>
 #include <psycles/render/integrators/transport/state.h>
@@ -647,7 +648,7 @@ make_triangle_emitter_callable(
                    UInt path_flags) noexcept {
             const auto has_transmission =
                 (path_flags &
-                 integrators::transport::state::flag_mis_had_transmission) != 0u;
+                 path_flag::mis_had_transmission) != 0u;
             return surface_pdf(
                 emitter_id,
                 point,
@@ -665,7 +666,7 @@ make_triangle_emitter_callable(
                UInt path_flags) noexcept {
         const auto has_transmission =
             (path_flags &
-             integrators::transport::state::flag_mis_had_transmission) != 0u;
+             path_flag::mis_had_transmission) != 0u;
         const auto from_volume =
             (path_visibility &
              integrators::transport::state::visibility_volume_scatter) != 0u;

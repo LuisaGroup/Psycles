@@ -2,6 +2,7 @@
 
 #include "../../../shaders/context/shader_identity.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/state.h>
 
 namespace psycles::render::detail {
@@ -19,7 +20,7 @@ light_shader_visible(luisa::compute::UInt shader,
             ((visibility & p::visibility_diffuse) != 0u)) |
            (((shader & s::exclude_glossy) != 0u) &
             ((visibility & p::visibility_glossy) != 0u) &
-            ((flag & p::flag_reflect) != 0u)) |
+            ((flag & path_flag::reflect) != 0u)) |
            (((shader & s::exclude_transmit) != 0u) &
             ((visibility & p::visibility_transmit) != 0u)) |
            (((shader & s::exclude_camera) != 0u) &

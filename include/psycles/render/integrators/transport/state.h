@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 
 #if !defined(PSYCLES_WITH_LUISA)
@@ -16,56 +17,6 @@
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::render::integrators::transport::state {
-
-// Stable values from the Cycles PathRayFlag ABI. These flags are renderer
-// state, not object-visibility masks.
-inline constexpr std::uint32_t flag_none = 0u;
-inline constexpr std::uint32_t flag_reflect = 1u << 0u;
-inline constexpr std::uint32_t flag_singular = 1u << 1u;
-inline constexpr std::uint32_t flag_transparent = 1u << 2u;
-inline constexpr std::uint32_t flag_importance_bake = 1u << 3u;
-inline constexpr std::uint32_t flag_diffuse_ancestor = 1u << 4u;
-inline constexpr std::uint32_t flag_emission = 1u << 5u;
-inline constexpr std::uint32_t flag_mis_had_transmission = 1u << 6u;
-inline constexpr std::uint32_t flag_mis_skip = 1u << 7u;
-inline constexpr std::uint32_t flag_single_pass_done = 1u << 8u;
-inline constexpr std::uint32_t flag_transparent_background = 1u << 9u;
-inline constexpr std::uint32_t flag_terminate_on_next_surface = 1u << 10u;
-inline constexpr std::uint32_t flag_terminate_in_next_volume = 1u << 11u;
-inline constexpr std::uint32_t flag_terminate_after_transparent = 1u << 12u;
-inline constexpr std::uint32_t flag_terminate_after_volume = 1u << 13u;
-inline constexpr std::uint32_t flag_terminate =
-    flag_terminate_on_next_surface |
-    flag_terminate_in_next_volume |
-    flag_terminate_after_transparent |
-    flag_terminate_after_volume;
-inline constexpr std::uint32_t flag_subsurface_random_walk = 1u << 14u;
-inline constexpr std::uint32_t flag_subsurface_disk = 1u << 15u;
-inline constexpr std::uint32_t flag_subsurface_backfacing = 1u << 16u;
-inline constexpr std::uint32_t flag_subsurface =
-    flag_subsurface_random_walk |
-    flag_subsurface_disk |
-    flag_subsurface_backfacing;
-inline constexpr std::uint32_t flag_surface_pass = 1u << 18u;
-inline constexpr std::uint32_t flag_volume_pass = 1u << 19u;
-inline constexpr std::uint32_t
-    flag_volume_primary_transmit = 1u << 24u;
-inline constexpr std::uint32_t
-    flag_spectral_secondary_terminated = 1u << 25u;
-inline constexpr std::uint32_t
-    flag_spectral_collapsed = flag_spectral_secondary_terminated;
-inline constexpr std::uint32_t
-    flag_caustic_receiver_parent = 1u << 26u;
-inline constexpr std::uint32_t
-    flag_caustic_caster_chain = 1u << 27u;
-// Once the path loses the film-to-ray mapping, subsequent specular or
-// transparent continuations cannot restore it. This bit survives suspension.
-inline constexpr std::uint32_t flag_uncorrelated_footprint = 1u << 28u;
-// Marks the single eye vertex for which a photon estimate was requested
-// this iteration. The shadow task retains it only for a marked emitter.
-inline constexpr std::uint32_t flag_photon_visible_point = 1u << 29u;
-inline constexpr std::uint32_t flag_any_pass =
-    flag_surface_pass | flag_volume_pass;
 
 inline constexpr std::uint32_t visibility_none = 0u;
 inline constexpr std::uint32_t visibility_camera = 1u << 0u;
@@ -229,8 +180,8 @@ inline void apply_shader_state(
     using namespace luisa::compute;
     return {
         .flag =
-            flag_mis_skip |
-            flag_transparent_background,
+            path_flag::mis_skip |
+            path_flag::transparent_background,
         .visibility = visibility_camera,
         .bounce = 0u,
         .diffuse_bounce = 0u,
@@ -260,15 +211,15 @@ inline void apply_shader_state(
     transparent_state.transparent_bounce += 1u;
     transparent_state.rng_offset +=
         bounce_dimension_count;
-    transparent_state.flag |= flag_transparent;
+    transparent_state.flag |= path_flag::transparent;
     transparent_state.flag |= select(
         0u,
-        flag_terminate_on_next_surface,
+        path_flag::terminate_on_next_surface,
         transparent_state.transparent_bounce >=
             limits.maximum_transparent);
     transparent_state.flag |= select(
         0u,
-        flag_mis_skip,
+        path_flag::mis_skip,
         shader_has_portal);
     transparent_state.portal_bounce += select(0u, 1u, shader_has_portal);
 
@@ -278,16 +229,16 @@ inline void apply_shader_state(
         bounce_dimension_count;
     surface_state.flag |= select(
         0u,
-        flag_terminate_after_transparent,
+        path_flag::terminate_after_transparent,
         surface_state.bounce >= limits.maximum);
     surface_state.visibility = visibility_none;
     surface_state.flag &=
-        ~(flag_reflect |
-          flag_singular |
-          flag_transparent |
-          flag_importance_bake |
-          flag_mis_skip |
-          flag_mis_had_transmission);
+        ~(path_flag::reflect |
+          path_flag::singular |
+          path_flag::transparent |
+          path_flag::importance_bake |
+          path_flag::mis_skip |
+          path_flag::mis_had_transmission);
 
     const auto reflection =
         (label & shaders::closure::label_reflect) != 0u;
@@ -300,11 +251,11 @@ inline void apply_shader_state(
          shaders::closure::label_transmit_transparent) != 0u;
 
     surface_state.flag |=
-        select(0u, flag_reflect, reflection);
+        select(0u, path_flag::reflect, reflection);
     surface_state.flag = select(
         surface_state.flag,
         surface_state.flag &
-            ~flag_transparent_background,
+            ~path_flag::transparent_background,
         reflection | !transmit_transparent);
 
     const auto diffuse_reflection =
@@ -322,19 +273,19 @@ inline void apply_shader_state(
 
     surface_state.flag |= select(
         0u,
-        flag_terminate_after_transparent,
+        path_flag::terminate_after_transparent,
         diffuse_reflection &
             (surface_state.diffuse_bounce >=
              limits.maximum_diffuse));
     surface_state.flag |= select(
         0u,
-        flag_terminate_after_transparent,
+        path_flag::terminate_after_transparent,
         glossy_reflection &
             (surface_state.glossy_bounce >=
              limits.maximum_glossy));
     surface_state.flag |= select(
         0u,
-        flag_terminate_after_transparent,
+        path_flag::terminate_after_transparent,
         transmission &
             (surface_state.transmission_bounce >=
              limits.maximum_transmission));
@@ -343,7 +294,7 @@ inline void apply_shader_state(
         const auto reflected =
             surface_state.diffuse_bounce + surface_state.glossy_bounce;
         surface_state.flag |= select(
-            0u, flag_terminate_after_transparent,
+            0u, path_flag::terminate_after_transparent,
             reflected >= limits.surface_reflection_limit);
     }
 
@@ -357,22 +308,22 @@ inline void apply_shader_state(
         diffuse);
     surface_state.flag |= select(
         0u,
-        flag_diffuse_ancestor,
+        path_flag::diffuse_ancestor,
         diffuse);
     surface_state.flag |= select(
         0u,
-        flag_singular | flag_mis_skip,
+        path_flag::singular | path_flag::mis_skip,
         !diffuse & !glossy);
     surface_state.flag |= select(
         0u,
-        flag_mis_had_transmission,
+        path_flag::mis_had_transmission,
         shader_has_transmission);
     surface_state.flag |= select(
         0u,
-        flag_surface_pass,
-        ((surface_state.flag & flag_any_pass) == 0u) &
+        path_flag::surface_pass,
+        ((surface_state.flag & path_flag::any_pass) == 0u) &
             ((surface_state.flag &
-              flag_transparent_background) == 0u));
+              path_flag::transparent_background) == 0u));
 
     return {
         .flag = select(
@@ -429,29 +380,29 @@ next_volume(
     state.visibility =
         visibility_volume_scatter;
     state.flag &=
-        ~(flag_reflect |
-          flag_singular |
-          flag_transparent |
-          flag_importance_bake |
-          flag_mis_skip |
-          flag_mis_had_transmission |
-          flag_transparent_background);
+        ~(path_flag::reflect |
+          path_flag::singular |
+          path_flag::transparent |
+          path_flag::importance_bake |
+          path_flag::mis_skip |
+          path_flag::mis_had_transmission |
+          path_flag::transparent_background);
     state.flag |=
-        flag_mis_had_transmission;
+        path_flag::mis_had_transmission;
     state.flag = select(
         state.flag,
         state.flag &
-            ~flag_volume_primary_transmit,
+            ~path_flag::volume_primary_transmit,
         state.bounce == 1u);
     state.flag |= select(
         0u,
-        flag_volume_pass,
-        (state.flag & flag_any_pass) == 0u);
+        path_flag::volume_pass,
+        (state.flag & path_flag::any_pass) == 0u);
 
     volume_bounce += 1u;
     state.flag |= select(
         0u,
-        flag_terminate_after_transparent,
+        path_flag::terminate_after_transparent,
         (state.bounce >= maximum) |
             (volume_bounce >= maximum_volume));
     return {
@@ -473,7 +424,7 @@ continuation_probability(
     luisa::compute::Float3 throughput) noexcept {
     using namespace luisa::compute;
     const auto transparent =
-        (flag & flag_transparent) != 0u;
+        (flag & path_flag::transparent) != 0u;
     const auto before_minimum =
         select(
             bounce <= minimum,
@@ -511,7 +462,7 @@ continuation_probability(
             flag, bounce, transparent_bounce, minimum, transparent_minimum,
             throughput.vec3());
     }
-    const auto transparent = (flag & flag_transparent) != 0u;
+    const auto transparent = (flag & path_flag::transparent) != 0u;
     const auto before_minimum =
         select(bounce <= minimum,
                transparent_bounce <= transparent_minimum, transparent);
@@ -568,11 +519,11 @@ decide_ambient_occlusion_continuation(
     UInt deferred_flags = 0u;
     deferred_flags |= select(
         0u,
-        flag_terminate_after_transparent,
+        path_flag::terminate_after_transparent,
         defer_to_surface);
     deferred_flags |= select(
         0u,
-        flag_terminate_after_volume,
+        path_flag::terminate_after_volume,
         defer_to_volume);
     return {
         .terminate_immediately =
@@ -596,8 +547,8 @@ volume_segment_terminates(
     luisa::compute::Bool phase_failed) noexcept {
     using namespace luisa::compute;
     constexpr auto volume_termination_mask =
-        flag_terminate_in_next_volume |
-        flag_terminate_after_volume;
+        path_flag::terminate_in_next_volume |
+        path_flag::terminate_after_volume;
     return phase_failed |
            ((path_flag & volume_termination_mask) != 0u);
 }
@@ -631,11 +582,11 @@ decide_closest_continuation(
     UInt deferred_flags = 0u;
     deferred_flags |= select(
         0u,
-        flag_terminate_on_next_surface,
+        path_flag::terminate_on_next_surface,
         defer_to_surface);
     deferred_flags |= select(
         0u,
-        flag_terminate_in_next_volume,
+        path_flag::terminate_in_next_volume,
         defer_to_volume);
     return {
         .failed = failed,

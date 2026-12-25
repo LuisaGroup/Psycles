@@ -6,6 +6,7 @@
 #include "random.h"
 #include "path_shader.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
@@ -438,7 +439,7 @@ SampledSpectrum photon_volume_transmittance(
         const SpectrumInstance &spectrum() const { return *invocation.config.spectrum; }
         bool is_xyz3() const { return spectrum().is_xyz3(); }
         Bool spectral_secondary_terminated() const {
-            return (path_flags & integrators::transport::state::flag_spectral_secondary_terminated) != 0u;
+            return (path_flags & path_flag::spectral_collapsed) != 0u;
         }
         std::optional<SampledWavelengths> sampled_wavelengths() const {
             return spectrum().reconstruct_wavelengths_from_u(u_lambda, path_flags);

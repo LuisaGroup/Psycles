@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include <psycles/render/integrators/transport/state.h>
@@ -16,29 +17,32 @@ using namespace luisa::compute;
 using namespace psycles::render;
 
 constexpr auto expected_diffuse_flag =
-    psycles::render::integrators::transport::state::flag_reflect |
-    psycles::render::integrators::transport::state::flag_diffuse_ancestor |
-    psycles::render::integrators::transport::state::flag_terminate_after_transparent |
-    psycles::render::integrators::transport::state::flag_surface_pass;
+    psycles::render::path_flag::reflect |
+    psycles::render::path_flag::diffuse_ancestor |
+    psycles::render::path_flag::terminate_after_transparent |
+    psycles::render::path_flag::surface_pass;
 
 constexpr auto expected_singular_flag =
-    psycles::render::integrators::transport::state::flag_reflect |
-    psycles::render::integrators::transport::state::flag_singular |
-    psycles::render::integrators::transport::state::flag_mis_skip |
-    psycles::render::integrators::transport::state::flag_terminate_after_transparent |
-    psycles::render::integrators::transport::state::flag_surface_pass;
+    psycles::render::path_flag::reflect |
+    psycles::render::path_flag::singular |
+    psycles::render::path_flag::mis_skip |
+    psycles::render::path_flag::terminate_after_transparent |
+    psycles::render::path_flag::surface_pass;
 
 // These are an ABI shared with Cycles' PathRayFlag. In particular, the
 // BSSRDF method and orientation must remain path-state bits rather than
 // widening the INTERSECT_SUBSURFACE continuation payload.
-static_assert(psycles::render::integrators::transport::state::flag_subsurface_random_walk == (1u << 14u));
-static_assert(psycles::render::integrators::transport::state::flag_subsurface_disk == (1u << 15u));
-static_assert(psycles::render::integrators::transport::state::flag_subsurface_backfacing == (1u << 16u));
+static_assert(psycles::render::path_flag::spectral_collapsed == (1u << 25u));
+static_assert(psycles::render::path_flag::uncorrelated_footprint == (1u << 28u));
+static_assert(psycles::render::path_flag::photon_visible_point == (1u << 29u));
+static_assert(psycles::render::path_flag::subsurface_random_walk == (1u << 14u));
+static_assert(psycles::render::path_flag::subsurface_disk == (1u << 15u));
+static_assert(psycles::render::path_flag::subsurface_backfacing == (1u << 16u));
 static_assert(
-    psycles::render::integrators::transport::state::flag_subsurface ==
-    (psycles::render::integrators::transport::state::flag_subsurface_random_walk |
-     psycles::render::integrators::transport::state::flag_subsurface_disk |
-     psycles::render::integrators::transport::state::flag_subsurface_backfacing));
+    psycles::render::path_flag::subsurface ==
+    (psycles::render::path_flag::subsurface_random_walk |
+     psycles::render::path_flag::subsurface_disk |
+     psycles::render::path_flag::subsurface_backfacing));
 
 } // namespace
 
@@ -257,8 +261,7 @@ int main(int argc, char **argv) {
 
             auto primary_volume = initial;
             primary_volume.flag |=
-                psycles::render::integrators::transport::state::
-                    flag_volume_primary_transmit;
+                psycles::render::path_flag::volume_primary_transmit;
             const auto volume =
                 psycles::render::integrators::transport::state::next_volume(
                     primary_volume,
@@ -302,8 +305,7 @@ int main(int argc, char **argv) {
                     psycles::render::integrators::transport::state::
                         continuation_probability(
                             initial.flag |
-                                psycles::render::integrators::transport::state::
-                                    flag_transparent,
+                                psycles::render::path_flag::transparent,
                             99u,
                             2u,
                             0u,
@@ -368,7 +370,7 @@ int main(int argc, char **argv) {
                     cast<float>(portal.flag),
                     cast<float>(
                         (portal.flag &
-                         psycles::render::integrators::transport::state::flag_mis_skip) != 0u),
+                         psycles::render::path_flag::mis_skip) != 0u),
                     cast<float>(portal.bounce),
                     cast<float>(portal.transparent_bounce)));
 
@@ -477,13 +479,13 @@ int main(int argc, char **argv) {
                     cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
                         0u, false)),
                     cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
-                        psycles::render::integrators::transport::state::flag_terminate_after_transparent,
+                        psycles::render::path_flag::terminate_after_transparent,
                         false)),
                     cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
-                        psycles::render::integrators::transport::state::flag_terminate_after_volume,
+                        psycles::render::path_flag::terminate_after_volume,
                         false)),
                     cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
-                        psycles::render::integrators::transport::state::flag_terminate_in_next_volume,
+                        psycles::render::path_flag::terminate_in_next_volume,
                         false))));
             output.write(
                 38u,
@@ -491,13 +493,13 @@ int main(int argc, char **argv) {
                     cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
                         0u, true)),
                     cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
-                        psycles::render::integrators::transport::state::flag_terminate_after_volume,
+                        psycles::render::path_flag::terminate_after_volume,
                         true)),
                     cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
-                        psycles::render::integrators::transport::state::flag_terminate_after_transparent,
+                        psycles::render::path_flag::terminate_after_transparent,
                         true)),
                     cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
-                        psycles::render::integrators::transport::state::flag_terminate_on_next_surface,
+                        psycles::render::path_flag::terminate_on_next_surface,
                         false))));
             const auto from_contract =
                 [](psycles::scene::RayVisibility visibility) noexcept {
@@ -560,7 +562,7 @@ int main(int argc, char **argv) {
             };
             const auto stopped = [](const auto &state) {
                 return cast<float>((state.flag &
-                    psycles::render::integrators::transport::state::flag_terminate_after_transparent) != 0u);
+                    psycles::render::path_flag::terminate_after_transparent) != 0u);
             };
             const auto refract = psycles::render::shaders::closure::label_transmit | psycles::render::shaders::closure::label_glossy;
             const auto mirror = psycles::render::shaders::closure::label_reflect | psycles::render::shaders::closure::label_glossy;
@@ -630,12 +632,9 @@ int main(int argc, char **argv) {
         // first volume pass, and reaches the synced limit.
         luisa::float4{
             static_cast<float>(
-                psycles::render::integrators::transport::state::
-                    flag_mis_had_transmission |
-                psycles::render::integrators::transport::state::
-                    flag_volume_pass |
-                psycles::render::integrators::transport::state::
-                    flag_terminate_after_transparent),
+                psycles::render::path_flag::mis_had_transmission |
+                psycles::render::path_flag::volume_pass |
+                psycles::render::path_flag::terminate_after_transparent),
             16.0f,
             1.0f,
             32.0f},
@@ -654,11 +653,11 @@ int main(int argc, char **argv) {
         // canonical predicate used by forward-emitter competition.
         luisa::float4{
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_reflect |
-                psycles::render::integrators::transport::state::flag_transparent |
-                psycles::render::integrators::transport::state::flag_diffuse_ancestor |
-                psycles::render::integrators::transport::state::flag_mis_skip |
-                psycles::render::integrators::transport::state::flag_surface_pass),
+                psycles::render::path_flag::reflect |
+                psycles::render::path_flag::transparent |
+                psycles::render::path_flag::diffuse_ancestor |
+                psycles::render::path_flag::mis_skip |
+                psycles::render::path_flag::surface_pass),
             1.0f,
             1.0f,
             1.0f},
@@ -672,26 +671,26 @@ int main(int argc, char **argv) {
             1.0f,
             0.0f,
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_terminate_on_next_surface),
+                psycles::render::path_flag::terminate_on_next_surface),
             0.0f},
         luisa::float4{
             1.0f,
             0.0f,
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_terminate_in_next_volume),
+                psycles::render::path_flag::terminate_in_next_volume),
             0.0f},
         luisa::float4{
             1.0f,
             0.0f,
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_terminate_on_next_surface),
+                psycles::render::path_flag::terminate_on_next_surface),
             0.0f},
         luisa::float4{1.0f, 1.0f, 0.0f, 0.0f},
         luisa::float4{
             1.0f,
             0.0f,
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_terminate_in_next_volume),
+                psycles::render::path_flag::terminate_in_next_volume),
             0.0f},
         // Fast GI begins strictly after the configured diffuse-like bounce.
         // Transmission and one glossy ancestor are subtracted exactly as in
@@ -706,25 +705,25 @@ int main(int argc, char **argv) {
         luisa::float4{
             0.0f,
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_terminate_after_transparent),
+                psycles::render::path_flag::terminate_after_transparent),
             0.0f,
             0.0f},
         luisa::float4{
             0.0f,
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_terminate_after_volume),
+                psycles::render::path_flag::terminate_after_volume),
             0.0f,
             0.0f},
         luisa::float4{
             0.0f,
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_terminate_after_transparent),
+                psycles::render::path_flag::terminate_after_transparent),
             0.0f,
             0.0f},
         luisa::float4{
             0.0f,
             static_cast<float>(
-                psycles::render::integrators::transport::state::flag_terminate_after_volume),
+                psycles::render::path_flag::terminate_after_volume),
             0.0f,
             0.0f},
         luisa::float4{0.0f, 0.0f, 1.0f, 1.0f},

@@ -9,6 +9,7 @@
 #include "../../../schedule/memory/vt/cache.h"
 #include "emission.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 #include <luisa/dsl/coro_func.h>
 
@@ -238,7 +239,7 @@ Bool DirectLightTaskEvaluator::shade_light_nee(
           spectral->unshadowed_contribution * *evaluated_spec;
       const auto secondary_terminated =
           (task.path_flags &
-           integrators::transport::state::flag_spectral_secondary_terminated) != 0u;
+           path_flag::spectral_collapsed) != 0u;
       const auto final_spec = finalize_direct_light_sample_spectral(
           light_sample_roulette, local_unshadowed,
           spectral->nee_path_throughput, secondary_terminated,
@@ -344,7 +345,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
           if (photon_scene) {
             // Retain direct light that misses a marked caster, including
             // partial coverage by the caster and ordinary alpha cutouts.
-            $if((task.path_flags & integrators::transport::state::flag_photon_visible_point) != 0u) {
+            $if((task.path_flags & path_flag::photon_visible_point) != 0u) {
               const auto mask = shadow_skip_mask(photon_scene, surface->shadow_only_skip,
                                                  surface->object, task.light_object);
               $if((mask & shadow_skip_caustic) != 0u) { carries_light = false; $break; };

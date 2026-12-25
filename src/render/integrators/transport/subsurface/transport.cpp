@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/render/spectra/value.h>
 #include <psycles/core/constants.h>
 #include <psycles/render/samplers/address.h>
@@ -497,16 +498,16 @@ public:
             path.pending_subsurface_hit.diffusion_table=select(0u,closure_sample.bssrdf_table,beam_path);
             transport_normal=select(transport_normal,closure_sample.bssrdf_normal,beam_path);
         }
-        path.path_flags &= ~integrators::transport::state::flag_subsurface;
+        path.path_flags &= ~path_flag::subsurface;
         path.path_flags |=
             may_have_disk
-                ? select(integrators::transport::state::flag_subsurface_random_walk,
-                         integrators::transport::state::flag_subsurface_disk,
+                ? select(path_flag::subsurface_random_walk,
+                         path_flag::subsurface_disk,
                          is_disk)
-                : UInt{integrators::transport::state::flag_subsurface_random_walk};
+                : UInt{path_flag::subsurface_random_walk};
         path.path_flags |= select(
             0u,
-            integrators::transport::state::flag_subsurface_backfacing,
+            path_flag::subsurface_backfacing,
             surface.point.back_facing);
         $if(valid & (path.path_depth == 0u)) {
             path.path_diffuse_weight = make_float3(1.0f);
@@ -579,7 +580,7 @@ private:
 
         Bool success = false;
         const auto is_burley =
-            (path.path_flags & integrators::transport::state::flag_subsurface_disk) != 0u;
+            (path.path_flags & path_flag::subsurface_disk) != 0u;
         $if(is_burley) {
             const auto random_disk = invocation.config.sampler->sample_2d(
                 path.sample_index,
@@ -904,7 +905,7 @@ private:
                         hit_normal,
                         -hit_normal,
                         (path.path_flags &
-                         integrators::transport::state::flag_subsurface_backfacing) != 0u);
+                         path_flag::subsurface_backfacing) != 0u);
                     hit_normals[index] = hit_normal;
 
                     const auto hit_position =

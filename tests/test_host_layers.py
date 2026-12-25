@@ -12,6 +12,7 @@ SOURCE = ROOT / "src"
 INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
 HOST = {
     "core": set(),
+    "render": set(),
     "scene": {"core"},
     "render/lenses": {"core", "scene"},
     "render/world/lights": {"core", "scene"},

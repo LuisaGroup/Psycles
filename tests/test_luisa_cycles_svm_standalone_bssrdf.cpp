@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "luisa_cycles_svm_test_kernel_globals.h"
@@ -223,11 +224,11 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
          << full_shader(skin, output, meta, 2u, 0u, 0u).dispatch(1u)
          << full_shader(legacy, output, meta, 3u, 0u, 0u).dispatch(1u)
          << full_shader(burley, output, meta, 4u,
-                        shaders::path_ray_diffuse_ancestor, 0u)
+                        psycles::render::path_flag::diffuse_ancestor, 0u)
                 .dispatch(1u)
          << full_shader(negative, output, meta, 5u, 0u, 0u).dispatch(1u)
          << full_shader(random, output, meta, 6u,
-                        shaders::path_ray_diffuse_ancestor, 1u)
+                        psycles::render::path_flag::diffuse_ancestor, 1u)
                 .dispatch(1u)
          << empty_shader(random, output, meta, 7u, 0u, 0u).dispatch(1u)
          << full_shader(mixed, output, meta, 8u, 0u, 0u).dispatch(1u)

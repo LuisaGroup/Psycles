@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/render/path_flags.h>
 #include "prepare.h"
 
 #include <luisa/dsl/sugar.h>
@@ -66,7 +67,7 @@ void initialize(
     Expr<std::uint32_t> path_flag) noexcept {
   const auto stores_closures =
       ((path_visibility & path_ray_visibility_shadow) == 0u) &
-      ((path_flag & (path_ray_terminate | path_ray_emission)) == 0u);
+      ((path_flag & (path_flag::terminate | path_flag::emission)) == 0u);
   pool.set_left(select(
       0u, static_cast<std::uint32_t>(pool.capacity()), stores_closures));
 }

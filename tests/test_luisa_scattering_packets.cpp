@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // XYZ3 and four-wavelength material transport through the production SVM dispatcher.
 #include "../src/render/integrators/transport/surface/bsdf.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/context/shader.h>
 #include "../src/render/integrators/transport/surface/lobes/scattering.h"
 #include "../src/render/shaders/closures/surface_nodes.h"
@@ -473,7 +474,7 @@ bool frame_diffuse_check(Device &device) {
 // instruction receives the persistent path bit after a non-delta bounce.
 bool regularized_packet(Device &device) {
     namespace path=render::integrators::transport::state;
-    constexpr auto history=path::flag_uncorrelated_footprint;
+    constexpr auto history=psycles::render::path_flag::uncorrelated_footprint;
     struct Check {
         unsigned type,flags,enable;
         luisa::float4 input,expected;
@@ -481,11 +482,11 @@ bool regularized_packet(Device &device) {
     };
     const Check tests[]{
         {glass,0u,1u,{0,0,0,0},{0,0,0,0},false},
-        {glass,path::flag_singular,1u,{0,0,0,0},{0,0,0,0},false},
+        {glass,psycles::render::path_flag::singular,1u,{0,0,0,0},{0,0,0,0},false},
         {glass,history,0u,{0,0,0,0},{0,0,0,0},false},
         {glass,history,1u,{0,0,0,0},{.1f,.1f,0,0},true},
-        {glass,history|path::flag_singular,1u,{.08f,.27f,0,0},{.16f,.3f,0,0},true},
-        {metal,history|path::flag_transparent,1u,{.06f,.71f,0,0},{.12f,.71f,0,0},true},
+        {glass,history|psycles::render::path_flag::singular,1u,{.08f,.27f,0,0},{.16f,.3f,0,0},true},
+        {metal,history|psycles::render::path_flag::transparent,1u,{.06f,.71f,0,0},{.12f,.71f,0,0},true},
         {metal,history,1u,{.2999f,.3001f,0,0},{.3f,.3001f,0,0},true},
         {painted,history,1u,{.01f,.91f,0,0},{.1f,.91f,0,0},true},
         {plated,history,1u,{.05f,.11f,.149f,.15f},{.1f,.22f,.298f,.3f},true},

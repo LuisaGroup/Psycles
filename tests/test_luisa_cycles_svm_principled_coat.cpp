@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
@@ -193,7 +194,7 @@ inline constexpr std::uint32_t meta_stride = 9u;
     const shaders::PathState path_state{
         shaders::path_ray_visibility_camera |
             shaders::path_ray_visibility_diffuse,
-        shaders::path_ray_emission};
+        psycles::render::path_flag::emission};
     shaders::EvaluationResult result;
     shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
                            shaders::kernel_feature_node_emission, used,

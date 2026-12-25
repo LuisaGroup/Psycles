@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/core/constants.h>
 #include <psycles/platform/device_execution.h>
 #include "../lighting/links.h"
@@ -200,8 +201,8 @@ DirectLightTransportState emit_direct_light_nee(
           // covered by the same light-side estimator as a forward escape.
           $if(cand_photon_conn) {
             const auto parent = (sample.path_flags &
-                                 (integrators::transport::state::flag_caustic_receiver_parent |
-                                  integrators::transport::state::flag_caustic_caster_chain)) != 0u;
+                                 (path_flag::caustic_receiver_parent |
+                                  path_flag::caustic_caster_chain)) != 0u;
             const auto flags = lighting.surface.source_object_flags
                 ? *lighting.surface.source_object_flags
                 : config.scene->shader_runtime->objects->object_flag_buffer
@@ -247,10 +248,10 @@ DirectLightTransportState emit_direct_light_nee(
                 !lighting.surface.is_curve;
             const auto in_caster_chain =
                 (sample.path_flags &
-                 integrators::transport::state::flag_caustic_caster_chain) != 0u;
+                 path_flag::caustic_caster_chain) != 0u;
             const auto from_receiver_parent =
                 (sample.path_flags &
-                 integrators::transport::state::flag_caustic_receiver_parent) != 0u;
+                 path_flag::caustic_receiver_parent) != 0u;
             const auto sms_eligible =
                 (config.tracks_caustic_receivers() &&
                  lighting.shading.populated_surface)
@@ -385,7 +386,7 @@ DirectLightTransportState emit_direct_light_nee(
                   (picked.events & static_cast<unsigned>(scene::event_transmission)) != 0u;
               const UInt visibility = path::visibility_glossy |
                   select(0u, path::visibility_transmit, transmits);
-              const UInt flags = select(path::flag_reflect, 0u, transmits);
+              const UInt flags = select(path_flag::reflect, 0u, transmits);
               $if(light_shader_visible(direct_light.shader_flags, visibility, flags)) {
                 evaluation = picked;
               };

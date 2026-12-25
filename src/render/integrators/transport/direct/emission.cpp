@@ -1,5 +1,6 @@
 #include "../lighting/cylinder.h"
 #include "../../../shaders/context/transform.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/core/device/vector_math.h>
 #include "emission.h"
 #include "../../../shaders/context/emission.h"
@@ -272,7 +273,7 @@ public:
       // The shadow state's bounce counters are copied before surface scatter.
       // NODE_LIGHT_PATH performs the emission-ray +1 itself, exactly once.
       const shaders::PathState state{0u,
-                                 shaders::path_ray_emission,
+                                 path_flag::emission,
                                  task.path_depth,
                                  task.transparent_depth.cast<unsigned>(),
                                  task.diffuse_depth.cast<unsigned>(),

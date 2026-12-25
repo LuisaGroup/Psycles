@@ -4,6 +4,7 @@
 
 #include "basic.h"
 #include "allocation.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/closures/oren_nayar.h>
 
 #include <psycles/core/constants.h>
@@ -128,7 +129,7 @@ void transparent_setup(ShaderData &shader_data, const PathState &path_state,
       shader_data.flag |= shader_data_bsdf | shader_data_transparent;
       if (shader_data.closure != nullptr) {
         auto &pool = *shader_data.closure;
-        const Bool terminating = (path_state.flag & path_ray_terminate) != 0u;
+        const Bool terminating = (path_state.flag & path_flag::terminate) != 0u;
         $if(terminating) { pool.set_left(1u); };
         const auto allocated = pool.allocate(
             static_cast<std::uint32_t>(CLOSURE_BSDF_TRANSPARENT_ID), weight);

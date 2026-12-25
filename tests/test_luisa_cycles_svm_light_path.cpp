@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/compiler/svm/bytecode.h>
 #include <psycles/render/shaders/context/shader.h>
 
@@ -95,7 +96,7 @@ make_shader_data(Expr<std::uint32_t> flags, Expr<float> ray_length) noexcept {
                   shaders::path_ray_visibility_shadow_transparent |
                   shaders::path_ray_visibility_diffuse |
                   shaders::path_ray_visibility_volume_scatter,
-              shaders::path_ray_reflect | shaders::path_ray_emission,
+              psycles::render::path_flag::reflect | psycles::render::path_flag::emission,
               3u,
               4u,
               5u,
@@ -126,7 +127,7 @@ make_shader_data(Expr<std::uint32_t> flags, Expr<float> ray_length) noexcept {
             visibility = shaders::path_ray_visibility_shadow_opaque;
           };
           $if((index == 2u) | (index == 3u)) {
-            flags = shaders::path_ray_emission;
+            flags = psycles::render::path_flag::emission;
           };
           const auto shader_data = make_shader_data(0u, 1.0f);
           const shaders::PathState path_state{visibility, flags, 9u,  10u,

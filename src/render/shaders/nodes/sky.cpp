@@ -4,6 +4,7 @@
 
 #include "../context/evaluation.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/core/device/spherical.h>
 
 #include <array>
@@ -169,7 +170,7 @@ sky_radiance_nishita(Cursor &cursor, const KernelGlobals &kernel_globals,
   const auto draw_sun = (angular_diameter >= 0.0f) &
                         (sun_direction_angle < half_angular) &
                         (direction_elevation > earth_intersection_angle) &
-                        !(((path_state.flag & path_ray_importance_bake) != 0u) &
+                        !(((path_state.flag & path_flag::importance_bake) != 0u) &
                           kernel_globals.background_use_sun_guiding());
   $if(draw_sun) {
     const auto y =

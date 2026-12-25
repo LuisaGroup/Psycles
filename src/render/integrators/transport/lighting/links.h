@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../world/scene_data.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/state.h>
 
 namespace psycles::render::detail {
@@ -49,7 +50,7 @@ namespace psycles::render::detail {
     Float factor = 1.f;
     $if((visibility & path::visibility_diffuse) != 0u) { factor = w.x; }
     $elif(((visibility & path::visibility_glossy) != 0u) &
-          ((flags & path::flag_reflect) != 0u)) { factor = w.y; };
+          ((flags & path_flag::reflect) != 0u)) { factor = w.y; };
     return factor;
 }
 

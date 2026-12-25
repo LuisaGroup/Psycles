@@ -4,7 +4,7 @@
 #include <psycles/render/spectra/sample.h>
 #include <psycles/render/spectra/spectrum.h>
 
-#include <psycles/render/integrators/transport/state.h>
+#include <psycles/render/path_flags.h>
 #include "../shaders/closures/thin_film_fresnel.h"
 
 namespace psycles::render {
@@ -106,7 +106,7 @@ public:
         .pdfs = SampledSpectrum::from_scalar(swl4.pdfs.x),
         .secondary_terminated =
             (path_flags &
-             integrators::transport::state::flag_spectral_secondary_terminated) != 0u};
+             path_flag::spectral_collapsed) != 0u};
   }
 
   [[nodiscard]] SampledSpectrum to_eval_order(
@@ -123,7 +123,7 @@ public:
                         const SampledWavelengths &, UInt &path_flags,
                         Expr<float> hero_bsdf_weight) const noexcept override {
     throughput *= hero_bsdf_weight;
-    path_flags |= integrators::transport::state::flag_spectral_secondary_terminated;
+    path_flags |= path_flag::spectral_collapsed;
   }
 
   [[nodiscard]] Float update_rough_dispersion_mis(
@@ -491,7 +491,7 @@ public:
       Expr<float> u_lambda, Expr<std::uint32_t> path_flags) const noexcept override {
     auto swl = sample_wavelengths(u_lambda);
     swl.secondary_terminated =
-        (path_flags & integrators::transport::state::flag_spectral_secondary_terminated) !=
+        (path_flags & path_flag::spectral_collapsed) !=
         0u;
     return swl;
   }
@@ -513,7 +513,7 @@ public:
     $else {
       throughput *= hero_bsdf_weight;
       throughput.terminate_secondary();
-      path_flags |= integrators::transport::state::flag_spectral_secondary_terminated;
+      path_flags |= path_flag::spectral_collapsed;
     };
   }
 

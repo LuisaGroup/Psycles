@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "luisa_cycles_svm_test_kernel_globals.h"
@@ -163,7 +164,7 @@ inline constexpr std::uint32_t meta_stride = 8u;
     shaders::ClosurePool closures{8u};
     auto shader_data = make_shader_data(&closures);
     const shaders::PathState path_state{
-        shaders::path_ray_visibility_camera, shaders::path_ray_emission};
+        shaders::path_ray_visibility_camera, psycles::render::path_flag::emission};
     shaders::EvaluationResult result;
     shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
                            shaders::kernel_feature_node_emission, used,

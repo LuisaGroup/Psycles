@@ -1,6 +1,7 @@
 #include "cycles_surface_emission_fixture.h"
 #include "cycles_surface_emission_test_support.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
@@ -13,7 +14,6 @@ namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::surface_emission_fixture;
 namespace d = psycles::test_support::surface_emission;
-namespace path = psycles::render::integrators::transport::state;
 namespace closure = psycles::render::shaders::closure;
 
 struct Oracle {
@@ -168,8 +168,8 @@ bool run(const char *program, const char *backend) {
         const auto in = f::inputs[i];
         const auto flags = in.emission ? closure::runtime_emission : 0u;
         const auto path_flags = in.route == 0  ? 0u
-                                : in.route < 3 ? path::flag_surface_pass
-                                               : path::flag_volume_pass;
+                                : in.route < 3 ? psycles::render::path_flag::surface_pass
+                                               : psycles::render::path_flag::volume_pass;
         const auto depth = in.route == 0 ? 0u : in.route % 2 ? 1u : 3u;
         std::array<luisa::float4, f::film_lanes / 4> actual{};
         stream << film.copy_from(actual.data())

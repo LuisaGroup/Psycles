@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/spectra/value.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
@@ -32,7 +33,7 @@ template<typename Throughput>
     luisa::compute::Expr<std::uint32_t> path_flag) noexcept {
   using namespace luisa::compute;
   const Float probability = select(continuation_probability, 0.0f,
-      (path_flag & integrators::transport::state::flag_terminate_on_next_surface) != 0u);
+      (path_flag & path_flag::terminate_on_next_surface) != 0u);
   using Value = std::conditional_t<std::is_same_v<Throughput, SampledSpectrum>,
                                    SampledSpectrum, Float3>;
   Continuation<Value> result{

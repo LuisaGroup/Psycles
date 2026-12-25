@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/render/path_flags.h>
 #include "../context/evaluation.h"
 #include "derivatives.h"
 
@@ -206,9 +207,9 @@ void node_light_path(Cursor &cursor, Stack &stack,
         return select(0.0f, 1.0f,
                       (path_state.visibility & path_ray_visibility_glossy) != 0u);
       case NODE_LP_singular:
-        return select(0.0f, 1.0f, (path_state.flag & path_ray_singular) != 0u);
+        return select(0.0f, 1.0f, (path_state.flag & path_flag::singular) != 0u);
       case NODE_LP_reflection:
-        return select(0.0f, 1.0f, (path_state.flag & path_ray_reflect) != 0u);
+        return select(0.0f, 1.0f, (path_state.flag & path_flag::reflect) != 0u);
       case NODE_LP_transmission:
         return select(
             0.0f, 1.0f,
@@ -228,7 +229,7 @@ void node_light_path(Cursor &cursor, Stack &stack,
                select(0.0f, 1.0f,
                       ((path_state.visibility & path_ray_visibility_shadow) !=
                        0u) |
-                          ((path_state.flag & path_ray_emission) != 0u));
+                          ((path_state.flag & path_flag::emission) != 0u));
       }
       case NODE_LP_ray_transparent:
         return has_lp ? path_state.transparent_bounce.cast<float>()

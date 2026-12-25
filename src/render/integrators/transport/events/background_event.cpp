@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include "../../../sensors/film/light_pass.h"
 #include "../../../schedule/builder.h"
 #include "../lighting/links.h"
@@ -66,7 +67,7 @@ class BackgroundEventStageImpl final
         // receiver and continuing through at least one marked interface.
         // Directly visible worlds and specular camera paths stay with PT.
         if (config.photon_map && config.sppm.environment_only) {
-            world_visible &= (path_flags & integrators::transport::state::flag_caustic_caster_chain) == 0u;
+            world_visible &= (path_flags & path_flag::caustic_caster_chain) == 0u;
         }
         if (scene->has_receiver_links) {
             world_visible &= !excludes_light_path(*scene, scene->source_background_object_index,
@@ -91,7 +92,7 @@ class BackgroundEventStageImpl final
                 if (config.next_event_estimation && scene->has_shadow_links &&
                     (scene->background_shader_flags & shaders::shader_use_mis) != 0u) {
                     linked_delta = (path_depth > 0u) &
-                        ((path_flags & integrators::transport::state::flag_singular) != 0u) &
+                        ((path_flags & path_flag::singular) != 0u) &
                         uses_linked_shadows(*scene, scene->source_background_object_index);
                 }
                 $if(competing | linked_delta) {
@@ -202,8 +203,7 @@ class BackgroundEventStageImpl final
                          .transparent_background !=
                      0u) &
                     ((path_flags &
-                      integrators::transport::state::
-                          flag_transparent_background) !=
+                      path_flag::transparent_background) !=
                      0u);
                 $if(transparent_background_ray) {
                     sample.accumulate_transparency(sample.throughput_average());

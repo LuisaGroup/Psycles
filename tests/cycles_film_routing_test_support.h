@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/render/path_flags.h>
 #include "cycles_film_routing_fixture.h"
 #include "cycles_surface_emission_test_support.h"
 #include "../src/render/integrators/transport/direct/task.h"
@@ -13,11 +14,11 @@ namespace f = film_routing_fixture;
 
 inline unsigned path_flags(unsigned route) {
   return route == 0   ? 0u
-         : route == 1 ? psycles::render::integrators::transport::state::flag_surface_pass
-         : route == 2 ? psycles::render::integrators::transport::state::flag_volume_pass
-         : route == 3 ? psycles::render::integrators::transport::state::flag_any_pass
-                      : psycles::render::integrators::transport::state::flag_transparent |
-                            psycles::render::integrators::transport::state::flag_volume_primary_transmit;
+         : route == 1 ? psycles::render::path_flag::surface_pass
+         : route == 2 ? psycles::render::path_flag::volume_pass
+         : route == 3 ? psycles::render::path_flag::any_pass
+                      : psycles::render::path_flag::transparent |
+                            psycles::render::path_flag::volume_primary_transmit;
 }
 inline luisa::float3 rgb(f::RGB v) { return {v[0], v[1], v[2]}; }
 
@@ -73,7 +74,7 @@ inline void record(const PathKernelConfig &config,
     weights.write(1u, make_float4(task.glossy_weight, 0.0f));
     // Deferred shadow film must not observe these advanced main-path fields.
     sample.path_depth += 7u;
-    sample.path_flags ^= psycles::render::integrators::transport::state::flag_any_pass;
+    sample.path_flags ^= psycles::render::path_flag::any_pass;
     sample.path_diffuse_weight = make_float3(0.75f);
     sample.path_glossy_weight = make_float3(0.125f);
     const auto value = evaluator.contribution(task, contribution, parameters);

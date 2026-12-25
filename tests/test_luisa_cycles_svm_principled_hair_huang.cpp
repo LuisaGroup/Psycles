@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/compiler/svm/bytecode.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -231,7 +232,7 @@ template <std::size_t Capacity,
             select(shaders::path_ray_visibility_camera,
                    shaders::path_ray_visibility_diffuse, scenario == 2u);
         const auto path_flag =
-            select(0u, shaders::path_ray_terminate, scenario == 9u);
+            select(0u, psycles::render::path_flag::terminate, scenario == 9u);
         const shaders::PathState path_state{visibility, path_flag};
         shaders::EvaluationResult result;
         shaders::eval_nodes(

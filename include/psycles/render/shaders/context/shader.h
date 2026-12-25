@@ -102,7 +102,7 @@ inline constexpr std::uint32_t kernel_feature_node_mask_displacement =
     kernel_feature_node_voronoi_extra | kernel_feature_node_bump |
     kernel_feature_node_bump_state | kernel_feature_node_portal;
 
-/* Path visibility and path flags copied from Cycles 5.2.1 kernel/types.h. */
+// Ray visibility is shared with scene translation.
 using scene::abi::path_ray_visibility_camera;
 using scene::abi::path_ray_visibility_transmit;
 using scene::abi::path_ray_visibility_diffuse;
@@ -111,19 +111,6 @@ using scene::abi::path_ray_visibility_volume_scatter;
 using scene::abi::path_ray_visibility_shadow_opaque;
 using scene::abi::path_ray_visibility_shadow_transparent;
 using scene::abi::path_ray_visibility_shadow;
-
-inline constexpr std::uint32_t path_ray_reflect = 1u << 0u;
-inline constexpr std::uint32_t path_ray_singular = 1u << 1u;
-inline constexpr std::uint32_t path_ray_importance_bake = 1u << 3u;
-inline constexpr std::uint32_t path_ray_diffuse_ancestor = 1u << 4u;
-inline constexpr std::uint32_t path_ray_emission = 1u << 5u;
-inline constexpr std::uint32_t path_ray_terminate_on_next_surface = 1u << 10u;
-inline constexpr std::uint32_t path_ray_terminate_in_next_volume = 1u << 11u;
-inline constexpr std::uint32_t path_ray_terminate_after_transparent = 1u << 12u;
-inline constexpr std::uint32_t path_ray_terminate_after_volume = 1u << 13u;
-inline constexpr std::uint32_t path_ray_terminate =
-    path_ray_terminate_on_next_surface | path_ray_terminate_in_next_volume |
-    path_ray_terminate_after_transparent | path_ray_terminate_after_volume;
 
 /* Runtime ShaderData flags copied from Cycles 5.2.1 kernel/types.h. */
 inline constexpr std::uint32_t shader_data_backfacing = 1u << 0u;

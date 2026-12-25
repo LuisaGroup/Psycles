@@ -6,6 +6,7 @@
 
 #include "allocation.h"
 #include "basic.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/closures/oren_nayar.h>
 
 #include <psycles/core/device/vector_math.h>
@@ -113,7 +114,7 @@ void bssrdf_setup(ShaderData &shader_data, const PathState &path_state,
       Float3 diffuse_weight = make_float3(0.0f);
       const Bool burley_diffuse_ancestor =
           (type == static_cast<std::uint32_t>(CLOSURE_BSSRDF_BURLEY_ID)) &
-          ((path_state.flag & path_ray_diffuse_ancestor) != 0u);
+          ((path_state.flag & path_flag::diffuse_ancestor) != 0u);
       $if(burley_diffuse_ancestor) {
         channel_count = 0;
         diffuse_weight = weight;

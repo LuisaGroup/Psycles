@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "scatter.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/platform/device_execution.h>
 #include "../manifold/task.h"
@@ -139,8 +140,8 @@ void update_caustic_path_flags(PathSampleContext &sample,
          static_cast<std::uint32_t>(abi::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
     // A visible point owns all successive marked specular interfaces until
     // the first non-interface scatter. Transparent/null events leave it alone.
-    const auto parent_mask = path::flag_caustic_receiver_parent |
-                             path::flag_caustic_caster_chain;
+    const auto parent_mask = path_flag::caustic_receiver_parent |
+                             path_flag::caustic_caster_chain;
     const auto from_recv_or_chain = (prev_flags & parent_mask) != 0u;
     const auto specular_interface =
         ((label & (closure::label_glossy | closure::label_singular)) != 0u) &
@@ -156,20 +157,20 @@ void update_caustic_path_flags(PathSampleContext &sample,
     const auto enter_or_keep_chain =
         on_caster & from_recv_or_chain & eligible_bounce;
     const auto chosen = config.photon_map
-                            ? ((prev_flags & path::flag_photon_visible_point) != 0u)
+                            ? ((prev_flags & path_flag::photon_visible_point) != 0u)
                             : Bool{true};
     const auto enter_recv_parent =
         !enter_or_keep_chain & on_receiver & chosen &
         ((label & (closure::label_diffuse | closure::label_glossy)) != 0u) &
         ((label & closure::label_transmit) == 0u);
     sample.path_flags &=
-        ~(path::flag_caustic_receiver_parent | path::flag_caustic_caster_chain);
-    if (config.photon_map) { sample.path_flags &= ~path::flag_photon_visible_point; }
+        ~(path_flag::caustic_receiver_parent | path_flag::caustic_caster_chain);
+    if (config.photon_map) { sample.path_flags &= ~path_flag::photon_visible_point; }
     $if(enter_or_keep_chain) {
-      sample.path_flags |= path::flag_caustic_caster_chain;
+      sample.path_flags |= path_flag::caustic_caster_chain;
     }
     $elif(enter_recv_parent) {
-      sample.path_flags |= path::flag_caustic_receiver_parent;
+      sample.path_flags |= path_flag::caustic_receiver_parent;
     };
   };
 }
@@ -498,7 +499,7 @@ SurfaceScatterStage::Result commit_surface_continuation(
         prepared.spectral_terminated_secondary.has_value()) {
       $if(*prepared.spectral_terminated_secondary) {
         sample.path_flags |=
-            integrators::transport::state::flag_spectral_secondary_terminated;
+            path_flag::spectral_collapsed;
         sample.throughput.terminate_secondary();
       };
     }
@@ -747,7 +748,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
         if (spectral && !xyz3) {
           $if(*bsdf_term_sec) {
             sample.path_flags |=
-                integrators::transport::state::flag_spectral_secondary_terminated;
+                path_flag::spectral_collapsed;
             sample.throughput.terminate_secondary();
           };
         }

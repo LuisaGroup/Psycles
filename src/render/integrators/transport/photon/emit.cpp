@@ -13,6 +13,7 @@
 #include "../../../sensors/footprint.h"
 #include "../lighting/area.h"
 #include "../../../shaders/context/environment.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/lighting/background_sampling.h>
 #include "../volume/boundary.h"
 #include "../volume/shadow.h"
@@ -362,7 +363,7 @@ struct CasterChoice {
     const PathKernelConfig &path, const CausticsSpectralContext &ctx,
     const Var<RenderKernelParameters> &parameters, Float3 p, Float3 wi,
     UInt key, PhotonAttempt &attempt) noexcept {
-    const shaders::PathState state{0u, shaders::path_ray_emission};
+    const shaders::PathState state{0u, path_flag::emission};
     auto *miss = path.scene->virtual_texture_cache ? &attempt.vt : nullptr;
     if (ctx.swl) {
         return evaluate_environment_emission_spectral(
@@ -1067,9 +1068,7 @@ void CausticPhotonMap::compile_emitter(
         if (path.is_spectral() && (_scene->has_dispersive_materials || path.xyz3_force_collapse)) {
             // Share one wavelength with every eye path in this iteration.
             // Camera importance/PDF compensation is deferred to the merge.
-            task.path_flags |= path.spectrum->is_xyz3()
-                ? integrators::transport::state::flag_spectral_collapsed
-                : integrators::transport::state::flag_spectral_secondary_terminated;
+            task.path_flags |= path_flag::spectral_collapsed;
         }
         if (path.spectrum && path.spectrum->has_wavelength_state()) {
             task.u_lambda = path.sampler->sample_1d(iteration, parameters.seed ^ 0x51a7b9d3u, 0u);

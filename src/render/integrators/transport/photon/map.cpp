@@ -7,6 +7,7 @@
 #include "../../../sensors/film/accumulator.h"
 #include "../../../schedule/memory/vt/cache.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 
@@ -364,7 +365,7 @@ Float3 CausticPhotonMap::photon_radiance(PathSampleContext &sample,
 void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
     if (!_scene->has_caustics_receivers) { return; }
     auto &sample = lighting.bounce.sample;
-    sample.path_flags &= ~integrators::transport::state::flag_photon_visible_point;
+    sample.path_flags &= ~path_flag::photon_visible_point;
     const auto &s = lighting.surface;
     const auto &params = sample.invocation.parameters;
     const auto flags = s.source_object_flags
@@ -380,7 +381,7 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
         (sample.path_depth + 1u < params.max_bounces) &
         ((sample.transmission_depth < params.max_transmission_bounces) |
          (sample.glossy_depth < params.max_glossy_bounces))) {
-        sample.path_flags |= integrators::transport::state::flag_photon_visible_point;
+        sample.path_flags |= path_flag::photon_visible_point;
         const auto state = _buffers.progress->read(pixel);
         const auto p = s.hit_position;
         const auto radius = sqrt(state.y);
@@ -481,7 +482,7 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
             _buffers.matches->write(pixel, _buffers.matches->read(pixel) + m);
             const auto rgb = photon_radiance(sample, flux *
                 (1.f / (3.141592653589793f * state.y * float(_buffers.photons))));
-            const auto no_pass = (sample.path_flags & integrators::transport::state::flag_any_pass) == 0u;
+            const auto no_pass = (sample.path_flags & path_flag::any_pass) == 0u;
             const auto ratio = diff / max(diff + gloss, make_float3(1.e-30f));
             // Each pixel owns a single camera path in this iteration.
             if (_buffers.radiance) {
@@ -490,7 +491,7 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
             sample.accumulate_radiance(rgb);
             sample.accumulate_scattered_light_at_state(
                 rgb, select(sample.path_flags,
-                            sample.path_flags | integrators::transport::state::flag_surface_pass, no_pass),
+                            sample.path_flags | path_flag::surface_pass, no_pass),
                 select(sample.path_diffuse_weight, ratio, no_pass),
                 select(sample.path_glossy_weight, 1.f - ratio, no_pass), false);
         };

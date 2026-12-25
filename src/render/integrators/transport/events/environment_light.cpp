@@ -2,6 +2,7 @@
 #include "background_portal.h"
 #include "../../../shaders/context/environment.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/core/device/lookup3.h>
 
 #include <psycles/render/integrators/transport/lighting/background_sampling.h>
@@ -251,8 +252,8 @@ class PathEnvironmentLightComponent final
         const auto forward = evaluation == BackgroundEvaluation::forward;
         const shaders::PathState state{
             forward ? sample.path_visibility : UInt{0u},
-            forward ? sample.path_flags | shaders::path_ray_emission
-                    : UInt{shaders::path_ray_emission},
+            forward ? sample.path_flags | path_flag::emission
+                    : UInt{path_flag::emission},
             sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
             sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
         const auto lcg_state = core::device::lookup3::hash(
@@ -272,8 +273,8 @@ class PathEnvironmentLightComponent final
         const auto forward = evaluation == BackgroundEvaluation::forward;
         const shaders::PathState state{
             forward ? sample.path_visibility : UInt{0u},
-            forward ? sample.path_flags | shaders::path_ray_emission
-                    : UInt{shaders::path_ray_emission},
+            forward ? sample.path_flags | path_flag::emission
+                    : UInt{path_flag::emission},
             sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
             sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
         const auto lcg_state = core::device::lookup3::hash(

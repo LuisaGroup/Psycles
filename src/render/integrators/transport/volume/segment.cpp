@@ -1,4 +1,5 @@
 #include "../../../sensors/film/light_pass.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/spectra/value.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../../../schedule/builder.h"
@@ -224,8 +225,7 @@ class PathVolumeSegmentStageImpl final
         path_flags |=
             select(
                 0u,
-                integrators::transport::state::
-                    flag_volume_primary_transmit,
+                path_flag::volume_primary_transmit,
                 inside_volume &
                     (path_depth == 0u));
         const auto segment_start =
@@ -241,8 +241,7 @@ class PathVolumeSegmentStageImpl final
                 segment_start;
         const auto transport_terminate =
             (path_flags &
-             integrators::transport::state::
-                 flag_terminate) != 0u;
+             path_flag::terminate) != 0u;
         VolumeDirectLightProposal
             direct_proposal{
                 .emitter_kind =
@@ -771,9 +770,9 @@ class PathVolumeSegmentStageImpl final
             };
             if (invocation.config.photon_map) {
                 // A real volume event terminates any prior surface chain.
-                path_flags &= ~(integrators::transport::state::flag_caustic_receiver_parent |
-                                integrators::transport::state::flag_caustic_caster_chain |
-                                integrators::transport::state::flag_photon_visible_point);
+                path_flags &= ~(path_flag::caustic_receiver_parent |
+                                path_flag::caustic_caster_chain |
+                                path_flag::photon_visible_point);
                 if (invocation.config.sppm.volume) {
                     // Use the actual sampled collision with the channel,
                     // survival and distance weights, before advancing the ray.
@@ -785,7 +784,7 @@ class PathVolumeSegmentStageImpl final
                         VolumePhaseSet phases{_scratch.phases};
                         (void)volume_shader.evaluate(stack, collision_position, &phases);
                         invocation.config.photon_map->gather_volume(sample, collision_position, phases);
-                        path_flags |= integrators::transport::state::flag_caustic_receiver_parent;
+                        path_flags |= path_flag::caustic_receiver_parent;
                     };
                 }
             }

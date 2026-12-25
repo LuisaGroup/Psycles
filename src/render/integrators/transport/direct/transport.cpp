@@ -8,6 +8,7 @@
 #include "../../../schedule/transitions.h"
 #include "../volume/shadow.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/ray_differential.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
@@ -303,7 +304,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 const auto constant_spec = finalize_direct_light_sample_spectral(
                     config.light_transport.light_sample_roulette_weight,
                     local_unshadowed_spec, path_factor,
-                    (shadow_flags & integrators::transport::state::flag_spectral_secondary_terminated) != 0u,
+                    (shadow_flags & path_flag::spectral_collapsed) != 0u,
                     light_terminate_sample,
                     invocation.parameters.light_inv_rr_threshold);
                 *initial_spec = spec_select(weighted_spec, constant_spec,
@@ -400,11 +401,11 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 prepare_surface_shadow_pass(task, sample, transport);
                 if (may_collapse) {
                     task.path_flags |= shadow_flags &
-                        integrators::transport::state::flag_spectral_secondary_terminated;
+                        path_flag::spectral_collapsed;
                 }
                 if (_evaluator.photon_scene) {
                     $if(!transport.photon_connection) {
-                        task.path_flags &= ~integrators::transport::state::flag_photon_visible_point;
+                        task.path_flags &= ~path_flag::photon_visible_point;
                     };
                 }
                 task.ray_minimum = 0.0f;

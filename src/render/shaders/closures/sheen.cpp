@@ -6,6 +6,7 @@
 
 #include "allocation.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
@@ -116,7 +117,7 @@ Float3 principled_sheen_setup(const KernelGlobals &kernel_globals,
       ((sample_weight >= CLOSURE_WEIGHT_CUTOFF) |
        ((shader_data.flag & shader_data_is_volume_shader_eval) != 0u)) &
       (sample_weight > 0.0f);
-  const Bool emission_path = (path_state.flag & path_ray_emission) != 0u;
+  const Bool emission_path = (path_state.flag & path_flag::emission) != 0u;
 
   ClosurePool::Allocation allocated{.index = 0u, .valid = false};
   Bool setup_active = false;

@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include "cycles_shadow_queue_fixture.h"
 #include "../src/render/schedule/queues/direct_light_queue.h"
 #include "../src/render/schedule/transitions.h"
@@ -26,7 +27,7 @@ Var<DirectLightTaskCall> fixture_task(UInt id) {
   task.ray_maximum = 100.0f;
   task.source_object = scenario;
   task.pixel = id;
-  task.path_flags = psycles::render::integrators::transport::state::flag_surface_pass;
+  task.path_flags = psycles::render::path_flag::surface_pass;
   task.diffuse_weight = make_float3(1.0f);
   task.sample_index = id;
   task.transparent_depth = 3u;

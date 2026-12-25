@@ -1,5 +1,6 @@
 #include "population.h"
 #include "../../../shaders/closures/prepare.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/core/device/vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 
@@ -690,7 +691,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
       if ((_scene->shader_runtime->kernel_features &
            shaders::kernel_feature_subsurface) != 0u) {
         const auto subsurface_exit =
-            (path_state.flag & integrators::transport::state::flag_subsurface) != 0u;
+            (path_state.flag & path_flag::subsurface) != 0u;
         const auto material_evaluated = shaders::detail::surface_shader_material_eval_required(
             subsurface_exit, _shader_data->flag);
         $if(material_evaluated) { evaluate_material(); };

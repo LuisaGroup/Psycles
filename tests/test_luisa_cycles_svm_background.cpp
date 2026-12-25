@@ -6,6 +6,7 @@
 #include "../src/render/world/lights/environment.h"
 #include "psycles_kernel_bench_support.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/render/world/lights/background_distribution.h>
@@ -115,8 +116,8 @@ bool run(const char *program, const char *backend) {
       Float differential = d.w, time = p.w;
       const shaders::PathState state{
           mode == 0u ? s.x : UInt{0u},
-          (mode == 0u ? s.y : UInt{0u}) | shaders::path_ray_emission |
-              (mode == 2u ? shaders::path_ray_importance_bake : 0u),
+          (mode == 0u ? s.y : UInt{0u}) | psycles::render::path_flag::emission |
+              (mode == 2u ? psycles::render::path_flag::importance_bake : 0u),
           3u, 5u, 2u, 1u, 4u, 0u};
       Var<RenderKernelParameters> params;
       params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
@@ -259,7 +260,7 @@ bool run(const char *program, const char *backend) {
     Kernel1D kernel = [scene](BufferFloat4 out) {
       Var<RenderKernelParameters> params;
       params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
-      const shaders::PathState state{1u, shaders::path_ray_emission};
+      const shaders::PathState state{1u, psycles::render::path_flag::emission};
       const SceneKernelGlobals kg{scene, params, scene->camera.projection, true, true};
       out.write(0u, make_float4(evaluate_environment_emission(scene, params,
           make_float3(1.0f), make_float3(0.0f, 0.0f, 1.0f), 0.5f, 0.5f,

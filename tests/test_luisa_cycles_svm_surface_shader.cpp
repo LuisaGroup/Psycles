@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
@@ -201,7 +202,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         meta.write(24u, ordinary_shader_data.flag);
 
         constexpr auto terminating_flag =
-            shaders::path_ray_terminate_after_transparent;
+            psycles::render::path_flag::terminate_after_transparent;
         shaders::ClosurePool terminated_diffuse_pool{2u};
         shaders::closure::initialize(
             terminated_diffuse_pool,
@@ -241,7 +242,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         shaders::ClosurePool emission_pool{2u};
         shaders::closure::initialize(
             emission_pool, shaders::path_ray_visibility_camera,
-            shaders::path_ray_emission);
+            psycles::render::path_flag::emission);
         const auto emission_allocation = emission_pool.allocate(
             closure::type_diffuse, make_float3(1.0f));
         meta.write(32u, emission_pool.count());

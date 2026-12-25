@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include "light_pass.h"
 #include "film.h"
 #include "optional_light_passes.h"
@@ -21,7 +22,7 @@ void route_light_passes(Float3 contribution, UInt flags, Float3 diffuse,
     return select(light_pass_index(i), light_pass_index(d), direct);
   };
   auto scattered = [&] {
-    $if((flags & integrators::transport::state::flag_surface_pass) != 0u) {
+    $if((flags & path_flag::surface_pass) != 0u) {
       emit(select_pass(LightPassBuffer::glossy_direct, LightPassBuffer::glossy_indirect),
            glossy * contribution);
       const auto transmission = make_float3(1.0f) - diffuse - glossy;
@@ -30,12 +31,12 @@ void route_light_passes(Float3 contribution, UInt flags, Float3 diffuse,
       pass = select_pass(LightPassBuffer::diffuse_direct, LightPassBuffer::diffuse_indirect);
       contribution *= diffuse;
     }
-    $elif((flags & integrators::transport::state::flag_volume_pass) != 0u) {
+    $elif((flags & path_flag::volume_pass) != 0u) {
       pass = select_pass(LightPassBuffer::volume_direct, LightPassBuffer::volume_indirect);
     };
   };
   if (visible) {
-    $if((flags & integrators::transport::state::flag_any_pass) == 0u) { pass = light_pass_index(*visible); }
+    $if((flags & path_flag::any_pass) == 0u) { pass = light_pass_index(*visible); }
     $else { scattered(); };
   } else {
     scattered();

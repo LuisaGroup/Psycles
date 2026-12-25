@@ -1,4 +1,5 @@
 #include "eon_reference.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/shaders/closures/bssrdf.h"
@@ -298,7 +299,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
          << full_shader(burley, table, output, meta, 1u, 0u).dispatch(1u)
          << full_shader(small, table, output, meta, 2u, 0u).dispatch(1u)
          << full_shader(burley, table, output, meta, 3u,
-                        shaders::path_ray_diffuse_ancestor)
+                        psycles::render::path_flag::diffuse_ancestor)
                 .dispatch(1u)
          << full_shader(thin, table, output, meta, 4u, 0u).dispatch(1u)
          << exhausted_shader(skin, table, output, meta, 5u, 0u).dispatch(1u)

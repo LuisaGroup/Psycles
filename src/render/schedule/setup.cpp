@@ -1,4 +1,5 @@
 #include "../sensors/film/light_pass.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "builder.h"
@@ -326,20 +327,20 @@ UInt PathSampleContext::shader_ray_visibility() const noexcept {
 }
 
 Bool PathSampleContext::single_pass_recorded() const noexcept {
-    return (path_flags & integrators::transport::state::flag_single_pass_done) != 0u;
+    return (path_flags & path_flag::single_pass_done) != 0u;
 }
 
 Bool PathSampleContext::mis_competition_skipped() const noexcept {
-    return (path_flags & integrators::transport::state::flag_mis_skip) != 0u;
+    return (path_flags & path_flag::mis_skip) != 0u;
 }
 
 Bool PathSampleContext::terminate_after_transparent_requested() const noexcept {
     return (path_flags &
-            integrators::transport::state::flag_terminate_after_transparent) != 0u;
+            path_flag::terminate_after_transparent) != 0u;
 }
 
 Bool PathSampleContext::terminate_on_next_surface_requested() const noexcept {
-    return (path_flags & integrators::transport::state::flag_terminate_on_next_surface) !=
+    return (path_flags & path_flag::terminate_on_next_surface) !=
            0u;
 }
 
@@ -476,7 +477,7 @@ void PathSampleContext::record_surface_closure_count(
 [[nodiscard]] static integrators::transport::state::State initial_camera_path_state(
     UInt maximum) noexcept {
     auto state = integrators::transport::state::initial_state();
-    state.flag |= select(0u, integrators::transport::state::flag_terminate_after_transparent,
+    state.flag |= select(0u, path_flag::terminate_after_transparent,
                          maximum == 0u);
     return state;
 }
@@ -868,7 +869,7 @@ Bool PathSampleContext::spectral_secondary_terminated() const noexcept {
         return false;
     }
     return (path_flags &
-            integrators::transport::state::flag_spectral_secondary_terminated) != 0u;
+            path_flag::spectral_collapsed) != 0u;
 }
 
 SampledWavelengths PathSampleContext::effective_wavelengths() const noexcept {
@@ -1018,7 +1019,7 @@ PathSampleContext::analytic_light_shader(Var<LightGpu> light,
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
         const shaders::PathState state{
-            0u, shaders::path_ray_emission, path_depth, transparent_depth,
+            0u, path_flag::emission, path_depth, transparent_depth,
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
         result = evaluate_lamp_emission(
             invocation.config.scene, invocation.parameters,
@@ -1063,7 +1064,7 @@ PathSampleContext::analytic_light_shader_spectrum(
     auto result = spec.decode_illuminant_eval(make_float3(1.0f), swl);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
         const shaders::PathState state{
-            0u, shaders::path_ray_emission, path_depth, transparent_depth,
+            0u, path_flag::emission, path_depth, transparent_depth,
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
         result = evaluate_lamp_emission_spectral(
             invocation.config.scene, invocation.parameters,

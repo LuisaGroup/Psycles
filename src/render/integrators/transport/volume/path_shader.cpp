@@ -8,6 +8,7 @@
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/evaluation.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/compiler/translator.h>
 
 #include <algorithm>
@@ -108,7 +109,7 @@ void evaluate_volume_stack(
   if (sd.closure != nullptr) {
     sd.closure->reset();
     $if(((state.visibility & shaders::path_ray_visibility_shadow) != 0u) |
-        ((state.flag & (shaders::path_ray_terminate | shaders::path_ray_emission)) != 0u)) {
+        ((state.flag & (path_flag::terminate | path_flag::emission)) != 0u)) {
       sd.closure->set_left(0u);
     };
   }

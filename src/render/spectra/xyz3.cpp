@@ -4,7 +4,7 @@
 #include <psycles/render/spectra/sample.h>
 #include <psycles/render/spectra/spectrum.h>
 
-#include <psycles/render/integrators/transport/state.h>
+#include <psycles/render/path_flags.h>
 #include "../shaders/closures/thin_film_fresnel.h"
 
 namespace psycles::render {
@@ -118,7 +118,7 @@ public:
   [[nodiscard]] SampledWavelengths reconstruct_wavelengths_from_u(
       Expr<float> u_lambda, Expr<std::uint32_t> path_flags) const noexcept override {
     const Bool collapsed =
-        (path_flags & integrators::transport::state::flag_spectral_collapsed) != 0u;
+        (path_flags & path_flag::spectral_collapsed) != 0u;
     const auto decoded = spectra::xyz3_decode_u(u_lambda);
     const Float3 base_lambdas =
         spectra::sample_xyz3_lambdas(*_lut, decoded.u);
@@ -175,7 +175,7 @@ public:
       throughput =
           SampledSpectrum::from_vec3((t_h * cf * hero_bsdf_weight) * w_raw);
     };
-    path_flags |= integrators::transport::state::flag_spectral_collapsed;
+    path_flags |= path_flag::spectral_collapsed;
     if (state.pdf_ratio.has_value()) {
       *state.pdf_ratio = make_float3(1.0f);
     }

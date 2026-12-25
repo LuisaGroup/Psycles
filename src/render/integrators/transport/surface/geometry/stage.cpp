@@ -5,6 +5,7 @@
 #include "primitive.h"
 #include "../../../../shaders/context/evaluation.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/core/device/transform.h>
 
 #include <tuple>
@@ -51,7 +52,6 @@ public:
     const auto reflective_caustics = config.reflective_caustics;
     const auto refractive_caustics = config.refractive_caustics;
 
-  namespace path = integrators::transport::state;
   // A chain of delta interactions still transports the camera footprint.
   // Projected filtering and optional BSDF regularization both need the
   // persistent "any non-specular bounce" history. Track it independently of
@@ -60,11 +60,11 @@ public:
       (scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask &
        shaders::closure::scattering_mask) != 0ull;
   if (config.project_secondary_footprint || has_scattering) {
-    const Bool scattered = (path_depth > 0u) & ((sample.path_flags & path::flag_singular) == 0u);
-    sample.path_flags |= select(0u, path::flag_uncorrelated_footprint, scattered);
+    const Bool scattered = (path_depth > 0u) & ((sample.path_flags & path_flag::singular) == 0u);
+    sample.path_flags |= select(0u, path_flag::uncorrelated_footprint, scattered);
   }
   if (config.project_secondary_footprint) {
-    $if ((sample.path_flags & path::flag_uncorrelated_footprint) != 0u) {
+    $if ((sample.path_flags & path_flag::uncorrelated_footprint) != 0u) {
       const auto &p = kernel_parameters;
       const Float scale = config.camera.optics.ideal_projection
                               ? Float{p.camera_differential_scale}

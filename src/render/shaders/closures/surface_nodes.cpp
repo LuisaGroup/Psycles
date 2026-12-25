@@ -12,7 +12,7 @@
 
 #include <psycles/core/device/directions.h>
 #include <psycles/core/device/vector_math.h>
-#include <psycles/render/integrators/transport/state.h>
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/closures/closure.h>
 
 #include <luisa/dsl/sugar.h>
@@ -194,7 +194,7 @@ void node_scattering(Cursor &cursor,Stack &stack,Expr<unsigned> type,
         // GGX axes before deciding whether this closure is delta. Evaluation,
         // sampling and PDFs all consume the same, once-adjusted values.
         const Bool regularize=(cursor.byte(packed,3u)!=0u) &
-            ((path_flags & integrators::transport::state::flag_uncorrelated_footprint)!=0u);
+            ((path_flags & path_flag::uncorrelated_footprint)!=0u);
         const auto adjusted=[](Float a) {
             return select(a,clamp(2.f*a,.1f,.3f),a<.3f);
         };

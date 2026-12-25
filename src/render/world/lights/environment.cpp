@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/core/device/equal_area.h>
 #include <psycles/core/device/recording.h>
 #include "environment.h"
@@ -165,7 +166,7 @@ Float3 evaluate_background_importance(
         : background_bake_ray(
               u, v, scene->background_map_width, scene->background_map_height);
     const shaders::PathState state{
-        0u, shaders::path_ray_emission | shaders::path_ray_importance_bake};
+        0u, path_flag::emission | path_flag::importance_bake};
     const auto value = evaluate_environment_emission(
         scene, parameters, make_float3(0.0f), ray.direction, ray.differential,
         0.5f, state, 0u, BackgroundEvaluation::importance_bake,

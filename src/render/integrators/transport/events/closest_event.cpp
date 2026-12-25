@@ -1,6 +1,7 @@
 #include "../../../world/geometry/indexed_quad_access.h"
 #include "../lighting/cylinder.h"
 #include "../../../schedule/builder.h"
+#include <psycles/render/path_flags.h>
 #include <psycles/platform/device_execution.h>
 #include "../../../shaders/context/shader_identity.h"
 #include "../surface/geometry/curve_primitive.h"
@@ -101,7 +102,7 @@ class ClosestEventStageImpl final
                 (ray_visibility & camera_visibility) != 0u;
             const Bool had_transmission =
                 (path_flags &
-                 integrators::transport::state::flag_mis_had_transmission) != 0u;
+                 path_flag::mis_had_transmission) != 0u;
             const UInt excluded_light = excluded_analytic_light;
             const std::uint32_t type_mask =
                 scene->intersectable_light_type_mask;

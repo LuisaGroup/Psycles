@@ -3,6 +3,7 @@
 #include "../src/render/schedule/builder.h"
 #include "../src/render/schedule/transitions.h"
 
+#include <psycles/render/path_flags.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/render/samplers/sampler.h>
@@ -181,7 +182,7 @@ bool run(const char *program, const char *backend) {
         make_ray(make_float3(0), make_float3(0, 0, 1), 0.0f, f::maximum);
     sample.ray_source_object = f::initial_object;
     sample.ray_source_primitive = f::initial_primitive;
-    sample.path_flags = path::flag_mis_skip | path::flag_reflect;
+    sample.path_flags = psycles::render::path_flag::mis_skip | psycles::render::path_flag::reflect;
     sample.path_visibility =
         select(path::visibility_diffuse, path::visibility_camera, mode == 0);
     sample.path_rng_offset = f::rng_offset;

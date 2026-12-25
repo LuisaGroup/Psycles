@@ -1,3 +1,4 @@
+#include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "cycles_svm_light_emission_fixture.h"
@@ -102,7 +103,7 @@ auto make_kernel(bool has_storage, bool diagnose) {
             0xabcdu,
             pool ? &*pool : nullptr};
         const TableKernelGlobals kg{tables};
-        const shaders::PathState state{0u, shaders::path_ray_emission};
+        const shaders::PathState state{0u, psycles::render::path_flag::emission};
         const shaders::TransformState transforms{identity, identity, identity,
                                              identity};
         std::array<bool, NODE_NUM> used{};
@@ -185,7 +186,7 @@ bool production_lamp(Device &device, Stream &stream) {
     Var<render_detail::RenderKernelParameters> parameters;
     parameters.camera_transform = parameters.camera_inverse_transform =
         make_float4x4(1.0f);
-    const shaders::PathState state{0u, shaders::path_ray_emission};
+    const shaders::PathState state{0u, psycles::render::path_flag::emission};
     const auto emission = render_detail::evaluate_lamp_emission(
         scene, parameters, i, 0u, 0u, make_float3(0.0f),
         make_float3(0.0f, 0.0f, 1.0f),

@@ -70,6 +70,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/io/linear_light.h
     include/psycles/io/post_process.h
     include/psycles/io/progressive_pixel_probe.h
+    include/psycles/render/path_flags.h
     include/psycles/render/integrators/transport/dimensions.h
     include/psycles/render/integrators/transport/trace_comparison.h
     include/psycles/render/integrators/transport/trace_schema.h
