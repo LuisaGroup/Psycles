@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../../../samplers/pcg.h"
-#include "../bidir/traversal.h"
+#include "candidate.h"
 #include "../bidir/wavefront.h"
 #include "shift.h"
 #include "../../../sensors/raster_layout.h"
@@ -167,13 +167,7 @@ inline void restir_compile_init_aux_kernels(
       UInt tid = dispatch_x();
       $while(tid < n) {
         const auto sr = rays.read(tid);
-        Bool vis = true;
-        $if(sr.origin_tmax.w > 0.0f) {
-          const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
-          vis = restir_traverse_any_visible(
-              scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w);
-        };
-        $if(vis) {
+        $if(candidate_visible(scene, sr)) {
           const Float4 fw = fw_pl.read(tid);
           const UInt pix = as<luisa::uint>(sr.dir_pix.w);
           $if(fw.w < 0.0f) {
@@ -211,13 +205,7 @@ inline void restir_compile_init_aux_kernels(
       UInt tid = dispatch_x();
       $while(tid < n) {
         const auto sr = rays.read(tid);
-        Bool vis = true;
-        $if(sr.origin_tmax.w > 0.0f) {
-          const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
-          vis = restir_traverse_any_visible(
-              scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w);
-        };
-        $if(vis) {
+        $if(candidate_visible(scene, sr)) {
           const auto pl = payloads.read(tid);
           const UInt mode_flags = as<luisa::uint>(pl.L_tail_mode.w);
           const UInt mode = mode_flags & 0xfu;
@@ -237,21 +225,8 @@ inline void restir_compile_init_aux_kernels(
             bidir::wf_atomic_add_rgb3(direct_emit, pix, pl.F0_pdf.xyz());
           }
           $else {
-            Float4 gfw = gi_fw.read(pix);
-            Float wsum = gi_init_wsum.read(pix);
-            UInt grng = gi_init_rng.read(pix);
-            auto gg = gi_geom.read(pix);
-            Bool won = false;
-            restir_init_ris_update_soa(
-                gfw, wsum, grng, gg, pl.F0_pdf.xyz(), make_float3(0.0f), make_float3(0.0f),
-                make_float3(0.0f), make_float3(0.0f), make_float2(0.0f), 0.0f,
-                kInvalidId, kInvalidId, mode_flags >> 4u, as<luisa::uint>(pl.wo_seed.w), 0u, won);
-            gi_init_wsum.write(pix, wsum);
-            gi_init_rng.write(pix, grng);
-            $if(won) {
-              gi_fw.write(pix, gfw);
-              gi_geom.write(pix, gg);
-            };
+            commit_smooth(pix, pl.F0_pdf.xyz(), mode_flags >> 4u, as<luisa::uint>(pl.wo_seed.w),
+                          gi_fw, gi_geom, gi_init_wsum, gi_init_rng);
           };
         };
         tid += dispatch_size_x();
@@ -397,45 +372,7 @@ inline void restir_compile_init_aux_kernels(
       };
       $while(tid < n) {
         const auto r = rays.read(tid);
-        const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
-        Var<bidir::WfTraceHitGpu> ho{};
-        if (scene->curve_geometries.empty() && !is_cpu) {
-          auto sh = scene->accel->intersect(ray, {.visibility_mask = 0xffu});
-          $if(!sh->miss() & (r.skip_inst != kInvalidId) &
-              (sh.inst == r.skip_inst) & (sh.prim == r.skip_prim)) {
-            const auto ray2 = make_ray(r.origin, r.dir, sh.committed_ray_t + kRayEps, r.t_max);
-            sh = scene->accel->intersect(ray2, {.visibility_mask = 0xffu});
-          };
-          $if(sh->miss()) {
-            ho.hit = 0u;
-            ho.t = kInfDist;
-            ho.inst = kInvalidId;
-            ho.prim = kInvalidId;
-          }
-          $else {
-            ho.hit = 1u;
-            ho.t = sh.committed_ray_t;
-            ho.bary = sh.bary;
-            ho.inst = sh.inst;
-            ho.prim = sh.prim;
-          };
-        } else {
-          const auto q = bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim);
-          $if(q->miss()) {
-            ho.hit = 0u;
-            ho.t = kInfDist;
-            ho.inst = kInvalidId;
-            ho.prim = kInvalidId;
-          }
-          $else {
-            ho.hit = 1u;
-            ho.t = q->committed_ray_t;
-            ho.bary = q.bary;
-            ho.inst = q.inst;
-            ho.prim = q.prim;
-          };
-        }
-        hits.write(tid, ho);
+        hits.write(tid, trace_candidate(scene, r, is_cpu));
         tid += dispatch_size_x();
       };
     };

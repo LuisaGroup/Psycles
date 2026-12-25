@@ -1,0 +1,88 @@
+#pragma once
+
+#include "../bidir/traversal.h"
+#include "../bidir/wavefront.h"
+#include "shift.h"
+
+namespace psycles::render::detail::ris {
+
+// Keep the same self-intersection policy for the camera, the queue
+// reference and each continuation of an indirect candidate.
+[[nodiscard]] inline Var<bidir::WfTraceHitGpu> trace_candidate(
+    const std::shared_ptr<SceneData> &scene, const Var<bidir::WfTraceRayGpu> &r,
+    bool is_cpu) noexcept {
+  const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
+  Var<bidir::WfTraceHitGpu> ho{};
+  if (scene->curve_geometries.empty() && !is_cpu) {
+    auto sh = scene->accel->intersect(ray, {.visibility_mask = 0xffu});
+    $if(!sh->miss() & (r.skip_inst != kInvalidId) &
+        (sh.inst == r.skip_inst) & (sh.prim == r.skip_prim)) {
+      const auto ray2 = make_ray(r.origin, r.dir, sh.committed_ray_t + kRayEps, r.t_max);
+      sh = scene->accel->intersect(ray2, {.visibility_mask = 0xffu});
+    };
+    $if(sh->miss()) {
+      ho.hit = 0u;
+      ho.t = kInfDist;
+      ho.inst = kInvalidId;
+      ho.prim = kInvalidId;
+    }
+    $else {
+      ho.hit = 1u;
+      ho.t = sh.committed_ray_t;
+      ho.bary = sh.bary;
+      ho.inst = sh.inst;
+      ho.prim = sh.prim;
+    };
+  } else {
+    const auto q = bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim);
+    $if(q->miss()) {
+      ho.hit = 0u;
+      ho.t = kInfDist;
+      ho.inst = kInvalidId;
+      ho.prim = kInvalidId;
+    }
+    $else {
+      ho.hit = 1u;
+      ho.t = q->committed_ray_t;
+      ho.bary = q.bary;
+      ho.inst = q.inst;
+      ho.prim = q.prim;
+    };
+  }
+  return ho;
+}
+
+[[nodiscard]] inline Bool candidate_visible(
+    const std::shared_ptr<SceneData> &scene, const Var<RestirShadowRayGpu> &sr) noexcept {
+  Bool vis = true;
+  $if(sr.origin_tmax.w > 0.0f) {
+    const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
+    vis = restir_traverse_any_visible(
+        scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w);
+  };
+  return vis;
+}
+
+// A visible smooth-lobe sample updates this pixel before the next bounce.
+// The same update consumes a queued payload or a suspended shadow.
+inline void commit_smooth(UInt pix, Float3 contribution, UInt flags, UInt meta,
+                          BufferFloat4 &gi_fw, BufferVar<RestirGiGeomGpu> &gi_geom,
+                          BufferFloat &gi_init_wsum, BufferUInt &gi_init_rng) noexcept {
+  Float4 gfw = gi_fw.read(pix);
+  Float wsum = gi_init_wsum.read(pix);
+  UInt grng = gi_init_rng.read(pix);
+  auto gg = gi_geom.read(pix);
+  Bool won = false;
+  restir_init_ris_update_soa(
+      gfw, wsum, grng, gg, contribution, make_float3(0.0f), make_float3(0.0f),
+      make_float3(0.0f), make_float3(0.0f), make_float2(0.0f), 0.0f,
+      kInvalidId, kInvalidId, flags, meta, 0u, won);
+  gi_init_wsum.write(pix, wsum);
+  gi_init_rng.write(pix, grng);
+  $if(won) {
+    gi_fw.write(pix, gfw);
+    gi_geom.write(pix, gg);
+  };
+}
+
+} // namespace psycles::render::detail::ris
