@@ -1,5 +1,5 @@
 #include "context.h"
-#include <psycles/compiler/graph/closures.h>
+#include <psycles/compiler/graph/surfaces/layers.h>
 #include <psycles/compiler/graph/surfaces/layered_dielectric.h>
 
 namespace psycles::adapter::usd::graph::detail {
@@ -286,70 +286,28 @@ void BuildContext::bind_scalar_tinted_color(
     std::initializer_list<std::string_view> base_names,
     NodeId target_node,
     std::string_view target_socket) {
-    const auto *t_in = find_any_input(node, tint_names);
-    if (t_in == nullptr) {
-        static_cast<void>(graph.set_input(
-            target_node, std::string{target_socket},
-            SocketValue::color({1.0f, 1.0f, 1.0f})));
-        return;
-    }
-    if (const auto t_const = resolved_constant_float(node, tint_names)) {
-        if (*t_const <= 1.0e-5f) {
-            static_cast<void>(graph.set_input(
-                target_node, std::string{target_socket},
-                SocketValue::color({1.0f, 1.0f, 1.0f})));
-            return;
-        }
-        const auto mix = graph.add_node(
-            node_type::mix_color,
-            ops.unique_name(node.name + "_" + std::string{target_socket}));
-        static_cast<void>(
-            graph.set_property(mix, "BlendMode", SocketValue::string("MIX")));
-        static_cast<void>(
-            graph.set_property(mix, "ClampFactor", SocketValue::boolean(true)));
-        static_cast<void>(
-            graph.set_input(mix, "Factor",
-                            SocketValue::floating(std::clamp(*t_const, 0.0f, 1.0f))));
-        static_cast<void>(
-            graph.set_input(mix, "A", SocketValue::color({1.0f, 1.0f, 1.0f})));
-        bind_color_input(node, base_names, mix, "B",
-                         {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
-        static_cast<void>(graph.connect(
-            OutputRef{.node = mix, .socket = "Color"},
-            target_node, std::string{target_socket}));
-        return;
-    }
-    if (t_in->connection && has_resolvable_connection(node, tint_names)) {
-        if (const auto out =
-                lower_connection(*t_in->connection, ImageColorSpace::data)) {
+    ScalarSocket amount;
+    if (const auto tint = resolved_constant_float(node, tint_names)) {
+        amount.value = *tint <= 1.e-5f ? 0.f : *tint;
+    } else if (const auto *input = find_any_input(node, tint_names);
+               input && input->connection && has_resolvable_connection(node, tint_names)) {
+        if (const auto out = lower_connection(*input->connection, ImageColorSpace::data)) {
+            // A color output already encodes the tint. Only a scalar mixes with white.
             if (out->type == SocketType::color) {
-                static_cast<void>(graph.connect(
-                    out->ref, target_node, std::string{target_socket}));
+                static_cast<void>(graph.connect(out->ref, target_node, std::string{target_socket}));
                 return;
             }
-            const auto f_out = convert_output(
-                graph, *out, SocketType::floating, node.name + "_tint");
-            const auto mix = graph.add_node(
-                node_type::mix_color,
-                ops.unique_name(node.name + "_" + std::string{target_socket}));
-            static_cast<void>(
-                graph.set_property(mix, "BlendMode", SocketValue::string("MIX")));
-            static_cast<void>(
-                graph.set_property(mix, "ClampFactor", SocketValue::boolean(true)));
-            static_cast<void>(graph.connect(f_out.ref, mix, "Factor"));
-            static_cast<void>(
-                graph.set_input(mix, "A", SocketValue::color({1.0f, 1.0f, 1.0f})));
-            bind_color_input(node, base_names, mix, "B",
-                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
-            static_cast<void>(graph.connect(
-                OutputRef{.node = mix, .socket = "Color"},
-                target_node, std::string{target_socket}));
-            return;
+            amount.link = convert_output(
+                graph, *out, SocketType::floating, node.name + "_tint").ref;
         }
     }
-    static_cast<void>(graph.set_input(
-        target_node, std::string{target_socket},
-        SocketValue::color({1.0f, 1.0f, 1.0f})));
+    const auto tint = compiler::surfaces::tint_from_white(
+        ops, node.name + "_" + std::string{target_socket}, amount,
+        [&](NodeId id, std::string_view socket) {
+            bind_color_input(node, base_names, id, socket,
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+        });
+    static_cast<void>(tint.bind(graph, target_node, std::string{target_socket}));
 }
 
 [[nodiscard]] std::optional<OutputRef> BuildContext::lower_pxr_disney_bsdf(
@@ -387,17 +345,9 @@ void BuildContext::bind_scalar_tinted_color(
                 lower_connection(*sh_in->connection, ImageColorSpace::data)) {
             const auto flt = convert_output(
                 graph, *out, SocketType::floating, node.name + "_sh");
-            const auto mul = graph.add_node(
-                node_type::math, ops.unique_name(node.name + "_shw"));
-            static_cast<void>(graph.set_property(
-                mul, "Operation", SocketValue::string("MULTIPLY")));
-            static_cast<void>(graph.set_property(
-                mul, "Clamp", SocketValue::boolean(false)));
-            static_cast<void>(graph.connect(flt.ref, mul, "A"));
-            static_cast<void>(graph.set_input(
-                mul, "B", SocketValue::floating(kDisneySheenWeightScale)));
-            static_cast<void>(graph.connect(
-                OutputRef{.node = mul, .socket = "Value"}, pbr, "SheenWeight"));
+            const auto weight = ops.math(node.name + "_shw", "MULTIPLY",
+                                         flt.ref, 0.f, std::nullopt, kDisneySheenWeightScale);
+            static_cast<void>(graph.connect(weight, pbr, "SheenWeight"));
         } else {
             static_cast<void>(graph.set_input(
                 pbr, "SheenWeight", SocketValue::floating(0.0f)));
@@ -420,17 +370,9 @@ void BuildContext::bind_scalar_tinted_color(
                 lower_connection(*cc_in->connection, ImageColorSpace::data)) {
             const auto flt = convert_output(
                 graph, *out, SocketType::floating, node.name + "_ccg");
-            const auto sub = graph.add_node(
-                node_type::math, ops.unique_name(node.name + "_ccr"));
-            static_cast<void>(
-                graph.set_property(sub, "Operation", SocketValue::string("SUBTRACT")));
-            static_cast<void>(
-                graph.set_property(sub, "Clamp", SocketValue::boolean(true)));
-            static_cast<void>(
-                graph.set_input(sub, "A", SocketValue::floating(1.0f)));
-            static_cast<void>(graph.connect(flt.ref, sub, "B"));
-            static_cast<void>(graph.connect(
-                OutputRef{.node = sub, .socket = "Value"}, pbr, "CoatRoughness"));
+            const auto roughness = ops.math(node.name + "_ccr", "SUBTRACT",
+                                            std::nullopt, 1.f, flt.ref, 0.f, true);
+            static_cast<void>(graph.connect(roughness, pbr, "CoatRoughness"));
         }
     } else {
         static_cast<void>(graph.set_input(
@@ -461,63 +403,29 @@ void BuildContext::bind_scalar_tinted_color(
         }
     }
 
-    // Diffuse transmission -> blend Principled BSDF with Translucent BSDF
-    const auto dt_const = resolved_constant_float(node, {"diffTrans"});
-    const bool dt_dynamic =
-        !dt_const.has_value() && has_resolvable_connection(node, {"diffTrans"});
-    if ((dt_const && *dt_const > 1.0e-5f) || dt_dynamic) {
-        const auto trans = graph.add_node(
-            node_type::translucent_bsdf, ops.unique_name(node.name + "_trans"));
-        const bool has_tc =
-            has_resolvable_connection(node, {"transColor"}) ||
-            resolved_constant_vec3(node, {"transColor"}).has_value();
-        if (has_tc) {
-            bind_color_input(node, {"transColor"}, trans, "Color",
-                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
-        } else {
-            bind_color_input(node, {"baseColor"}, trans, "Color",
-                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
-        }
-        if (normal_ref) {
-            static_cast<void>(
-                graph.connect(*normal_ref, trans, "Normal"));
-        }
-        const auto mix = compiler::graph::make_mix(
-            graph, SocketType::closure, ops.unique_name(node.name + "_dtmix")).ref.node;
-        if (dt_const) {
-            static_cast<void>(graph.set_input(
-                mix, "Factor",
-                SocketValue::floating(std::clamp(*dt_const * 0.5f, 0.0f, 1.0f))));
-        } else {
-            const auto *dt_in = find_any_input(node, {"diffTrans"});
-            if (const auto out =
-                    lower_connection(*dt_in->connection, ImageColorSpace::data)) {
-                const auto flt = convert_output(
-                    graph, *out, SocketType::floating, node.name + "_dt");
-                const auto mul = graph.add_node(
-                    node_type::math, ops.unique_name(node.name + "_dthalf"));
-                static_cast<void>(graph.set_property(
-                    mul, "Operation", SocketValue::string("MULTIPLY")));
-                static_cast<void>(
-                    graph.set_property(mul, "Clamp", SocketValue::boolean(true)));
-                static_cast<void>(graph.connect(flt.ref, mul, "A"));
-                static_cast<void>(
-                    graph.set_input(mul, "B", SocketValue::floating(0.5f)));
-                static_cast<void>(graph.connect(
-                    OutputRef{.node = mul, .socket = "Value"}, mix, "Factor"));
-            } else {
-                static_cast<void>(graph.set_input(
-                    mix, "Factor", SocketValue::floating(0.0f)));
-            }
-        }
-        static_cast<void>(graph.connect(
-            OutputRef{.node = pbr, .socket = "Closure"}, mix, "A"));
-        static_cast<void>(graph.connect(
-            OutputRef{.node = trans, .socket = "Closure"}, mix, "B"));
-        return OutputRef{.node = mix, .socket = "Closure"};
+    const OutputRef base{pbr, "Closure"};
+    const auto amount = resolved_constant_float(node, {"diffTrans"});
+    if (amount ? !(*amount > 1.e-5f) : !has_resolvable_connection(node, {"diffTrans"})) {
+        return base;
     }
-
-    return OutputRef{.node = pbr, .socket = "Closure"};
+    const bool has_tint = has_resolvable_connection(node, {"transColor"}) ||
+                          resolved_constant_vec3(node, {"transColor"}).has_value();
+    return compiler::surfaces::mix_translucent(
+        ops, node.name, base, normal_ref,
+        [&](NodeId id, std::string_view socket) {
+            bind_color_input(node, {has_tint ? "transColor" : "baseColor"}, id, socket,
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+        },
+        [&]() -> ScalarSocket {
+            // PxrDisney assigns half the diffuse transmission control to the back side.
+            if (amount) { return {std::clamp(*amount * .5f, 0.f, 1.f)}; }
+            const auto *in = find_any_input(node, {"diffTrans"});
+            const auto out = lower_connection(*in->connection, ImageColorSpace::data);
+            if (!out) { return {}; }
+            const auto flt = convert_output(graph, *out, SocketType::floating, node.name + "_dt");
+            return {0.f, ops.math(node.name + "_dthalf", "MULTIPLY",
+                                 flt.ref, 0.f, std::nullopt, .5f, true)};
+        });
 }
 
 [[nodiscard]] std::optional<OutputRef> BuildContext::lower_pxr_surface(

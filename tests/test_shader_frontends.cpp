@@ -88,6 +88,50 @@ void check_world_branch(const psycles::scene::ShaderGraph &dual,
     expect(mix->inputs.at("Factor").source.value().socket == "IsCameraRay", "camera selection");
 }
 
+void check_translucent_layer() {
+    using namespace psycles::compiler;
+    using namespace psycles::scene;
+    MaterialDesc material;
+    material.name = "Translucent layer";
+    auto &g = material.shader;
+    graph::ValueBuilder ops{g};
+    const auto base = surfaces::diffuse(g, {});
+    const OutputRef normal{g.add_node(node_type::geometry), "Normal"};
+    const auto bind_color = [&](NodeId id, std::string_view socket) {
+        expect(g.set_input(id, std::string{socket}, SocketValue::color({.1f, .25f, .5f})),
+               "bind tint color");
+    };
+    const auto count = g.nodes().size();
+    const auto white = surfaces::tint_from_white(ops, "Unused", {}, bind_color);
+    expect(g.nodes().size() == count && white.literal() &&
+               *white.literal() == SocketValue::color({1.f, 1.f, 1.f}),
+           "zero tint should have no upstream nodes");
+    const auto strength = g.add_node(node_type::constant_float);
+    expect(g.set_input(strength, "Value", SocketValue::floating(.4f)), "tint amount");
+    const OutputRef linked{strength, "Value"};
+    const auto root = surfaces::mix_translucent(
+        ops, "Sheet", base, normal,
+        [&](NodeId id, std::string_view socket) {
+            const auto color = surfaces::tint_from_white(ops, "Tint", {0.f, linked}, bind_color);
+            expect(color.bind(g, id, std::string{socket}), "bind transmission tint");
+        },
+        [&] { return graph::ScalarSocket{1.f, linked}; });
+    g.set_root(ShaderDomain::surface, root);
+    const auto &mix = *g.find(root.node);
+    const auto &trans = *g.find(mix.inputs.at("B").source.value().node);
+    const auto &tint = *g.find(trans.inputs.at("Color").source.value().node);
+    expect(mix.type == node_type::mix_closure && mix.inputs.at("A").source == base &&
+               mix.inputs.at("Factor").source == linked &&
+               trans.type == node_type::translucent_bsdf && trans.inputs.at("Normal").source == normal,
+           "translucent layer branch order, weight and normal");
+    expect(tint.type == node_type::mix_color && tint.inputs.at("Factor").source == linked &&
+               tint.properties.at("ClampFactor") == SocketValue::boolean(true) &&
+               tint.inputs.at("A").value == SocketValue::color({1.f, 1.f, 1.f}) &&
+               tint.inputs.at("B").value == SocketValue::color({.1f, .25f, .5f}),
+           "translucent tint weight and order");
+    compile_to_svm(material);
+}
+
 void check_layered_dielectric() {
     using namespace psycles::compiler;
     using namespace psycles::scene;
@@ -174,6 +218,7 @@ int main() {
     using psycles::Vec2f;
     using psycles::Vec3f;
 
+    check_translucent_layer();
     check_layered_dielectric();
 
     // 1. Default registry includes DirectMaterialBuilder and usd_graph::MaterialBuilder,
