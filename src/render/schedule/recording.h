@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/platform/recording.h>
-#include <psycles/render/dsl/recording_options.h>
+#include <psycles/render/schedule/recording_options.h>
 
 namespace psycles::render {
 

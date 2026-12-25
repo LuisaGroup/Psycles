@@ -20,9 +20,8 @@ HOST = {
     "render/shaders/nodes": {"core", "scene"},
     "render/spectra": {"core", "scene"},
     "platform": {"core"},
-    "render/dsl": {"core"},
     "render/schedule": {"core", "scene", "platform", "render/integrators/transport",
-                        "render/dsl", "render/schedule/memory"},
+                        "render/schedule/memory"},
     "render/schedule/memory": {"core", "scene", "render/schedule"},
     "render/integrators/transport": {"core", "scene"},
     "render/sensors": {"core", "scene"},
@@ -32,7 +31,7 @@ HOST = {
 DEVICE_COMPILER = ("compiler/direct/", "compiler/lowering/",
                    "compiler/osl/device/", "compiler/svm/device/")
 RENDER_OWNERS = {
-    "dsl", "integrators", "lenses", "lights", "samplers",
+    "integrators", "lenses", "lights", "samplers",
     "schedule", "sensors", "shaders", "spectra", "surfaces",
     "volumes", "world",
 }

@@ -1,7 +1,7 @@
 #include "pass_accessor.h"
 #include "light_pass.h"
 #include "optional_light_passes.h"
-#include "../../dsl/bindings.h"
+#include "../../../platform/device_bindings.h"
 
 #include <psycles/core/parallel.h>
 #include <psycles/platform/cost_model.h>
@@ -14,6 +14,8 @@
 #include <type_traits>
 
 namespace psycles::render::detail {
+
+using namespace platform::bindings;
 using scene::PassKind;
 
 namespace {

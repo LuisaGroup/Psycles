@@ -67,7 +67,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
     include/psycles/platform/device_options.h
-    include/psycles/render/dsl/recording_options.h
+    include/psycles/render/schedule/recording_options.h
     include/psycles/render/schedule/diagnostics.h
     include/psycles/render/schedule/engine_config.h
     include/psycles/render/schedule/tuning.h
@@ -112,11 +112,11 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/device_execution.h
         include/psycles/platform/device_feature_dsl.h
         include/psycles/platform/device_features.h
+        include/psycles/platform/device_types.h
         include/psycles/platform/directions.h
         include/psycles/platform/disk.h
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_div.h
-        include/psycles/render/dsl/types.h
         include/psycles/platform/fast_math.h
         include/psycles/platform/recording.h
         include/psycles/platform/frame.h

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../dsl/recording.h"
+#include "../../schedule/recording.h"
 #include <luisa/dsl/sugar.h>
 #include <psycles/scene/render.h>
 #include <psycles/render/volumes/volume_guiding.h>

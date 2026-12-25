@@ -10,11 +10,13 @@
 
 #include <psycles/render/lights/spherical_geometry.h>
 
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::render::shaders::nishita {
+
+using namespace platform::device_types;
 
 // Luisa DSL lowering of Blender 4.5.10's Cycles Nishita sky
 // precomputation. Constants, quadrature, spectral accumulation, LUT layout,

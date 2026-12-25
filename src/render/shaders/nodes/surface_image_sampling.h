@@ -1,8 +1,10 @@
 #pragma once
 
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 
 namespace psycles::render::detail {
+
+using namespace platform::device_types;
 
 // Canonical Cycles Image Texture post-filter transform. Keeping this as one
 // operation prevents ordinary and BOX projections from drifting in alpha and

@@ -11,7 +11,7 @@
 #include <string>
 
 #include <psycles/platform/device_options.h>
-#include <psycles/render/dsl/recording_options.h>
+#include <psycles/render/schedule/recording_options.h>
 #include <psycles/render/schedule/memory/options.h>
 
 namespace psycles::render {

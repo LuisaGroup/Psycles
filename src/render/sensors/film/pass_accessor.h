@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/dsl/recording_options.h>
+#include <psycles/render/schedule/recording_options.h>
 
 #include <cstddef>
 #include <cstdint>

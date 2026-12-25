@@ -5,7 +5,7 @@
 #endif
 
 #include <psycles/platform/recording.h>
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -16,6 +16,8 @@
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::render::shaders::noise {
+
+using namespace platform::device_types;
 
 // This is a Luisa DSL lowering of Blender 5.2.1 Cycles' SVM Noise
 // Texture. The hash, Perlin gradients, output scales, fractal recurrence,

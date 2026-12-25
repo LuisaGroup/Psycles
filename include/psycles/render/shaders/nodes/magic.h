@@ -6,9 +6,11 @@
 
 #include <cstdint>
 
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 
 namespace psycles::render::shaders::magic {
+
+using namespace platform::device_types;
 
 inline constexpr std::uint32_t maximum_depth = 10u;
 

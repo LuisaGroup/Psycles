@@ -2,7 +2,7 @@
 #include "film.h"
 #include "optional_light_passes.h"
 
-#include "../../dsl/recording.h"
+#include "../../schedule/recording.h"
 
 #include <utility>
 

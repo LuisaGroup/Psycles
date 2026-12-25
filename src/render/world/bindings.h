@@ -1,7 +1,7 @@
 #pragma once
 
 #include "types.h"
-#include "../dsl/bindings.h"
+#include "../../platform/device_bindings.h"
 
 #include <psycles/scene/render.h>
 #include <psycles/render/integrators/transport/state.h>
@@ -13,6 +13,8 @@
 #include <vector>
 
 namespace psycles::render::detail {
+
+using namespace platform::bindings;
 
 using scene::CameraDesc;
 using scene::CameraProjection;

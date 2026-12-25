@@ -4,12 +4,14 @@
 #error "Include <psycles/render/volumes/coefficients.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 #include <psycles/render/spectra/value.h>
 
 #include <optional>
 
 namespace psycles::render {
+
+using namespace platform::device_types;
 
 class SpectrumInstance;
 

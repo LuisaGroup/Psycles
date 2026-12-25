@@ -8,11 +8,13 @@
 #include <vector>
 
 #include <cstdint>
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::render::shaders::color {
+
+using namespace platform::device_types;
 
 // Blender 5.2.1 Cycles tables from intern/cycles/kernel/tables.h. These are
 // deliberately device constants in the Luisa AST, not host-evaluated shader

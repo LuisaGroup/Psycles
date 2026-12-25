@@ -7,12 +7,14 @@
 #include <cstdint>
 #include <optional>
 
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 #include <psycles/scene/abi.h>
 #include <psycles/scene/surface.h>
 #include <psycles/render/spectra/spectrum.h>
 
 namespace psycles::render {
+
+using namespace platform::device_types;
 
 using scene::event_diffuse;
 using scene::event_glossy;

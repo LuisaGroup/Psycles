@@ -1,13 +1,15 @@
 #pragma once
 
 #include "../types.h"
-#include "../../dsl/bindings.h"
+#include "../../../platform/device_bindings.h"
 
 #include <cstdint>
 #include <optional>
 #include <vector>
 
 namespace psycles::render::detail {
+
+using namespace platform::bindings;
 
 [[nodiscard]] inline constexpr luisa::compute::AccelOption
 static_scene_accel_option() noexcept {

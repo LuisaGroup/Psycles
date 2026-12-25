@@ -1,5 +1,7 @@
 #pragma once
 
+#include <psycles/platform/device_types.h>
+
 #include <luisa/core/basic_types.h>
 #include <luisa/core/stl/vector.h>
 #include <luisa/dsl/builtin.h>
@@ -19,13 +21,14 @@
 #include <luisa/runtime/shader.h>
 #include <luisa/runtime/stream.h>
 
-namespace psycles::render::detail {
+namespace psycles::platform::bindings {
+
+using namespace device_types;
 
 using luisa::compute::Accel;
 using luisa::compute::AccelVar;
 using luisa::compute::BindlessArray;
 using luisa::compute::BindlessVar;
-using luisa::compute::Bool;
 using luisa::compute::Buffer;
 using luisa::compute::BufferFloat;
 using luisa::compute::BufferFloat3;
@@ -39,11 +42,6 @@ using luisa::compute::def;
 using luisa::compute::dispatch_id;
 using luisa::compute::dispatch_x;
 using luisa::compute::dot;
-using luisa::compute::Expr;
-using luisa::compute::Float;
-using luisa::compute::Float2;
-using luisa::compute::Float3;
-using luisa::compute::Float4;
 using luisa::compute::Image;
 using luisa::compute::ImageFloat;
 using luisa::compute::Int;
@@ -51,9 +49,6 @@ using luisa::compute::inverse;
 using luisa::compute::Kernel1D;
 using luisa::compute::Kernel2D;
 using luisa::compute::length_squared;
-using luisa::compute::make_float2;
-using luisa::compute::make_float3;
-using luisa::compute::make_float4;
 using luisa::compute::make_float4x4;
 using luisa::compute::make_ray;
 using luisa::compute::make_uint2;
@@ -71,8 +66,7 @@ using luisa::compute::synchronize;
 using luisa::compute::transpose;
 using luisa::compute::Triangle;
 using luisa::compute::triangle_interpolate;
-using luisa::compute::UInt;
 using luisa::compute::UInt2;
 using luisa::compute::Var;
 
-}// namespace psycles::render::detail
+}// namespace psycles::platform::bindings

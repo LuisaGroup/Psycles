@@ -28,13 +28,12 @@ directory shared by both trees unless the public column says otherwise.
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
 | `compiler/lowering` | Translator strategy | Shared translator selection and lowering strategy |
 | `compiler/osl` | Script binding | Host bindings and separate device AST translation |
-| `platform` | Portable device options, probes, DSL vector and sampling operations | `Psycles::platform` owns recording state, transforms, numerical intrinsics, storage and OS memory queries |
+| `platform` | Portable device options, probes, DSL types, vector and sampling operations | `Psycles::platform` owns recording state, transforms, numerical intrinsics, storage and OS memory queries |
 
 | Directory under `render/` | Public surface | Implementation ownership |
 |---|---|---|
-| `dsl` | Portable recording options and device types | Bind immutable recording choices to the current shader graph |
 | `world` | Private | Prepare and update geometry, instances, resources and acceleration structures |
-| `schedule` | Engine, host configuration, diagnostics and scheduler policies | Select an execution mode and manage submission, tiles and retries |
+| `schedule` | Engine, recording options, diagnostics and scheduler policies | Select an execution mode and manage submission, tiles and retries |
 | `schedule/coro`, `schedule/queues` | Private | Frames, continuations, compaction, ordering, storage and dispatch |
 | `schedule/memory` | Portable OOC and VT options and the memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses |
 | `integrators` | Host plugin contract | Estimators, phase boundaries and a standalone NRC reference entry |

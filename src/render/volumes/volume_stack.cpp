@@ -1,6 +1,6 @@
 #include <psycles/render/volumes/volume_stack.h>
 
-#include "../dsl/recording.h"
+#include "../schedule/recording.h"
 
 #include <algorithm>
 

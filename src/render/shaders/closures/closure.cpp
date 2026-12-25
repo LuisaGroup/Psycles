@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "closure_layout.h"
-#include "../../dsl/recording.h"
+#include "../../schedule/recording.h"
 #include "../../../platform/expression.h"
 
 #include <psycles/render/shaders/closures/closure.h>

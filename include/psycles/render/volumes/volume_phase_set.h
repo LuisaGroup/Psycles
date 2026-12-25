@@ -9,12 +9,14 @@
 #include <optional>
 
 #include <psycles/render/volumes/volume_phase.h>
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 
 #include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>
 
 namespace psycles::render {
+
+using namespace platform::device_types;
 
 namespace shaders { class ClosurePool; }
 

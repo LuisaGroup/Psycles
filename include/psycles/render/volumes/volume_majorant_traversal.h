@@ -4,10 +4,12 @@
 #error "Include <psycles/render/volumes/volume_majorant_traversal.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 #include <psycles/render/volumes/volume_majorant_hierarchy.h>
 
 namespace psycles::render {
+
+using namespace platform::device_types;
 
 class VolumeMajorantOverlapTraversal;
 

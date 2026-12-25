@@ -5,9 +5,11 @@
 #endif
 
 #include <cstdint>
-#include <psycles/render/dsl/types.h>
+#include <psycles/platform/device_types.h>
 
 namespace psycles::render::shaders::gabor {
+
+using namespace platform::device_types;
 
 // Direct Luisa DSL projection of Cycles 5.2.1's SVM Gabor evaluator. The
 // components are Value, Phase, and Intensity in Cycles output order.
