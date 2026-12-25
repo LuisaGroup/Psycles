@@ -107,6 +107,13 @@ lowers a script to a Luisa XIR callable for both direct JIT and bytecode VM.
 [The runtime](../src/render/shaders/osl/script.cpp) passes shader globals,
 writes numeric results and sends closure entries to a surface or volume consumer.
 
+A script can expose several closure sockets. Each linked closure has its own
+graph leaf and Mix weight. Repeated uses of a socket share the leaf. Numeric
+outputs stay together, with no closure list when only values are requested.
+The selected output name participates in the callable cache key. Straight-line
+closure expressions have per-output storage bounds. For unknown control flow
+the compiler conservatively checks the entire script.
+
 The [graph budget](../src/compiler/graph/closure_budget.cpp) counts each
 finalized node once. `total` includes worst-case volume stack use and
 `surface` bounds surface storage independently. A script's absorption and

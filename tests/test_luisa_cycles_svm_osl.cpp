@@ -591,6 +591,71 @@ void test_phase_closures(Device &device, Stream &stream, compiler::SvmBackendStr
   }
 }
 
+void test_named_volume_outputs(Device &device, Stream &stream, compiler::SvmBackendStrategy strategy) {
+  // One numeric factor drives a Mix of two different closure outputs on
+  // the same node. Neither the bright emission nor the surface is connected.
+  scene::ShaderGraph graph;
+  const compiler::osl::ScriptNode script{
+      .name = "separate_media",
+      .bytecode = R"oso(OpenShadingLanguage 1.00
+shader separate_media
+oparam	float	Factor	0
+oparam	closure color	Fog
+oparam	closure color	Absorb
+oparam	closure color	Glow
+oparam	closure color	Surface
+const	float	ratio	0.75
+const	float	anisotropy	0.25
+const	string	hg	"henyey_greenstein"
+const	string	a	"absorption"
+const	string	e	"emission"
+const	string	t	"transparent"
+const	color	sigma_s	0.5 0.25 0.125
+const	color	sigma_a	0.125 0.25 0.5
+const	color	bright	8 4 2
+code ___main___
+	assign		Factor ratio
+	closure		Fog hg anisotropy
+	mul		Fog Fog sigma_s
+	closure		Absorb a
+	mul		Absorb Absorb sigma_a
+	closure		Glow e
+	mul		Glow Glow bright
+	closure		Surface t
+end
+)oso",
+      .inputs = {},
+      .outputs = {{"Factor", scene::SocketType::floating},
+                  {"Fog", scene::SocketType::volume_closure},
+                  {"Absorb", scene::SocketType::volume_closure},
+                  {"Glow", scene::SocketType::closure},
+                  {"Surface", scene::SocketType::closure}},
+      .strings = {}};
+  const auto node = script.add_to(graph, "OSL");
+  const auto mix = graph.add_node(compiler::node_type::mix_volume, "Weighted outputs");
+  require(graph.connect({node, "Fog"}, mix, "A") &&
+              graph.connect({node, "Absorb"}, mix, "B") &&
+              graph.connect({node, "Factor"}, mix, "Factor"),
+          "cannot connect named OSL outputs");
+  graph.set_root(scene::ShaderDomain::volume, scene::OutputRef{mix, "Volume"});
+
+  const auto result = evaluate_volume(device, stream, strategy, graph, nullptr);
+  for (unsigned lane = 0; lane < 4u; ++lane) {
+    const auto *v = result.data() + lane * 7u;
+    const float density = lane == 0u ? 1.f : 2.f;
+    const bool stored = lane != 2u;
+    require(near_f3(v[0].xyz(), luisa::float3{0.21875f, 0.25f, 0.40625f} * density, 2.e-6f) &&
+                v[0].w == (stored ? 1.f : 0.f),
+            "each named output needs its own Mix weight");
+    require(near_f3(v[1].xyz(), luisa::float3{0.f}, 2.e-6f) &&
+                !(static_cast<unsigned>(v[1].w) & shaders::shader_data_emission),
+            "unconnected OSL emission reached the volume");
+    require(near_f3(v[2].xyz(), luisa::float3{0.125f, 0.0625f, 0.03125f} *
+                    (stored ? density : 0.f), 2.e-6f) && v[2].w == (stored ? 0.25f : 0.f),
+            "unconnected closure changed phase storage");
+  }
+}
+
 void test_volume_closures(Device &device, Stream &stream, compiler::SvmBackendStrategy strategy) {
   const scene::ShaderColorSpace cs{};
   render::SpectrumCache cache{device, stream, cs};
@@ -1294,6 +1359,7 @@ int main(int argc, char **argv) {
                 << "] closures_and_mix_weight passed\n";
       test_volume_closures(device, stream, strategy);
       test_phase_closures(device, stream, strategy);
+      test_named_volume_outputs(device, stream, strategy);
       std::cout << "[" << backend << "/" << sname
                 << "] volume_closures RGB and hero_4 passed\n";
       test_transform_backfacing_raytype(device, stream, strategy);
