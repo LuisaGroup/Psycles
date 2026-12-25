@@ -1,4 +1,5 @@
 #include "../src/render/shaders/context/shader_identity.h"
+#include <psycles/core/transform.h>
 #include "../src/render/world/displacement_plan.h"
 #include "../src/render/world/geometry.h"
 
@@ -27,10 +28,6 @@ using psycles::render::detail::
     world_triangle_area;
 using psycles::render::detail::
     build_cycles_instance_intersection_plan;
-using psycles::render::detail::
-    cycles_inverse_transform;
-using psycles::render::detail::
-    cycles_transform_point;
 using psycles::render::detail::
     make_cycles_mesh_displacement_plan;
 
@@ -334,9 +331,9 @@ void test_cycles_intersection_representation_plan() {
         "BSSRDF, displacement, or subdivision transform gate diverged");
 
     const auto point = Vec3f{0.125f, -0.5f, 2.0f};
-    const auto world = cycles_transform_point(transform, point);
-    const auto round_trip = cycles_transform_point(
-        cycles_inverse_transform(transform), world);
+    const auto world = psycles::core::transform::point(transform, point);
+    const auto round_trip = psycles::core::transform::point(
+        psycles::core::transform::inverse_affine_by_division(transform), world);
     require(
         std::abs(round_trip.x - point.x) < 1.0e-6f &&
             std::abs(round_trip.y - point.y) < 1.0e-6f &&
@@ -353,14 +350,14 @@ void test_cycles_intersection_representation_plan() {
         4.0f, -5.0f, 6.0f, 1.0f};
     const auto reflected_point = Vec3f{1.0f, 2.0f, 3.0f};
     const auto reflected_world =
-        cycles_transform_point(reflected, reflected_point);
+        psycles::core::transform::point(reflected, reflected_point);
     require(
         reflected_world.x == 6.0f &&
             reflected_world.y == -3.0f &&
             reflected_world.z == 15.0f,
         "Cycles affine transform changed matrix convention or handedness");
-    const auto reflected_round_trip = cycles_transform_point(
-        cycles_inverse_transform(reflected), reflected_world);
+    const auto reflected_round_trip = psycles::core::transform::point(
+        psycles::core::transform::inverse_affine_by_division(reflected), reflected_world);
     require(
         std::abs(reflected_round_trip.x - reflected_point.x) < 1.0e-6f &&
             std::abs(reflected_round_trip.y - reflected_point.y) < 1.0e-6f &&

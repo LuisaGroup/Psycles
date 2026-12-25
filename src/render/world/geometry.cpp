@@ -1,4 +1,5 @@
 #include "geometry.h"
+#include <psycles/core/transform.h>
 
 #include <algorithm>
 #include <cmath>
@@ -156,24 +157,6 @@ void include_geometry_material_slot_image(
     return false;
 }
 
-[[nodiscard]] Vec3f cross(Vec3f a, Vec3f b) noexcept {
-    return {
-        a.y * b.z - a.z * b.y,
-        a.z * b.x - a.x * b.z,
-        a.x * b.y - a.y * b.x};
-}
-
-[[nodiscard]] float dot(Vec3f a, Vec3f b) noexcept {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-[[nodiscard]] Vec3f divide(Vec3f value, float denominator) noexcept {
-    return {
-        value.x / denominator,
-        value.y / denominator,
-        value.z / denominator};
-}
-
 [[nodiscard]] bool material_blocks_static_transform(
     const scene::SceneSnapshot &scene,
     scene::MaterialId material,
@@ -185,28 +168,6 @@ void include_geometry_material_slot_image(
     return iter != scene.materials.end() &&
            scene::uses_true_displacement(
                iter->second.displacement_method);
-}
-
-[[nodiscard]] Vec3f transform_point(
-    const Mat4f &transform,
-    Vec3f point) noexcept {
-    const auto &e = transform.elements;
-    return {
-        std::fma(
-            point.x, e[0u],
-            std::fma(
-                point.y, e[4u],
-                std::fma(point.z, e[8u], e[12u]))),
-        std::fma(
-            point.x, e[1u],
-            std::fma(
-                point.y, e[5u],
-                std::fma(point.z, e[9u], e[13u]))),
-        std::fma(
-            point.x, e[2u],
-            std::fma(
-                point.y, e[6u],
-                std::fma(point.z, e[10u], e[14u])))};
 }
 
 }// namespace
@@ -348,9 +309,9 @@ float world_triangle_area(
     Vec3f p0,
     Vec3f p1,
     Vec3f p2) noexcept {
-    p0 = transform_point(transform, p0);
-    p1 = transform_point(transform, p1);
-    p2 = transform_point(transform, p2);
+    p0 = core::transform::point(transform, p0);
+    p1 = core::transform::point(transform, p1);
+    p2 = core::transform::point(transform, p2);
     const Vec3f edge01{
         p1.x - p0.x,
         p1.y - p0.y,
@@ -367,53 +328,6 @@ float world_triangle_area(
         normal.x * normal.x +
         normal.y * normal.y +
         normal.z * normal.z);
-}
-
-Vec3f cycles_transform_point(
-    const Mat4f &transform,
-    Vec3f point) noexcept {
-    return transform_point(transform, point);
-}
-
-Mat4f cycles_inverse_transform(
-    const Mat4f &transform) noexcept {
-    const auto &e = transform.elements;
-    auto x = Vec3f{e[0u], e[1u], e[2u]};
-    auto y = Vec3f{e[4u], e[5u], e[6u]};
-    auto z = Vec3f{e[8u], e[9u], e[10u]};
-    const auto translation = Vec3f{e[12u], e[13u], e[14u]};
-    auto determinant = dot(x, cross(y, z));
-    if (determinant == 0.0f) {
-        x.x += 1.0e-8f;
-        y.y += 1.0e-8f;
-        z.z += 1.0e-8f;
-        determinant = dot(x, cross(y, z));
-        if (determinant == 0.0f) {
-            determinant = std::numeric_limits<float>::max();
-        }
-    }
-    const auto inverse_x = divide(cross(y, z), determinant);
-    const auto inverse_y = divide(cross(z, x), determinant);
-    const auto inverse_z = divide(cross(x, y), determinant);
-    Mat4f result;
-    result.elements = {
-        inverse_x.x,
-        inverse_y.x,
-        inverse_z.x,
-        0.0f,
-        inverse_x.y,
-        inverse_y.y,
-        inverse_z.y,
-        0.0f,
-        inverse_x.z,
-        inverse_y.z,
-        inverse_z.z,
-        0.0f,
-        -dot(inverse_x, translation),
-        -dot(inverse_y, translation),
-        -dot(inverse_z, translation),
-        1.0f};
-    return result;
 }
 
 std::vector<InstanceIntersectionPlan>
@@ -452,7 +366,7 @@ build_cycles_instance_intersection_plan(
         result.emplace_back(InstanceIntersectionPlan{
             .instance = id,
             .transform_applied = transform_applied,
-            .world_to_object = cycles_inverse_transform(instance.transform)});
+            .world_to_object = core::transform::inverse_affine_by_division(instance.transform)});
     }
 
     return result;

@@ -1,4 +1,5 @@
 #include "geometry_upload.h"
+#include <psycles/core/transform.h>
 #include "geometry/indexed_quads.h"
 #include "../schedule/memory/persistent_mesh_budget.h"
 #include "geometry/triangle_self_aliases.h"
@@ -133,7 +134,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 geometry.positions.size());
             for (const auto position : geometry.positions) {
                 upload.cycles_intersection_positions.emplace_back(
-                    to_luisa(cycles_transform_point(
+                    to_luisa(core::transform::point(
                         transform_iter->second, position)));
             }
         }

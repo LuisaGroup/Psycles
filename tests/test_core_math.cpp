@@ -55,5 +55,22 @@ int main() {
         std::cerr << "affine inverse mismatch\n";
         return 3;
     }
+    // 3 / 15 and 3 * round(1 / 15) differ by one ULP.
+    Mat4f scaled;
+    scaled.elements[0] = 5.0f;
+    scaled.elements[5] = 3.0f;
+    const auto by_division = core::transform::inverse_affine_by_division(scaled);
+    const auto reciprocal = core::transform::inverse_affine(scaled);
+    if (by_division.elements[0] != 0x1.99999ap-3f ||
+        reciprocal.elements[0] != 0x1.99999cp-3f) {
+        std::cerr << "affine division convention mismatch\n";
+        return 4;
+    }
+    const auto world = core::transform::point(transform, {1.f, 2.f, 3.f});
+    if (world != Vec3f{4.f, 8.f, -8.f} ||
+        core::transform::point(expected, world) != Vec3f{1.f, 2.f, 3.f}) {
+        std::cerr << "affine point transform mismatch\n";
+        return 5;
+    }
     return 0;
 }

@@ -116,14 +116,4 @@ build_cycles_instance_intersection_plan(
     const scene::SceneSnapshot &scene,
     const std::set<scene::MaterialId> &surface_bssrdf_materials);
 
-// Host forms of Cycles' affine geometry operations. Static-transform vertices
-// and object-space rays are uploaded as floats so every device backend sees
-// the same two numerical representations used by Cycles' BVH builder.
-[[nodiscard]] Vec3f cycles_transform_point(
-    const Mat4f &transform,
-    Vec3f point) noexcept;
-
-[[nodiscard]] Mat4f cycles_inverse_transform(
-    const Mat4f &transform) noexcept;
-
 }// namespace psycles::render::detail

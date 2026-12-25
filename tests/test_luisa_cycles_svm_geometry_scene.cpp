@@ -1,4 +1,5 @@
 #include "../src/render/shaders/context/shader_identity.h"
+#include <psycles/core/transform.h>
 #include "../src/render/world/curve.h"
 #include "../src/render/shaders/context/geometry_services.h"
 #include "../src/render/shaders/context/object.h"
@@ -397,7 +398,7 @@ void test_static_transform_applies_to_cycles_typed_geometry() {
   upload.normals.front() = {0.6f, 0.8f, 0.0f};
   upload.cycles_intersection_positions.clear();
   for (const auto position : upload.positions) {
-    const auto transformed = cycles_transform_point(
+    const auto transformed = psycles::core::transform::point(
         transform, Vec3f{position.x, position.y, position.z});
     upload.cycles_intersection_positions.emplace_back(
         luisa::make_float3(transformed.x, transformed.y, transformed.z));

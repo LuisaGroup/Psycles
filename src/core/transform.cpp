@@ -1,5 +1,6 @@
 #include <psycles/core/transform.h>
 
+#include <cmath>
 #include <limits>
 
 namespace psycles::core::transform {
@@ -14,14 +15,8 @@ namespace {
   return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-[[nodiscard]] Vec3f divide(Vec3f value, float divisor) noexcept {
-  const auto inverse = 1.0f / divisor;
-  return {value.x * inverse, value.y * inverse, value.z * inverse};
-}
-
-} // namespace
-
-Mat4f inverse_affine(const Mat4f &transform) noexcept {
+template<typename Divide>
+[[nodiscard]] Mat4f invert(const Mat4f &transform, Divide divide) noexcept {
   const auto &e = transform.elements;
   auto x = Vec3f{e[0u], e[1u], e[2u]};
   auto y = Vec3f{e[4u], e[5u], e[6u]};
@@ -49,6 +44,30 @@ Mat4f inverse_affine(const Mat4f &transform) noexcept {
       inverse_x.z, inverse_y.z, inverse_z.z, 0.0f,
       -dot(inverse_x, w), -dot(inverse_y, w), -dot(inverse_z, w), 1.0f};
   return result;
+}
+
+} // namespace
+
+Mat4f inverse_affine(const Mat4f &transform) noexcept {
+  return invert(transform, [](Vec3f value, float divisor) {
+    const auto inverse = 1.0f / divisor;
+    return Vec3f{value.x * inverse, value.y * inverse, value.z * inverse};
+  });
+}
+
+Mat4f inverse_affine_by_division(const Mat4f &transform) noexcept {
+  return invert(transform, [](Vec3f value, float divisor) {
+    return Vec3f{value.x / divisor, value.y / divisor, value.z / divisor};
+  });
+}
+
+Vec3f point(const Mat4f &transform, Vec3f value) noexcept {
+  const auto &e = transform.elements;
+  const auto row = [&](unsigned i) {
+    return std::fma(value.x, e[i],
+                    std::fma(value.y, e[4u + i], std::fma(value.z, e[8u + i], e[12u + i])));
+  };
+  return {row(0u), row(1u), row(2u)};
 }
 
 } // namespace psycles::core::transform

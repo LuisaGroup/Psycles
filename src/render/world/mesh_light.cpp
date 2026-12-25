@@ -1,4 +1,5 @@
 #include "mesh_light.h"
+#include <psycles/core/transform.h>
 
 #include "geometry.h"
 #include "shader_scene.h"
@@ -81,7 +82,7 @@ namespace {
             (corner & 1u) != 0u ? bounds.maximum.x : bounds.minimum.x,
             (corner & 2u) != 0u ? bounds.maximum.y : bounds.minimum.y,
             (corner & 4u) != 0u ? bounds.maximum.z : bounds.minimum.z};
-        const auto point = cycles_transform_point(transform, local);
+        const auto point = core::transform::point(transform, local);
         if (result.empty) {
             result.minimum = point;
             result.maximum = point;
@@ -175,7 +176,7 @@ struct InstanceTriangle {
     const Mat4f &transform) noexcept {
     lights::LightTreeBounds bounds;
     for (const auto position : geometry.positions) {
-        const auto point = cycles_transform_point(transform, from_luisa(position));
+        const auto point = core::transform::point(transform, from_luisa(position));
         if (bounds.empty) {
             bounds.minimum = point;
             bounds.maximum = point;

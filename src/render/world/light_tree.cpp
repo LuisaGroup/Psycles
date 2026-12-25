@@ -1,4 +1,5 @@
 #include "light_tree.h"
+#include <psycles/core/transform.h>
 
 #include "../lights/cylinder_light_geometry.h"
 #include "geometry.h"
@@ -231,9 +232,9 @@ lights::LightTreeEmitter make_triangle_light_tree_emitter(
     scene::EmissionSampling emission_sampling,
     bool transform_applied) noexcept {
     std::array vertices{
-        transform_applied ? p0 : cycles_transform_point(object_to_world, p0),
-        transform_applied ? p1 : cycles_transform_point(object_to_world, p1),
-        transform_applied ? p2 : cycles_transform_point(object_to_world, p2)};
+        transform_applied ? p0 : core::transform::point(object_to_world, p0),
+        transform_applied ? p1 : core::transform::point(object_to_world, p1),
+        transform_applied ? p2 : core::transform::point(object_to_world, p2)};
     const auto cross = cross_product(
         subtract(vertices[1u], vertices[0u]),
         subtract(vertices[2u], vertices[0u]));

@@ -1,4 +1,5 @@
 #include "geometry_services.h"
+#include <psycles/core/transform.h>
 
 #include "../../world/scene_data.h"
 #include "../../world/geometry.h"
@@ -643,7 +644,7 @@ template <typename Geometry>
       return {};
     }
     for (auto i = std::size_t{}; i < upload.positions.size(); ++i) {
-      const auto expected = cycles_transform_point(
+      const auto expected = core::transform::point(
           static_transform->instance->transform,
           Vec3f{upload.positions[i].x, upload.positions[i].y,
                 upload.positions[i].z});
@@ -669,7 +670,7 @@ template <typename Geometry>
             if (static_transform == nullptr) {
               return pack(value);
             }
-            return pack(cycles_transform_point(
+            return pack(core::transform::point(
                 static_transform->instance->transform,
                 Vec3f{value.x, value.y, value.z}));
           })});
@@ -1294,7 +1295,7 @@ GeometrySceneImage build_geometry_scene_image(
                     "the wrong instance order");
     }
     if (intersection_plan.world_to_object !=
-        cycles_inverse_transform(instance.transform)) {
+        core::transform::inverse_affine_by_division(instance.transform)) {
       return reject("Cycles geometry image received an intersection plan "
                     "whose inverse transform is inconsistent");
     }

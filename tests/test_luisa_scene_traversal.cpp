@@ -1,4 +1,5 @@
 #include "traversal_xir_shape.h"
+#include <psycles/core/transform.h>
 
 namespace {
 
@@ -455,9 +456,9 @@ int main(int argc, char **argv) {
   psycles::Mat4f coincident_transform_source;
   coincident_transform_source.elements[12u] = 5.0f;
   const auto bottle_world_to_object =
-      to_luisa(cycles_inverse_transform(bottle_transform));
+      to_luisa(psycles::core::transform::inverse_affine_by_division(bottle_transform));
   const auto coincident_world_to_object =
-      to_luisa(cycles_inverse_transform(coincident_transform_source));
+      to_luisa(psycles::core::transform::inverse_affine_by_division(coincident_transform_source));
   psycles::Mat4f overlap_a_transform;
   overlap_a_transform.elements = {-4.013790899648484e-8f,
                                   -0.9182483553886414f,
@@ -493,9 +494,9 @@ int main(int argc, char **argv) {
                                   -0.0029841959476470947f,
                                   1.0f};
   const auto overlap_a_world_to_object =
-      to_luisa(cycles_inverse_transform(overlap_a_transform));
+      to_luisa(psycles::core::transform::inverse_affine_by_division(overlap_a_transform));
   const auto overlap_b_world_to_object =
-      to_luisa(cycles_inverse_transform(overlap_b_transform));
+      to_luisa(psycles::core::transform::inverse_affine_by_division(overlap_b_transform));
 
   constexpr auto curve_bindless_base = geometry_bindless_stride;
   const std::array geometries{
@@ -720,7 +721,7 @@ int main(int argc, char **argv) {
                     0.0005811817827634513f}};
   std::array<luisa::float3, bottle_vertices.size()> bottle_world_vertices{};
   for (std::size_t i = 0u; i < bottle_vertices.size(); ++i) {
-    const auto transformed = cycles_transform_point(
+    const auto transformed = psycles::core::transform::point(
         bottle_transform,
         {bottle_vertices[i].x, bottle_vertices[i].y, bottle_vertices[i].z});
     bottle_world_vertices[i] =

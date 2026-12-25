@@ -1,4 +1,5 @@
 #include "caustics_upload.h"
+#include <psycles/core/transform.h>
 
 #include "../shaders/context/shader_identity.h"
 #include "upload.h"
@@ -85,7 +86,7 @@ void accumulate_caustics_caster_instance(
                 -std::numeric_limits<float>::infinity()};
     auto fetch_world_vert = [&](std::uint32_t v_idx) -> Vec3f {
         if (!vert_transformed[v_idx]) {
-            const Vec3f wp = cycles_transform_point(
+            const Vec3f wp = core::transform::point(
                 instance.transform,
                 from_luisa(caster_positions[v_idx]));
             world_verts[v_idx] = wp;

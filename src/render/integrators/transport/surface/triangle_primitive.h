@@ -53,7 +53,7 @@ class TrianglePrimitiveComponent {
     const Var<InstanceGpu> &instance) noexcept {
     // Compiled scenes always populate
     // InstanceGpu::cycles_world_to_object with
-    // cycles_inverse_transform(instance.transform) during upload and delta
+    // core::transform::inverse_affine_by_division(instance.transform) during upload and delta
     // sync, regardless of cycles_transform_applied (see
     // path_tracer_scene_geometry.cpp build_cycles_instance_intersection_plan,
     // scene_instances_upload.cpp and scene_delta_sync.cpp). Non-partitioned

@@ -1,4 +1,5 @@
 #include "object.h"
+#include <psycles/core/transform.h>
 
 #include "../../world/curve.h"
 #include "../../world/scene_data.h"
@@ -80,7 +81,7 @@ void grow(ObjectBounds &bounds, Vec3f value) noexcept {
   for (const auto x : {local.minimum.x, local.maximum.x}) {
     for (const auto y : {local.minimum.y, local.maximum.y}) {
       for (const auto z : {local.minimum.z, local.maximum.z}) {
-        grow(world, cycles_transform_point(transform, {x, y, z}));
+        grow(world, core::transform::point(transform, {x, y, z}));
       }
     }
   }
@@ -496,7 +497,7 @@ ObjectSceneImage build_object_scene_image(
     }
     const auto &plan = intersection_plans[plan_index++];
     if (plan.instance != instance_id ||
-        plan.world_to_object != cycles_inverse_transform(instance.transform)) {
+        plan.world_to_object != core::transform::inverse_affine_by_division(instance.transform)) {
       return reject("Cycles object image received a permuted or inconsistent "
                     "instance intersection plan");
     }

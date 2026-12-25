@@ -1,4 +1,5 @@
 #include "../src/render/world/analytic_light.h"
+#include <psycles/core/transform.h>
 #include "../src/render/world/shader_scene.h"
 #include "../src/render/lights/light_tree.h"
 #include "../src/render/lights/light_tree_importance.h"
@@ -595,11 +596,11 @@ constexpr std::uint32_t sample_count = 8192u;
     expected_applied_emitters.reserve(mesh.triangles.size());
     for (std::uint32_t primitive = 0u; primitive < mesh.triangles.size(); ++primitive) {
         const auto indices = mesh.triangles[primitive];
-        const auto p0 = cycles_transform_point(
+        const auto p0 = psycles::core::transform::point(
             applied_transform, mesh.positions[indices[0u]]);
-        const auto p1 = cycles_transform_point(
+        const auto p1 = psycles::core::transform::point(
             applied_transform, mesh.positions[indices[1u]]);
-        const auto p2 = cycles_transform_point(
+        const auto p2 = psycles::core::transform::point(
             applied_transform, mesh.positions[indices[2u]]);
         uploads.front().cycles_intersection_positions.emplace_back(to_luisa(p0));
         uploads.front().cycles_intersection_positions.emplace_back(to_luisa(p1));
@@ -772,7 +773,7 @@ int main(int argc, char **argv) {
     std::array<InstanceGpu, 4u> instances;
     for (std::size_t index = 0u; index < transforms.size(); ++index) {
         instances[index].cycles_world_to_object =
-            to_luisa(cycles_inverse_transform(transforms[index]));
+            to_luisa(psycles::core::transform::inverse_affine_by_division(transforms[index]));
     }
     Mat4f applied_probe_transform;
     applied_probe_transform.elements[0u] = 2.0f;
@@ -780,7 +781,7 @@ int main(int argc, char **argv) {
     applied_probe_transform.elements[10u] = 4.0f;
     applied_probe_transform.elements[12u] = 5.0f;
     instances[3u].cycles_world_to_object =
-        to_luisa(cycles_inverse_transform(applied_probe_transform));
+        to_luisa(psycles::core::transform::inverse_affine_by_division(applied_probe_transform));
     instances[3u].cycles_transform_applied = 1u;
     scene->instance_buffer =
         device.create_buffer<InstanceGpu>(instances.size());
