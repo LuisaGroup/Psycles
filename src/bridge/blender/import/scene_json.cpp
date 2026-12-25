@@ -175,12 +175,12 @@ optional_unsigned_number(yyjson_val *value) noexcept {
         number(yyjson_arr_get(value, 3u), fallback.w)};
 }
 
-[[nodiscard]] std::optional<scene::CyclesParticleSource>
-cycles_particle_source(yyjson_val *value) noexcept {
+[[nodiscard]] std::optional<scene::ParticleSource>
+read_particle_source(yyjson_val *value) noexcept {
     if (value == nullptr || !yyjson_is_obj(value)) {
         return std::nullopt;
     }
-    return scene::CyclesParticleSource{
+    return scene::ParticleSource{
         .system = static_cast<std::uint32_t>(
             unsigned_number(member(value, "system"))),
         .source_index = static_cast<std::uint32_t>(

@@ -500,12 +500,12 @@ void test_segmented_object_storage(Device &device) {
                    .use_bump_map_correction = false,
                    .emission_sampling = EmissionSampling::front,
                    .volume_sampling = VolumeSampling::distance,
-                   .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 7u, .pass_id = 23}});
+                   .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 7u, .pass_id = 23}});
   scene.materials.emplace(
       unused_material_id,
       MaterialDesc{.name = "unused Cycles geometry slot",
                    .shader = named_attribute_shader("earlier-by-shader-index"),
-                   .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                   .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 2u}});
   scene.geometries.emplace(
       geometry_id,
       TriangleMeshDesc{.name = "post-displacement triangle",
@@ -515,12 +515,12 @@ void test_segmented_object_storage(Device &device) {
                        .triangles = {{0u, 1u, 2u}},
                        .material_slots = {material_id, unused_material_id},
                        .triangle_material_slots = {0u},
-                       .cycles_compat = ::psycles::scene::CyclesMeshCompatMeta{.primitive_offset = 3u}});
+                       .source_metadata = ::psycles::scene::MeshSourceMetadata{.primitive_offset = 3u}});
   scene.instances.emplace(instance_id,
                           InstanceDesc{.name = "typed geometry runtime",
                                        .geometry = geometry_id,
-                                       .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
-  ::psycles::scene::ensure_cycles_compat(scene).object_count = 1u;
+                                       .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
+  ::psycles::scene::ensure_source_metadata(scene).object_count = 1u;
   return scene;
 }
 
@@ -886,11 +886,11 @@ void test_geometry_feature_projection(Device &device) {
                              .curve_first_key = {0u},
                              .material_slots = {MaterialId{1u}},
                              .curve_material_slots = {0u},
-                             .cycles_compat = ::psycles::scene::CyclesCurveCompatMeta{.curve_offset = 0u, .segment_offset = 0u}});
+                             .source_metadata = ::psycles::scene::CurveSourceMetadata{.curve_offset = 0u, .segment_offset = 0u}});
       if (instanced) {
         snapshot.instances.emplace(
-            InstanceId{7u}, InstanceDesc{.geometry = curve_id, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
-        ::psycles::scene::ensure_cycles_compat(snapshot).object_count = 2u;
+            InstanceId{7u}, InstanceDesc{.geometry = curve_id, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
+        ::psycles::scene::ensure_source_metadata(snapshot).object_count = 2u;
       }
       auto scene = std::make_shared<SceneData>();
       scene->device = Device{device.impl_shared()};

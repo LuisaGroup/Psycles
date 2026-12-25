@@ -656,7 +656,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
 
     // Fast Path D: Dynamic material parameter word update.
     if (change_mask == mat_bit) {
-        if ((_data->has_cycles_compat &&
+        if ((_data->has_source_metadata &&
              !_data->tuning.dynamic_material_parameters) ||
             !_data->shader_runtime ||
             !_data->shader_runtime->word_buffer) {

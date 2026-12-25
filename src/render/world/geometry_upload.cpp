@@ -67,7 +67,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         const auto cycles_primitive_interval =
             cycles_primitive_intervals.resolve(
                 geometry.triangles.size(),
-                scene::cycles_primitive_offset_of(geometry));
+                scene::source_primitive_offset_of(geometry));
         if (!cycles_primitive_interval.offset) {
             diagnose(
                 state.diagnostics,
@@ -100,10 +100,10 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         std::vector<float> pointiness_values;
         if (geometry.pointiness_source &&
             geometry_attribute_residency.contains(
-                scene::cycles_pointiness_attribute_id)) {
+                scene::pointiness_attribute_id)) {
             try {
                 pointiness_values =
-                    scene::make_cycles_pointiness_attribute(
+                    scene::make_pointiness_attribute(
                         geometry.positions,
                         geometry.pointiness_source->point_normals,
                         geometry.pointiness_source->edges);
@@ -228,7 +228,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             (pointiness_values.empty() ? 0u : 1u));
         if (!pointiness_values.empty()) {
             auto &attribute = upload.attributes.emplace_back();
-            attribute.id = scene::cycles_pointiness_attribute_id;
+            attribute.id = scene::pointiness_attribute_id;
             attribute.domain = attribute_domain_point;
             attribute.values.reserve(pointiness_values.size());
             for (const auto value : pointiness_values) {
@@ -860,7 +860,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         // Explicit primitive intervals preserve the source renderer's per-face
         // identity. Coincident layers may shade and shadow each other.
         if (mesh_entries[i].geometry->refinement ||
-            scene::cycles_primitive_offset_of(*mesh_entries[i].geometry)) { return; }
+            scene::source_primitive_offset_of(*mesh_entries[i].geometry)) { return; }
         const auto &mesh = state.uploads[i];
         aliases[i] = build_triangle_self_aliases(mesh.positions, mesh.triangles,
                                                   mesh.triangle_material_slots);

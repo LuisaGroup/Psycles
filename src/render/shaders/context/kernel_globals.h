@@ -352,7 +352,7 @@ with_shader_tuning(const SceneData &scene,
   request.outline_chunk_groups_override = t.svm_outline_chunk_groups;
   request.outline_chunk_weight_override = t.svm_outline_chunk_weight;
   request.dynamic_material_parameters =
-      (!scene.has_cycles_compat || t.dynamic_material_parameters);
+      (!scene.has_source_metadata || t.dynamic_material_parameters);
   return request;
 }
 

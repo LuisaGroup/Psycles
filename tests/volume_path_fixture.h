@@ -357,13 +357,13 @@ shadow_split_plane(
             .name =
                 "Cycles homogeneous absorption boundary",
             .shader = volume_boundary_shader(),
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0u}});
     scene.materials.emplace(
         world_material,
         MaterialDesc{
             .name = "Cycles white world",
             .shader = world_shader(),
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 1u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 1u}});
     scene.geometries.emplace(
         geometry,
         volume_box(volume_material));
@@ -373,7 +373,7 @@ shadow_split_plane(
             .name = "Volume box",
             .geometry = geometry,
             .transform = {},
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.cameras.emplace(
         camera,
         CameraDesc{
@@ -388,7 +388,7 @@ shadow_split_plane(
             .far_clip = 100.0f});
     scene.active_camera = camera;
     scene.world_shader = world_material;
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 1u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 1u;
     scene.world_sampling = WorldSampling::none;
     return scene;
 }
@@ -409,7 +409,7 @@ shadow_split_plane(
     scene.materials
         .at(MaterialId{2u})
         .shader = black_world_shader();
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 2u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 2u;
     scene.lights.emplace(
         LightId{6u},
         LightDesc{
@@ -424,7 +424,7 @@ shadow_split_plane(
             .cast_shadow = true,
             .visibility_mask =
                 all_ray_visibility,
-            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+            .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 2u, .object_index = 1u}});
     return scene;
 }
 
@@ -472,7 +472,7 @@ make_shadow_ray_length_scene() {
                 "White transparent shadow splitter",
             .shader =
                 transparent_surface_shader(),
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 3u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 3u}});
     scene.geometries.emplace(
         splitter_geometry,
         shadow_split_plane(
@@ -485,7 +485,7 @@ make_shadow_ray_length_scene() {
             .geometry =
                 splitter_geometry,
             .transform = {},
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 3u}});
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 3u}});
     return scene;
 }
 
@@ -493,9 +493,9 @@ make_shadow_ray_length_scene() {
     auto scene = make_direct_scene();
     const MaterialId half{8u}, white{9u};
     scene.materials.emplace(half, MaterialDesc{.name = "Half-transmitting sheet",
-        .shader = transparent_surface_shader(0.5f), .cycles_compat = CyclesMaterialCompatMeta{.shader_index = 3u}});
+        .shader = transparent_surface_shader(0.5f), .source_metadata = MaterialSourceMetadata{.shader_index = 3u}});
     scene.materials.emplace(white, MaterialDesc{.name = "White sheet",
-        .shader = transparent_surface_shader(), .cycles_compat = CyclesMaterialCompatMeta{.shader_index = 4u}});
+        .shader = transparent_surface_shader(), .source_metadata = MaterialSourceMetadata{.shader_index = 4u}});
 
     // A real regular-image lookup on the last sheet crosses the VT wait edge
     // after the first batch of transparent hits. White leaves the independent
@@ -517,7 +517,7 @@ make_shadow_ray_length_scene() {
     static_cast<void>(sampled.connect({tex, "Color"}, bsdf, "Color"));
     sampled.set_root(ShaderDomain::surface, OutputRef{bsdf, "Closure"});
     scene.materials.emplace(sampled_white, MaterialDesc{.name = "Sampled white sheet",
-        .shader = std::move(sampled), .cycles_compat = CyclesMaterialCompatMeta{.shader_index = 5u}});
+        .shader = std::move(sampled), .source_metadata = MaterialSourceMetadata{.shader_index = 5u}});
 
     // Every camera scatter point is at z < 0, and its distant-light ray runs
     // along +Z. All six sheets contribute, across two four-hit shadow batches.
@@ -551,7 +551,7 @@ make_shadow_ray_length_scene() {
         scene.instances.emplace(InstanceId{10u + layer}, InstanceDesc{
             .name = "Shadow-only sheet", .geometry = geometry,
             .visibility_mask = visibility_bit(RayVisibility::shadow),
-            .cycles_compat = CyclesInstanceCompatMeta{.object_index = 3u + layer}});
+            .source_metadata = InstanceSourceMetadata{.object_index = 3u + layer}});
     }
     return scene;
 }
@@ -597,7 +597,7 @@ make_point_direct_scene() {
             .cast_shadow = true,
             .visibility_mask =
                 all_ray_visibility,
-            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+            .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 2u, .object_index = 1u}});
     return scene;
 }
 
@@ -630,7 +630,7 @@ make_spot_direct_scene() {
             .cast_shadow = true,
             .visibility_mask =
                 all_ray_visibility,
-            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+            .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 2u, .object_index = 1u}});
     return scene;
 }
 
@@ -663,7 +663,7 @@ make_area_direct_scene() {
             .cast_shadow = true,
             .visibility_mask =
                 all_ray_visibility,
-            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+            .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 2u, .object_index = 1u}});
     return scene;
 }
 

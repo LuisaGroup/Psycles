@@ -192,7 +192,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
         .object_index = runtime.object_identities.instance_indices.at(
             instance_id),
         .needs_particle = needs_particle,
-        .source = scene::cycles_particle_source_of(instance)});
+        .source = scene::particle_source_of(instance)});
   }
   for (const auto &[light_id, light] : snapshot.lights) {
     bool needs_particle = false;
@@ -205,7 +205,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
         .object_index =
             runtime.object_identities.light_indices.at(light_id),
         .needs_particle = needs_particle,
-        .source = scene::cycles_particle_source_of(light)});
+        .source = scene::particle_source_of(light)});
   }
   if (runtime.object_identities.background_index) {
     objects.emplace_back(compiler::svm::ParticleTableObject{
@@ -402,7 +402,7 @@ build_shader_runtime(const std::shared_ptr<SceneData> &scene,
   auto has_source_index = false;
   for (const auto material_id : shader_materials) {
     const auto &source = snapshot.materials.at(material_id);
-    if (const auto src_idx = scene::cycles_shader_index_of(source)) {
+    if (const auto src_idx = scene::source_shader_index_of(source)) {
       occupied_indices.emplace(*src_idx);
       maximum_source_index = std::max(maximum_source_index, *src_idx);
       has_source_index = true;
@@ -414,7 +414,7 @@ build_shader_runtime(const std::shared_ptr<SceneData> &scene,
                        : std::uint64_t{};
   for (const auto material_id : shader_materials) {
     const auto &source = snapshot.materials.at(material_id);
-    auto shader_index = scene::cycles_shader_index_of(source);
+    auto shader_index = scene::source_shader_index_of(source);
     if (!shader_index) {
       while (next_authored_index <= std::numeric_limits<std::uint32_t>::max() &&
              occupied_indices.contains(
@@ -460,7 +460,7 @@ build_shader_runtime(const std::shared_ptr<SceneData> &scene,
                    .emission_sampling = source.emission_sampling,
                    .volume_sampling = source.volume_sampling,
                    .volume_interpolation = source.volume_interpolation,
-                   .pass_id = scene::cycles_pass_id_of(source)}});
+                   .pass_id = scene::source_pass_id_of(source)}});
   }
 
   runtime->compilation = compiler::svm::compile_shader_table(units);

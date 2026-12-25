@@ -538,13 +538,13 @@ namespace psycles::adapter::usd::stage_detail {
     sig_append_u8(sig, static_cast<std::uint8_t>(mat.volume_interpolation));
     sig_append_u8(sig, static_cast<std::uint8_t>(mat.displacement_method));
     sig_append_f32(sig, mat.dispersion_abbe);
-    if (mat.cycles_compat) {
+    if (mat.source_metadata) {
         sig_append_u8(sig, 1u);
-        sig_append_u8(sig, mat.cycles_compat->shader_index ? 1u : 0u);
-        if (mat.cycles_compat->shader_index) {
-            sig_append_pod(sig, *mat.cycles_compat->shader_index);
+        sig_append_u8(sig, mat.source_metadata->shader_index ? 1u : 0u);
+        if (mat.source_metadata->shader_index) {
+            sig_append_pod(sig, *mat.source_metadata->shader_index);
         }
-        sig_append_pod(sig, mat.cycles_compat->pass_id);
+        sig_append_pod(sig, mat.source_metadata->pass_id);
     } else {
         sig_append_u8(sig, 0u);
     }

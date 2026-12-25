@@ -31,7 +31,7 @@ namespace psycles::scene {
 // Cycles exposes Pointiness as a standard geometry attribute rather than a
 // user-named attribute. Keep its binding in a reserved namespace so a custom
 // attribute called "pointiness" cannot alias it.
-inline constexpr auto cycles_pointiness_attribute_id =
+inline constexpr auto pointiness_attribute_id =
     attribute_id("geom:pointiness");
 
 [[nodiscard]] inline std::uint64_t uv_attribute_id(
@@ -113,7 +113,7 @@ enum class DisplacementMethod : std::uint8_t {
            method == DisplacementMethod::both;
 }
 
-struct CyclesMaterialCompatMeta {
+struct MaterialSourceMetadata {
     // Index in Cycles' Scene::shaders vector, before per-hit shader flags
     // such as SHADER_CAST_SHADOW and SHADER_SMOOTH_NORMAL are applied.
     std::optional<std::uint32_t> shader_index;
@@ -158,7 +158,7 @@ struct MaterialDesc {
     // refractive closures. Non-positive disables dispersion.
     float dispersion_abbe{0.0f};
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
-    std::optional<CyclesMaterialCompatMeta> cycles_compat;
+    std::optional<MaterialSourceMetadata> source_metadata;
 };
 
 enum class ImageColorSpace : std::uint8_t {
@@ -261,7 +261,7 @@ struct VolumeGridDesc {
     std::string source_path;
 };
 
-struct CyclesMeshCompatMeta {
+struct MeshSourceMetadata {
     // Cycles keeps CORNER/BYTE_COLOR in its original four-byte storage and
     // performs sRGB plus working-space conversion in the attribute fetch.
     std::map<
@@ -345,7 +345,7 @@ struct TriangleMeshDesc {
     // Optional volumetric grids attached to this mesh's bounding volume.
     std::vector<VolumeGridDesc> volume_grids;
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
-    std::optional<CyclesMeshCompatMeta> cycles_compat;
+    std::optional<MeshSourceMetadata> source_metadata;
     // When set, positions and triangles are the control cage, and only the
     // evaluated finite quads may be traced. Shared across snapshot copies.
     std::shared_ptr<const QuadRefinement> refinement;
@@ -404,7 +404,7 @@ enum class CurveBasis : std::uint8_t {
            basis == CurveBasis::catmull_rom_nonperiodic;
 }
 
-struct CyclesCurveCompatMeta {
+struct CurveSourceMetadata {
     // Curves and curve segments occupy independent Cycles primitive spaces;
     // neither offset may be reconstructed from triangle primitive offsets.
     std::optional<std::uint32_t> curve_offset;
@@ -451,7 +451,7 @@ struct CurveGeometryDesc {
     std::vector<float> length;
     std::vector<float> random;
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
-    std::optional<CyclesCurveCompatMeta> cycles_compat;
+    std::optional<CurveSourceMetadata> source_metadata;
     // An oriented ribbon sweeps its width along normal x tangent. An empty
     // array retains the Cycles camera-facing ribbon or round cross section.
     std::vector<Vec3f> orientation_normals;
@@ -472,7 +472,7 @@ struct CurveGeometryDesc {
 // not a device offset. The runtime filters groups by actual SVM attribute
 // demand, appends records in object-sync order, inserts dummy entry zero, and
 // only then resolves KernelObject::particle_index.
-struct CyclesParticleSource {
+struct ParticleSource {
     std::uint32_t system{};
     std::uint32_t source_index{};
     float age{};
@@ -484,7 +484,7 @@ struct CyclesParticleSource {
     Vec3f angular_velocity{};
 };
 
-struct CyclesInstanceCompatMeta {
+struct InstanceSourceMetadata {
     // Topmost Blender parent name copied to Cycles Object::asset_name for
     // Cryptomatte.
     std::string asset_name;
@@ -494,7 +494,7 @@ struct CyclesInstanceCompatMeta {
     std::optional<std::uint32_t> object_index;
     std::int32_t light_group{-1};
     bool is_blender_instance{};
-    std::optional<CyclesParticleSource> particle_source;
+    std::optional<ParticleSource> particle_source;
 };
 
 enum class RayVisibility : std::uint32_t {
@@ -581,7 +581,7 @@ struct InstanceDesc {
     // keeps the scene contract lossless.
     float shadow_terminator_shading_offset{};
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
-    std::optional<CyclesInstanceCompatMeta> cycles_compat;
+    std::optional<InstanceSourceMetadata> source_metadata;
     std::shared_ptr<const InstanceLightLinks> light_links;
 };
 
@@ -596,13 +596,13 @@ enum class LightType : std::uint8_t {
     cylinder
 };
 
-struct CyclesLightCompatMeta {
+struct LightSourceMetadata {
     std::string asset_name;
     std::optional<std::uint32_t> shader_index;
     std::optional<std::uint32_t> object_index;
     std::int32_t light_group{-1};
     std::optional<std::uint32_t> random_id;
-    std::optional<CyclesParticleSource> particle_source;
+    std::optional<ParticleSource> particle_source;
 };
 
 struct LightDesc {
@@ -660,7 +660,7 @@ struct LightDesc {
     float shadow_terminator_shading_offset{};
     float shadow_terminator_geometry_offset{0.1f};
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
-    std::optional<CyclesLightCompatMeta> cycles_compat;
+    std::optional<LightSourceMetadata> source_metadata;
     float diffuse{1.0f};
     float specular{1.0f};
 };
@@ -781,14 +781,13 @@ struct InstancedPartitionSet {
     std::uint32_t coarse_max_records{};
 };
 
-struct CyclesSceneCompatMeta {
+struct SceneSourceMetadata {
     std::optional<std::uint32_t> background_object_index;
     std::string background_asset_name;
     std::optional<std::uint32_t> object_count;
     bool uses_light_linking{};
     std::int32_t background_light_group{-1};
 };
-using CyclesCompatMeta = CyclesSceneCompatMeta;
 
 // Closed volumes may overlap and accumulate on an object stack. An explicit
 // interface instead assigns a single medium to each outgoing ray, including
@@ -838,145 +837,145 @@ struct SceneSnapshot {
     // with `hidden_in_primary_tlas = true`).
     std::shared_ptr<const InstancedPartitionSet> partitioned_instances;
     // Optional Cycles-differential scene metadata omitted by USD / DCC builders.
-    std::optional<CyclesSceneCompatMeta> cycles_compat;
+    std::optional<SceneSourceMetadata> source_metadata;
     // Immutable scattering data. Measured reflection, optical and diffusion
     // tables share storage. Shader handles are validated against record kinds.
     std::shared_ptr<const std::vector<float>> measured_brdf_tables;
     MediumBoundaryPolicy medium_boundary_policy{MediumBoundaryPolicy::closed_stack};
 };
 
-[[nodiscard]] inline CyclesMaterialCompatMeta &ensure_cycles_compat(
+[[nodiscard]] inline MaterialSourceMetadata &ensure_source_metadata(
     MaterialDesc &desc) {
-    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+    return desc.source_metadata ? *desc.source_metadata : desc.source_metadata.emplace();
 }
-[[nodiscard]] inline CyclesMeshCompatMeta &ensure_cycles_compat(
+[[nodiscard]] inline MeshSourceMetadata &ensure_source_metadata(
     TriangleMeshDesc &desc) {
-    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+    return desc.source_metadata ? *desc.source_metadata : desc.source_metadata.emplace();
 }
-[[nodiscard]] inline CyclesCurveCompatMeta &ensure_cycles_compat(
+[[nodiscard]] inline CurveSourceMetadata &ensure_source_metadata(
     CurveGeometryDesc &desc) {
-    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+    return desc.source_metadata ? *desc.source_metadata : desc.source_metadata.emplace();
 }
-[[nodiscard]] inline CyclesInstanceCompatMeta &ensure_cycles_compat(
+[[nodiscard]] inline InstanceSourceMetadata &ensure_source_metadata(
     InstanceDesc &desc) {
-    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+    return desc.source_metadata ? *desc.source_metadata : desc.source_metadata.emplace();
 }
-[[nodiscard]] inline CyclesLightCompatMeta &ensure_cycles_compat(
+[[nodiscard]] inline LightSourceMetadata &ensure_source_metadata(
     LightDesc &desc) {
-    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+    return desc.source_metadata ? *desc.source_metadata : desc.source_metadata.emplace();
 }
-[[nodiscard]] inline CyclesSceneCompatMeta &ensure_cycles_compat(
+[[nodiscard]] inline SceneSourceMetadata &ensure_source_metadata(
     SceneSnapshot &scene) {
-    return scene.cycles_compat ? *scene.cycles_compat
-                               : scene.cycles_compat.emplace();
+    return scene.source_metadata ? *scene.source_metadata
+                               : scene.source_metadata.emplace();
 }
 
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_shader_index_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_shader_index_of(
     const MaterialDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->shader_index : std::nullopt;
+    return desc.source_metadata ? desc.source_metadata->shader_index : std::nullopt;
 }
-[[nodiscard]] inline std::int32_t cycles_pass_id_of(
+[[nodiscard]] inline std::int32_t source_pass_id_of(
     const MaterialDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->pass_id : 0;
+    return desc.source_metadata ? desc.source_metadata->pass_id : 0;
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_primitive_offset_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_primitive_offset_of(
     const TriangleMeshDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->primitive_offset
+    return desc.source_metadata ? desc.source_metadata->primitive_offset
                               : std::nullopt;
 }
 [[nodiscard]] inline const std::map<
     std::string,
     MeshAttribute<std::array<std::uint8_t, 4u>>,
     std::less<>> *
-cycles_byte_color_attributes_of(const TriangleMeshDesc &desc) noexcept {
-    return desc.cycles_compat ? &desc.cycles_compat->byte_color_attributes
+source_byte_color_attributes_of(const TriangleMeshDesc &desc) noexcept {
+    return desc.source_metadata ? &desc.source_metadata->byte_color_attributes
                               : nullptr;
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_curve_offset_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_curve_offset_of(
     const CurveGeometryDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->curve_offset : std::nullopt;
+    return desc.source_metadata ? desc.source_metadata->curve_offset : std::nullopt;
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_segment_offset_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_segment_offset_of(
     const CurveGeometryDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->segment_offset
+    return desc.source_metadata ? desc.source_metadata->segment_offset
                               : std::nullopt;
 }
-[[nodiscard]] inline std::string_view cycles_asset_name_of(
+[[nodiscard]] inline std::string_view source_asset_name_of(
     const InstanceDesc &desc) noexcept {
-    return desc.cycles_compat ? std::string_view{desc.cycles_compat->asset_name}
+    return desc.source_metadata ? std::string_view{desc.source_metadata->asset_name}
                               : std::string_view{};
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_random_id_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_random_id_of(
     const InstanceDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->random_id : std::nullopt;
+    return desc.source_metadata ? desc.source_metadata->random_id : std::nullopt;
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_object_index_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_object_index_of(
     const InstanceDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->object_index : std::nullopt;
+    return desc.source_metadata ? desc.source_metadata->object_index : std::nullopt;
 }
-[[nodiscard]] inline std::int32_t cycles_light_group_of(
+[[nodiscard]] inline std::int32_t source_light_group_of(
     const InstanceDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->light_group : -1;
+    return desc.source_metadata ? desc.source_metadata->light_group : -1;
 }
 [[nodiscard]] inline bool is_blender_instance_of(
     const InstanceDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->is_blender_instance : false;
+    return desc.source_metadata ? desc.source_metadata->is_blender_instance : false;
 }
-[[nodiscard]] inline std::optional<CyclesParticleSource>
-cycles_particle_source_of(const InstanceDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->particle_source
+[[nodiscard]] inline std::optional<ParticleSource>
+particle_source_of(const InstanceDesc &desc) noexcept {
+    return desc.source_metadata ? desc.source_metadata->particle_source
                               : std::nullopt;
 }
-[[nodiscard]] inline std::string_view cycles_asset_name_of(
+[[nodiscard]] inline std::string_view source_asset_name_of(
     const LightDesc &desc) noexcept {
-    return desc.cycles_compat ? std::string_view{desc.cycles_compat->asset_name}
+    return desc.source_metadata ? std::string_view{desc.source_metadata->asset_name}
                               : std::string_view{};
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_shader_index_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_shader_index_of(
     const LightDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->shader_index : std::nullopt;
+    return desc.source_metadata ? desc.source_metadata->shader_index : std::nullopt;
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_object_index_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_object_index_of(
     const LightDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->object_index : std::nullopt;
+    return desc.source_metadata ? desc.source_metadata->object_index : std::nullopt;
 }
-[[nodiscard]] inline std::int32_t cycles_light_group_of(
+[[nodiscard]] inline std::int32_t source_light_group_of(
     const LightDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->light_group : -1;
+    return desc.source_metadata ? desc.source_metadata->light_group : -1;
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_random_id_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_random_id_of(
     const LightDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->random_id : std::nullopt;
+    return desc.source_metadata ? desc.source_metadata->random_id : std::nullopt;
 }
-[[nodiscard]] inline std::optional<CyclesParticleSource>
-cycles_particle_source_of(const LightDesc &desc) noexcept {
-    return desc.cycles_compat ? desc.cycles_compat->particle_source
+[[nodiscard]] inline std::optional<ParticleSource>
+particle_source_of(const LightDesc &desc) noexcept {
+    return desc.source_metadata ? desc.source_metadata->particle_source
                               : std::nullopt;
 }
 [[nodiscard]] inline std::optional<std::uint32_t>
-cycles_background_object_index_of(const SceneSnapshot &scene) noexcept {
-    return scene.cycles_compat ? scene.cycles_compat->background_object_index
+source_background_object_index_of(const SceneSnapshot &scene) noexcept {
+    return scene.source_metadata ? scene.source_metadata->background_object_index
                                : std::nullopt;
 }
-[[nodiscard]] inline std::string_view cycles_background_asset_name_of(
+[[nodiscard]] inline std::string_view source_background_asset_name_of(
     const SceneSnapshot &scene) noexcept {
-    return scene.cycles_compat
-               ? std::string_view{scene.cycles_compat->background_asset_name}
+    return scene.source_metadata
+               ? std::string_view{scene.source_metadata->background_asset_name}
                : std::string_view{};
 }
-[[nodiscard]] inline std::optional<std::uint32_t> cycles_object_count_of(
+[[nodiscard]] inline std::optional<std::uint32_t> source_object_count_of(
     const SceneSnapshot &scene) noexcept {
-    return scene.cycles_compat ? scene.cycles_compat->object_count
+    return scene.source_metadata ? scene.source_metadata->object_count
                                : std::nullopt;
 }
-[[nodiscard]] inline bool cycles_uses_light_linking_of(
+[[nodiscard]] inline bool uses_light_linking(
     const SceneSnapshot &scene) noexcept {
-    return scene.cycles_compat ? scene.cycles_compat->uses_light_linking
+    return scene.source_metadata ? scene.source_metadata->uses_light_linking
                                : false;
 }
-[[nodiscard]] inline std::int32_t cycles_background_light_group_of(
+[[nodiscard]] inline std::int32_t source_background_light_group_of(
     const SceneSnapshot &scene) noexcept {
-    return scene.cycles_compat ? scene.cycles_compat->background_light_group
+    return scene.source_metadata ? scene.source_metadata->background_light_group
                                : -1;
 }
 

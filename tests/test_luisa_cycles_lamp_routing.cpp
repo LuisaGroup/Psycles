@@ -72,7 +72,7 @@ scene::SceneSnapshot fixture() {
   scene.geometries.emplace(geometry, std::move(mesh));
   scene.instances.emplace(
       scene::InstanceId{1},
-      scene::InstanceDesc{.geometry = geometry, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0}});
+      scene::InstanceDesc{.geometry = geometry, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0}});
   for (unsigned i = 0; i < f::light_count; ++i) {
     psycles::Mat4f transform;
     transform.elements[0] = transform.elements[10] = f::axis;
@@ -92,7 +92,7 @@ scene::SceneSnapshot fixture() {
                             .normalize = true,
                             .is_sphere = true,
                             .use_mis = true,
-                            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = f::first_light_object + i}});
+                            .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = f::first_light_object + i}});
   }
   return scene;
 }

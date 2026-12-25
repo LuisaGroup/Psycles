@@ -61,7 +61,7 @@ using scene::WorldSampling;
 using detail::Document;
 using detail::boolean;
 using detail::cycles_default_surface_graph;
-using detail::cycles_particle_source;
+using detail::read_particle_source;
 using detail::emission_graph;
 using detail::find_simple_world_nishita;
 using detail::float2;
@@ -137,8 +137,8 @@ void read_placement_chunks(
             desc.particle_index = record.particle_index;
             desc.dupli_generated = record.generated;
             desc.dupli_uv = record.uv;
-            desc.cycles_compat->random_id = record.random_id;
-            desc.cycles_compat->object_index = record.object_index;
+            desc.source_metadata->random_id = record.random_id;
+            desc.source_metadata->object_index = record.object_index;
         }
     }
     if (placed != total) {
@@ -352,13 +352,13 @@ void read_placement_chunks(
     try {
         SceneSnapshot scene;
         scene.revision = 1u;
-        auto *scene_cycles_sync = member(root, "cycles_sync");
-        if (scene_cycles_sync != nullptr && !yyjson_is_null(scene_cycles_sync)) {
-            auto &compat = scene::ensure_cycles_compat(scene);
+        auto *scene_sync_metadata = member(root, "cycles_sync");
+        if (scene_sync_metadata != nullptr && !yyjson_is_null(scene_sync_metadata)) {
+            auto &compat = scene::ensure_source_metadata(scene);
             compat.object_count = optional_unsigned_number(
-                member(scene_cycles_sync, "object_count"));
+                member(scene_sync_metadata, "object_count"));
             compat.uses_light_linking = boolean(
-                member(scene_cycles_sync, "uses_light_linking"), false);
+                member(scene_sync_metadata, "uses_light_linking"), false);
         }
 
         std::map<std::string, ImageId, std::less<>>
@@ -423,7 +423,7 @@ void read_placement_chunks(
             MaterialDesc{
                 .name = "__cycles_default_surface__",
                 .shader = cycles_default_surface_graph(),
-                .cycles_compat = scene::CyclesMaterialCompatMeta{}});
+                .source_metadata = scene::MaterialSourceMetadata{}});
 
         auto *materials = member(root, "materials");
         std::vector<yyjson_val *> material_vals;
@@ -445,7 +445,7 @@ void read_placement_chunks(
             material_vals.size());
         psycles::parallel_for(material_vals.size(), [&](std::size_t i) {
             auto *material = material_vals[i];
-            auto *cycles_sync = member(material, "cycles_sync");
+            auto *sync_metadata = member(material, "cycles_sync");
             const auto authored_displacement_method =
                 displacement_method(text(
                     member(material, "displacement_method"),
@@ -483,11 +483,11 @@ void read_placement_chunks(
                     }
                     return 0.0f;
                 }(),
-                .cycles_compat = scene::CyclesMaterialCompatMeta{
+                .source_metadata = scene::MaterialSourceMetadata{
                     .shader_index = optional_unsigned_number(
-                        member(cycles_sync, "shader_index")),
+                        member(sync_metadata, "shader_index")),
                     .pass_id = static_cast<std::int32_t>(
-                        signed_number(member(cycles_sync, "pass_id"), 0))}};
+                        signed_number(member(sync_metadata, "pass_id"), 0))}};
         });
         for (std::size_t i = 0u; i < parsed_materials.size(); ++i) {
             for (auto &diag : material_diags[i]) {
@@ -1106,7 +1106,7 @@ void read_placement_chunks(
                     geometry_type + "'");
             }
             auto *visibility = member(instance, "visibility");
-            auto *cycles_sync =
+            auto *sync_metadata =
                 member(instance, "cycles_sync");
             auto desc = scene::InstanceDesc{
                     .name = text(member(instance, "name")),
@@ -1167,23 +1167,23 @@ void read_placement_chunks(
                             instance,
                             "shadow_terminator_shading_offset"),
                         0.0f),
-                    .cycles_compat = scene::CyclesInstanceCompatMeta{
+                    .source_metadata = scene::InstanceSourceMetadata{
                         .asset_name = text(member(instance, "asset_name")),
                         .random_id = optional_unsigned_number(
                             member(instance, "random_id")),
                         .object_index = optional_unsigned_number(member(
-                            cycles_sync,
+                            sync_metadata,
                             "object_index")),
                         .light_group = static_cast<std::int32_t>(
                             signed_number(
                                 member(
-                                    cycles_sync,
+                                    sync_metadata,
                                     "light_group"),
                                 -1)),
                         .is_blender_instance = boolean(
                             member(instance, "is_instance"),
                             false),
-                        .particle_source = cycles_particle_source(
+                        .particle_source = read_particle_source(
                             member(instance, "cycles_particle_source"))}};
             if (binary_instances) {
                 if (geometry >= (geometry_type == "CURVE" ? scene.curve_geometries.size()
@@ -1212,7 +1212,7 @@ void read_placement_chunks(
                 member(light, "shader_name"),
                 light_name + " / Light Shader");
             const auto type = text(member(light, "type"));
-            auto *cycles_sync =
+            auto *sync_metadata =
                 member(light, "cycles_sync");
             auto color = float3(
                 member(light, "color"),
@@ -1255,13 +1255,13 @@ void read_placement_chunks(
                                 image_alpha_types,
                                 node_groups,
                                 result.diagnostics),
-                        .cycles_compat = scene::CyclesMaterialCompatMeta{
+                        .source_metadata = scene::MaterialSourceMetadata{
                             .shader_index = optional_unsigned_number(member(
-                                cycles_sync,
+                                sync_metadata,
                                 "shader_index")),
                             .pass_id = static_cast<std::int32_t>(
                                 signed_number(
-                                    member(cycles_sync, "pass_id"), 0))}});
+                                    member(sync_metadata, "pass_id"), 0))}});
             }
             scene.lights.emplace(
                 LightId{light_index++},
@@ -1362,23 +1362,23 @@ void read_placement_chunks(
                             light,
                             "shadow_terminator_geometry_offset"),
                         0.1f),
-                    .cycles_compat = scene::CyclesLightCompatMeta{
+                    .source_metadata = scene::LightSourceMetadata{
                         .asset_name = text(member(light, "asset_name")),
                         .shader_index = optional_unsigned_number(member(
-                            cycles_sync,
+                            sync_metadata,
                             "shader_index")),
                         .object_index = optional_unsigned_number(member(
-                            cycles_sync,
+                            sync_metadata,
                             "object_index")),
                         .light_group = static_cast<std::int32_t>(
                             signed_number(
                                 member(
-                                    cycles_sync,
+                                    sync_metadata,
                                     "light_group"),
                                 -1)),
                         .random_id = optional_unsigned_number(
                             member(light, "random_id")),
-                        .particle_source = cycles_particle_source(
+                        .particle_source = read_particle_source(
                             member(light, "cycles_particle_source"))}});
         }
 
@@ -1409,7 +1409,7 @@ void read_placement_chunks(
             Vec3f world_color =
                 float3(member(world, "color"), {0.05f, 0.05f, 0.05f});
             auto *tree = member(world, "node_tree");
-            auto *world_cycles_sync =
+            auto *world_sync_metadata =
                 member(world, "cycles_sync");
             const auto world_id =
                 MaterialId{material_index++};
@@ -1439,22 +1439,22 @@ void read_placement_chunks(
                         volume_interpolation(text(
                             member(world, "volume_interpolation"),
                             "LINEAR")),
-                    .cycles_compat = scene::CyclesMaterialCompatMeta{
+                    .source_metadata = scene::MaterialSourceMetadata{
                         .shader_index = optional_unsigned_number(member(
-                            world_cycles_sync,
+                            world_sync_metadata,
                             "shader_index")),
                         .pass_id = static_cast<std::int32_t>(
                             signed_number(
-                                member(world_cycles_sync, "pass_id"), 0))}});
+                                member(world_sync_metadata, "pass_id"), 0))}});
             scene.world_shader = world_id;
             {
-                auto &compat = scene::ensure_cycles_compat(scene);
+                auto &compat = scene::ensure_source_metadata(scene);
                 compat.background_asset_name = text(member(world, "name"));
                 compat.background_object_index = optional_unsigned_number(
-                    member(world_cycles_sync, "object_index"));
+                    member(world_sync_metadata, "object_index"));
                 compat.background_light_group = static_cast<std::int32_t>(
                     signed_number(
-                        member(world_cycles_sync, "light_group"), -1));
+                        member(world_sync_metadata, "light_group"), -1));
             }
             if (auto nishita =
                     find_simple_world_nishita(world)) {

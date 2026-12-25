@@ -183,7 +183,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             .cycles_primitive_offset =
                 state.geometry_gpu[geometry_iter->second]
                     .cycles_primitive_offset,
-            .cycles_light_group = scene::cycles_light_group_of(instance),
+            .cycles_light_group = scene::source_light_group_of(instance),
             .is_shadow_catcher = instance.is_shadow_catcher ? 1u : 0u,
             .cycles_transform_applied =
                 intersection_plan.transform_applied ? 1u : 0u,
@@ -348,7 +348,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     .cycles_shader_id = tri_cycles_shader_id,
                     .cycles_shader_flags = tri_cycles_shader_flags,
                     .cycles_light_group =
-                        scene::cycles_light_group_of(instance)});
+                        scene::source_light_group_of(instance)});
                 const luisa::float3 lp0 = upload.positions[triangle[0u]];
                 const luisa::float3 lp1 = upload.positions[triangle[1u]];
                 const luisa::float3 lp2 = upload.positions[triangle[2u]];

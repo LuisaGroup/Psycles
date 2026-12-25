@@ -36,7 +36,7 @@ bool camera_integration(Device &device, const Oracle &oracle) {
   graph.set_root(c::ShaderDomain::surface, c::OutputRef{node, "Closure"});
   scene.materials.emplace(
       c::MaterialId{1},
-      c::MaterialDesc{.shader = std::move(graph), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0}});
+      c::MaterialDesc{.shader = std::move(graph), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0}});
   c::TriangleMeshDesc mesh;
   mesh.positions = {{-10, -10, 0}, {10, -10, 0}, {0, 10, 0}};
   mesh.triangles = {{0, 1, 2}};
@@ -44,7 +44,7 @@ bool camera_integration(Device &device, const Oracle &oracle) {
   scene.geometries.emplace(c::GeometryId{1}, std::move(mesh));
   scene.instances.emplace(
       c::InstanceId{1},
-      c::InstanceDesc{.geometry = c::GeometryId{1}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0}});
+      c::InstanceDesc{.geometry = c::GeometryId{1}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0}});
   psycles::Mat4f transform;
   transform.elements[14] = 3;
   scene.cameras.emplace(

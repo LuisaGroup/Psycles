@@ -313,7 +313,7 @@ void check_export(int argc, char **argv) {
       for (const auto &[id, mesh] : geometry) {
         if (!mesh.pointiness_source) { continue; }
         const auto &source = *mesh.pointiness_source;
-        const auto values = scene::make_cycles_pointiness_attribute(
+        const auto values = scene::make_pointiness_attribute(
             mesh.positions, source.point_normals, source.edges);
         expect(values.size() == mesh.positions.size() && !values.empty() &&
                    std::all_of(values.begin(), values.end(), [](float v) { return std::isfinite(v); }),
@@ -324,7 +324,7 @@ void check_export(int argc, char **argv) {
     } else if (option == "--require-default-cycles-byte-color") {
       bool found = false;
       for (const auto &[id, mesh] : geometry) {
-        const auto *raw = scene::cycles_byte_color_attributes_of(mesh);
+        const auto *raw = scene::source_byte_color_attributes_of(mesh);
         if (!raw) { continue; }
         for (const auto &[name, attr] : *raw) {
           const auto linear = mesh.color_attributes.find(name);

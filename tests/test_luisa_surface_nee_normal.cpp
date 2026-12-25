@@ -131,7 +131,7 @@ using namespace psycles::scene;
         MaterialDesc{
             .name = "Cycles linked-normal thin glass",
             .shader = tilted_thin_glass_shader(),
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0u}});
 
     TriangleMeshDesc mesh;
     mesh.name = "Linked-normal NEE receiver";
@@ -154,7 +154,7 @@ using namespace psycles::scene;
             .name = "Linked-normal NEE receiver",
             .geometry = geometry_id,
             .transform = {},
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
 
     scene.cameras.emplace(
         camera_id,
@@ -181,7 +181,7 @@ using namespace psycles::scene;
             .use_mis = true,
             .cast_shadow = true,
             .visibility_mask = all_ray_visibility,
-            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 1u, .object_index = 1u}});
+            .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 1u, .object_index = 1u}});
     scene.world_sampling = WorldSampling::none;
     return scene;
 }
@@ -266,7 +266,7 @@ int main(int argc, char **argv) {
             MaterialDesc{
                 .name = "Unreachable BSSRDF",
                 .shader = subsurface_shader(),
-                .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 2u}});
         // Material 99 occupies both an unused geometry slot and an unused
         // instance-override slot. Slot 0 is the only primitive image, so the
         // native Geometry.used_shaders domain still contains both slots, but

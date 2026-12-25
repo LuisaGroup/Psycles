@@ -63,7 +63,7 @@ namespace {
 
 }// namespace
 
-std::vector<float> make_cycles_pointiness_attribute(
+std::vector<float> make_pointiness_attribute(
     const std::span<const Vec3f> positions,
     const std::span<const Vec3f> point_normals,
     const std::span<const std::array<std::uint32_t, 2u>> edges) {

@@ -64,7 +64,7 @@ void require(bool cond, std::string_view msg) {
   return c::MaterialDesc{
       .name = std::move(name),
       .shader = std::move(graph),
-      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = shader_index}};
+      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_index}};
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_quad_patch(
@@ -126,7 +126,7 @@ void require(bool cond, std::string_view msg) {
         inst_id,
         c::InstanceDesc{
             .geometry = geom_id,
-            .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = i}});
+            .source_metadata = c::InstanceSourceMetadata{.object_index = i}});
   }
   scene.lights.emplace(
       c::LightId{1u},
@@ -135,8 +135,8 @@ void require(bool cond, std::string_view msg) {
           .type = c::LightType::distant,
           .color = {1.0f, 0.98f, 0.95f},
           .power = 3.0f,
-          .cycles_compat =
-              c::CyclesLightCompatMeta{.shader_index = 4u, .object_index = 4u}});
+          .source_metadata =
+              c::LightSourceMetadata{.shader_index = 4u, .object_index = 4u}});
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 4.0f;
   scene.cameras.emplace(

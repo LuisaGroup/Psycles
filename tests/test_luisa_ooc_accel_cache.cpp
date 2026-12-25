@@ -289,7 +289,7 @@ struct ScopedTempDir {
   return c::MaterialDesc{
       .name = std::move(name),
       .shader = std::move(graph),
-      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = shader_index}};
+      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_index}};
 }
 
 [[nodiscard]] c::MaterialDesc make_emission_material(
@@ -306,7 +306,7 @@ struct ScopedTempDir {
   return c::MaterialDesc{
       .name = std::move(name),
       .shader = std::move(graph),
-      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = shader_index}};
+      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_index}};
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_grid_mesh(
@@ -369,7 +369,7 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
           .geometry = c::GeometryId{100u},
           .visibility_mask = c::all_ray_visibility &
                              ~c::visibility_bit(c::RayVisibility::camera),
-          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 0u}});
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
 
   const std::array<psycles::Vec3f, 9u> colors{{
       {0.85f, 0.25f, 0.20f},
@@ -400,8 +400,8 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
           c::InstanceId{id},
           c::InstanceDesc{
               .geometry = c::GeometryId{id},
-              .cycles_compat =
-                  c::CyclesInstanceCompatMeta{.object_index = obj_idx++}});
+              .source_metadata =
+                  c::InstanceSourceMetadata{.object_index = obj_idx++}});
     }
   }
   attach_orthographic_camera(scene, 5.0f, 4.0f);
@@ -431,7 +431,7 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
       c::InstanceId{1u},
       c::InstanceDesc{
           .geometry = c::GeometryId{1u},
-          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 0u}});
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
 
   // Off-screen blocker outside camera frustum [-2, 2], spanning X in [2.85, 3.55],
   // Y in [-0.55, 0.55], Z in [0.05, 1.45], casting a partial crisp shadow
@@ -450,7 +450,7 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
       c::InstanceId{2u},
       c::InstanceDesc{
           .geometry = c::GeometryId{2u},
-          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 1u}});
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 1u}});
 
   // Off-screen emissive panel at X = 6.0, Z = 1.4 (facing towards -X).
   c::TriangleMeshDesc side_light =
@@ -468,7 +468,7 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
           .geometry = c::GeometryId{3u},
           .visibility_mask = c::all_ray_visibility &
                              ~c::visibility_bit(c::RayVisibility::camera),
-          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 2u}});
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 2u}});
 
   attach_orthographic_camera(scene, 5.0f, 4.0f);
   return scene;
@@ -491,7 +491,7 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
           .geometry = c::GeometryId{10u},
           .visibility_mask = c::all_ray_visibility &
                              ~c::visibility_bit(c::RayVisibility::camera),
-          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 0u}});
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
 
   // Three overlapping meshes occupying the exact same screen footprint [-1.5, 1.5]^2
   // so rays traversing through the topmost perforated/slotted heights hit multiple AABBs.
@@ -513,8 +513,8 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
         c::InstanceId{i + 1u},
         c::InstanceDesc{
             .geometry = c::GeometryId{i + 1u},
-            .cycles_compat =
-                c::CyclesInstanceCompatMeta{.object_index = i + 1u}});
+            .source_metadata =
+                c::InstanceSourceMetadata{.object_index = i + 1u}});
   }
   attach_orthographic_camera(scene, 5.0f, 3.5f);
   return scene;
@@ -534,11 +534,11 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
           "failed to set transparent shadow tint");
   graph.set_root(c::ShaderDomain::surface, c::OutputRef{transparent, "Closure"});
   scene.materials.emplace(tint, c::MaterialDesc{.name = "Tinted shadow sheet", .shader = std::move(graph),
-      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 1u}});
+      .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
   const auto add = [&](std::uint32_t id, c::TriangleMeshDesc mesh, std::uint32_t visibility) {
     scene.geometries.emplace(c::GeometryId{id}, std::move(mesh));
     scene.instances.emplace(c::InstanceId{id}, c::InstanceDesc{.geometry = c::GeometryId{id},
-        .visibility_mask = visibility, .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = id - 1u}});
+        .visibility_mask = visibility, .source_metadata = c::InstanceSourceMetadata{.object_index = id - 1u}});
   };
   add(1u, make_grid_mesh(0, 0, 0, 2.1f, 2.1f, 2u, 2u, white), c::all_ray_visibility);
   const auto shadow = c::visibility_bit(c::RayVisibility::shadow);
@@ -560,7 +560,7 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
   }
   add(8u, make_grid_mesh(-0.875f, 0, 1.7f, 1.125f, 2.0f, 2u, 2u, white), shadow);
   scene.lights.emplace(c::LightId{1u}, c::LightDesc{.name = "Distant white", .type = c::LightType::distant,
-      .color = {1, 1, 1}, .power = 3.0f, .cycles_compat = c::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 8u}});
+      .color = {1, 1, 1}, .power = 3.0f, .source_metadata = c::LightSourceMetadata{.shader_index = 2u, .object_index = 8u}});
   attach_orthographic_camera(scene, 5.0f, 4.0f);
   return scene;
 }
@@ -792,8 +792,8 @@ struct OocBenchFrames {
   light_inst.geometry = c::GeometryId{100u};
   light_inst.visibility_mask =
       c::all_ray_visibility & ~c::visibility_bit(c::RayVisibility::camera);
-  light_inst.cycles_compat = c::CyclesInstanceCompatMeta{};
-  light_inst.cycles_compat->object_index = 0u;
+  light_inst.source_metadata = c::InstanceSourceMetadata{};
+  light_inst.source_metadata->object_index = 0u;
   scene.instances.emplace(c::InstanceId{100u}, std::move(light_inst));
   for (uint32_t i = 0u; i < 16u; ++i) {
     const c::MaterialId mat{i + 1u};
@@ -806,8 +806,8 @@ struct OocBenchFrames {
                              1.5f, 1.5f, 12u, 12u, mat, 0.15f));
     c::InstanceDesc inst{};
     inst.geometry = geom;
-    inst.cycles_compat = c::CyclesInstanceCompatMeta{};
-    inst.cycles_compat->object_index = i + 1u;
+    inst.source_metadata = c::InstanceSourceMetadata{};
+    inst.source_metadata->object_index = i + 1u;
     scene.instances.emplace(c::InstanceId{i + 1u}, std::move(inst));
   }
   attach_orthographic_camera(scene, 5.0f, 3.5f);
@@ -1356,11 +1356,11 @@ int main(int argc, char **argv) {
         }
         scene.geometries.emplace(geom, std::move(mesh));
         scene.instances.emplace(c::InstanceId{i + 1u}, c::InstanceDesc{
-            .geometry = geom, .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = i}});
+            .geometry = geom, .source_metadata = c::InstanceSourceMetadata{.object_index = i}});
       }
       auto second_red = scene.instances.at(c::InstanceId{1u});
       second_red.transform.elements[12] = 0.35f;
-      second_red.cycles_compat->object_index = 3u;
+      second_red.source_metadata->object_index = 3u;
       scene.instances.emplace(c::InstanceId{4u}, std::move(second_red));
       attach_orthographic_camera(scene, 5.0f, 3.5f);
       const auto ref = run_render(device, scene, b::PathScheduler::wavefront_staged,

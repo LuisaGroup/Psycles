@@ -74,7 +74,7 @@ public:
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
   return c::MaterialDesc{.name = "World",
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_box_mesh(c::MaterialId material,
@@ -508,17 +508,17 @@ struct ImageStats {
     scene.materials.emplace(c::MaterialId{1u},
                             c::MaterialDesc{.name = "AbsBox",
                                             .shader = std::move(vol_g),
-                                            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
+                                            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0u}});
     scene.materials.emplace(c::MaterialId{2u},
                             make_constant_world({1.0f, 1.0f, 1.0f}, 1.0f, 1u));
     scene.world_shader = c::MaterialId{2u};
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 1u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 1u;
     scene.world_sampling = c::WorldSampling::none;
     scene.geometries.emplace(c::GeometryId{1u},
                              make_box_mesh(c::MaterialId{1u}, 2.0f, 2.0f, 0.5f));
     scene.instances.emplace(
         c::InstanceId{1u},
-        c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+        c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.cameras.emplace(
         c::CameraId{1u},
         c::CameraDesc{.projection = c::CameraProjection::orthographic,
@@ -592,17 +592,17 @@ struct ImageStats {
     scene.materials.emplace(c::MaterialId{1u},
                             c::MaterialDesc{.name = "ScatterFurnaceBox",
                                             .shader = std::move(vol_g),
-                                            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
+                                            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0u}});
     scene.materials.emplace(c::MaterialId{2u},
                             make_constant_world({1.0f, 1.0f, 1.0f}, 1.0f, 1u));
     scene.world_shader = c::MaterialId{2u};
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 1u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 1u;
     scene.world_sampling = c::WorldSampling::automatic;
     scene.geometries.emplace(c::GeometryId{1u},
                              make_box_mesh(c::MaterialId{1u}, 2.0f, 2.0f, 2.0f));
     scene.instances.emplace(
         c::InstanceId{1u},
-        c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+        c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.cameras.emplace(
         c::CameraId{1u},
         c::CameraDesc{.projection = c::CameraProjection::orthographic,
@@ -662,17 +662,17 @@ struct ImageStats {
     scene.materials.emplace(c::MaterialId{1u},
                             c::MaterialDesc{.name = "EmissionBox",
                                             .shader = std::move(vol_g),
-                                            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
+                                            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0u}});
     scene.materials.emplace(c::MaterialId{2u},
                             make_constant_world({0.0f, 0.0f, 0.0f}, 0.0f, 1u));
     scene.world_shader = c::MaterialId{2u};
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 1u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 1u;
     scene.world_sampling = c::WorldSampling::none;
     scene.geometries.emplace(c::GeometryId{1u},
                              make_box_mesh(c::MaterialId{1u}, 2.0f, 2.0f, 0.5f));
     scene.instances.emplace(
         c::InstanceId{1u},
-        c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+        c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.cameras.emplace(
         c::CameraId{1u},
         c::CameraDesc{.projection = c::CameraProjection::orthographic,
@@ -824,7 +824,7 @@ struct ImageStats {
             .name = "HetVol",
             .shader = make_het_volume_graph(false),
             .volume_sampling = c::VolumeSampling::multiple_importance,
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0u}});
     scene.materials.emplace(
         c::MaterialId{2u}, make_constant_world({0.0f, 0.0f, 0.0f}, 0.0f, 1u));
     scene.materials.emplace(
@@ -833,19 +833,19 @@ struct ImageStats {
             .name = "Emitter",
             .shader = std::move(emit_g),
             .emission_sampling = c::EmissionSampling::front_back,
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 2u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 2u}});
     scene.world_shader = c::MaterialId{2u};
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 2u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 2u;
     scene.world_sampling = c::WorldSampling::none;
     scene.geometries.emplace(
         c::GeometryId{1u}, make_box_mesh(c::MaterialId{1u}, 1.0f, 1.0f, 1.0f));
     scene.geometries.emplace(c::GeometryId{2u}, std::move(quad));
     scene.instances.emplace(
         c::InstanceId{1u},
-        c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+        c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.instances.emplace(
         c::InstanceId{2u},
-        c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+        c::InstanceDesc{.geometry = c::GeometryId{2u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
     scene.cameras.emplace(
         c::CameraId{1u},
         c::CameraDesc{.projection = c::CameraProjection::orthographic,
@@ -920,17 +920,17 @@ struct ImageStats {
               .name = "VolBox",
               .shader = std::move(vol_g),
               .volume_sampling = c::VolumeSampling::multiple_importance,
-              .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
+              .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0u}});
       scene.materials.emplace(
           c::MaterialId{2u}, make_constant_world({0.0f, 0.0f, 0.0f}, 0.0f, 1u));
       scene.world_shader = c::MaterialId{2u};
-      ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 2u;
+      ::psycles::scene::ensure_source_metadata(scene).background_object_index = 2u;
       scene.world_sampling = c::WorldSampling::none;
       scene.geometries.emplace(
           c::GeometryId{1u}, make_box_mesh(c::MaterialId{1u}, 2.0f, 2.0f, 2.0f));
       scene.instances.emplace(
           c::InstanceId{1u},
-          c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+          c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
       scene.lights.emplace(
           c::LightId{1u},
           c::LightDesc{.name = "VolPoint",
@@ -944,7 +944,7 @@ struct ImageStats {
                        .use_mis = true,
                        .cast_shadow = true,
                        .visibility_mask = c::all_ray_visibility,
-                       .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 1u, .object_index = 1u}});
+                       .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 1u, .object_index = 1u}});
       scene.cameras.emplace(
           c::CameraId{1u},
           c::CameraDesc{.projection = c::CameraProjection::orthographic,
@@ -1009,7 +1009,7 @@ struct ImageStats {
                                      c::SocketValue::string("RANDOM_WALK")));
     g.set_root(c::ShaderDomain::surface, c::OutputRef{sss, "Closure"});
     return c::MaterialDesc{
-        .name = "SSS", .shader = std::move(g), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+        .name = "SSS", .shader = std::move(g), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
   };
 
   // 4a: SSS White Furnace (1,1,1) sphere inside white (1,1,1) environment
@@ -1021,14 +1021,14 @@ struct ImageStats {
     scene.materials.emplace(
         c::MaterialId{2u}, make_constant_world({1.0f, 1.0f, 1.0f}, 1.0f, 1u));
     scene.world_shader = c::MaterialId{2u};
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 1u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 1u;
     scene.world_sampling = c::WorldSampling::automatic;
     scene.geometries.emplace(
         c::GeometryId{1u},
         make_uv_sphere_mesh(c::MaterialId{1u}, 1.0f, 32u, 20u));
     scene.instances.emplace(
         c::InstanceId{1u},
-        c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+        c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.cameras.emplace(
         c::CameraId{1u},
         c::CameraDesc{.projection = c::CameraProjection::orthographic,
@@ -1072,14 +1072,14 @@ struct ImageStats {
     scene.materials.emplace(
         c::MaterialId{2u}, make_constant_world({0.0f, 0.0f, 0.0f}, 0.0f, 1u));
     scene.world_shader = c::MaterialId{2u};
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 2u;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 2u;
     scene.world_sampling = c::WorldSampling::none;
     scene.geometries.emplace(
         c::GeometryId{1u},
         make_box_mesh(c::MaterialId{1u}, 3.0f, 3.0f, 0.075f));
     scene.instances.emplace(
         c::InstanceId{1u},
-        c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+        c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.lights.emplace(
         c::LightId{1u},
         c::LightDesc{.name = "BacklightPoint",
@@ -1093,7 +1093,7 @@ struct ImageStats {
                      .use_mis = true,
                      .cast_shadow = true,
                      .visibility_mask = c::all_ray_visibility,
-                     .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 1u, .object_index = 1u}});
+                     .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 1u, .object_index = 1u}});
     scene.cameras.emplace(
         c::CameraId{1u},
         c::CameraDesc{.projection = c::CameraProjection::orthographic,

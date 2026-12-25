@@ -55,7 +55,7 @@ struct SceneData {
     std::uint64_t blas_build_count{0u};
     std::uint64_t tlas_build_count{0u};
     std::uint64_t structural_generation{1u};
-    bool has_cycles_compat{false};
+    bool has_source_metadata{false};
     std::unique_ptr<ShaderRuntime> shader_runtime;
     bool has_subsurface{};
     std::uint32_t subsurface_instance_count{};

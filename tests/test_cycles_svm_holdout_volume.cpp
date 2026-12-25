@@ -71,7 +71,7 @@ int main() {
       require(bool(oracle), "truncated original Holdout volume image");
       try {
         const auto material = std::ranges::find_if(imported.scene->materials, [&](const auto &entry) {
-          return ::psycles::scene::cycles_shader_index_of(entry.second) == shader_index;
+          return ::psycles::scene::source_shader_index_of(entry.second) == shader_index;
         });
         require(material != imported.scene->materials.end() && material->second.name == name,
                 "original Holdout volume shader identity changed");

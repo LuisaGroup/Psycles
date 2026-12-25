@@ -1259,7 +1259,7 @@ void test_multistage_parity(Device &device) {
   scene.instances.emplace(InstanceId{1u},
                           InstanceDesc{.name = "Receiver",
                                        .geometry = GeometryId{1u},
-                                       .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                                       .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(InstanceId{2u},
                           InstanceDesc{.name = "TranspCaster",
                                        .geometry = GeometryId{2u},
@@ -1268,7 +1268,7 @@ void test_multistage_parity(Device &device) {
                                        .visibility_mask =
                                            all_ray_visibility &
                                            ~visibility_bit(RayVisibility::camera),
-                                       .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                                       .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
   // Area light tilted 120 deg around Y at (1.1, 0.15, 0.25) so emit_dir = (-0.866, 0, +0.5):
   // visible to primary camera rays (forward_light) AND illuminates receiver (NEE).
@@ -1288,7 +1288,7 @@ void test_multistage_parity(Device &device) {
                 .use_mis = true,
                 .cast_shadow = true,
                 .visibility_mask = all_ray_visibility,
-                .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
   scene.cameras.emplace(CameraId{1u},
                         CameraDesc{.name = "Cam",

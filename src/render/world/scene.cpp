@@ -190,16 +190,16 @@ CompiledSceneDataResult compile_scene_data(
             eff_legacy_ptex;
     }
     data->revision = snapshot.revision;
-    data->has_cycles_compat = snapshot.cycles_compat.has_value();
+    data->has_source_metadata = snapshot.source_metadata.has_value();
     data->camera = camera_iter->second;
     data->shader_color_space = snapshot.shader_color_space;
     data->spectrum_cache = std::make_shared<SpectrumCache>(
         data->device, data->shader_color_space);
     data->cycles_background_object_index =
-        scene::cycles_background_object_index_of(snapshot).value_or(
+        scene::source_background_object_index_of(snapshot).value_or(
             shaders::identity::invalid_index);
     data->cycles_background_light_group =
-        scene::cycles_background_light_group_of(snapshot);
+        scene::source_background_light_group_of(snapshot);
     data->world_visibility_mask = snapshot.world_visibility_mask;
     data->world_max_bounces = snapshot.world_max_bounces;
     data->cycles_background_shader_flags =
@@ -207,7 +207,7 @@ CompiledSceneDataResult compile_scene_data(
             snapshot.world_cast_shadow, snapshot.world_visibility_mask);
 
     state.delta_state->apply_static_mesh_bvh =
-        data->tuning.apply_static_mesh_bvh && data->has_cycles_compat;
+        data->tuning.apply_static_mesh_bvh && data->has_source_metadata;
 
     const auto material_reachability =
         build_scene_material_reachability(snapshot);
@@ -275,7 +275,7 @@ CompiledSceneDataResult compile_scene_data(
     state.cycles_instance_intersection_plan =
         build_cycles_instance_intersection_plan(
             snapshot, state.surface_bssrdf_materials);
-    if (!data->has_cycles_compat) {
+    if (!data->has_source_metadata) {
         // Non-Cycles scenes keep meshes in local object space so TLAS
         // instance transforms can be updated incrementally without invalidating
         // SD_OBJECT_TRANSFORM_APPLIED vertex/attribute state.
@@ -609,7 +609,7 @@ CompiledSceneDataResult compile_scene_data(
     for (const auto &[id, geometry] : snapshot.geometries) {
         const auto requires_pointiness =
             state.attribute_residency.geometry(id).contains(
-                scene::cycles_pointiness_attribute_id);
+                scene::pointiness_attribute_id);
         if (requires_pointiness && !geometry.pointiness_source) {
             diagnose(
                 state.diagnostics,

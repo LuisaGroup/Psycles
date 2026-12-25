@@ -190,38 +190,38 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   scene.materials.emplace(c::MaterialId{10u},
                           c::MaterialDesc{.name = "World",
                                           .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 0u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
   scene.world_shader = c::MaterialId{10u};
   scene.world_sampling = c::WorldSampling::automatic;
 
   scene.materials.emplace(c::MaterialId{1u},
                           c::MaterialDesc{.name = "White",
                                           .shader = diffuse_graph({0.73f, 0.73f, 0.73f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 1u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
   scene.materials.emplace(c::MaterialId{2u},
                           c::MaterialDesc{.name = "Red",
                                           .shader = diffuse_graph({0.65f, 0.05f, 0.05f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
   scene.materials.emplace(c::MaterialId{3u},
                           c::MaterialDesc{.name = "Green",
                                           .shader = diffuse_graph({0.12f, 0.45f, 0.15f}),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 3u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 3u}});
   scene.materials.emplace(c::MaterialId{4u},
                           c::MaterialDesc{.name = "Light",
                                           .shader = emission_graph({1.0f, 0.92f, 0.80f},
                                                                    with_glass_sphere ? 28.0f : 14.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 4u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 4u}});
   scene.materials.emplace(c::MaterialId{5u},
                           c::MaterialDesc{.name = "Glass",
                                           .shader = glass_graph({0.98f, 0.99f, 1.0f}, 1.5f, 0.0f),
-                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+                                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 5u}});
 
   std::uint32_t gid = 1u;
   auto add_quad = [&](std::array<psycles::Vec3f, 4> pts, c::MaterialId mat) {
     scene.geometries.emplace(c::GeometryId{gid}, make_quad(pts, mat));
     scene.instances.emplace(c::InstanceId{gid},
                             c::InstanceDesc{.geometry = c::GeometryId{gid},
-                                            .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+                                            .source_metadata = c::InstanceSourceMetadata{.object_index = gid - 1u}});
     ++gid;
   };
 
@@ -246,7 +246,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
     scene.instances.emplace(
         c::InstanceId{gid},
         c::InstanceDesc{.geometry = c::GeometryId{gid},
-                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = gid - 1u}});
     ++gid;
   } else {
     // Simple diffuse block in center
@@ -304,7 +304,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
             {8.f * side, 8.f, z}, {-8.f * side, 8.f, z}}}, c::MaterialId{material}));
       scene.instances.emplace(c::InstanceId{id},
           c::InstanceDesc{.geometry = c::GeometryId{id},
-                          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = id - 1u}});
+                          .source_metadata = c::InstanceSourceMetadata{.object_index = id - 1u}});
     };
     if (reflected) {
       scene.materials.at(c::MaterialId{1u}).shader =
@@ -367,7 +367,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
       const c::GeometryId geometry{index + 1u};
       scene.geometries.emplace(geometry, make_quad(points, c::MaterialId{material}));
       scene.instances.emplace(c::InstanceId{index + 1u}, c::InstanceDesc{
-          .geometry = geometry, .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = index}});
+          .geometry = geometry, .source_metadata = c::InstanceSourceMetadata{.object_index = index}});
     };
     if (reflections == 2u) {
       // Turn the central ray from -Z to +X at the origin, then to +Z at x=4.

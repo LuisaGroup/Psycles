@@ -427,9 +427,9 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
     }
     const auto curve_interval = curve_intervals.resolve(
         geometry.curve_first_key.size(),
-        scene::cycles_curve_offset_of(geometry));
+        scene::source_curve_offset_of(geometry));
     const auto segment_interval = segment_intervals.resolve(
-        segment_count, scene::cycles_segment_offset_of(geometry));
+        segment_count, scene::source_segment_offset_of(geometry));
     if (!curve_interval.offset || !segment_interval.offset) {
       flush_batch_stream();
       result.diagnostic = "Curve geometry '" + geometry.name +

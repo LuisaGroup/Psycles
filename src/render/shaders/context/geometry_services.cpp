@@ -398,7 +398,7 @@ template <typename Geometry>
       continue;
     }
     if (const auto *bytes_map =
-            scene::cycles_byte_color_attributes_of(geometry);
+            scene::source_byte_color_attributes_of(geometry);
         bytes_map != nullptr) {
       if (const auto bytes = bytes_map->find(name); bytes != bytes_map->end()) {
         input.attributes.emplace_back(GeometryAttributeSource{
@@ -956,7 +956,7 @@ template <typename Geometry>
   if (geometry.default_color_attribute) {
     const auto &name = *geometry.default_color_attribute;
     const auto *bytes_map =
-        scene::cycles_byte_color_attributes_of(geometry);
+        scene::source_byte_color_attributes_of(geometry);
     if (bytes_map != nullptr && bytes_map->contains(name)) {
       const auto &bytes = bytes_map->at(name);
       input.attributes.emplace_back(GeometryAttributeSource{
@@ -981,7 +981,7 @@ template <typename Geometry>
   }
 
   const auto pointiness =
-      find_upload_attribute(upload, scene::cycles_pointiness_attribute_id);
+      find_upload_attribute(upload, scene::pointiness_attribute_id);
   if (pointiness != nullptr) {
     input.attributes.emplace_back(GeometryAttributeSource{
         .standard = ATTR_STD_POINTINESS,

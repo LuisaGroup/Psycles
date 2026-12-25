@@ -667,7 +667,7 @@ VolumeMajorantSceneComponent::plan(
                     return result;
                 }
                 const auto object =
-                    scene::cycles_object_index_of(instance)
+                    scene::source_object_index_of(instance)
                         .value_or(instance_index);
                 const bool geom_has_voxels =
                     !geometry->second.volume_grids.empty();
@@ -757,7 +757,7 @@ VolumeMajorantSceneComponent::plan(
         if (!append_material(
                 *snapshot.world_shader,
                 result.world_range,
-                scene::cycles_background_object_index_of(snapshot)
+                scene::source_background_object_index_of(snapshot)
                     .value_or(
                         invalid_volume_identity),
                 invalid_volume_identity,

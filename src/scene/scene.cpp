@@ -253,7 +253,7 @@ struct SceneEdits {
                     true);
             }
         }
-        if (const auto *bytes = cycles_byte_color_attributes_of(mesh);
+        if (const auto *bytes = source_byte_color_attributes_of(mesh);
             bytes != nullptr) {
             for (const auto &[name, attribute] : *bytes) {
                 if (name.empty()) {
@@ -298,7 +298,7 @@ struct SceneEdits {
         if (mesh.default_color_attribute &&
             !mesh.color_attributes.contains(
                 *mesh.default_color_attribute)) {
-            const auto *bytes = cycles_byte_color_attributes_of(mesh);
+            const auto *bytes = source_byte_color_attributes_of(mesh);
             if (bytes == nullptr ||
                 !bytes->contains(*mesh.default_color_attribute)) {
                 diagnose(

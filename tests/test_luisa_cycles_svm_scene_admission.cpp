@@ -71,9 +71,9 @@ void test_primitive_identity(Engine &renderer) {
   mesh.triangle_smooth.push_back(1u);
   // Both meshes have compatibility metadata. Only the first has an authored
   // interval, and zero is an explicit offset, not a missing one.
-  ensure_cycles_compat(mesh).primitive_offset = 0u;
+  ensure_source_metadata(mesh).primitive_offset = 0u;
   auto &other = snapshot.geometries.emplace(GeometryId{5u}, mesh).first->second;
-  other.cycles_compat->primitive_offset.reset();
+  other.source_metadata->primitive_offset.reset();
   snapshot.instances.emplace(InstanceId{6u}, InstanceDesc{.geometry = GeometryId{5u}});
   const auto result = renderer.compile_scene(snapshot);
   require(result.ok(), "could not compile coincident face fixture");

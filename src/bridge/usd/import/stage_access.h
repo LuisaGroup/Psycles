@@ -214,7 +214,7 @@ public:
         const scene::SceneDelta &delta,
         const scene::TriangleMeshDesc &mesh) {
         if (mesh.refinement || mesh.pointiness_source || mesh.generated_transform ||
-            mesh.cycles_compat || mesh.uses_adaptive_subdivision ||
+            mesh.source_metadata || mesh.uses_adaptive_subdivision ||
             !mesh.volume_grids.empty() || mesh.positions.empty()) {
             return std::nullopt;
         }

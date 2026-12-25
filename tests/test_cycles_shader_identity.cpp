@@ -285,7 +285,7 @@ void test_cycles_intersection_representation_plan() {
             .name = "unique depsgraph instance",
             .geometry = GeometryId{1u},
             .transform = transform,
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.is_blender_instance = true}});
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.is_blender_instance = true}});
     scene.instances.emplace(
         InstanceId{2u},
         InstanceDesc{

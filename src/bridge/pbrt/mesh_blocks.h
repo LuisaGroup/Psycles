@@ -222,7 +222,7 @@ void split(TriangleMeshDesc &&mesh,std::uint32_t block_size,bool compact,Emit em
     const auto total=mesh.triangles.size();
     if (!block_size || total<=block_size) { emit(std::move(mesh),PbrtMeshBlock{.triangles=total}); return; }
     if (!mesh.volume_grids.empty() || mesh.refinement || mesh.pointiness_source ||
-        mesh.cycles_compat || mesh.uses_adaptive_subdivision) {
+        mesh.source_metadata || mesh.uses_adaptive_subdivision) {
         throw std::runtime_error("mesh block split requires a finalized triangle mesh without object-local grid data");
     }
     constexpr auto invalid=std::numeric_limits<std::uint32_t>::max();

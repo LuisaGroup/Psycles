@@ -132,7 +132,7 @@ constexpr auto projection_scene_binding =
     make_scene_image_bindings(projection_binding);
 
 [[nodiscard]] bool test_particle_projection() {
-  const psycles::scene::CyclesParticleSource source{
+  const psycles::scene::ParticleSource source{
       .system = 9u,
       .source_index = 17u,
       .age = 1.25f,

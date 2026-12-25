@@ -41,7 +41,7 @@ SceneSnapshot snapshot(bool folded_principled) {
   }
   graph.set_root(ShaderDomain::surface, root);
   scene.materials.emplace(MaterialId{1u}, MaterialDesc{
-      .name = "Diffuse plus Emission", .shader = std::move(graph), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 5u}});
+      .name = "Diffuse plus Emission", .shader = std::move(graph), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 5u}});
   TriangleMeshDesc mesh;
   mesh.positions = {{-1.0f, -1.0f, -2.0f}, {1.0f, -1.0f, -2.0f},
                      {0.0f, 1.0f, -2.0f}};
@@ -51,7 +51,7 @@ SceneSnapshot snapshot(bool folded_principled) {
   scene.geometries.emplace(GeometryId{2u}, std::move(mesh));
   scene.instances.emplace(InstanceId{3u}, InstanceDesc{
       .geometry = GeometryId{2u},
-      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+      .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.cameras.emplace(CameraId{4u}, CameraDesc{});
   scene.active_camera = CameraId{4u};
   return scene;

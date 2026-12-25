@@ -211,7 +211,7 @@ c::MaterialDesc make_constant_bg(psycles::Vec3f color, float strength) {
   static_cast<void>(g.set_input(bg, "Color", c::SocketValue::color(color)));
   static_cast<void>(g.set_input(bg, "Strength", c::SocketValue::floating(strength)));
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
-  return c::MaterialDesc{.name = "World", .shader = std::move(g), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}};
+  return c::MaterialDesc{.name = "World", .shader = std::move(g), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 0u}};
 }
 
 c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
@@ -293,7 +293,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
   g.set_root(c::ShaderDomain::surface, c::OutputRef{out_node, "Closure"});
   c::MaterialDesc mat{.name = name, .shader = std::move(g)};
   mat.dispersion_abbe = dispersion_abbe;
-  ::psycles::scene::ensure_cycles_compat(mat).shader_index = shader_idx;
+  ::psycles::scene::ensure_source_metadata(mat).shader_index = shader_idx;
   return mat;
 }
 
@@ -335,7 +335,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
   scene.geometries.emplace(c::GeometryId{1u}, std::move(mesh));
   scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 5.0f;
@@ -476,7 +476,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
     g.set_root(c::ShaderDomain::surface, c::OutputRef{n, "Closure"});
     scene.materials.emplace(
         c::MaterialId{1u},
-        c::MaterialDesc{.name = "Receiver", .shader = std::move(g), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 1u}});
+        c::MaterialDesc{.name = "Receiver", .shader = std::move(g), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 1u}});
   }
   // 2: Tinted transparent shadow blocker at z=2
   {
@@ -486,7 +486,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
     g.set_root(c::ShaderDomain::surface, c::OutputRef{n, "Closure"});
     scene.materials.emplace(
         c::MaterialId{2u},
-        c::MaterialDesc{.name = "Blocker", .shader = std::move(g), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 2u}});
+        c::MaterialDesc{.name = "Blocker", .shader = std::move(g), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 2u}});
   }
   // 3: Blackbody (4500K) mesh emitter at z=4
   {
@@ -499,7 +499,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
     g.set_root(c::ShaderDomain::surface, c::OutputRef{em, "Closure"});
     scene.materials.emplace(
         c::MaterialId{3u},
-        c::MaterialDesc{.name = "Emitter", .shader = std::move(g), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 3u}});
+        c::MaterialDesc{.name = "Emitter", .shader = std::move(g), .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 3u}});
   }
 
   auto make_quad = [](float z, c::MaterialId mat, bool flip_down) {
@@ -520,13 +520,13 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
   scene.geometries.emplace(c::GeometryId{3u}, make_quad(4.0f, c::MaterialId{3u}, true));
   scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
-      c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+      c::InstanceDesc{.geometry = c::GeometryId{2u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
   scene.instances.emplace(
       c::InstanceId{3u},
-      c::InstanceDesc{.geometry = c::GeometryId{3u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 2u}});
+      c::InstanceDesc{.geometry = c::GeometryId{3u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 2u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 1.5f; // Between receiver (z=0) and blocker (z=2), looking -Z
@@ -645,7 +645,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
         c::MaterialId{1u},
         c::MaterialDesc{.name = "Receiver",
                         .shader = std::move(g),
-                        .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 1u}});
+                        .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 1u}});
   }
   // 2: Non-constant point light shader (Blackbody + LightFalloff Quadratic)
   {
@@ -669,7 +669,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
         c::MaterialId{2u},
         c::MaterialDesc{.name = "PointLightShader",
                         .shader = std::move(g),
-                        .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                        .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 2u}});
   }
 
   {
@@ -683,7 +683,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
   }
   scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
 
   psycles::Mat4f light_tfm;
   light_tfm.elements[14] = 2.0f;
@@ -701,7 +701,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
                    .use_mis = true,
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
-                   .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+                   .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 2u, .object_index = 1u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 1.5f;

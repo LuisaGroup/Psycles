@@ -319,7 +319,7 @@ make_scene(
             .volume_sampling =
                 VolumeSampling::
                     multiple_importance,
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index =
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index =
                 0u}});
     scene.materials.emplace(
         world_material,
@@ -330,7 +330,7 @@ make_scene(
                 spatial_world
                     ? environment_shader()
                     : constant_environment_shader(),
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index =
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index =
                 1u}});
     scene.geometries.emplace(
         volume_geometry,
@@ -343,7 +343,7 @@ make_scene(
             .geometry =
                 volume_geometry,
             .transform = {},
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index =
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index =
                 0u}});
     scene.cameras.emplace(
         camera,
@@ -370,7 +370,7 @@ make_scene(
         4u;
     scene.world_visibility_mask =
         world_visibility;
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index =
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index =
         1u;
     return scene;
 }

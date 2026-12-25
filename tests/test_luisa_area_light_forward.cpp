@@ -365,7 +365,7 @@ constexpr std::string_view zero_emission_attribute{
         MaterialDesc{
             .name = "Cycles rectangle oracle diffuse",
             .shader = diffuse_shader(),
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 6u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 6u}});
 
     TriangleMeshDesc mesh;
     mesh.name = "Cycles rectangle oracle plane";
@@ -427,7 +427,7 @@ constexpr std::string_view zero_emission_attribute{
             .name = "Cycles rectangle oracle plane",
             .geometry = geometry_id,
             .transform = {},
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
 
     scene.cameras.emplace(
         camera_id,
@@ -477,7 +477,7 @@ constexpr std::string_view zero_emission_attribute{
                 all_ray_visibility &
                 ~visibility_bit(RayVisibility::camera),
             .is_shadow_catcher = true,
-            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 5u, .object_index = 1u}});
+            .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 5u, .object_index = 1u}});
     scene.world_sampling = WorldSampling::automatic;
     return scene;
 }
@@ -549,8 +549,8 @@ constexpr std::string_view zero_emission_attribute{
     light.use_mis = false;
     light.max_bounces = 1024u;
     light.is_shadow_catcher = true;
-    ::psycles::scene::ensure_cycles_compat(light).shader_index = 20u;
-    ::psycles::scene::ensure_cycles_compat(light).object_index = 256u;
+    ::psycles::scene::ensure_source_metadata(light).shader_index = 20u;
+    ::psycles::scene::ensure_source_metadata(light).object_index = 256u;
     return scene;
 }
 
@@ -574,7 +574,7 @@ constexpr std::string_view zero_emission_attribute{
             .visibility_mask =
                 all_ray_visibility &
                 ~visibility_bit(RayVisibility::camera),
-            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 6u, .object_index = 2u}});
+            .source_metadata = ::psycles::scene::LightSourceMetadata{.shader_index = 6u, .object_index = 2u}});
     return scene;
 }
 
@@ -591,7 +591,7 @@ constexpr std::string_view zero_emission_attribute{
             .name = "Cycles raw triangle emitter",
             .shader = emission_shader(),
             .emission_sampling = EmissionSampling::front,
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 11u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 11u}});
     TriangleMeshDesc mesh;
     mesh.name = "Cycles direct-light trace triangle";
     mesh.positions = {
@@ -602,7 +602,7 @@ constexpr std::string_view zero_emission_attribute{
     mesh.material_slots = {emitter_material};
     mesh.triangle_material_slots = {0u};
     mesh.triangle_smooth = {0u};
-    ::psycles::scene::ensure_cycles_compat(mesh).primitive_offset = 41u;
+    ::psycles::scene::ensure_source_metadata(mesh).primitive_offset = 41u;
     auto &zero_emission =
         mesh.color_attributes[
             std::string{zero_emission_attribute}];
@@ -620,7 +620,7 @@ constexpr std::string_view zero_emission_attribute{
             .geometry = emitter_geometry,
             .transform = {},
             .is_shadow_catcher = true,
-            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 9u, .light_group = 6}});
+            .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 9u, .light_group = 6}});
     return scene;
 }
 
@@ -634,12 +634,12 @@ constexpr std::string_view zero_emission_attribute{
         MaterialDesc{
             .name = "Cycles spatial world emitter",
             .shader = spatial_world_shader(),
-            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 12u}});
+            .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = 12u}});
     scene.world_shader = world_material;
     scene.world_sampling = WorldSampling::manual;
     scene.world_sample_map_resolution = 4u;
-    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 10u;
-    ::psycles::scene::ensure_cycles_compat(scene).background_light_group = 4;
+    ::psycles::scene::ensure_source_metadata(scene).background_object_index = 10u;
+    ::psycles::scene::ensure_source_metadata(scene).background_light_group = 4;
     return scene;
 }
 

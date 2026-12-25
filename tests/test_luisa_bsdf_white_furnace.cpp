@@ -79,7 +79,7 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
   return c::MaterialDesc{
       .name = "World",
       .shader = std::move(g),
-      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 0u}};
+      .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}};
 }
 
 [[nodiscard]] c::MaterialDesc make_tile_material(std::uint32_t kind,
@@ -296,7 +296,7 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
   }
   g.set_root(c::ShaderDomain::surface, c::OutputRef{root, "Closure"});
   c::MaterialDesc mat{.name = name, .shader = std::move(g)};
-  c::ensure_cycles_compat(mat).shader_index = shader_idx;
+  c::ensure_source_metadata(mat).shader_index = shader_idx;
   return mat;
 }
 
@@ -355,7 +355,7 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
       c::InstanceId{1u},
       c::InstanceDesc{
           .geometry = c::GeometryId{1u},
-          .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 0u}});
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 5.0f;

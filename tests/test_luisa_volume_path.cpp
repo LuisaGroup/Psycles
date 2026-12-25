@@ -235,19 +235,19 @@ inline constexpr std::array
     static_cast<void>(diffuse.set_input(node, "Color", SocketValue::color({0.8f,0.5f,0.3f})));
     diffuse.set_root(ShaderDomain::surface, OutputRef{node, "Closure"});
     scene.materials.emplace(surface, MaterialDesc{.name = "Tile seam receiver",
-        .shader = std::move(diffuse), .cycles_compat = CyclesMaterialCompatMeta{.shader_index = 3u}});
+        .shader = std::move(diffuse), .source_metadata = MaterialSourceMetadata{.shader_index = 3u}});
     scene.geometries.emplace(GeometryId{21u}, shadow_split_plane(surface));
     scene.instances.emplace(InstanceId{22u}, InstanceDesc{.name = "Diffuse receiver",
         .geometry = GeometryId{21u}, .transform = translated(0.f, 0.f, -1.45f),
-        .cycles_compat = CyclesInstanceCompatMeta{.object_index = 2u}});
+        .source_metadata = InstanceSourceMetadata{.object_index = 2u}});
     auto blocker = shadow_split_plane(surface);
     for (auto &p : blocker.positions) p.x = p.x * 0.045f + 0.18f;
     scene.geometries.emplace(GeometryId{23u}, std::move(blocker));
     scene.instances.emplace(InstanceId{24u}, InstanceDesc{.name = "Shadow-only strip",
         .geometry = GeometryId{23u}, .transform = translated(0.f, 0.f, -0.85f),
         .visibility_mask = visibility_bit(RayVisibility::shadow),
-        .cycles_compat = CyclesInstanceCompatMeta{.object_index = 3u}});
-    ensure_cycles_compat(scene).background_object_index = 4u;
+        .source_metadata = InstanceSourceMetadata{.object_index = 3u}});
+    ensure_source_metadata(scene).background_object_index = 4u;
     scene.lights.at(LightId{6u}).transform = translated(0.65f, 0.10f, -0.25f);
     return scene;
 }

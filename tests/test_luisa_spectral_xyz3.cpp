@@ -86,7 +86,7 @@ public:
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
   return c::MaterialDesc{.name = "World",
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_diffuse_material(std::string name,
@@ -101,7 +101,7 @@ public:
   g.set_root(c::ShaderDomain::surface, c::OutputRef{diff, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_glass_material(std::string name,
@@ -119,7 +119,7 @@ public:
   g.set_root(c::ShaderDomain::surface, c::OutputRef{glass, "Closure"});
   c::MaterialDesc mat{.name = std::move(name),
                       .shader = std::move(g),
-                      .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                      .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
   mat.dispersion_abbe = abbe;
   return mat;
 }
@@ -140,7 +140,7 @@ public:
   g.set_root(c::ShaderDomain::surface, c::OutputRef{em, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
+                         .source_metadata = ::psycles::scene::MaterialSourceMetadata{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_quad_plane(float half_extent, float z,
@@ -618,10 +618,10 @@ struct Stats {
                             c::MaterialId{2u}));
   scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
-      c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+      c::InstanceDesc{.geometry = c::GeometryId{2u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 3.0f;
@@ -685,10 +685,10 @@ struct Stats {
                             c::MaterialId{2u}));
   scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
-      c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+      c::InstanceDesc{.geometry = c::GeometryId{2u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
   scene.cameras.emplace(
       c::CameraId{1u},
@@ -714,7 +714,7 @@ struct Stats {
                    .use_mis = true,
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
-                   .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                   .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
   constexpr std::uint32_t kSize = 20u;
   constexpr std::uint32_t kSpp = 128u;
@@ -772,10 +772,10 @@ struct Stats {
         c::GeometryId{2u}, make_quad_plane(4.0f, -0.5f, c::MaterialId{2u}, false));
     scene.instances.emplace(
         c::InstanceId{1u},
-        c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+        c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.instances.emplace(
         c::InstanceId{2u},
-        c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+        c::InstanceDesc{.geometry = c::GeometryId{2u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
     // Camera looks at specular reflection of large overhead light source
     scene.cameras.emplace(
@@ -802,7 +802,7 @@ struct Stats {
                      .use_mis = true,
                      .cast_shadow = false,
                      .visibility_mask = c::all_ray_visibility,
-                     .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                     .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
     return scene;
   };
 
@@ -869,13 +869,13 @@ struct Stats {
                             c::MaterialId{3u}));
   scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
-      c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+      c::InstanceDesc{.geometry = c::GeometryId{2u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
   scene.instances.emplace(
       c::InstanceId{3u},
-      c::InstanceDesc{.geometry = c::GeometryId{3u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 2u}});
+      c::InstanceDesc{.geometry = c::GeometryId{3u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 2u}});
 
   scene.cameras.emplace(
       c::CameraId{1u},
@@ -901,7 +901,7 @@ struct Stats {
                    .use_mis = true,
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
-                   .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 3u}});
+                   .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 3u}});
 
   constexpr std::uint32_t kSize = 20u;
   constexpr std::uint32_t kSpp = 96u;
@@ -958,12 +958,12 @@ struct Stats {
         c::InstanceId{1u},
         c::InstanceDesc{.geometry = c::GeometryId{1u},
                         .is_caustics_receiver = true,
-                        .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+                        .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
     scene.instances.emplace(
         c::InstanceId{2u},
         c::InstanceDesc{.geometry = c::GeometryId{2u},
                         .is_caustics_caster = true,
-                        .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+                        .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
 
     psycles::Mat4f cam_tfm;
     cam_tfm.elements[14] = 0.25f;
@@ -986,7 +986,7 @@ struct Stats {
                      .cast_shadow = true,
                      .visibility_mask = c::all_ray_visibility,
                      .is_caustics_light = true,
-                     .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 2u}});
+                     .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
     return scene;
   };
 
@@ -1096,10 +1096,10 @@ struct Stats {
       c::GeometryId{2u}, make_quad_plane(2.0f, 2.0f, c::MaterialId{2u}, true));
   nb_scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 0u}});
   nb_scene.instances.emplace(
       c::InstanceId{2u},
-      c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
+      c::InstanceDesc{.geometry = c::GeometryId{2u}, .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index = 1u}});
   psycles::Mat4f nb_cam;
   nb_cam.elements[14] = 1.0f;
   nb_scene.cameras.emplace(
