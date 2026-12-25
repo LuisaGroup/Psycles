@@ -5,7 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 #include <psycles/render/lenses/compound.h>
 #include <psycles/render/lenses/table.h>
 

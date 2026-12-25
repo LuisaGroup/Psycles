@@ -15,7 +15,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/fast_math.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <bit>
 #include <cmath>

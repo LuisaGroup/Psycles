@@ -1,5 +1,5 @@
 #include "../../world/geometry/indexed_quad_access.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
 #include "kernel_globals.h"
@@ -12,7 +12,7 @@
 
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/integrators/transport/ray_differential.h>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 #include <algorithm>
 #include <atomic>

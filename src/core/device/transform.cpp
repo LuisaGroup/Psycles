@@ -1,4 +1,4 @@
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 namespace psycles::core::transform {
 namespace {

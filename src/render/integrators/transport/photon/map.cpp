@@ -7,7 +7,7 @@
 #include "../../../sensors/film/accumulator.h"
 #include "../../../schedule/memory/vt/cache.h"
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 
 #include <algorithm>

@@ -35,7 +35,7 @@ contains only selected operations and has no plugin loader or vtable.
 
 `core/device` owns expression folding and the thread-local recording scope.
 Host inversion and device transforms share `core::transform`, with separate
-`core/transform.h` and `core/transform_device.h` entry points. Device math
+`core/transform.h` and `core/device/transform.h` entry points. Device math
 is compiled with the recording helpers. The object target depends only on Luisa DSL and portable
 headers. The plain `FeatureSet` describes the capabilities resolved by
 `platform`. Only `Psycles::platform` links the device core objects, alongside

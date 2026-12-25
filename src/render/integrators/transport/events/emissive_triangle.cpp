@@ -4,7 +4,7 @@
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/platform/device_feature_dsl.h>
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <utility>
 

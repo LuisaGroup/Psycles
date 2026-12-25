@@ -1,5 +1,5 @@
 #include "projection.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/core/constants.h>
 
 #include <psycles/render/lenses/aperture.h>

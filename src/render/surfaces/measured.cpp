@@ -3,7 +3,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/render/surfaces/measured.h>
 
 #include <luisa/dsl/sugar.h>

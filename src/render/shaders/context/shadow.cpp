@@ -8,7 +8,7 @@
 #include "../../schedule/memory/vt/cache.h"
 #include "shader_data.h"
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>

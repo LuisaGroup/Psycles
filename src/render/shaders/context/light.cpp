@@ -1,6 +1,6 @@
 #include "../../lights/cylinder_light.h"
 #include "transform.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include "light.h"
 #include "emission.h"
 #include "../../schedule/svm_compilation_policy.h"
@@ -12,8 +12,8 @@
 #include "kernel_globals.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/core/lookup3_device.h>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/lookup3.h>
+#include <psycles/core/device/transform.h>
 
 #include <limits>
 #include <utility>

@@ -9,7 +9,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/platform/device_execution.h>
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/schedule/renderer.h>
 
 #include "../src/render/schedule/memory/ooc/partition_heat.h"

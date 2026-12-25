@@ -4,7 +4,7 @@
 
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include "principled_hair_chiang.h"
 
 #include "principled_hair_math.h"

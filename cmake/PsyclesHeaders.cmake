@@ -110,14 +110,14 @@ if(TARGET psycles_dsl_config)
         include/psycles/compiler/lowering/translator.h
         include/psycles/core/device/directions.h
         include/psycles/core/device/disk.h
+        include/psycles/core/device/fast_div.h
         include/psycles/core/device/features.h
         include/psycles/core/device/frame.h
+        include/psycles/core/device/lookup3.h
         include/psycles/core/device/recording.h
+        include/psycles/core/device/transform.h
         include/psycles/core/device/types.h
-        include/psycles/core/fast_div_device.h
-        include/psycles/core/lookup3_device.h
-        include/psycles/core/transform_device.h
-        include/psycles/core/vector_math.h
+        include/psycles/core/device/vector_math.h
         include/psycles/platform/cost_model.h
         include/psycles/platform/device_execution.h
         include/psycles/platform/device_feature_dsl.h

@@ -8,7 +8,7 @@
 #include "direct_light.h"
 #include "../../../shaders/context/volume.h"
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>

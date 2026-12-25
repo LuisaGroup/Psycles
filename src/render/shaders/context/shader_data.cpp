@@ -1,12 +1,12 @@
 #include "shader_data.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include "evaluation.h"
 #include "transform.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../world/scene_data.h"
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 namespace psycles::render::detail {
 using namespace luisa::compute;

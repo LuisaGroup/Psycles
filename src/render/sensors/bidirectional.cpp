@@ -3,7 +3,7 @@
 #include "../integrators/transport/bidir/normalize.h"
 #include "../world/types.h"
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 #include <luisa/core/mathematics.h>
 #include <algorithm>
 #include <cmath>

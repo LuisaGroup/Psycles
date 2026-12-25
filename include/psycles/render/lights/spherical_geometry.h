@@ -8,7 +8,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 namespace psycles::render::lights::spherical {
 

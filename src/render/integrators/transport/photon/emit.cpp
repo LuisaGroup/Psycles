@@ -23,7 +23,7 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/lights/light.h>
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>

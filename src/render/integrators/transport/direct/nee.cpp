@@ -2,7 +2,7 @@
 #include <psycles/platform/device_execution.h>
 #include "../../../lights/light_links.h"
 #include "../../../lights/light_visibility.h"
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/core/device/directions.h>
 #include "../../../schedule/builder.h"
 #include "../volume/boundary.h"
@@ -27,7 +27,7 @@
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/volumes/volume_boundary.h>
 #include <psycles/render/lights/distribution.h>
-#include <psycles/core/fast_div_device.h>
+#include <psycles/core/device/fast_div.h>
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>

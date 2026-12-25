@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 

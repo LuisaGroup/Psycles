@@ -6,7 +6,7 @@
 #include "random.h"
 #include "../../../shaders/context/volume.h"
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/volumes/heterogeneous_volume_collision.h>

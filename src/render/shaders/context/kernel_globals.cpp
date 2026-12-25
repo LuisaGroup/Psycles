@@ -1,7 +1,7 @@
 #include <psycles/core/device/recording.h>
 #include "transform.h"
 #include "../../world/geometry/indexed_quad_access.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
@@ -13,9 +13,9 @@
 #include "evaluation.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/ray_differential.h>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 #include <algorithm>
 #include <atomic>

@@ -6,7 +6,7 @@
 #include "fresnel.h"
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include "thin_film_fresnel.h"
 

@@ -1,6 +1,6 @@
 #include "../src/render/world/geometry/triangle_surface_component.h"
 
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <array>
 #include <cmath>

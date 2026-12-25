@@ -1,6 +1,6 @@
 #include "surface.h"
 #include "../closures/prepare.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include "../../schedule/svm_compilation_policy.h"
 
 #include "kernel_globals.h"
@@ -12,7 +12,7 @@
 #include "../closures/subsurface_exit.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/compiler/lowering/translator.h>
 

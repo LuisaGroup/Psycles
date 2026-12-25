@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../world/types.h"
-#include <psycles/core/fast_div_device.h>
+#include <psycles/core/device/fast_div.h>
 
 #include <algorithm>
 #include <charconv>

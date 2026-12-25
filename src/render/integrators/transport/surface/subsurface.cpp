@@ -9,7 +9,7 @@
 #include "subsurface_random_walk_component.h"
 
 #include <psycles/compiler/svm/closure_usage.h>
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>

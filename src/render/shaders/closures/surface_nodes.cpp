@@ -11,7 +11,7 @@
 #include "basic.h"
 
 #include <psycles/core/device/directions.h>
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/shaders/closures/closure.h>
 

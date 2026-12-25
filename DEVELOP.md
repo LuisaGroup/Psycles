@@ -19,8 +19,7 @@ A private integrator needs no installed headers.
 | Host data, snapshots, deltas and validation | `scene` |
 | Image and lens files, color management | `io` |
 | Shader graphs, bytecode, direct lowering, OSL translation | `compiler` |
-| Device expressions, recording, sampling and bindings | `core/device` |
-| Affine inverse, device transforms and vectors | `core/transform`, `core/transform_device`, `core/vector_math` |
+| Device expressions, recording, bindings, transforms, vector and sampling math | `core/device` |
 | Capability probing, native intrinsics, storage and OS support | `platform` |
 | Geometry, bindings, acceleration and device scene updates | `render/world` |
 | Kernel execution, Coro, queues, tiling, OOC and VT budgets | `render/schedule` |

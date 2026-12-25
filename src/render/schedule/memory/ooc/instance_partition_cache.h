@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include "../../queues/ray_spatial_order.h"
 
 #include <psycles/scene/scene.h>

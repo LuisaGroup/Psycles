@@ -5,7 +5,7 @@
 #include "../context/evaluation.h"
 #include "../context/transform.h"
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 namespace psycles::render::shaders::detail {
 

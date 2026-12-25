@@ -13,7 +13,7 @@
 #include <luisa/runtime/command_list.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/fast_math.h>
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/samplers/sobol_burley.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/platform/device_features.h>

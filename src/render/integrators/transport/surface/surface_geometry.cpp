@@ -5,7 +5,7 @@
 #include "surface_primitive.h"
 #include "../../../shaders/context/evaluation.h"
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 #include <tuple>
 #include <utility>

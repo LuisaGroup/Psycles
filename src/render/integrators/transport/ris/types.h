@@ -3,7 +3,7 @@
 #include "../bidir/common.h"
 #include "reservoir.h"
 
-#include <psycles/core/fast_div_device.h>
+#include <psycles/core/device/fast_div.h>
 
 namespace psycles::render::detail::ris {
 

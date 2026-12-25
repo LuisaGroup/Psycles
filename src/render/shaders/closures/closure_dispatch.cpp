@@ -11,7 +11,7 @@
 #include "principled_hair.h"
 #include "basic.h"
 
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <algorithm>
 #include <cstddef>

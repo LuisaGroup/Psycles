@@ -10,7 +10,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>

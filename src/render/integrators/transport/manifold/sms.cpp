@@ -5,7 +5,7 @@
 #include "../../../samplers/pcg.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>

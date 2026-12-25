@@ -4,7 +4,7 @@
 #include "normalize.h"
 #include "../../../sensors/bidirectional.h"
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 #include <cstdint>
 #include <vector>

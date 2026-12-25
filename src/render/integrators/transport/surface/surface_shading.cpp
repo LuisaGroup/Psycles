@@ -10,7 +10,7 @@
 #include "../../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/samplers/address.h>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include <utility>

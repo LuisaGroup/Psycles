@@ -7,7 +7,7 @@
 #include "../../integrators/transport/surface/curve_primitive.h"
 #include "evaluation.h"
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 namespace psycles::render::detail {
 namespace abi = compiler::svm;

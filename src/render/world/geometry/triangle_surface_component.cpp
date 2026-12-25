@@ -1,7 +1,7 @@
 #include "triangle_surface_component.h"
 
-#include <psycles/core/vector_math.h>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/vector_math.h>
+#include <psycles/core/device/transform.h>
 
 namespace psycles::render::detail {
 namespace {

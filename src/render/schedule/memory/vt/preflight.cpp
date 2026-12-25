@@ -1,4 +1,4 @@
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/platform/device_execution.h>
 #include "preflight.h"
 
@@ -16,7 +16,7 @@
 
 #include <psycles/compiler/svm/ir.h>
 #include <psycles/platform/cost_model.h>
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/compiler/lowering/translator.h>
 

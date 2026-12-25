@@ -8,7 +8,7 @@
 #include "basic.h"
 #include "../../surfaces/diffuse.h"
 
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 

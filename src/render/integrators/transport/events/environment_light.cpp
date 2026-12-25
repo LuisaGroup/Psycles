@@ -1,7 +1,7 @@
 #include "environment_light.h"
 #include "background_portal.h"
 
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 
 #include <psycles/render/lights/background_sampling.h>
 #include <psycles/render/integrators/transport/state.h>

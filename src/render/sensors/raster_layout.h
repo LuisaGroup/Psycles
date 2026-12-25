@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/core/fast_div_device.h>
+#include <psycles/core/device/fast_div.h>
 #include <luisa/dsl/operators.h>
 #include <luisa/dsl/struct.h>
 

@@ -4,7 +4,7 @@
 
 #include "principled_hair_huang.h"
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 #include "microfacet_fresnel.h"
 #include "principled_hair_math.h"

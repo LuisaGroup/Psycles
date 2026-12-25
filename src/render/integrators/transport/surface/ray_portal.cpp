@@ -5,7 +5,7 @@
 #include "ray_portal.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 #include <psycles/render/surfaces/surface_ray.h>
 
 #include <limits>

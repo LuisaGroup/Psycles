@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 #include <luisa/dsl/sugar.h>
 

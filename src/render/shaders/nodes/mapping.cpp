@@ -4,11 +4,11 @@
 
 #include "../context/evaluation.h"
 #include "../context/transform.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/render/spectra/lut.h>
 #include <psycles/render/spectra/illuminant_atlas.h>
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 #include <bit>
 #include <luisa/dsl/sugar.h>

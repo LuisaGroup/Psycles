@@ -1,7 +1,7 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/core/vector_math.h> through the Psycles::luisa target."
+#error "Include <psycles/core/device/vector_math.h> through the Psycles::luisa target."
 #endif
 
 #include <luisa/dsl/sugar.h>

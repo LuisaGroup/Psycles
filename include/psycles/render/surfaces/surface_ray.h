@@ -12,7 +12,7 @@
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 namespace psycles::render::surfaces::ray {
 

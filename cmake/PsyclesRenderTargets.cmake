@@ -35,23 +35,9 @@ function(psycles_render_warnings target)
     endif()
 endfunction()
 
-# A leaf of the Luisa build. Nothing here needs a renderer, compiler,
-# capability probe, storage backend or scene contract.
-add_library(psycles_device_core_objects OBJECT
-    src/core/device/expression.cpp
-    src/core/device/recording.cpp
-    src/core/transform_device.cpp
-    src/core/vector_math.cpp)
-target_link_libraries(psycles_device_core_objects PRIVATE psycles_host_headers luisa-compute-dsl)
-target_compile_definitions(psycles_device_core_objects PRIVATE PSYCLES_WITH_LUISA=1)
-set_target_properties(psycles_device_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
-psycles_render_warnings(psycles_device_core_objects)
-if(MSVC)
-    target_compile_options(psycles_device_core_objects PRIVATE /bigobj)
-endif()
-
 # A recording can span application, DSL and engine translation units.
 # Link them to one platform owner even when the DSL is a static archive.
+add_subdirectory(src/core/device)
 add_subdirectory(src/platform)
 target_link_libraries(psycles_dsl_config INTERFACE Psycles::platform)
 

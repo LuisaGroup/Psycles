@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hair.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 
 
 #include <psycles/render/shaders/closures/closure.h>

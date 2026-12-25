@@ -1,4 +1,4 @@
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include <psycles/core/device/recording.h>
 
 namespace psycles::core::vector_math {

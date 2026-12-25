@@ -1,4 +1,4 @@
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/volumes/heterogeneous_volume_transmittance.h>
 
 #include <type_traits>

@@ -11,7 +11,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/compiler/lowering/translator.h>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 #include <algorithm>
 

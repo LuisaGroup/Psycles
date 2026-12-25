@@ -1,7 +1,7 @@
 #include <psycles/core/device/recording.h>
 #include "walk.h"
 #include "../../../shaders/closures/prepare.h"
-#include <psycles/core/vector_math.h>
+#include <psycles/core/device/vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include "../../../surfaces/microfacet_fresnel.h"
@@ -13,10 +13,10 @@
 #include "../../../shaders/context/shadow.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/core/transform_device.h>
+#include <psycles/core/device/transform.h>
 
 #include <algorithm>
 #include <utility>
