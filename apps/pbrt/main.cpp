@@ -136,7 +136,7 @@ Options parse(int argc,char **argv) {
                          "  [--sample-limit-mode sensor|hue|consistent] [--max-component-value T] [--no-sample-limit]\n"
                          "  [--spectrum srgb|xyz3|hero_4] [--scheduler MODE] [--vt-mib auto|N] [--ooc-mib N]\n"
                          "  [--sppm-world --sppm-radius R [--sppm-photons N] [--sppm-stats]]\n"
-                         "  [--sppm-volume [--sppm-volume-radius R]] [--no-sample-limit]\n"
+                         "  [--sppm-volume [--sppm-volume-radius R]]\n"
                          "  [--film-tile auto|off|WIDTHxHEIGHT]\n"
                          "  [--frame-capacity N] [--adaptive-capacity] [--gbuffer] [--trace X Y SAMPLE PATH.json]\n";
 #endif
@@ -150,7 +150,6 @@ Options parse(int argc,char **argv) {
         else if (arg=="--mesh-block-triangles") { o.load.mesh_block_triangles=integer(value(),true); }
         else if (arg=="--report") { o.report=value(); }
         else if (arg=="--bindings") { o.bindings=value(); }
-        else if (arg=="--input") { o.input=value(); }
 #ifdef PSYCLES_PBRT_RENDER
         else if (arg=="--exr") { o.exr=value(); }
         else if (arg=="--png") { o.png=value(); }
@@ -189,7 +188,7 @@ Options parse(int argc,char **argv) {
             }
             o.bounds=bounds;
         }
-        else if (arg=="--samples" || arg=="--spp") { o.samples=integer(value()); }
+        else if (arg=="--spp") { o.samples=integer(value()); }
         else if (arg=="--max-depth") { o.depth=integer(value(),true); }
         else if (arg=="--seed") { o.seed=integer(value(),true); }
         else if (arg=="--spectrum") { o.spectrum=value(); }
