@@ -1,4 +1,5 @@
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/attribute_request.h>
 #include <psycles/compiler/svm/scene.h>
 
 #include <algorithm>
@@ -156,6 +157,41 @@ void test_standard_name_domain() {
   require(attribute_standard_from_name("not_a_standard_attribute") ==
               ATTR_STD_NONE,
           "unknown attribute name was standardized");
+}
+
+void test_tangent_attributes() {
+  constexpr auto layer = std::string_view{"UV.Map.002"};
+  constexpr std::array channels{ATTR_STD_UV_TANGENT, ATTR_STD_UV_TANGENT_SIGN,
+                                ATTR_STD_UV_TANGENT_UNDISPLACED,
+                                ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED};
+  AttributeRequestSet named, primary;
+  for (const auto channel : channels) {
+    auto name = std::string{layer} + "." +
+                std::string{attribute_standard_name(channel)};
+    const auto tangent = TangentAttribute::parse(name);
+    require(tangent && tangent->layer == layer &&
+                tangent->standard() == channel && tangent->name() == name,
+            "derived tangent channel did not round-trip");
+    named.add_tangent(*tangent);
+    primary.add_tangent({.undisplaced = tangent->undisplaced,
+                         .sign = channel == ATTR_STD_UV_TANGENT_SIGN ||
+                                 channel == ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED});
+  }
+  const auto a = named.requests();
+  const auto b = primary.requests();
+  require(a.size() == 5u && b.size() == 5u && a.front().name == layer &&
+              b.front().standard == ATTR_STD_UV,
+          "tangent source UV must precede its channels exactly once");
+  for (auto i = 0u; i < channels.size(); ++i) {
+    require(a[i + 1u].name == std::string{layer} + "." +
+                std::string{attribute_standard_name(channels[i])} &&
+                b[i + 1u].standard == channels[i],
+            "tangent request order differs between named and standard UVs");
+  }
+  for (auto name : {"tangent", "UV.tangent.x", "UV.sign", "UV.tangent_sign2"}) {
+    require(!TangentAttribute::parse(name),
+            "unrelated attribute claimed a named tangent dependency");
+  }
 }
 
 void test_request_set_semantics() {
@@ -461,6 +497,7 @@ void test_displacement_both_requests() {
 
 int main() {
   test_standard_name_domain();
+  test_tangent_attributes();
   test_request_set_semantics();
   test_pre_finalize_base_requests();
   test_closure_requests();

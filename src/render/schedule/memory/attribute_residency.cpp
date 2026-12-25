@@ -1,9 +1,9 @@
 #include "attribute_residency.h"
 
+#include <psycles/compiler/svm/attribute_request.h>
+
 #include <algorithm>
-#include <array>
 #include <limits>
-#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -277,23 +277,15 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                 if (geometry.float2_attributes.contains(name) ||
                     geometry.float3_attributes.contains(name)) {
                     demand.ids.emplace(scene::attribute_id(name));
-                } else {
-                    constexpr std::array<std::pair<std::string_view, bool>, 4u> suffixes{{
-                        {".undisplaced_tangent_sign", true}, {".undisplaced_tangent", true},
-                        {".tangent_sign", false}, {".tangent", false}}};
-                    for (const auto &[suffix, undisplaced] : suffixes) {
-                        if (!name.ends_with(suffix)) { continue; }
-                        const auto base = name.substr(0u, name.size() - suffix.size());
-                        if (geometry.uv_layers.contains(base)) {
-                            demand.ids.emplace(undisplaced
-                                ? scene::uv_undisplaced_tangent_attribute_id(base)
-                                : scene::uv_tangent_attribute_id(base));
-                        } else if (base == "st" || base == "st0") {
-                            // append_mesh_named_sources resolves an absent
-                            // st or st0 layer to the primary Mikk frame.
-                            primary_frame = true;
-                        }
-                        break;
+                } else if (const auto tangent = abi::TangentAttribute::parse(name)) {
+                    const auto layer = tangent->layer;
+                    if (geometry.uv_layers.contains(layer)) {
+                        demand.ids.emplace(tangent->undisplaced
+                            ? scene::uv_undisplaced_tangent_attribute_id(layer)
+                            : scene::uv_tangent_attribute_id(layer));
+                    } else if (layer == "st" || layer == "st0") {
+                        // An absent st or st0 layer uses the primary Mikk frame.
+                        primary_frame = true;
                     }
                 }
             }

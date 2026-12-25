@@ -93,6 +93,41 @@ AttributeStandard attribute_standard_from_name(std::string_view name) noexcept {
   return ATTR_STD_NONE;
 }
 
+AttributeStandard TangentAttribute::standard() const noexcept {
+  if (undisplaced) {
+    return sign ? ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED
+                : ATTR_STD_UV_TANGENT_UNDISPLACED;
+  }
+  return sign ? ATTR_STD_UV_TANGENT_SIGN : ATTR_STD_UV_TANGENT;
+}
+
+std::string TangentAttribute::name() const {
+  if (layer.empty()) {
+    return std::string{attribute_standard_name(standard())};
+  }
+  auto result = std::string{layer};
+  result.push_back('.');
+  result.append(attribute_standard_name(standard()));
+  return result;
+}
+
+std::optional<TangentAttribute>
+TangentAttribute::parse(std::string_view name) noexcept {
+  const auto dot = name.rfind('.');
+  if (dot == std::string_view::npos) { return std::nullopt; }
+  const auto suffix = name.substr(dot + 1u);
+  for (const bool original : {false, true}) {
+    for (const bool sign : {false, true}) {
+      const TangentAttribute tangent{.layer = name.substr(0u, dot),
+                                     .undisplaced = original, .sign = sign};
+      if (suffix == attribute_standard_name(tangent.standard())) {
+        return tangent;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 void AttributeRequestSet::add(std::string_view name) {
   if (std::ranges::any_of(_requests, [name](const AttributeRequest &request) {
         return request.name == name;
@@ -111,6 +146,16 @@ void AttributeRequestSet::add(AttributeStandard standard) {
     return;
   }
   _requests.emplace_back(AttributeRequest{.standard = standard, .name = {}});
+}
+
+void AttributeRequestSet::add_tangent(TangentAttribute tangent) {
+  if (tangent.layer.empty()) {
+    add(ATTR_STD_UV);
+    add(tangent.standard());
+  } else {
+    add(tangent.layer);
+    add(tangent.name());
+  }
 }
 
 void AttributeRequestSet::add_standard(std::string_view name) {

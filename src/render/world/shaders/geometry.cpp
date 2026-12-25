@@ -196,11 +196,6 @@ template <typename Destination, typename Source, typename Convert>
   return result;
 }
 
-[[nodiscard]] bool ends_with(std::string_view value,
-                             std::string_view suffix) noexcept {
-  return value.size() >= suffix.size() && value.ends_with(suffix);
-}
-
 [[nodiscard]] const AttributeUpload *
 find_upload_attribute(const GeometryUpload &upload, std::uint64_t id) noexcept {
   const auto iter = std::ranges::find_if(
@@ -209,25 +204,39 @@ find_upload_attribute(const GeometryUpload &upload, std::uint64_t id) noexcept {
   return iter == upload.attributes.end() ? nullptr : &*iter;
 }
 
-void append_tangent_sources(GeometryAttributeInput &input,
-                            AttributeStandard vector_standard,
-                            AttributeStandard sign_standard,
-                            std::span<const luisa::float4> values) {
-  input.attributes.emplace_back(GeometryAttributeSource{
-      .standard = vector_standard,
-      .named_id = std::nullopt,
-      .element = ATTR_ELEMENT_CORNER,
-      .type = NODE_ATTR_FLOAT3,
-      .payload = convert_values<packed_float3>(values, [](luisa::float4 value) {
-        return packed_float3{value.x, value.y, value.z};
-      })});
-  input.attributes.emplace_back(GeometryAttributeSource{
-      .standard = sign_standard,
-      .named_id = std::nullopt,
-      .element = ATTR_ELEMENT_CORNER,
-      .type = NODE_ATTR_FLOAT,
-      .payload = convert_values<float>(
-          values, [](luisa::float4 value) { return value.w; })});
+void append_tangent(GeometryAttributeInput &input, TangentAttribute tangent,
+                    GeometryAttributeSource source,
+                    std::span<const luisa::float4> values) {
+  if (!source.named_id) { source.standard = tangent.standard(); }
+  if (tangent.sign) {
+    source.type = NODE_ATTR_FLOAT;
+    source.payload = convert_values<float>(
+        values, [](luisa::float4 value) { return value.w; });
+  } else {
+    source.type = NODE_ATTR_FLOAT3;
+    source.payload = convert_values<packed_float3>(
+        values, [](luisa::float4 value) {
+          return packed_float3{value.x, value.y, value.z};
+        });
+  }
+  input.attributes.emplace_back(std::move(source));
+}
+
+void append_standard_tangents(GeometryAttributeInput &input, bool undisplaced,
+                              std::span<const luisa::float4> values) {
+  if (values.empty()) { return; }
+  for (const bool sign : {false, true}) {
+    append_tangent(input, {.layer = {}, .undisplaced = undisplaced, .sign = sign},
+                   {.element = ATTR_ELEMENT_CORNER}, values);
+  }
+}
+
+[[nodiscard]] std::span<const luisa::float4>
+primary_tangents(const GeometryUpload &upload, bool undisplaced) noexcept {
+  if (undisplaced && !upload.undisplaced_uv_tangents.empty()) {
+    return upload.undisplaced_uv_tangents;
+  }
+  return upload.uv_tangents;
 }
 
 [[nodiscard]] bool requests_attribute(const GeometryAttributeInput &input,
@@ -453,63 +462,19 @@ template <typename Geometry>
       continue;
     }
 
-    struct TangentSuffix {
-      std::string_view suffix;
-      bool undisplaced;
-      bool sign;
-    };
-    static constexpr auto suffixes =
-        std::array{TangentSuffix{".undisplaced_tangent_sign", true, true},
-                   TangentSuffix{".undisplaced_tangent", true, false},
-                   TangentSuffix{".tangent_sign", false, true},
-                   TangentSuffix{".tangent", false, false}};
-    for (const auto suffix : suffixes) {
-      if (!ends_with(name, suffix.suffix)) {
-        continue;
-      }
-      const auto base = name.substr(0u, name.size() - suffix.suffix.size());
-      if (!geometry.uv_layers.contains(base)) {
-        if ((base == "st" || base == "st0") && upload.default_uv_available) {
-          const auto &src_tangents =
-              suffix.undisplaced && !upload.undisplaced_uv_tangents.empty()
-                  ? upload.undisplaced_uv_tangents
-                  : upload.uv_tangents;
-          if (!src_tangents.empty()) {
-            const auto element =
-                (upload.attribute_domains & geometry_uv_tangent_corner) != 0u
-                    ? ATTR_ELEMENT_CORNER
-                    : ATTR_ELEMENT_VERTEX;
-            if (suffix.sign) {
-              input.attributes.emplace_back(GeometryAttributeSource{
-                  .named_id = id,
-                  .element = element,
-                  .type = NODE_ATTR_FLOAT,
-                  .payload = convert_values<float>(
-                      src_tangents,
-                      [](luisa::float4 value) { return value.w; })});
-            } else {
-              input.attributes.emplace_back(GeometryAttributeSource{
-                  .named_id = id,
-                  .element = element,
-                  .type = NODE_ATTR_FLOAT3,
-                  .payload = convert_values<packed_float3>(
-                      src_tangents, [](luisa::float4 value) {
-                        return packed_float3{value.x, value.y, value.z};
-                      })});
-            }
-          }
-        }
-        break;
-      }
-      const auto legacy_id =
-          suffix.undisplaced
-              ? scene::uv_undisplaced_tangent_attribute_id(base)
-              : scene::uv_tangent_attribute_id(base);
-      const auto *attribute = find_upload_attribute(upload, legacy_id);
+    const auto tangent = TangentAttribute::parse(name);
+    if (!tangent) { continue; }
+    const auto layer = tangent->layer;
+    auto element = ATTR_ELEMENT_CORNER;
+    std::span<const luisa::float4> values;
+    if (geometry.uv_layers.contains(layer)) {
+      const auto source_id = tangent->undisplaced
+          ? scene::uv_undisplaced_tangent_attribute_id(layer)
+          : scene::uv_tangent_attribute_id(layer);
+      const auto *attribute = find_upload_attribute(upload, source_id);
       if (attribute == nullptr || attribute->values.empty()) {
-        diagnostic =
-            "Cycles named tangent '" + name +
-            "' was requested but its post-displacement source is absent";
+        diagnostic = "Cycles named tangent '" + name +
+                     "' was requested but its post-displacement source is absent";
         return false;
       }
       if (upload_element(attribute->domain) != ATTR_ELEMENT_CORNER) {
@@ -517,26 +482,17 @@ template <typename Geometry>
                      "' is not stored on the corner domain";
         return false;
       }
-      if (suffix.sign) {
-        input.attributes.emplace_back(GeometryAttributeSource{
-            .named_id = id,
-            .element = ATTR_ELEMENT_CORNER,
-            .type = NODE_ATTR_FLOAT,
-            .payload = convert_values<float>(
-                attribute->values,
-                [](luisa::float4 value) { return value.w; })});
-      } else {
-        input.attributes.emplace_back(GeometryAttributeSource{
-            .named_id = id,
-            .element = ATTR_ELEMENT_CORNER,
-            .type = NODE_ATTR_FLOAT3,
-            .payload = convert_values<packed_float3>(
-                attribute->values, [](luisa::float4 value) {
-                  return packed_float3{value.x, value.y, value.z};
-                })});
+      values = attribute->values;
+    } else if ((layer == "st" || layer == "st0") && upload.default_uv_available) {
+      values = primary_tangents(upload, tangent->undisplaced);
+      if (values.empty()) { continue; }
+      if ((upload.attribute_domains & geometry_uv_tangent_corner) == 0u) {
+        element = ATTR_ELEMENT_VERTEX;
       }
-      break;
+    } else {
+      continue;
     }
+    append_tangent(input, *tangent, {.named_id = id, .element = element}, values);
   }
   return true;
 }
@@ -715,23 +671,12 @@ template <typename Geometry>
         .payload = convert_values<packed_float2>(
             upload.uv, [](luisa::float2 value) { return pack(value); })});
   }
-  if (!upload.uv_tangents.empty()) {
-    append_tangent_sources(input, ATTR_STD_UV_TANGENT, ATTR_STD_UV_TANGENT_SIGN,
-                           upload.uv_tangents);
-  }
+  append_standard_tangents(input, false, upload.uv_tangents);
   // Cycles requests the ORIGINAL tangent IDs for Vector Displacement even in
   // bump-only materials. Without true displacement the current Mikk frame is
   // still the undisplaced frame, so expose the same immutable payload under
   // both standard IDs. A real displacement snapshot takes precedence.
-  const auto undisplaced_uv_tangents =
-      upload.undisplaced_uv_tangents.empty()
-          ? std::span<const luisa::float4>{upload.uv_tangents}
-          : std::span<const luisa::float4>{upload.undisplaced_uv_tangents};
-  if (!undisplaced_uv_tangents.empty()) {
-    append_tangent_sources(input, ATTR_STD_UV_TANGENT_UNDISPLACED,
-                           ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED,
-                           undisplaced_uv_tangents);
-  }
+  append_standard_tangents(input, true, primary_tangents(upload, true));
 
   const auto material_may_read_generated = [&](scene::MaterialId mat) noexcept {
     const auto it = material_shader_indices.find(mat);

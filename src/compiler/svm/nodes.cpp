@@ -402,16 +402,9 @@ public:
     const auto space = string_property(this, "Space");
     const auto attribute = string_property(this, "Attribute");
     if (context.has_surface_link() && space == "TANGENT" && attribute) {
-      if (attribute->empty()) {
-        requests.add(ATTR_STD_UV);
-        requests.add(ATTR_STD_UV_TANGENT_UNDISPLACED);
-        requests.add(ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED);
-      } else {
-        requests.add(*attribute);
-        requests.add(std::string{*attribute} + ".undisplaced_tangent");
-        requests.add(std::string{*attribute} +
-                     ".undisplaced_tangent_sign");
-      }
+      requests.add_tangent({.layer = *attribute, .undisplaced = true});
+      requests.add_tangent(
+          {.layer = *attribute, .undisplaced = true, .sign = true});
     }
     GraphNode::attributes(context, requests);
   }
@@ -450,16 +443,10 @@ public:
     auto attr = std::uint32_t{};
     auto attr_sign = std::uint32_t{};
     if (*space == "TANGENT") {
-      if (attribute->empty()) {
-        attr = compiler.attribute(ATTR_STD_UV_TANGENT_UNDISPLACED);
-        attr_sign =
-            compiler.attribute(ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED);
-      } else {
-        attr = compiler.attribute(std::string{*attribute} +
-                                  ".undisplaced_tangent");
-        attr_sign = compiler.attribute(std::string{*attribute} +
-                                       ".undisplaced_tangent_sign");
-      }
+      attr = compiler.tangent_attribute(
+          {.layer = *attribute, .undisplaced = true});
+      attr_sign = compiler.tangent_attribute(
+          {.layer = *attribute, .undisplaced = true, .sign = true});
     }
 
     compiler.add_node(

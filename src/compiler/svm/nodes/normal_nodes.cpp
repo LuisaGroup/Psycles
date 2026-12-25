@@ -105,20 +105,9 @@ public:
     if (context.has_surface_link() && space &&
         *space == NODE_NORMAL_MAP_TANGENT && base && attribute) {
       const auto original = *base == "ORIGINAL";
-      if (attribute->empty()) {
-        requests.add(ATTR_STD_UV);
-        requests.add(original ? ATTR_STD_UV_TANGENT_UNDISPLACED
-                              : ATTR_STD_UV_TANGENT);
-        requests.add(original ? ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED
-                              : ATTR_STD_UV_TANGENT_SIGN);
-      } else {
-        requests.add(*attribute);
-        requests.add(std::string{*attribute} +
-                     (original ? ".undisplaced_tangent" : ".tangent"));
-        requests.add(
-            std::string{*attribute} +
-            (original ? ".undisplaced_tangent_sign" : ".tangent_sign"));
-      }
+      requests.add_tangent({.layer = *attribute, .undisplaced = original});
+      requests.add_tangent(
+          {.layer = *attribute, .undisplaced = original, .sign = true});
       if (original) {
         requests.add(ATTR_STD_NORMAL_UNDISPLACED);
       }
@@ -143,20 +132,10 @@ public:
     auto attr_sign = std::uint32_t{};
     if (*space == NODE_NORMAL_MAP_TANGENT) {
       const auto original = *base == "ORIGINAL";
-      if (attribute->empty()) {
-        attr = compiler.attribute(
-            original ? ATTR_STD_UV_TANGENT_UNDISPLACED
-                     : ATTR_STD_UV_TANGENT);
-        attr_sign = compiler.attribute(
-            original ? ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED
-                     : ATTR_STD_UV_TANGENT_SIGN);
-      } else {
-        const auto suffix = original ? ".undisplaced_tangent" : ".tangent";
-        const auto sign_suffix = original ? ".undisplaced_tangent_sign"
-                                          : ".tangent_sign";
-        attr = compiler.attribute(std::string{*attribute} + suffix);
-        attr_sign = compiler.attribute(std::string{*attribute} + sign_suffix);
-      }
+      attr = compiler.tangent_attribute(
+          {.layer = *attribute, .undisplaced = original});
+      attr_sign = compiler.tangent_attribute(
+          {.layer = *attribute, .undisplaced = original, .sign = true});
     }
 
     compiler.add_node(
@@ -195,13 +174,7 @@ public:
     const auto attribute = string_property(this, "Attribute");
     if (context.has_surface_link() && direction_type && attribute) {
       if (*direction_type == NODE_TANGENT_UVMAP) {
-        if (attribute->empty()) {
-          requests.add(ATTR_STD_UV);
-          requests.add(ATTR_STD_UV_TANGENT);
-        } else {
-          requests.add(*attribute);
-          requests.add(std::string{*attribute} + ".tangent");
-        }
+        requests.add_tangent({.layer = *attribute});
       } else {
         requests.add(ATTR_STD_GENERATED);
       }
@@ -222,9 +195,7 @@ public:
 
     const auto attr =
         *direction_type == NODE_TANGENT_UVMAP
-            ? (attribute->empty()
-                   ? compiler.attribute(ATTR_STD_UV_TANGENT)
-                   : compiler.attribute(std::string{*attribute} + ".tangent"))
+            ? compiler.tangent_attribute({.layer = *attribute})
             : compiler.attribute(ATTR_STD_GENERATED);
     compiler.add_node(
         this, NODE_TANGENT,

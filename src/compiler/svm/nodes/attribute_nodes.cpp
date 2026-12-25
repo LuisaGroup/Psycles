@@ -9,7 +9,6 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 
-#include <array>
 #include <bit>
 #include <optional>
 #include <string_view>
@@ -49,15 +48,8 @@ void add_named_attribute_request(AttributeRequestSet &requests,
     return;
   }
 
-  static constexpr auto suffixes = std::array{
-      std::string_view{".tangent_sign"}, std::string_view{".tangent"},
-      std::string_view{".undisplaced_tangent"},
-      std::string_view{".undisplaced_tangent_sign"},
-  };
-  for (const auto suffix : suffixes) {
-    if (attribute.ends_with(suffix)) {
-      requests.add(attribute.substr(0u, attribute.size() - suffix.size()));
-    }
+  if (const auto tangent = TangentAttribute::parse(attribute)) {
+    requests.add(tangent->layer);
   }
 }
 

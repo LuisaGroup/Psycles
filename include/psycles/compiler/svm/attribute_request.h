@@ -3,6 +3,7 @@
 #include <psycles/compiler/svm/types.h>
 
 #include <compare>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,6 +21,19 @@ struct AttributeRequest {
   auto operator<=>(const AttributeRequest &) const = default;
 };
 
+// A named tangent uses the same final component as its standard counterpart.
+// The layer is borrowed and can itself contain dots.
+struct TangentAttribute {
+  std::string_view layer{};
+  bool undisplaced{};
+  bool sign{};
+
+  [[nodiscard]] AttributeStandard standard() const noexcept;
+  [[nodiscard]] std::string name() const;
+  [[nodiscard]] static std::optional<TangentAttribute>
+  parse(std::string_view name) noexcept;
+};
+
 // Set semantics and add/add_standard transitions match Cycles'
 // AttributeRequestSet. First-insertion order is part of the scene image:
 // Geometry::needed_attributes and GeometryManager append/pack requests in
@@ -31,6 +45,7 @@ private:
 public:
   void add(std::string_view name);
   void add(AttributeStandard standard);
+  void add_tangent(TangentAttribute tangent);
   void add_standard(std::string_view name);
 
   [[nodiscard]] std::span<const AttributeRequest> requests() const noexcept {

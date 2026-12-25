@@ -56,6 +56,10 @@ public:
   [[nodiscard]] virtual std::uint32_t attribute(std::string_view name) = 0;
   [[nodiscard]] virtual std::uint32_t
   attribute(AttributeStandard standard) = 0;
+  [[nodiscard]] std::uint32_t tangent_attribute(TangentAttribute tangent) {
+    return tangent.layer.empty() ? attribute(tangent.standard())
+                                 : attribute(tangent.name());
+  }
   [[nodiscard]] virtual std::uint32_t
   attribute_standard(std::string_view name) = 0;
   [[nodiscard]] virtual std::uint8_t illuminant_slot(io::LinearLightSpace) = 0;
