@@ -6,6 +6,11 @@
 #include <psycles/bridge/usd/hydra/render_delegate.h>
 #include <psycles/bridge/capi/api.h>
 
+#if PSYCLES_HAS_HYDRA
+#include <pxr/imaging/hd/material.h>
+#include <pxr/imaging/hd/tokens.h>
+#endif
+
 // The template supplies multiple lists from the same public opcode order.
 // Both inclusion sites must expand even when the compiler header used it.
 constexpr int opcode_count = 0
@@ -35,6 +40,12 @@ int main() {
 #if PSYCLES_HAS_HYDRA
     psycles::adapter::usd::HdPsyclesRenderDelegate delegate;
     if (delegate.GetSupportedRprimTypes().empty()) return 3;
+    auto *material = delegate.CreateFallbackSprim(PXR_NS::HdPrimTypeTokens->material);
+    if (!material) return 4;
+    const auto dirty = material->GetInitialDirtyBitsMask();
+    delegate.DestroySprim(material);
+    constexpr auto required = PXR_NS::HdMaterial::DirtyParams | PXR_NS::HdMaterial::DirtyResource;
+    if ((dirty & required) != required) return 5;
 #endif
     psycles::scene::SceneDatabase scene;
     return scene.apply(psycles::scene::SceneDelta{}).committed ? 0 : 1;

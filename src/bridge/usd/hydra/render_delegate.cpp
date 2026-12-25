@@ -108,8 +108,7 @@ public:
     explicit HdPsyclesMaterial(const SdfPath &id) : HdMaterial{id} {}
 
     HdDirtyBits GetInitialDirtyBitsMask() const override {
-        return HdChangeTracker::Clean | HdChangeTracker::DirtyParams |
-               HdChangeTracker::DirtyResource;
+        return HdMaterial::DirtyParams | HdMaterial::DirtyResource;
     }
 
     void Sync(
