@@ -352,7 +352,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                     // samples (including subsequent batches) do not dilute Z.
                     // A transparent hit below the pass threshold has not
                     // claimed the pixel, so the next surface is still eligible.
-                    if (config.camera_depth_pass) {
+                    if (config.diagnostics.depth) {
                         $if(sample.sample_index == 0u) {
                             // Psycles cameras look down local -Z. Using the
                             // actual world-space hit also handles near clipping
@@ -362,8 +362,8 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                                 : -core::transform::point(kernel_parameters.camera_inverse_transform,
                                                            point.position).z;
                             if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
-                                if (config.diagnostic_aovs_enabled) {
-                                    invocation.diagnostic_aovs.atomic(invocation.pixel * config.diagnostic_stride()).w.fetch_add(depth);
+                                if (config.diagnostics.vectors) {
+                                    invocation.diagnostic_aovs.atomic(invocation.pixel * config.diagnostics.stride()).w.fetch_add(depth);
                                 } else {
                                     invocation.diagnostic_aovs.atomic(invocation.pixel >> 2u)
                                         [invocation.pixel & 3u].fetch_add(depth);
@@ -374,10 +374,10 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                         };
                     }
                     sample.accumulate_normal_pass(aov.normal);
-                    if (config.camera_position_pass) {
+                    if (config.diagnostics.position) {
                         sample.accumulate_position_pass(point.position);
                     }
-                    if (config.diagnostic_aovs_enabled) {
+                    if (config.diagnostics.vectors) {
                         sample.accumulate_diagnostic_aovs(
                             point.geometric_normal,
                             make_float4(

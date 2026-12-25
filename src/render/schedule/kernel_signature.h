@@ -3,6 +3,7 @@
 #include <psycles/scene/render.h>
 #include "../sensors/program.h"
 #include "../integrators/transport/manifold/plugin.h"
+#include "../sensors/film/auxiliary.h"
 
 #include <cstdint>
 
@@ -39,9 +40,7 @@ struct SessionKernelSignature {
     std::uint32_t sppm_pixels{};
     bool sppm_pass{};
     bool sppm_volume_pass{};
-    bool diagnostic_aovs_enabled{false};
-    bool camera_depth_pass{};
-    bool camera_position_pass{};
+    DiagnosticPassStorage diagnostics{};
     bool texture_lod_telemetry_enabled{false};
     bool valid{false};
 

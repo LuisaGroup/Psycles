@@ -48,17 +48,17 @@ begin_path_kernel(const PathKernelConfig &config,
     Float4 normal_sum = film_value(normal, pixel);
     Float4 albedo_sum = film_value(albedo, pixel);
     Float4 diagnostic_geom_normal_sum =
-        config.diagnostic_aovs_enabled
-            ? film_value(diagnostic_aovs, pixel * config.diagnostic_stride() + 0u)
+        config.diagnostics.vectors
+            ? film_value(diagnostic_aovs, pixel * config.diagnostics.stride() + 0u)
             : make_float4(0.0f);
     Float4 diagnostic_object_id_sum =
-        config.diagnostic_aovs_enabled
-            ? film_value(diagnostic_aovs, pixel * config.diagnostic_stride() + 1u)
+        config.diagnostics.vectors
+            ? film_value(diagnostic_aovs, pixel * config.diagnostics.stride() + 1u)
             : make_float4(0.0f);
     std::optional<Float4> diagnostic_position_sum;
-    if (config.camera_position_pass) {
+    if (config.diagnostics.position) {
         diagnostic_position_sum.emplace(
-            film_value(diagnostic_aovs, pixel * config.diagnostic_stride() + 2u));
+            film_value(diagnostic_aovs, pixel * config.diagnostics.stride() + 2u));
     }
     UInt light_pass_base = pixel * light_pass_buffer_count;
     Float4 diffuse_direct_sum = film_value(light_passes,

@@ -141,7 +141,7 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   if (!d::optional_light_passes()) { return true; }
 
   auto config = psycles::test_support::surface_emission::config(false, false);
-  config.diagnostic_aovs_enabled = true;
+  config.diagnostics.vectors = true;
   Kernel1D accumulate = [&](BufferFloat4 combined, BufferFloat4 normal,
                             BufferFloat4 albedo, BufferFloat4 diagnostic,
                             BufferUInt counts, BufferFloat unused) {

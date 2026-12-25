@@ -2,6 +2,7 @@
 
 #include <psycles/platform/device_features.h>
 #include "../integrators/transport/manifold/plugin.h"
+#include "../sensors/film/auxiliary.h"
 
 #include "../sensors/film/light_pass.h"
 #include "../volumes/majorant_resources.h"
@@ -99,12 +100,7 @@ struct PathKernelConfig {
     // AO-bounce predicate, object-distance load, or endpoint transfer at all.
     bool ambient_occlusion_bounce_approximation{};
     bool path_trace_enabled{};
-    bool diagnostic_aovs_enabled{};
-    bool camera_depth_pass{};
-    bool camera_position_pass{};
-    [[nodiscard]] constexpr std::uint32_t diagnostic_stride() const noexcept {
-        return camera_position_pass ? 3u : 2u;
-    }
+    DiagnosticPassStorage diagnostics{};
     // Host/JIT diagnostic policy. When false, no histogram operation or
     // device-side enable predicate is recorded. The base addresses a private
     // suffix of the existing diagnostic buffer and is independent of image

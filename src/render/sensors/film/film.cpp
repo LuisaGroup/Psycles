@@ -167,14 +167,14 @@ void emit_path_sample_film_contributions(PathSampleContext &sample,
          make_float4(sample.sample_normal, 1.0f));
   emit(invocation.albedo_sum, invocation.albedo, invocation.pixel,
          make_float4(sample.sample_albedo, 1.0f));
-  if (invocation.config.diagnostic_aovs_enabled) {
+  if (invocation.config.diagnostics.vectors) {
     emit(invocation.diagnostic_geom_normal_sum, invocation.diagnostic_aovs,
-         invocation.pixel * invocation.config.diagnostic_stride() + 0u,
+         invocation.pixel * invocation.config.diagnostics.stride() + 0u,
          // W is reserved for unfiltered camera depth when requested.
          make_float4(sample.sample_geometric_normal,
-                     invocation.config.camera_depth_pass ? 0.0f : 1.0f));
+                     invocation.config.diagnostics.depth ? 0.0f : 1.0f));
     emit(invocation.diagnostic_object_id_sum, invocation.diagnostic_aovs,
-         invocation.pixel * invocation.config.diagnostic_stride() + 1u, sample.sample_object_id);
+         invocation.pixel * invocation.config.diagnostics.stride() + 1u, sample.sample_object_id);
   }
 
   const auto emit_light_pass = [&](auto &sum, LightPassBuffer pass,
@@ -319,7 +319,7 @@ void PathSampleContext::accumulate_position_pass(Float3 position) noexcept {
     const auto point = make_float4(position, 1.0f);
     if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
         atomic_accumulate_float4(invocation.diagnostic_aovs,
-                                 invocation.pixel * invocation.config.diagnostic_stride() + 2u,
+                                 invocation.pixel * invocation.config.diagnostics.stride() + 2u,
                                  point);
     } else {
         *invocation.diagnostic_position_sum += point;
@@ -329,14 +329,14 @@ void PathSampleContext::accumulate_position_pass(Float3 position) noexcept {
 void PathSampleContext::accumulate_diagnostic_aovs(
     Float3 geom_normal, Float4 object_id) noexcept {
     auto &invocation = this->invocation;
-    if (!invocation.config.diagnostic_aovs_enabled) {
+    if (!invocation.config.diagnostics.vectors) {
         return;
     }
     if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
         atomic_accumulate_float3(
-            invocation.diagnostic_aovs, invocation.pixel * invocation.config.diagnostic_stride() + 0u, geom_normal);
+            invocation.diagnostic_aovs, invocation.pixel * invocation.config.diagnostics.stride() + 0u, geom_normal);
         atomic_accumulate_float4(
-            invocation.diagnostic_aovs, invocation.pixel * invocation.config.diagnostic_stride() + 1u, object_id);
+            invocation.diagnostic_aovs, invocation.pixel * invocation.config.diagnostics.stride() + 1u, object_id);
         return;
     }
     sample_geometric_normal += geom_normal;
@@ -524,12 +524,12 @@ void PathKernelInvocation::write_film() noexcept {
         const auto r_albedo = reduce_f4(albedo_sum);
         Float4 r_diag_gn = make_float4(0.0f);
         Float4 r_diag_oid = make_float4(0.0f);
-        if (config.diagnostic_aovs_enabled) {
+        if (config.diagnostics.vectors) {
             r_diag_gn = reduce_f4(diagnostic_geom_normal_sum);
             r_diag_oid = reduce_f4(diagnostic_object_id_sum);
         }
         std::optional<Float4> r_position;
-        if (config.camera_position_pass) {
+        if (config.diagnostics.position) {
             r_position.emplace(reduce_f4(*diagnostic_position_sum));
         }
         const auto r_diffuse_direct = reduce_f4(diffuse_direct_sum);
@@ -562,11 +562,11 @@ void PathKernelInvocation::write_film() noexcept {
             add_float4(combined, pixel, r_combined);
             add_float4(normal, pixel, r_normal);
             add_float4(albedo, pixel, r_albedo);
-            if (config.diagnostic_aovs_enabled) {
-                add_float4(diagnostic_aovs, pixel * config.diagnostic_stride() + 0u, r_diag_gn);
-                add_float4(diagnostic_aovs, pixel * config.diagnostic_stride() + 1u, r_diag_oid);
-                if (config.camera_position_pass) {
-                    add_float4(diagnostic_aovs, pixel * config.diagnostic_stride() + 2u, *r_position);
+            if (config.diagnostics.vectors) {
+                add_float4(diagnostic_aovs, pixel * config.diagnostics.stride() + 0u, r_diag_gn);
+                add_float4(diagnostic_aovs, pixel * config.diagnostics.stride() + 1u, r_diag_oid);
+                if (config.diagnostics.position) {
+                    add_float4(diagnostic_aovs, pixel * config.diagnostics.stride() + 2u, *r_position);
                 }
             }
             add_float4(light_passes,
@@ -642,13 +642,13 @@ void PathKernelInvocation::write_film() noexcept {
     write_float4(combined, pixel, combined_sum);
     write_float4(normal, pixel, normal_sum);
     write_float4(albedo, pixel, albedo_sum);
-    if (config.diagnostic_aovs_enabled) {
-        write_float4(diagnostic_aovs, pixel * config.diagnostic_stride() + 0u,
+    if (config.diagnostics.vectors) {
+        write_float4(diagnostic_aovs, pixel * config.diagnostics.stride() + 0u,
                      diagnostic_geom_normal_sum);
-        write_float4(diagnostic_aovs, pixel * config.diagnostic_stride() + 1u,
+        write_float4(diagnostic_aovs, pixel * config.diagnostics.stride() + 1u,
                      diagnostic_object_id_sum);
-        if (config.camera_position_pass) {
-            write_float4(diagnostic_aovs, pixel * config.diagnostic_stride() + 2u,
+        if (config.diagnostics.position) {
+            write_float4(diagnostic_aovs, pixel * config.diagnostics.stride() + 2u,
                          *diagnostic_position_sum);
         }
     }

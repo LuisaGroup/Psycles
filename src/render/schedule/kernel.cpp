@@ -584,9 +584,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
                                 [](const auto &p) { return p.kind == PassKind::sppm_caustic; }),
         .sppm_volume_pass = std::any_of(settings.passes.begin(), settings.passes.end(),
                                        [](const auto &p) { return p.kind == PassKind::sppm_volume_caustic; }),
-        .diagnostic_aovs_enabled = diagnostics.vectors,
-        .camera_depth_pass = diagnostics.depth,
-        .camera_position_pass = diagnostics.position,
+        .diagnostics = diagnostics,
         .texture_lod_telemetry_enabled =
             _options.texture_lod_telemetry.has_value(),
         .valid = true};
@@ -682,9 +680,7 @@ void DeviceSession::initialize_executor(
         .ambient_occlusion_bounce_approximation =
             signature.ambient_occlusion_bounce_approximation,
         .path_trace_enabled = _options.path_trace.has_value(),
-        .diagnostic_aovs_enabled = signature.diagnostic_aovs_enabled,
-        .camera_depth_pass = signature.camera_depth_pass,
-        .camera_position_pass = signature.camera_position_pass,
+        .diagnostics = signature.diagnostics,
         .surface_closure_count_histogram_enabled =
             static_cast<bool>(_options.surface_closure_count_histogram),
         .surface_closure_count_histogram_base = static_cast<std::uint32_t>(

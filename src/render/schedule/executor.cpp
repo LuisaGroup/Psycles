@@ -266,8 +266,10 @@ bind_path_program(Program &program,
     tiled.volume_guiding_denoised =
         base.volume_guiding_denoised.subview(vg_den_off, vg_den_cnt);
   }
-  const auto stride = base.diagnostic_aovs.size() == base.combined.size() * 3u ? 3u : 2u;
-  if (base.diagnostic_aovs.size() >= (px_off + px_cnt) * stride) {
+  // Packed depth and the single-slot sentinel have no per-pixel stride.
+  const auto stride = base.combined.size() ?
+                          base.diagnostic_aovs.size() / base.combined.size() : 0u;
+  if (stride && base.diagnostic_aovs.size() == base.combined.size() * stride) {
     tiled.diagnostic_aovs =
         base.diagnostic_aovs.subview(px_off * stride, px_cnt * stride);
   }
