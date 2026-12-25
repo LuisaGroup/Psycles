@@ -5,7 +5,7 @@
 #include "../transport/bidir/traversal.h"
 #include "../transport/bidir/wavefront.h"
 #include "subsurface.h"
-#include "reconnection.h"
+#include "../transport/shift/measure.h"
 
 namespace psycles::render::detail::gdpt {
 
@@ -111,7 +111,7 @@ inline void step_base(
         auto rec = recs.read(rec_idx);
         const Float cos_l = abs(dot(hit_ng, -ray_d));
         const Bool do_em_rc = is_finite_em & (depth >= 1u) & prev_is_rough &
-                              (hit_t >= d_min) & (cos_l > kGdptCosMin);
+                              shift::accepts(hit_t, cos_l, d_min);
         $if(do_em_rc) {
           rec.em_rc_p = hit_p;
           rec.em_rc_ng = hit_ng;
@@ -206,9 +206,9 @@ inline void step_base(
           Bool is_pure_rough = false;
           partitioned_bsdf::classify(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
 
-          const Bool do_rc = (rc_state == 0u) & (depth >= 1u) & prev_is_rough &
-                             is_pure_rough & !is_curve & (hit.t >= d_min) &
-                             (abs(dot(dg.ng, wi)) > kGdptCosMin);
+          const Bool do_rc = (rc_state == 0u) & (depth >= 1u) &
+                             shift::reconnect_surface(prev_is_rough, is_pure_rough, is_curve,
+                                                      hit.t, abs(dot(dg.ng, wi)), d_min);
 
           $if(do_rc) {
             auto rc = rc_recs.read(b);

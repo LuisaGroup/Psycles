@@ -1,4 +1,5 @@
 #include "traversal.h"
+#include "../shift/visibility.h"
 
 #include "../../../world/geometry/curve_intersection.h"
 #include "../../../world/geometry/curve_ribbon_component.h"
@@ -148,18 +149,11 @@ Bool bidir_test_visibility(
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 p1, Float3 ng1, UInt inst1, UInt prim1,
     Bool is_infinite_p1) noexcept {
-  const Float3 d = p1 - p0;
-  const Float d2 = dot(d, d);
+  (void)ng1;
   Bool vis = false;
-  $if(d2 > 1.0e-12f) {
-    const Float dist = sqrt(d2);
-    const Float3 dir = d / dist;
-    const Float3 o = offset_ray_origin_dir(p0, ng0, dir);
-    const Float tmax = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
-    const auto ray = make_ray(o, dir, 0.0f, tmax);
+  shift::trace_connection(p0, ng0, p1, is_infinite_p1, [&](const auto &ray) {
     vis = segment_visible(scene, ray, inst0, prim0, inst1, prim1);
-    (void)ng1;
-  };
+  });
   return vis;
 }
 

@@ -151,7 +151,7 @@ inline void restir_compile_reuse_kernels(
       Float3 ro = make_float3(0.0f);
       Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
       Float rtmax = 0.0f;
-      restir_eval_di_prefix_factor(y_p, y_ng, y_beta, f_r, pdf_r, sdi, v_ok, A_val, ro, rd, rtmax);
+      shifted_prefix<RestirDiGeomGpu>(y_p, y_ng, y_beta, f_r, pdf_r, sdi, 0.0f, v_ok, A_val, ro, rd, rtmax);
       $if(v_ok) {
         const UInt vslot = counters.atomic(0u).fetch_add(1u);
         $if(vslot < vis_cap) {
@@ -182,7 +182,7 @@ inline void restir_compile_reuse_kernels(
         Float3 ro = make_float3(0.0f);
         Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
         Float rtmax = 0.0f;
-        restir_eval_rc_prefix_factor(y_p, y_ng, y_beta, f_r, pdf_r, sgi, d_min, v_ok, A_val, ro, rd, rtmax);
+        shifted_prefix<RestirGiGeomGpu>(y_p, y_ng, y_beta, f_r, pdf_r, sgi, d_min, v_ok, A_val, ro, rd, rtmax);
         $if(v_ok) {
           const UInt vslot = counters.atomic(0u).fetch_add(1u);
           $if(vslot < vis_cap) {

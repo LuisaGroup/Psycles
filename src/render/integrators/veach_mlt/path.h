@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.h"
+#include "../transport/shift/geometry.h"
 #include "../transport/bidir/pdf.h"
 
 namespace psycles::render::detail::bidir {
@@ -55,8 +56,7 @@ inline void veach_set_flag(Var<VeachVertexGpu> &v,
 
 [[nodiscard]] inline Float veach_dist2_between(const Var<VeachVertexGpu> &a,
                                                const Var<VeachVertexGpu> &b) noexcept {
-  const Float3 d = b.p - a.p;
-  return dot(d, d);
+  return shift::Edge{a.p, b.p}.distance_squared;
 }
 
 inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,

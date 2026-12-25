@@ -166,6 +166,10 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(psycles_path_scheduler_tests PRIVATE psycles_host_headers)
     add_test(NAME psycles.path_scheduler COMMAND psycles_path_scheduler_tests)
 
+    add_executable(psycles_path_shift_tests tests/test_path_shift.cpp)
+    target_compile_features(psycles_path_shift_tests PRIVATE cxx_std_20)
+    add_test(NAME psycles.path_shift COMMAND psycles_path_shift_tests)
+
     add_executable(psycles_ris_tests tests/test_ris.cpp)
     target_compile_features(psycles_ris_tests PRIVATE cxx_std_20)
     add_test(NAME psycles.ris COMMAND psycles_ris_tests)

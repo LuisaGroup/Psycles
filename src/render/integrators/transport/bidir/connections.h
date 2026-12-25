@@ -6,6 +6,7 @@
 #include "connection_surface.h"
 #include "endpoints.h"
 #include "pdf.h"
+#include "../shift/geometry.h"
 #include "shadow.h"
 
 namespace psycles::render::detail::bidir {
@@ -135,11 +136,11 @@ struct ConnectionRecorder {
                 const Float3 &dir_to_ptm, const UInt &s, const UInt &t, Emit emit) const noexcept {
     const auto qs = light_verts[s - 1u];
     $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta)) {
-      const Float3 d = qs.p - pt.p;
-      const Float d2 = dot(d, d);
+      const shift::Edge edge{pt.p, qs.p};
+      const Float d2 = edge.distance_squared;
       $if(d2 > 1.0e-10f) {
         const Float distance = sqrt(d2);
-        const Float3 w_zy = d * rsqrt(d2);
+        const Float3 w_zy = edge.direction();
         const Float3 w_yz = -w_zy;
         const auto qs_minus = light_verts[s - 2u];
         const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);

@@ -1,4 +1,5 @@
 #include "light.h"
+#include "../shift/measure.h"
 
 #include "../../../shaders/context/evaluation.h"
 #include "../../../lights/area_light.h"
@@ -438,7 +439,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
             $if(side_ok & (cos_l > 1.0e-6f)) {
               const Float3 Le = emission.factor(g.shader_id, make_float3(1.0f), 1.0f);
               const Float pdf_pos = sel_pdf / g.area;
-              const Float pdf_solid = pdf_pos * d2 / cos_l;
+              const Float pdf_solid = shift::solid_angle_pdf(pdf_pos, cos_l, d2);
               const Float side_prob = select(1.0f, 0.5f, g.two_sided);
               out.wi = wi;
               out.light_p = lp;
@@ -449,7 +450,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
               out.pdf_pos = pdf_pos;
               out.pdf_dir = side_prob * cos_l * kInvPi;
               unif_pdf_solid = (meta.triangle_area_pdf > 0.0f)
-                                   ? (meta.triangle_area_pdf * d2 / cos_l)
+                                   ? (shift::solid_angle_pdf(meta.triangle_area_pdf, cos_l, d2))
                                    : pdf_solid;
               out.light_dist_idx = sel.emitter_id;
               out.shader_id = g.shader_id;
@@ -495,10 +496,10 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
               out.light_ng = ng;
               out.Le = base_em * norm_factor;
               out.dist = dist;
-              out.pdf_solid = pdf_pos * d2 / cos_l;
+              out.pdf_solid = shift::solid_angle_pdf(pdf_pos, cos_l, d2);
               out.pdf_pos = pdf_pos;
               out.pdf_dir = cos_l * kInvPi;
-              unif_pdf_solid = (meta.light_selection_pdf / area) * d2 / cos_l;
+              unif_pdf_solid = shift::solid_angle_pdf((meta.light_selection_pdf / area), cos_l, d2);
               out.is_delta = false;
               out.is_infinite = false;
               out.valid = !is_black(out.Le);

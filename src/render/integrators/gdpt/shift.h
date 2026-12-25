@@ -5,7 +5,7 @@
 #include "../transport/bidir/traversal.h"
 #include "../transport/bidir/wavefront.h"
 #include "subsurface.h"
-#include "reconnection.h"
+#include "../transport/shift/visibility.h"
 
 namespace psycles::render::detail::gdpt {
 
@@ -129,8 +129,7 @@ inline void step_shift(
                                   Bool is_finite_y, Float hit_t_y, Float3 ng_y) noexcept {
     $if(has_em_replay) {
       const Bool blocked_by_rc = is_finite_y & (depth >= 1u) & prev_is_rough_y &
-                                 (hit_t_y >= d_min) &
-                                 (abs(dot(ng_y, -sw.ray_d)) > kGdptCosMin);
+                                 shift::accepts(hit_t_y, abs(dot(ng_y, -sw.ray_d)), d_min);
       Float3 C_em_y = make_float3(0.0f);
       $if(has_y_em & !blocked_by_rc) {
         Float mis_y = 1.0f;
@@ -204,8 +203,9 @@ inline void step_shift(
           partitioned_bsdf::classify(pool, tau_r, y_has_bsdf, y_has_bssrdf, y_is_pure_rough);
 
           const Bool prefix_triggered_rc =
-              (depth >= 1u) & prev_is_rough_y & y_is_pure_rough & !y_is_curve &
-              (hit.t >= d_min) & (abs(dot(dg.ng, wi)) > kGdptCosMin);
+              (depth >= 1u) &
+              shift::reconnect_surface(prev_is_rough_y, y_is_pure_rough, y_is_curve,
+                                       hit.t, abs(dot(dg.ng, wi)), d_min);
 
           $if(prefix_triggered_rc) {
             flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
@@ -262,25 +262,17 @@ inline void step_shift(
             $if(depth + 1u <= max_d) {
               const auto rec_p1 = base_recs.read(rbase + depth + 1u);
               $if((rec_p1.flags & kGdptBounceEmRcValid) != 0u) {
-                const Float3 d_vec = rec_p1.em_rc_p - y_p;
-                const Float dist_y2 = dot(d_vec, d_vec);
-                const Float inv_dist_y = rsqrt(max(dist_y2, 1.0e-20f));
-                const Float dist_y = dist_y2 * inv_dist_y;
-                const Float3 dir_y = d_vec * inv_dist_y;
-                const Float raw_cos = dot(rec_p1.em_rc_ng, -dir_y);
-                const Bool two_sided = (rec_p1.flags & kGdptBounceEmRcTwoSided) != 0u;
-                const Bool side_ok = two_sided | (raw_cos > kGdptCosMin);
-                const Float cos_ly = abs(raw_cos);
+                const auto edge = shift::Reconnection::project(
+                    y_p, rec_p1.em_rc_p, rec_p1.em_rc_ng, (rec_p1.flags & kGdptBounceEmRcTwoSided) != 0u);
+                const Float3 dir_y = edge.direction;
                 Bool enqueued = false;
-                $if((dist_y >= d_min) & side_ok & (cos_ly > kGdptCosMin) & (rec_p1.em_rc_prev_pdf > 0.0f)) {
+                $if(edge.supported(d_min, rec_p1.em_rc_prev_pdf)) {
                   const auto ev_r = partitioned_bsdf::evaluate_partition(
                       surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                   $if((ev_r.pdf_w > 0.0f) & !is_black(ev_r.f_cos)) {
-                    const Float J = rc_geom_jacobian(
-                        rec_p1.em_rc_prev_p, rec_p1.em_rc_p, rec_p1.em_rc_ng,
-                        dir_y, dist_y2);
+                    const Float J = edge.jacobian_from(rec_p1.em_rc_prev_p, rec_p1.em_rc_p, rec_p1.em_rc_ng);
                     const Float l_pdf_w_y = select(
-                        0.0f, rec_p1.em_rc_pdf_pos * dist_y2 / cos_ly,
+                        0.0f, shift::solid_angle_pdf(rec_p1.em_rc_pdf_pos, edge.cosine, edge.distance_squared),
                         rec_p1.em_rc_pdf_pos > 0.0f);
                     const Float mis_y = select(
                         ev_r.pdf_w / max(ev_r.pdf_w + l_pdf_w_y, 1.0e-12f),
@@ -291,8 +283,9 @@ inline void step_shift(
                     const Float r = (ev_r.pdf_w * inv_px) * J;
                     $if(is_finite3(C_off) & !is_black(C_off) & !isnan(r) & !isinf(r) & (r >= 0.0f)) {
                       const Float w = 1.0f / (1.0f + r);
-                      const Float3 o = offset_ray_origin_dir(y_p, dg.ng, dir_y);
-                      const Float tmax = max(dist_y - 2.0f * kRayEps, 0.0f);
+                      const auto segment = shift::trimmed_segment(y_p, dg.ng, dir_y, edge.distance, Bool{false});
+                      const Float3 o = segment.origin;
+                      const Float tmax = segment.maximum;
                       Var<GdptGradShadowItemGpu> gi{};
                       gi.origin = o;
                       gi.t_max = tmax;
@@ -320,26 +313,22 @@ inline void step_shift(
 
             // 3. Scattering reconnection at rc_depth == depth + 1, OR continue replay
             $if(rc_meta.rc_depth == depth + 1u) {
-              const Float3 d_vec = rc_meta.x_k_p - y_p;
-              const Float dist_y2 = dot(d_vec, d_vec);
-              const Float inv_dist_y = rsqrt(max(dist_y2, 1.0e-20f));
-              const Float dist_y = dist_y2 * inv_dist_y;
-              const Float3 dir_y = d_vec * inv_dist_y;
-              const Float cos_ky = abs(dot(rc_meta.x_k_ng, -dir_y));
+              const auto edge = shift::Reconnection::project(
+                  y_p, rc_meta.x_k_p, rc_meta.x_k_ng, Bool{true});
+              const Float3 dir_y = edge.direction;
               Bool enqueued = false;
-              $if((dist_y >= d_min) & (cos_ky > kGdptCosMin) & (rc_meta.prev_bsdf_pdf > 0.0f)) {
+              $if(edge.supported(d_min, rc_meta.prev_bsdf_pdf)) {
                 const auto ev_r = partitioned_bsdf::evaluate_partition(
                     surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                 $if((ev_r.pdf_w > 0.0f) & !is_black(ev_r.f_cos)) {
-                  const Float J = rc_geom_jacobian(
-                      rc_meta.x_prev_p, rc_meta.x_k_p, rc_meta.x_k_ng,
-                      dir_y, dist_y2);
+                  const Float J = edge.jacobian_from(rc_meta.x_prev_p, rc_meta.x_k_p, rc_meta.x_k_ng);
                   const Float inv_px = 1.0f / rc_meta.prev_bsdf_pdf;
                   const Float3 pref = sanitize_radiance(sw.beta * (ev_r.f_cos * (J * inv_px)));
                   const Float r_prev = (ev_r.pdf_w * inv_px) * J;
                   $if(is_finite3(pref) & !is_black(pref) & !isnan(r_prev) & !isinf(r_prev) & (r_prev >= 0.0f)) {
-                    const Float3 o = offset_ray_origin_dir(y_p, dg.ng, dir_y);
-                    const Float tmax = max(dist_y - 2.0f * kRayEps, 0.0f);
+                    const auto segment = shift::trimmed_segment(y_p, dg.ng, dir_y, edge.distance, Bool{false});
+                    const Float3 o = segment.origin;
+                    const Float tmax = segment.maximum;
                     Var<GdptRcVisItemGpu> vi{};
                     vi.origin = o;
                     vi.t_max = tmax;

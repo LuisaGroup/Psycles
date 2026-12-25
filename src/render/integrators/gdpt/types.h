@@ -16,7 +16,6 @@ using bidir::kInv4Pi;
 inline constexpr std::uint32_t kGdptMaxDepth = 12u;
 inline constexpr std::uint32_t kGdptNoReconnect = 0xffu;
 inline constexpr std::uint32_t kGdptNeighborCount = 4u;
-inline constexpr float kGdptCosMin = 1.0e-5f;
 
 // Bit flags for GdptBaseBounceRecGpu::flags
 inline constexpr std::uint32_t kGdptBounceEmRcValid = 1u << 0u;

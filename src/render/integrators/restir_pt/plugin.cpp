@@ -4,6 +4,7 @@
 #include "buffers.h"
 #include "../../sensors/raster_layout.h"
 #include "../transport/ris/init.h"
+#include "../transport/shift/visibility.h"
 #include <psycles/platform/device_execution.h>
 #include "../transport/ris/replay.h"
 #include "../transport/ris/reuse.h"
@@ -647,9 +648,11 @@ private:
         Float3 base_rd = best_li.wi;
         Float base_tmax = kInfDist;
         $if(!best_li.is_infinite) {
-          restir_make_segment_ray(
-              sp, ng, best_li.light_p, best_li.light_ng, !best_li.is_delta,
-              base_ro, base_rd, base_tmax);
+          const auto ray = shift::offset_segment(sp, ng, best_li.light_p,
+                                                 best_li.light_ng, !best_li.is_delta);
+          base_ro = ray.origin;
+          base_rd = ray.direction;
+          base_tmax = ray.maximum;
         };
 
         $if(!is_black(f_s)) {
@@ -982,7 +985,7 @@ private:
               $elif(depth == prim_bounce + 1u) {
                 // First rough bounce emission hit -> merge into ReSTIR DI for spatial reuse!
                 const Float cos_l = abs(dot(hng, -ws.ray_d_skip_inst.xyz()));
-                const Bool to_di = prev_is_rough & (is_env | ((ht > 1.0e-4f) & (cos_l > kRestirCosMin)));
+                const Bool to_di = prev_is_rough & (is_env | ((ht > 1.0e-4f) & (cos_l > shift::min_cosine)));
                 $if(to_di) {
                   di_em_fw.write(pix, make_float4(F_em, 1.0f));
                   Float3 em_rc_p;
@@ -1176,10 +1179,10 @@ private:
 
                         const Bool trigger_surf_rc =
                             (prim_bounce > 0u) & (depth == prim_bounce + 1u) &
-                            (rc_bounce == 0u) & prev_is_rough & has_rough & !is_curve &
-                            (hit.t >= d_min) & (abs(dot(dg.ng, wi)) > kRestirCosMin);
+                            (rc_bounce == 0u) & shift::reconnect_surface(
+                                prev_is_rough, has_rough, is_curve, hit.t, abs(dot(dg.ng, wi)), d_min);
                         const Float cos_kx = max(abs(dot(dg.ng, wi)), 1.0e-6f);
-                        const Float q0_xk = ws.ray_o_pdf.w * cos_kx / max(hit.t * hit.t, 1.0e-20f);
+                        const Float q0_xk = shift::area_pdf(ws.ray_o_pdf.w, cos_kx, max(hit.t * hit.t, 1.0e-20f));
 
                         // Light-Tree / Fast-proxy M_gi pre-shadow RIS + 1 exact BSDF eval
                         const Bool use_multi_nee =
@@ -1283,9 +1286,11 @@ private:
                             Float3 sr_rd = best_li.wi;
                             Float sr_tmax = kInfDist;
                             $if(!best_li.is_infinite) {
-                              restir_make_segment_ray(
-                                  sp, dg.ng, best_li.light_p, best_li.light_ng, !best_li.is_delta,
-                                  sr_ro, sr_rd, sr_tmax);
+                              const auto ray = shift::offset_segment(
+                                  sp, dg.ng, best_li.light_p, best_li.light_ng, !best_li.is_delta);
+                              sr_ro = ray.origin;
+                              sr_rd = ray.direction;
+                              sr_tmax = ray.maximum;
                             };
                             Var<RestirShadowRayGpu> sr{};
                             sr.origin_tmax = make_float4(sr_ro, sr_tmax);
@@ -1409,9 +1414,8 @@ private:
                         const Bool trigger_surf_rc_cont =
                             !landing_primary & (cur_prim_bounce > 0u) &
                             (depth == cur_prim_bounce + 1u) & (cur_rc_bounce == 0u) &
-                            prev_is_rough & has_rough & !is_curve &
-                            (hit.t >= d_min) & (abs(dot(dg.ng, wi)) > kRestirCosMin) &
-                            bs.is_rough;
+                            shift::reconnect_surface(prev_is_rough, has_rough, is_curve,
+                                                     hit.t, abs(dot(dg.ng, wi)), d_min) & bs.is_rough;
 
                         Float3 nb = sanitize_radiance(ws.beta_skip_prim.xyz() * bs.weight);
                         Float3 nb_after = ws.beta_after_rc_seed.xyz();
@@ -1430,7 +1434,7 @@ private:
                           Float3 pl_alb = make_float3(0.0f);
                           restir_detect_pure_lambert(pool, dg.ng, dg.ns, is_pl, pl_alb);
                           const Float cos_kx = max(abs(dot(dg.ng, wi)), 1.0e-6f);
-                          const Float q0_xk = ws.ray_o_pdf.w * cos_kx / max(hit.t * hit.t, 1.0e-20f);
+                          const Float q0_xk = shift::area_pdf(ws.ray_o_pdf.w, cos_kx, max(hit.t * hit.t, 1.0e-20f));
                           next_rc_bounce = depth;
                           next_rc_p = sp;
                           next_rc_ng = dg.ng;

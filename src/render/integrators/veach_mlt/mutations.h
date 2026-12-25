@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../transport/shift/measure.h"
+
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/traversal.h"
 #include "../transport/bidir/walk.h"
@@ -1311,7 +1313,7 @@ struct VeachFullSplitCache {
             const Float cos0 = select(max(0.0f, dot(v0.ng, -w_1_0)), abs(dot(v0.ng, -w_1_0)),
                                       veach_has_flag(v0, kFlagTwoSidedLight));
             $if((cos0 > 1.0e-8f) & (d2 > 1.0e-12f) & (lp.pdf_pos > 1.0e-18f)) {
-              const Float pdf_solid = lp.pdf_pos * d2 / cos0;
+              const Float pdf_solid = shift::solid_angle_pdf(lp.pdf_pos, cos0, d2);
               $if(pdf_solid > 1.0e-12f) {
                 Le_over_pdf = bidir_eval_vertex_emission(
                     scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, -w_1_0,
