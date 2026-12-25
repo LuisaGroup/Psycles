@@ -43,7 +43,9 @@ def main() -> int:
                     "Marble", color=(0.85, 0.55, 0.45), scale=0.02
                 )
                 m_vol = sb.materials.principled_volume("Fog", density=0.5)
-                assert all(x > 0 for x in (m_pbr, m_cond, m_glass, m_film, m_sss, m_vol))
+                materials = (m_pbr, m_cond, m_glass, m_film, m_sss, m_vol)
+                assert all(x > 0 for x in materials)
+                assert len(set(materials)) == len(materials), "builders reused a material ID"
                 sb.materials.background((0.05, 0.06, 0.08), 1.0)
 
                 floor_mesh = sb.add_mesh(

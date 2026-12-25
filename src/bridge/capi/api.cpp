@@ -528,10 +528,9 @@ uint64_t psycles_core_scene_builder_add_pbr_material(
     float emission_b,
     float emission_strength) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        builder.build_pbr({
+        psycles::compiler::SurfaceBuilder{}.build_pbr({
             .name = name != nullptr ? name : "PbrMaterial",
             .base_color = {r, g, b},
             .metallic = metallic,
@@ -553,10 +552,9 @@ uint64_t psycles_core_scene_builder_add_dispersive_glass_material(
     float ior,
     float abbe_number) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        builder.build_dispersive_glass({
+        psycles::compiler::SurfaceBuilder{}.build_dispersive_glass({
             .name = name != nullptr ? name : "DispersiveGlass",
             .color = {r, g, b},
             .roughness = roughness,
@@ -575,10 +573,9 @@ uint64_t psycles_core_scene_builder_add_conductor_material(
     float edge_b,
     float roughness) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        builder.build_conductor({
+        psycles::compiler::SurfaceBuilder{}.build_conductor({
             .name = name != nullptr ? name : "Conductor",
             .use_physical_nk = false,
             .base_color = {base_r, base_g, base_b},
@@ -598,10 +595,9 @@ uint64_t psycles_core_scene_builder_add_thin_film_material(
     float film_ior,
     uint8_t metallic_substrate) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        builder.build_thin_film({
+        psycles::compiler::SurfaceBuilder{}.build_thin_film({
             .name = name != nullptr ? name : "ThinFilm",
             .metallic_substrate = metallic_substrate != 0u,
             .base_color = {r, g, b},
@@ -623,10 +619,9 @@ uint64_t psycles_core_scene_builder_add_principled_volume_material(
     float absorption_g,
     float absorption_b) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::VolumeBuilder builder;
     return commit_builder_material(
         builder,
-        builder.build_principled_volume({
+        psycles::compiler::VolumeBuilder{}.build_principled_volume({
             .name = name != nullptr ? name : "PrincipledVolume",
             .color = {r, g, b},
             .density = density,
@@ -647,10 +642,9 @@ uint64_t psycles_core_scene_builder_add_random_walk_sss_material(
     float ior,
     float roughness) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        builder.build_random_walk_sss({
+        psycles::compiler::SurfaceBuilder{}.build_random_walk_sss({
             .name = name != nullptr ? name : "RandomWalkSSS",
             .color = {r, g, b},
             .scale = scale,
