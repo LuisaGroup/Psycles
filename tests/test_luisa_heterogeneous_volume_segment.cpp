@@ -323,19 +323,27 @@ void run_backend(
                         0.9327379f));
             const auto result =
                 segment->emit(
-                    sequence,
-                    random,
-                    collisions,
-                    1.0f,
-                    0.0f,
-                    5.0f,
-                    phase_axis,
-                    make_float3(1.0f),
-                    0.1f,
-                    make_float2(
-                        0.17f, 0.83f),
-                    initial_offset,
-                    false);
+                    {.segments = sequence,
+                     .random = random,
+                     .collisions = collisions,
+                     .guiding = {.scatter_probability = 1.0f,
+                                 .majorant_scale = 1.0f,
+                                 .enabled = false},
+                     .direct = {.requested_method = volume_sample_none,
+                                .light_position = make_float3(0.0f),
+                                .interval = {.minimum = 0.0f, .maximum = 0.0f},
+                                .enabled = false},
+                     .direct_light = nullptr,
+                     .ray_minimum = 0.0f,
+                     .ray_maximum = 5.0f,
+                     .segment_origin = make_float3(0.0f),
+                     .phase_axis = phase_axis,
+                     .throughput = make_float3(1.0f),
+                     .direct_random = 0.0f,
+                     .reservoir_random = 0.1f,
+                     .phase_random = make_float2(0.17f, 0.83f),
+                     .tracking_rng_offset = initial_offset,
+                     .terminate = false});
             float_records.write(
                 0u,
                 make_float4(

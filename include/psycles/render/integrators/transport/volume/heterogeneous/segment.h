@@ -164,26 +164,6 @@ class HeterogeneousVolumeSegmentComponent {
     emit_spectral(
         const HeterogeneousVolumeSegmentInputSpectral
             &input) const noexcept = 0;
-
-    // Compatibility entry point for focused unguided/no-NEE fixtures. The
-    // canonical production boundary above carries every coupled estimator
-    // explicitly.
-    [[nodiscard]] HeterogeneousVolumeSegmentResult
-    emit(
-        VolumeMajorantSegmentSequence &segments,
-        const HeterogeneousVolumeTrackingRandomSource
-            &random,
-        const HeterogeneousVolumeCollisionProvider
-            &collisions,
-        Float majorant_scale,
-        Float ray_minimum,
-        Float ray_maximum,
-        Float3 phase_axis,
-        Float3 throughput,
-        Float reservoir_random,
-        Float2 phase_random,
-        UInt tracking_rng_offset,
-        Bool terminate) const noexcept;
 };
 
 [[nodiscard]]

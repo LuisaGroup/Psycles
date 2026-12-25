@@ -55,9 +55,7 @@ int main(int argc, char **argv) {
                     initial,
                     psycles::render::shaders::closure::label_reflect |
                         psycles::render::shaders::closure::label_diffuse,
-                    psycles::render::shaders::closure::runtime_bsdf |
-                        psycles::render::shaders::closure::
-                            runtime_bsdf_has_eval,
+                    false, false,
                     {
                         .maximum = 1u,
                         .maximum_diffuse = 4u,
@@ -113,9 +111,7 @@ int main(int argc, char **argv) {
                 psycles::render::integrators::transport::state::next_surface(
                     initial,
                     psycles::render::shaders::closure::label_transparent,
-                    psycles::render::shaders::closure::runtime_bsdf |
-                        psycles::render::shaders::closure::
-                            runtime_transparent,
+                    false, false,
                     {
                         .maximum = 8u,
                         .maximum_diffuse = 8u,
@@ -148,7 +144,7 @@ int main(int argc, char **argv) {
                     initial,
                     psycles::render::shaders::closure::label_reflect |
                         psycles::render::shaders::closure::label_singular,
-                    psycles::render::shaders::closure::runtime_bsdf,
+                    false, false,
                     {
                         .maximum = 8u,
                         .maximum_diffuse = 8u,
@@ -168,9 +164,7 @@ int main(int argc, char **argv) {
                 psycles::render::integrators::transport::state::next_surface(
                     transparent,
                     psycles::render::shaders::closure::label_transparent,
-                    psycles::render::shaders::closure::runtime_bsdf |
-                        psycles::render::shaders::closure::
-                            runtime_transparent,
+                    false, false,
                     {
                         .maximum = 8u,
                         .maximum_diffuse = 8u,
@@ -350,7 +344,7 @@ int main(int argc, char **argv) {
                     initial,
                     psycles::render::shaders::closure::label_reflect |
                         psycles::render::shaders::closure::label_diffuse,
-                    psycles::render::shaders::closure::runtime_bsdf,
+                    false, false,
                     {
                         .maximum = 8u,
                         .maximum_diffuse = 8u,
@@ -361,7 +355,7 @@ int main(int argc, char **argv) {
                 psycles::render::integrators::transport::state::next_surface(
                     diffuse_before_portal,
                     psycles::render::shaders::closure::label_ray_portal,
-                    psycles::render::shaders::closure::runtime_ray_portal,
+                    false, true,
                     {
                         .maximum = 8u,
                         .maximum_diffuse = 8u,

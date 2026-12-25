@@ -411,17 +411,6 @@ inline void apply_shader_state(
                                 transparent_state.portal_bounce, transparent)};
 }
 
-// Compatibility boundary for the remaining non-native surface callers.
-// Native integration passes predicates from the original ShaderData bits
-// directly and never roundtrips a native ClosureLabel through SurfaceEvent.
-[[nodiscard]] inline State next_surface(
-    const State &before, luisa::compute::UInt label,
-    luisa::compute::UInt runtime_flag, const Limits &limits) noexcept {
-    return next_surface(before, label,
-        (runtime_flag & shaders::closure::runtime_bsdf_has_transmission) != 0u,
-        (runtime_flag & shaders::closure::runtime_ray_portal) != 0u, limits);
-}
-
 // The volume arm of Cycles' path_state_next() is kept as a total transition
 // for the same reason as next_surface(): visibility, flags, bounce counters,
 // and the 16-dimensional RNG block must advance atomically.

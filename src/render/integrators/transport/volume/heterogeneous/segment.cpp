@@ -1374,56 +1374,6 @@ class HeterogeneousVolumeSegmentComponentImpl final
 
 }// namespace
 
-HeterogeneousVolumeSegmentResult
-HeterogeneousVolumeSegmentComponent::emit(
-    VolumeMajorantSegmentSequence &segments,
-    const HeterogeneousVolumeTrackingRandomSource
-        &random,
-    const HeterogeneousVolumeCollisionProvider
-        &collisions,
-    Float majorant_scale,
-    Float ray_minimum,
-    Float ray_maximum,
-    Float3 phase_axis,
-    Float3 throughput,
-    Float reservoir_random,
-    Float2 phase_random,
-    UInt tracking_rng_offset,
-    Bool terminate) const noexcept {
-    return emit(
-        {.segments = segments,
-         .random = random,
-         .collisions = collisions,
-         .guiding =
-             {.scatter_probability = 1.0f,
-              .majorant_scale =
-                  majorant_scale,
-              .enabled = false},
-         .direct =
-             {.requested_method =
-                  volume_sample_none,
-              .light_position =
-                  make_float3(0.0f),
-              .interval =
-                  {.minimum = 0.0f,
-                   .maximum = 0.0f},
-              .enabled = false},
-         .direct_light = nullptr,
-         .ray_minimum = ray_minimum,
-         .ray_maximum = ray_maximum,
-         .segment_origin =
-             make_float3(0.0f),
-         .phase_axis = phase_axis,
-         .throughput = throughput,
-         .direct_random = 0.0f,
-         .reservoir_random =
-             reservoir_random,
-         .phase_random = phase_random,
-         .tracking_rng_offset =
-             tracking_rng_offset,
-         .terminate = terminate});
-}
-
 std::unique_ptr<HeterogeneousVolumeSegmentComponent>
 make_heterogeneous_volume_segment_component(
     std::size_t closure_allocation_budget) {
