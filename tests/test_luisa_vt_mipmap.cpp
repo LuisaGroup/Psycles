@@ -572,7 +572,12 @@ void test_native_exr_pages() {
               LR"(\\?\UNC\server\share\)" + tail,
           "UNC path prefix or separator error");
 #endif
-  require(std::filesystem::create_directory(io::image_read_path(dir)), "test directory creation failed");
+  // Win32 reserves room for a short child name when creating a directory.
+  // Use the same extended path for setup, decoding and cleanup even when
+  // the parent alone is a few characters short of MAX_PATH.
+  const auto disk_file = io::image_read_path(file);
+  const auto disk_dir = disk_file.parent_path();
+  require(std::filesystem::create_directory(disk_dir), "test directory creation failed");
   struct Cleanup {
     std::filesystem::path file, dir;
     ~Cleanup() {
@@ -580,7 +585,7 @@ void test_native_exr_pages() {
       std::filesystem::remove(file, ec);
       std::filesystem::remove(dir, ec);
     }
-  } cleanup{io::image_read_path(file), io::image_read_path(dir)};
+  } cleanup{disk_file, disk_dir};
   require(std::filesystem::copy_file(native.path, cleanup.file), "long path EXR copy failed");
   require(read_scene_image_file_bytes(path).has_value(), "long path EXR byte read failed");
   const auto probe = probe_scene_image_info_from_file(path, "pattern.exr");
