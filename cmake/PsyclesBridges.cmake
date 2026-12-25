@@ -93,6 +93,11 @@ if(PSYCLES_BUILD_TESTS)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME psycles.bridge_pbrt_materials COMMAND psycles_pbrt_material_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pbrt/materials")
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME psycles.bridge_pbrt_material_charts
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pbrt_material_charts.py"
+                "$<TARGET_FILE:psycles_pbrt_material_tests>")
+    endif()
 endif()
 
 add_library(psycles_bridge_smaray

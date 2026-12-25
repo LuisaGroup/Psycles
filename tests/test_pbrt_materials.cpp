@@ -226,8 +226,10 @@ void chart(const fs::path &directory, const std::string &chart_name) {
         check(scene.images.size()==5,"expected five normal/roughness/color images");
         for (const auto &[id,image]:scene.images) {
             const auto file=fs::path(image.source_path).filename();
-            if (file=="color.png") { check(image.color_space==ImageColorSpace::srgb,"missing sRGB"); }
-            else if (file=="roughness.png") {
+            if (file=="color.png") {
+                check(image.color_space==ImageColorSpace::srgb_linear_filter,
+                      "PBRT must decode sRGB texels before interpolation");
+            } else if (file=="roughness.png") {
                 check(image.color_space==ImageColorSpace::linear,"roughness should be linear");
             } else { check(image.color_space==ImageColorSpace::data,"normal map must be raw data"); }
         }
