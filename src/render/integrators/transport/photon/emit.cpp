@@ -4,6 +4,7 @@
 #include "../../../shaders/context/transform.h"
 #include "../../../schedule/queues/warp_append_task_queue.h"
 #include "../manifold/walk.h"
+#include "../ris/reservoir.h"
 #include "../../../surfaces/mixture.h"
 
 #include "../../../world/geometry/indexed_quad_access.h"
@@ -1276,7 +1277,7 @@ void CausticPhotonMap::compile_emitter(
                 const auto w_ris = select(0.f, p_hat * inv_tri_pdf * light_count.cast<float>(), p_hat > 0.f);
                 const auto u_coin = (cand_rng.bits() >> 8u).cast<float>() * 0x1p-24f;
                 w_sum += w_ris;
-                $if((w_ris > 0.f) & (!has_win | (u_coin * w_sum < w_ris))) {
+                $if((w_ris > 0.f) & (!has_win | ris::replaces(w_sum, w_ris, u_coin))) {
                     has_win = true;
                     win_light_index = cand_light_idx;
                     win_tri_idx = cand_tri_idx;
@@ -1308,7 +1309,7 @@ void CausticPhotonMap::compile_emitter(
                 ng = cross(a, b);
                 area_cos = 0.5f * abs(dot(ng, light.wi));
                 ris_geom_weight = (light.factor * area_cos) *
-                                  (w_sum / (n_cand.cast<float>() * win_p_hat));
+                                  ris::normalization(w_sum, n_cand.cast<float>(), win_p_hat);
                 has_guiding_block = use_guiding;
                 valid = (area_cos > 0.f) & (light.factor > 0.f) & (ris_geom_weight > 0.f);
             };

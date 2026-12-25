@@ -421,8 +421,7 @@ inline void restir_compile_reuse_kernels(
                                       max(phat_fwd + lam_di * phat_i, 1.0e-20f);
                     const Float w_i = m_i * phat_fwd * di_i.w;
                     $if((w_i > 0.0f) & !luisa::compute::dsl::isnan(w_i) & !luisa::compute::dsl::isinf(w_i)) {
-                      wsum_di += w_i;
-                      $if(restir_next_u(rng) * wsum_di < w_i) {
+                      $if(stream_candidate(wsum_di, w_i, rng)) {
                         win_di = nbr;
                         win_F_di = fwd4.xyz();
                         di_nbr_won = true;
@@ -446,8 +445,7 @@ inline void restir_compile_reuse_kernels(
                                       max(phat_fwd + lam_gi * phat_i, 1.0e-20f);
                     const Float w_i = m_i * phat_fwd * gi_i.w;
                     $if((w_i > 0.0f) & !luisa::compute::dsl::isnan(w_i) & !luisa::compute::dsl::isinf(w_i)) {
-                      wsum_gi += w_i;
-                      $if(restir_next_u(rng) * wsum_gi < w_i) {
+                      $if(stream_candidate(wsum_gi, w_i, rng)) {
                         win_gi = nbr;
                         win_F_gi = fwd4.xyz();
                         gi_nbr_won = true;
@@ -467,8 +465,7 @@ inline void restir_compile_reuse_kernels(
               $if((phat_q_di > 0.0f) & (di_q.w > 0.0f) & (m0_di > 0.0f)) {
                 const Float w_0 = m0_di * phat_q_di * di_q.w;
                 $if((w_0 > 0.0f) & !luisa::compute::dsl::isnan(w_0) & !luisa::compute::dsl::isinf(w_0)) {
-                  wsum_di += w_0;
-                  $if(restir_next_u(rng) * wsum_di < w_0) {
+                  $if(stream_candidate(wsum_di, w_0, rng)) {
                     win_di = pix;
                     win_F_di = di_q.xyz();
                     di_nbr_won = false;
@@ -476,7 +473,7 @@ inline void restir_compile_reuse_kernels(
                 };
               };
               const Float wp = restir_target_pdf(win_F_di);
-              const Float out_W = select(0.0f, wsum_di / max(wp, 1.0e-20f), (wp > 0.0f) & (wsum_di > 0.0f));
+              const Float out_W = reuse_weight(wsum_di, wp);
               out_di_fw = make_float4(win_F_di, out_W);
               out_di_m = min(c_q_di + c_nbr_di, m_cap);
             };
@@ -485,8 +482,7 @@ inline void restir_compile_reuse_kernels(
               $if((phat_q_gi > 0.0f) & (gi_q.w > 0.0f) & (m0_gi > 0.0f)) {
                 const Float w_0 = m0_gi * phat_q_gi * gi_q.w;
                 $if((w_0 > 0.0f) & !luisa::compute::dsl::isnan(w_0) & !luisa::compute::dsl::isinf(w_0)) {
-                  wsum_gi += w_0;
-                  $if(restir_next_u(rng) * wsum_gi < w_0) {
+                  $if(stream_candidate(wsum_gi, w_0, rng)) {
                     win_gi = pix;
                     win_F_gi = gi_q.xyz();
                     gi_nbr_won = false;
@@ -494,7 +490,7 @@ inline void restir_compile_reuse_kernels(
                 };
               };
               const Float wp = restir_target_pdf(win_F_gi);
-              const Float out_W = select(0.0f, wsum_gi / max(wp, 1.0e-20f), (wp > 0.0f) & (wsum_gi > 0.0f));
+              const Float out_W = reuse_weight(wsum_gi, wp);
               out_gi_fw = make_float4(win_F_gi, out_W);
               out_gi_m = min(c_q_gi + c_nbr_gi, m_cap);
             };
@@ -677,12 +673,12 @@ inline void restir_compile_reuse_kernels(
           const Float w_0 = select(0.0f, m_0 * phat_q * dq.w, (phat_q > 0.0f) & (dq.w > 0.0f));
           const Float w_sum = w_0 + w_p;
           Float3 win_F = dq.xyz();
-          $if((w_p > 0.0f) & (restir_next_u(rng) * w_sum < w_p)) {
+          $if((w_p > 0.0f) & (replaces(w_sum, w_p, restir_next_u(rng)))) {
             win_F = fwd4.xyz();
             di_picked_prev = true;
           };
           const Float wp = restir_target_pdf(win_F);
-          out_di_fw = make_float4(win_F, select(0.0f, w_sum / max(wp, 1.0e-20f), (wp > 0.0f) & (w_sum > 0.0f)));
+          out_di_fw = make_float4(win_F, reuse_weight(w_sum, wp));
           out_di_m = min(c_q + c_p, temp_m_cap + 1.0f);
         };
 
@@ -709,12 +705,12 @@ inline void restir_compile_reuse_kernels(
           const Float w_0 = select(0.0f, m_0 * phat_q * gq.w, (phat_q > 0.0f) & (gq.w > 0.0f));
           const Float w_sum = w_0 + w_p;
           Float3 win_F = gq.xyz();
-          $if((w_p > 0.0f) & (restir_next_u(rng) * w_sum < w_p)) {
+          $if((w_p > 0.0f) & (replaces(w_sum, w_p, restir_next_u(rng)))) {
             win_F = fwd4.xyz();
             gi_picked_prev = true;
           };
           const Float wp = restir_target_pdf(win_F);
-          out_gi_fw = make_float4(win_F, select(0.0f, w_sum / max(wp, 1.0e-20f), (wp > 0.0f) & (w_sum > 0.0f)));
+          out_gi_fw = make_float4(win_F, reuse_weight(w_sum, wp));
           out_gi_m = min(c_q + c_p, temp_m_cap + 1.0f);
         };
 

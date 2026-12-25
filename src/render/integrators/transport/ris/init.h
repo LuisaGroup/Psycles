@@ -304,8 +304,7 @@ inline void restir_compile_init_aux_kernels(
           $if(w > 0.0f) {
             const Float3 sL = bidir::sanitize_radiance(make_float3(
                 rc_sum_Ltail.read(b3 + 0u), rc_sum_Ltail.read(b3 + 1u), rc_sum_Ltail.read(b3 + 2u)));
-            wsum += w;
-            $if(restir_next_u(grng) * wsum < w) {
+            $if(stream_candidate(wsum, w, grng)) {
               rc_sum_won = true;
               const auto rm = rc_meta.read(pix);
               gfw = make_float4(sF, 0.0f);
@@ -328,7 +327,7 @@ inline void restir_compile_init_aux_kernels(
           };
         };
         const Float phat = restir_target_pdf(gfw.xyz());
-        gfw.w = select(0.0f, wsum / max(phat, 1.0e-20f), (phat > 0.0f) & (wsum > 0.0f));
+        gfw.w = reuse_weight(wsum, phat);
         gi_fw.write(pix, gfw);
         (void)m_pair;
       };

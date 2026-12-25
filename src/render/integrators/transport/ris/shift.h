@@ -413,9 +413,7 @@ inline void restir_init_ris_update_soa(
   const Float3 clean_F = bidir::sanitize_radiance(cand_F);
   const Float w = restir_target_pdf(clean_F);
   $if(w > 0.0f) {
-    w_sum += w;
-    const Float u = restir_next_u(rng_state);
-    $if(u * w_sum < w) {
+    $if(stream_candidate(w_sum, w, rng_state)) {
       won = true;
       gi_fw = make_float4(clean_F, gi_fw.w);
       geom.L_tail_meta = make_float4(bidir::sanitize_radiance(cand_L_tail), as<float>(cand_packed_meta));

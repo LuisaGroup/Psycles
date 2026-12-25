@@ -8,6 +8,7 @@
 #include "../volume/boundary.h"
 #include "../photon/map.h"
 #include "../manifold/task.h"
+#include "../ris/reservoir.h"
 #include "../../../schedule/coro/coro_transitions.h"
 #include "../surface/shader_scatter.h"
 #include "task.h"
@@ -709,7 +710,7 @@ DirectLightTransportState emit_direct_light_nee(
                 ess_s1 += r;
                 ess_s2 += r * r;
               };
-              $if(!has_win | (u_coin * y_sum < cand_y)) {
+              $if(!has_win | ris::replaces(y_sum, cand_y, u_coin)) {
                 has_win = true;
                 win_y = cand_y;
                 win_light_sample = cand_light_sample;
@@ -742,7 +743,7 @@ DirectLightTransportState emit_direct_light_nee(
             direct_light = DirectLightSampleState::empty(config.spectrum.get());
             run_single_candidate(transport, true, nullptr);
             $if(transport.valid) {
-              const Float ris_weight = y_sum / (mf * win_y);
+              const Float ris_weight = ris::normalization(y_sum, mf, win_y);
               transport.weighted_bsdf *= ris_weight;
               if (transport.spectral_weighted_bsdf.has_value()) {
                 *transport.spectral_weighted_bsdf *= ris_weight;

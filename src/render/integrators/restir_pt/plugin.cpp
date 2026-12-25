@@ -609,8 +609,7 @@ private:
             const Float cos_p = select(max(ndl, 0.05f), max(ndl, 0.0f), pure_diff_surface);
             const Float q = cos_p * restir_target_pdf(li.Le) / max(li.pdf_solid, 1.0e-20f);
             $if(q > 0.0f) {
-              di_wsum += q;
-              $if(restir_next_u(di_rng) * di_wsum < q) {
+              $if(stream_candidate(di_wsum, q, di_rng)) {
                 best_li = li;
                 best_unif_pdf_s = unif_ps;
                 best_q = q;
@@ -1231,8 +1230,7 @@ private:
                               const Float cos_p = select(max(ndl, 0.05f), max(ndl, 0.0f), is_pure_lambert);
                               const Float q = cos_p * restir_target_pdf(li.Le) / max(li.pdf_solid, 1.0e-20f);
                               $if(q > 0.0f) {
-                                nee_wsum += q;
-                                $if(restir_next_u(nee_rng) * nee_wsum < q) {
+                                $if(stream_candidate(nee_wsum, q, nee_rng)) {
                                   best_li = li;
                                   best_unif_pdf_s = unif_ps;
                                   best_q = q;

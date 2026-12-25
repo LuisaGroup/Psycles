@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../bidir/common.h"
+#include "reservoir.h"
 
 #include <psycles/platform/fast_div.h>
 
@@ -247,6 +248,16 @@ namespace psycles::render::detail::ris {
 [[nodiscard]] inline Float restir_next_u(UInt &state) noexcept {
   state = restir_hash32(state + 0x9e3779b9u);
   return restir_u32_to_f01(state);
+}
+
+[[nodiscard]] inline Bool stream_candidate(Float &sum, const Float &weight, UInt &state) noexcept {
+  return update(sum, weight, [&] { return restir_next_u(state); });
+}
+
+// Reused candidates have their multiplicity folded into the weights.
+// Their target is guarded independently of the fresh proposal formula.
+[[nodiscard]] inline Float reuse_weight(const Float &sum, const Float &target) noexcept {
+  return select(0.0f, sum / max(target, 1.0e-20f), (target > 0.0f) & (sum > 0.0f));
 }
 
 [[nodiscard]] inline Float2 restir_r2_2d(UInt base_seed, UInt pix, UInt pass_id, UInt salt) noexcept {
