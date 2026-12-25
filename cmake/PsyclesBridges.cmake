@@ -141,9 +141,6 @@ add_library(psycles_bridge_smaray
     src/bridge/smaray/texture.cpp
     src/bridge/smaray/material.cpp)
 add_library(Psycles::bridge_smaray ALIAS psycles_bridge_smaray)
-# Preserve the two published CMake link names for consumers of the SMS format.
-add_library(Psycles::bridge_sms ALIAS psycles_bridge_smaray)
-add_library(Psycles::frontend_sms ALIAS psycles_bridge_smaray)
 target_compile_features(psycles_bridge_smaray PUBLIC cxx_std_20)
 target_link_libraries(psycles_bridge_smaray PUBLIC Psycles::contract)
 # The reader can inspect ordinary polygon and curve scenes without OpenSubdiv.
