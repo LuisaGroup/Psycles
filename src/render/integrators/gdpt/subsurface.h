@@ -561,231 +561,156 @@ inline void gdpt_flush_failed_from(
   };
 }
 
-using GdptBaseSssShader = Shader1D<
-    Buffer<GdptSssWalkItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
-    Buffer<GdptBaseWalkGpu>, Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
-    Buffer<GdptBaseShadowItemGpu>, std::uint32_t, std::uint32_t,
-    RenderKernelParameters>;
-
-using GdptShiftSssShader = Shader1D<
-    Buffer<GdptSssWalkItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
-    Buffer<GdptShiftWalkGpu>, Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
-    Buffer<GdptGradShadowItemGpu>,
-    Buffer<GdptBaseBounceRecGpu>, Buffer<float>, Buffer<float>,
-    Buffer<GdptReconnectRecGpu>, Buffer<luisa::uint>, Buffer<float>,
-    Buffer<float>, Buffer<float>,
-    std::uint32_t, std::uint32_t, std::uint32_t,
-    RenderKernelParameters>;
-
-[[nodiscard]] inline GdptBaseSssShader gdpt_compile_base_sss_kernel(
-    const std::shared_ptr<SceneData> &scene,
-    CameraProjection proj,
-    const bidir::BidirLightMeta &light_meta,
-    std::uint32_t block_sz,
-    const ShaderOption &opt) {
-  Kernel1D k = [scene, proj, light_meta, block_sz](
-                   BufferVar<GdptSssWalkItemGpu> items,
-                   BufferUInt counters,
-                   UInt in_cnt_off,
-                   UInt sss_cap,
-                   BufferVar<GdptBaseWalkGpu> walks,
-                   BufferUInt active_out,
-                   BufferVar<bidir::WfTraceRayGpu> out_rays,
-                   BufferVar<GdptBaseShadowItemGpu> shadow_items,
-                   UInt out_cnt_off,
-                   UInt shadow_cap,
-                   Var<RenderKernelParameters> params) noexcept {
-    set_block_size(block_sz);
-    const UInt tid = dispatch_x();
-    const UInt n = min(counters.read(in_cnt_off), sss_cap);
-    $if(tid < n) {
-      const auto it = items.read(tid);
-      const UInt sss_seed = gdpt_sss_seed(it.path_seed, it.depth);
-      const auto res = gdpt_run_sss_random_walk(scene, params, proj, it, sss_seed);
-      $if(res.valid) {
-        const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
-        const Float3 exit_beta_sub = bidir::sanitize_radiance(it.beta_sub * res.walk_throughput);
-        visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
-          const Float3 unit_nee = light.unit();
-          const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
-          $if(!bidir::is_black(contrib_p)) {
-            const UInt slot = counters.atomic(2u).fetch_add(1u);
-            $if(slot < shadow_cap) {
-              Var<GdptBaseShadowItemGpu> si{};
-              light.set_ray(si);
-              si.contrib_primal = contrib_p;
-              si.contrib_sub = select(
-                  make_float3(0.0f), bidir::sanitize_radiance(exit_beta_sub * unit_nee), it.rc_state >= 2u);
-              si.base_lane = it.base_lane;
-              si.depth = it.depth;
-              si.pixel_idx = it.pixel_idx;
-              si.target_mode = select(UInt{2u}, UInt{3u}, it.rc_state == 0u);
-              shadow_items.write(slot, si);
-            };
-          };
-        });
-
-        const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
-        const Float cos_o = dot(res.exit_ns, wo);
-        $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
-            bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
-          const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
-          Var<GdptBaseWalkGpu> nws{};
-          nws.ray_o = next_o;
-          nws.ray_d = wo;
-          nws.beta = exit_beta;
-          nws.beta_sub = exit_beta_sub;
-          nws.prev_bsdf_pdf = cos_o * kInvPi;
-          nws.prev_p = res.exit_p;
-          nws.skip_inst = res.exit_inst;
-          nws.skip_prim = res.exit_prim;
-          nws.path_seed = it.path_seed;
-          nws.pixel_idx = it.pixel_idx;
-          nws.rc_state = select(it.rc_state, UInt{3u}, it.rc_state == 2u);
-          nws.prev_flags = 0u;
-          walks.write(it.lane_idx, nws);
-
-          const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
-          active_out.write(slot, it.lane_idx);
-          Var<bidir::WfTraceRayGpu> tr{};
-          tr.origin = next_o;
-          tr.dir = wo;
-          tr.t_max = kInfDist;
-          tr.skip_inst = res.exit_inst;
-          tr.skip_prim = res.exit_prim;
-          out_rays.write(slot, tr);
-        };
-      };
-    };
-  };
-  k.function()->set_name("gdpt_base_sss");
-  return scene->device.compile(k, opt);
+[[nodiscard]] inline Var<GdptSssWalkItemGpu> make_path_sss_item(
+    Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
+    const Var<partitioned_bsdf::Sample> &bs,
+    Float3 beta, Float3 beta_sub,
+    UInt lane_idx, UInt base_lane, UInt pixel_idx, UInt depth,
+    UInt path_seed, UInt rc_state, UInt grad_idx, UInt grad_axis_and_sign) noexcept {
+  auto swi = make_sss_item(entry_p, entry_inst, entry_ng, entry_prim, wi, bs,
+                           beta, beta_sub, depth, path_seed, rc_state);
+  swi.lane_idx = lane_idx;
+  swi.base_lane = base_lane;
+  swi.pixel_idx = pixel_idx;
+  swi.grad_idx = grad_idx;
+  swi.grad_axis_and_sign = grad_axis_and_sign;
+  return swi;
 }
 
-[[nodiscard]] inline GdptShiftSssShader gdpt_compile_shift_sss_kernel(
-    const std::shared_ptr<SceneData> &scene,
-    CameraProjection proj,
-    const bidir::BidirLightMeta &light_meta,
-    std::uint32_t block_sz,
-    const ShaderOption &opt) {
-  Kernel1D k = [scene, proj, light_meta, block_sz](
-                   BufferVar<GdptSssWalkItemGpu> items,
-                   BufferUInt counters,
-                   UInt in_cnt_off,
-                   UInt sss_cap,
-                   BufferVar<GdptShiftWalkGpu> walks,
-                   BufferUInt active_out,
-                   BufferVar<bidir::WfTraceRayGpu> out_rays,
-                   BufferVar<GdptGradShadowItemGpu> grad_shadows,
-                   BufferVar<GdptBaseBounceRecGpu> base_recs,
-                   BufferFloat base_nee_replay_rgb,
-                   BufferFloat base_sss_nee_rgb,
-                   BufferVar<GdptReconnectRecGpu> rc_recs,
-                   BufferUInt base_rc_nee_vis,
-                   BufferFloat rc_base_C_deeper,
-                   BufferFloat accum_gx,
-                   BufferFloat accum_gy,
-                   UInt out_cnt_off,
-                   UInt grad_shadow_cap,
-                   UInt s_d,
-                   Var<RenderKernelParameters> params) noexcept {
-    set_block_size(block_sz);
-    const UInt tid = dispatch_x();
-    const UInt n = min(counters.read(in_cnt_off), sss_cap);
-    $if(tid < n) {
-      const auto it = items.read(tid);
-      const UInt b = it.base_lane;
-      const UInt rbase = b * s_d;
-      const auto rc_meta = rc_recs.read(b);
-      const UInt base_max_d = rc_meta.base_max_d;
-      const UInt sss_seed = gdpt_sss_seed(it.path_seed, it.depth);
-      const Float3 C_sss_x = gdpt_read_rgb3(base_sss_nee_rgb, rbase + it.depth);
-      const auto res = gdpt_run_sss_random_walk(scene, params, proj, it, sss_seed);
+template<typename Emit, typename Shadow>
+inline void scatter_base(
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
+    const bidir::BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
+    const Var<GdptSssWalkItemGpu> &it, Emit emit, Shadow shadow) noexcept {
+  const UInt sss_seed = gdpt_sss_seed(it.path_seed, it.depth);
+  const auto res = gdpt_run_sss_random_walk(scene, params, proj, it, sss_seed);
+  $if(res.valid) {
+    const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
+    const Float3 exit_beta_sub = bidir::sanitize_radiance(it.beta_sub * res.walk_throughput);
+    visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
+      const Float3 unit_nee = light.unit();
+      const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
+      $if(!bidir::is_black(contrib_p)) {
+        Var<GdptBaseShadowItemGpu> si{};
+        light.set_ray(si);
+        si.contrib_primal = contrib_p;
+        si.contrib_sub = select(
+            make_float3(0.0f), bidir::sanitize_radiance(exit_beta_sub * unit_nee), it.rc_state >= 2u);
+        si.base_lane = it.base_lane;
+        si.depth = it.depth;
+        si.pixel_idx = it.pixel_idx;
+        si.target_mode = select(UInt{2u}, UInt{3u}, it.rc_state == 0u);
+        shadow(si);
+      };
+    });
 
-      $if(!res.valid) {
-        $if(!bidir::is_black(C_sss_x)) {
-          gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
+    const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
+    const Float cos_o = dot(res.exit_ns, wo);
+    $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
+        bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
+      const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
+      Var<GdptBaseWalkGpu> nws{};
+      nws.ray_o = next_o;
+      nws.ray_d = wo;
+      nws.beta = exit_beta;
+      nws.beta_sub = exit_beta_sub;
+      nws.prev_bsdf_pdf = cos_o * kInvPi;
+      nws.prev_p = res.exit_p;
+      nws.skip_inst = res.exit_inst;
+      nws.skip_prim = res.exit_prim;
+      nws.path_seed = it.path_seed;
+      nws.pixel_idx = it.pixel_idx;
+      nws.rc_state = select(it.rc_state, UInt{3u}, it.rc_state == 2u);
+      nws.prev_flags = 0u;
+      emit(nws);
+    };
+  };
+}
+
+template<typename Emit, typename Shadow>
+inline void scatter_shift(
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
+    const bidir::BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
+    const BufferVar<GdptBaseBounceRecGpu> &base_recs,
+    const BufferFloat &base_nee_replay_rgb, const BufferFloat &base_sss_nee_rgb,
+    const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
+    const BufferFloat &rc_base_C_deeper, const BufferFloat &accum_gx, const BufferFloat &accum_gy,
+    const Var<GdptSssWalkItemGpu> &it, UInt s_d, Emit emit, Shadow shadow) noexcept {
+  const UInt b = it.base_lane;
+  const UInt rbase = b * s_d;
+  const auto rc_meta = rc_recs.read(b);
+  const UInt base_max_d = rc_meta.base_max_d;
+  const UInt sss_seed = gdpt_sss_seed(it.path_seed, it.depth);
+  const Float3 C_sss_x = gdpt_read_rgb3(base_sss_nee_rgb, rbase + it.depth);
+  const auto res = gdpt_run_sss_random_walk(scene, params, proj, it, sss_seed);
+
+  $if(!res.valid) {
+    $if(!bidir::is_black(C_sss_x)) {
+      gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
+    };
+    gdpt_flush_failed_from(
+        base_recs, base_nee_replay_rgb, base_sss_nee_rgb,
+        rc_meta, base_rc_nee_vis, rc_base_C_deeper,
+        accum_gx, accum_gy, b, rbase, base_max_d,
+        it.grad_idx, it.grad_axis_and_sign,
+        it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true);
+  }
+  $else {
+    const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
+    $if(!bidir::is_black(C_sss_x)) {
+      Bool enqueued = false;
+      visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
+        const Float3 C_sss_y = light.shifted(exit_beta);
+        $if(!bidir::is_black(C_sss_y)) {
+          Var<GdptGradShadowItemGpu> gi{};
+          light.set_ray(gi);
+          gi.C_base = C_sss_x;
+          gi.C_off = C_sss_y;
+          gi.grad_idx = it.grad_idx;
+          gi.grad_axis_and_sign = it.grad_axis_and_sign;
+          gi.shift_w = 0.5f;
+          shadow(gi);
+          enqueued = true;
         };
+      });
+      $if(!enqueued) {
+        gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
+      };
+    };
+
+    $if(it.depth + 1u <= base_max_d) {
+      const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
+      const Float cos_o = dot(res.exit_ns, wo);
+      Bool replayed = false;
+      $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
+          bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
+        const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
+        Var<GdptShiftWalkGpu> nsw{};
+        nsw.ray_o = next_o;
+        nsw.ray_d = wo;
+        nsw.beta = exit_beta;
+        nsw.prev_bsdf_pdf = cos_o * kInvPi;
+        nsw.prev_p = res.exit_p;
+        nsw.skip_inst = res.exit_inst;
+        nsw.skip_prim = res.exit_prim;
+        nsw.base_lane = b;
+        nsw.grad_idx = it.grad_idx;
+        nsw.grad_axis_and_sign = it.grad_axis_and_sign;
+        nsw.prev_flags = 0u;
+        nsw.path_seed = it.path_seed;
+        emit(nsw);
+        replayed = true;
+      };
+      $if(!replayed) {
         gdpt_flush_failed_from(
             base_recs, base_nee_replay_rgb, base_sss_nee_rgb,
             rc_meta, base_rc_nee_vis, rc_base_C_deeper,
             accum_gx, accum_gy, b, rbase, base_max_d,
             it.grad_idx, it.grad_axis_and_sign,
             it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true);
-      }
-      $else {
-        const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
-        $if(!bidir::is_black(C_sss_x)) {
-          Bool enqueued = false;
-          visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
-            const Float3 C_sss_y = light.shifted(exit_beta);
-            $if(!bidir::is_black(C_sss_y)) {
-              const UInt slot = counters.atomic(2u).fetch_add(1u);
-              $if(slot < grad_shadow_cap) {
-                Var<GdptGradShadowItemGpu> gi{};
-                light.set_ray(gi);
-                gi.C_base = C_sss_x;
-                gi.C_off = C_sss_y;
-                gi.grad_idx = it.grad_idx;
-                gi.grad_axis_and_sign = it.grad_axis_and_sign;
-                gi.shift_w = 0.5f;
-                grad_shadows.write(slot, gi);
-              };
-              enqueued = true;
-            };
-          });
-          $if(!enqueued) {
-            gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
-          };
-        };
-
-        $if(it.depth + 1u <= base_max_d) {
-          const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
-          const Float cos_o = dot(res.exit_ns, wo);
-          Bool replayed = false;
-          $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
-              bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
-            const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
-            Var<GdptShiftWalkGpu> nsw{};
-            nsw.ray_o = next_o;
-            nsw.ray_d = wo;
-            nsw.beta = exit_beta;
-            nsw.prev_bsdf_pdf = cos_o * kInvPi;
-            nsw.prev_p = res.exit_p;
-            nsw.skip_inst = res.exit_inst;
-            nsw.skip_prim = res.exit_prim;
-            nsw.base_lane = b;
-            nsw.grad_idx = it.grad_idx;
-            nsw.grad_axis_and_sign = it.grad_axis_and_sign;
-            nsw.prev_flags = 0u;
-            nsw.path_seed = it.path_seed;
-            walks.write(it.lane_idx, nsw);
-
-            const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
-            active_out.write(slot, it.lane_idx);
-            Var<bidir::WfTraceRayGpu> tr{};
-            tr.origin = next_o;
-            tr.dir = wo;
-            tr.t_max = kInfDist;
-            tr.skip_inst = res.exit_inst;
-            tr.skip_prim = res.exit_prim;
-            out_rays.write(slot, tr);
-            replayed = true;
-          };
-          $if(!replayed) {
-            gdpt_flush_failed_from(
-                base_recs, base_nee_replay_rgb, base_sss_nee_rgb,
-                rc_meta, base_rc_nee_vis, rc_base_C_deeper,
-                accum_gx, accum_gy, b, rbase, base_max_d,
-                it.grad_idx, it.grad_axis_and_sign,
-                it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true);
-          };
-        };
       };
     };
   };
-  k.function()->set_name("gdpt_shift_sss");
-  return scene->device.compile(k, opt);
 }
 
 } // namespace psycles::render::detail::gdpt

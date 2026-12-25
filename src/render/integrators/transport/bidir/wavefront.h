@@ -57,15 +57,20 @@ namespace psycles::render::detail::bidir {
 // An explicit queue needs a ray record. A resumed walk reconstructs it
 // directly from the live state, retaining the same self-intersection IDs.
 template<typename State>
-[[nodiscard]] inline Var<WfTraceRayGpu> walk_ray(const State &state) noexcept {
+[[nodiscard]] inline Var<WfTraceRayGpu> walk_ray(const State &state, UInt history) noexcept {
   Var<WfTraceRayGpu> ray{};
   ray.origin = state.ray_o;
   ray.dir = state.ray_d;
   ray.t_max = kInfDist;
   ray.skip_inst = state.skip_inst;
   ray.skip_prim = state.skip_prim;
-  ray.history = state.history;
+  ray.history = history;
   return ray;
+}
+
+template<typename State>
+[[nodiscard]] inline Var<WfTraceRayGpu> walk_ray(const State &state) noexcept {
+  return walk_ray(state, state.history);
 }
 
 template<typename State>

@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include "../../sensors/pixel_index.h"
+#include "../transport/bidir/traversal.h"
+#include "../transport/bidir/wavefront.h"
+#include "subsurface.h"
+#include "reconnection.h"
+
+namespace psycles::render::detail::gdpt {
+
+using luisa::compute::isinf;
+using luisa::compute::isnan;
+
+template<typename Emit>
+inline void start_shift(
+    const Var<RenderKernelParameters> &params, const Var<bidir::BidirCameraParams> &cam,
+    UInt p_off, UInt p_cnt, UInt sample_first,
+    UInt s_lane, UInt num_base, Emit emit) noexcept {
+  using namespace bidir;
+  const UInt b = s_lane / kGdptNeighborCount;
+  const UInt n = s_lane % kGdptNeighborCount;
+  $if(b < num_base) {
+    const UInt pix = p_off + (b % p_cnt);
+    const UInt sample_id = sample_first + (b / p_cnt);
+    const Int px = cast<int>(pix % cam.window_w);
+    const Int py = cast<int>(pix / cam.window_w);
+    const Int W = cast<int>(cam.window_w);
+    const Int H = cast<int>(cam.window_h);
+
+    Int qx = px;
+    Int qy = py;
+    UInt grad_idx = 0u;
+    UInt axis_and_sign = 0u;
+    Bool valid = false;
+    $if(n == 0u) {
+      qx = px + 1;
+      valid = qx < W;
+      grad_idx = cast<luisa::uint>(py * W + px);
+      axis_and_sign = 0u; // Gx, +1
+    }
+    $elif(n == 1u) {
+      qx = px - 1;
+      valid = qx >= 0;
+      grad_idx = cast<luisa::uint>(py * W + max(qx, 0));
+      axis_and_sign = 2u; // Gx, -1
+    }
+    $elif(n == 2u) {
+      qy = py + 1;
+      valid = qy < H;
+      grad_idx = cast<luisa::uint>(py * W + px);
+      axis_and_sign = 1u; // Gy, +1
+    }
+    $else {
+      qy = py - 1;
+      valid = qy >= 0;
+      grad_idx = cast<luisa::uint>(max(qy, 0) * W + px);
+      axis_and_sign = 3u; // Gy, -1
+    };
+
+    $if(valid) {
+      // Replay the base sample's dimensions at the shifted position.
+      const UInt raster = sensors::full_raster_pixel(
+          cam, cast<luisa::uint>(px), cast<luisa::uint>(py));
+      const UInt seed = gdpt_path_seed(params.seed, raster, sample_id);
+      const Float2 sub_u = gdpt_rand_subpixel(seed);
+      const auto cr = bidir_camera_generate_ray(
+          cam, cast<luisa::uint>(qx), cast<luisa::uint>(qy), sub_u);
+      $if(cr.valid) {
+        Var<GdptShiftWalkGpu> sw{};
+        sw.ray_o = cr.origin;
+        sw.ray_d = cr.dir;
+        sw.beta = make_float3(1.0f);
+        sw.prev_bsdf_pdf = 0.0f;
+        sw.prev_p = cr.origin;
+        sw.skip_inst = kInvalidId;
+        sw.skip_prim = kInvalidId;
+        sw.base_lane = b;
+        sw.grad_idx = grad_idx;
+        sw.grad_axis_and_sign = axis_and_sign;
+        sw.prev_flags = kGdptPrevDelta;
+        sw.path_seed = seed;
+        emit(sw);
+      };
+    };
+  };
+}
+
+template<typename Emit, typename Shadow, typename Subsurface, typename Reconnect>
+inline void step_shift(
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
+    const bidir::BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
+    const BufferVar<GdptBaseBounceRecGpu> &base_recs,
+    const BufferFloat &base_nee_replay_rgb, const BufferFloat &base_sss_nee_rgb,
+    const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
+    const BufferFloat &rc_base_C_deeper, const BufferFloat &accum_gx, const BufferFloat &accum_gy,
+    const Var<GdptShiftWalkGpu> &sw, const Var<bidir::WfTraceHitGpu> &hit,
+    UInt s_lane, UInt depth, UInt s_d, UInt max_d, Float tau_r, Float d_min,
+    bool has_sss, Emit emit, Shadow shadow, Subsurface subsurface, Reconnect reconnect) noexcept {
+  using namespace bidir;
+  const UInt b = sw.base_lane;
+  const UInt rbase = b * s_d;
+  const auto rc_meta = rc_recs.read(b);
+  const UInt base_max_d = rc_meta.base_max_d;
+  const Bool prev_is_delta_y = (sw.prev_flags & kGdptPrevDelta) != 0u;
+  const Bool prev_is_rough_y = (sw.prev_flags & kGdptPrevRough) != 0u;
+
+  auto flush_failed_from = [&](UInt start_d, Bool inc_em_replay_start,
+                               Bool inc_nee_replay_start,
+                               Bool inc_sss_nee_start,
+                               Bool inc_em_rc_start_p1,
+                               UInt min_rc_d) noexcept {
+    gdpt_flush_failed_from(
+        base_recs, base_nee_replay_rgb, base_sss_nee_rgb,
+        rc_meta, base_rc_nee_vis, rc_base_C_deeper,
+        accum_gx, accum_gy, b, rbase, base_max_d,
+        sw.grad_idx, sw.grad_axis_and_sign,
+        start_d, inc_em_replay_start, inc_nee_replay_start,
+        inc_sss_nee_start, inc_em_rc_start_p1, min_rc_d, has_sss);
+  };
+
+  const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
+  const auto al_hit = bidir_intersect_analytic_area_light(
+      scene, light_meta, params, sw.ray_o, sw.ray_d, tri_t);
+  const auto rec_d = base_recs.read(rbase + depth);
+  const Bool has_em_replay = (rec_d.flags & kGdptBounceEmReplayValid) != 0u;
+
+  auto emit_em_replay_delta = [&](Bool has_y_em, Float3 Le_y, Float l_pdf_w_y,
+                                  Bool is_finite_y, Float hit_t_y, Float3 ng_y) noexcept {
+    $if(has_em_replay) {
+      const Bool blocked_by_rc = is_finite_y & (depth >= 1u) & prev_is_rough_y &
+                                 (hit_t_y >= d_min) &
+                                 (abs(dot(ng_y, -sw.ray_d)) > kGdptCosMin);
+      Float3 C_em_y = make_float3(0.0f);
+      $if(has_y_em & !blocked_by_rc) {
+        Float mis_y = 1.0f;
+        $if(!prev_is_delta_y & (l_pdf_w_y > 0.0f)) {
+          mis_y = sw.prev_bsdf_pdf / max(sw.prev_bsdf_pdf + l_pdf_w_y, 1.0e-12f);
+        };
+        C_em_y = sanitize_radiance(sw.beta * Le_y * mis_y);
+      };
+      $if(!is_black(C_em_y)) {
+        gdpt_accum_grad(accum_gx, accum_gy, sw.grad_idx, sw.grad_axis_and_sign,
+                        0.5f * (C_em_y - rec_d.C_em_replay));
+      }
+      $else {
+        gdpt_accum_grad(accum_gx, accum_gy, sw.grad_idx, sw.grad_axis_and_sign,
+                        -rec_d.C_em_replay);
+      };
+    };
+  };
+
+  $if(al_hit.valid) {
+    const Float cos_l = max(abs(dot(al_hit.ng, -sw.ray_d)), 1.0e-6f);
+    const Float l_pdf_w = al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l;
+    emit_em_replay_delta(Bool{true}, al_hit.Le, l_pdf_w, Bool{true}, al_hit.t, al_hit.ng);
+    flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
+  }
+  $elif(hit.hit == 0u) {
+    Float3 env_L = make_float3(0.0f);
+    Float l_pdf_w = 0.0f;
+    if (light_meta.has_background) {
+      env_L = bidir_eval_env_radiance(scene, light_meta, sw.ray_d);
+      l_pdf_w = (light_meta.has_env_in_dist != 0u)
+                    ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
+                    : 0.0f;
+    }
+    emit_em_replay_delta(Bool{light_meta.has_background}, env_L, l_pdf_w,
+                         Bool{false}, kInfDist, -sw.ray_d);
+    flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
+  }
+  $else {
+    const auto ray = make_ray(sw.ray_o, sw.ray_d, 0.0f, kInfDist);
+    Float3 y_p = sw.ray_o + sw.ray_d * hit.t;
+    const Float3 wi = -sw.ray_d;
+    Bool advance = false;
+    Var<GdptShiftWalkGpu> next_sw = sw;
+
+    BidirSurfaceContext surf_ctx{scene, params, proj};
+    bidir_with_ray_hit_svm(
+        scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
+        [&](shaders::ShaderData &sd,
+            const shaders::ClosurePool &pool,
+            const shaders::TransformState &transforms,
+            const shaders::TriangleVertices &verts,
+            const shaders::TriangleNormals &norms,
+            Bool backfacing) noexcept {
+          const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
+          y_p = dg.p;
+          const Bool y_is_curve =
+              (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
+          const Float3 em = bidir_shader_emission_radiance(sd);
+          const Bool has_em = !is_black(em);
+          const Float cos_em = max(abs(dot(dg.ng, wi)), 1.0e-6f);
+          const Float em_l_pdf_w =
+              (light_meta.triangle_area_pdf > 0.0f)
+                  ? (light_meta.triangle_area_pdf * (hit.t * hit.t) / cos_em)
+                  : 0.0f;
+          emit_em_replay_delta(has_em, em, em_l_pdf_w, has_em, hit.t, dg.ng);
+
+          Bool y_has_bsdf = false;
+          Bool y_has_bssrdf = false;
+          Bool y_is_pure_rough = false;
+          partitioned_bsdf::classify(pool, tau_r, y_has_bsdf, y_has_bssrdf, y_is_pure_rough);
+
+          const Bool prefix_triggered_rc =
+              (depth >= 1u) & prev_is_rough_y & y_is_pure_rough & !y_is_curve &
+              (hit.t >= d_min) & (abs(dot(dg.ng, wi)) > kGdptCosMin);
+
+          $if(prefix_triggered_rc) {
+            flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
+          }
+          $else {
+            // 1. NEE Replay at depth d
+            const Float3 C_nee_x = gdpt_read_rgb3(base_nee_replay_rgb, rbase + depth);
+            $if(!is_black(C_nee_x)) {
+              Bool enqueued = false;
+              if (light_meta.light_dist_count > 0u) {
+                $if(y_has_bsdf) {
+                  const Float u_l = gdpt_rand_nee_light(sw.path_seed, depth);
+                  const Float2 u_2d = gdpt_rand_nee_2d(sw.path_seed, depth);
+                  const auto li = bidir_light_sample_li(scene, light_meta, params, y_p, u_l, u_2d);
+                  $if(li.valid & (li.pdf_solid > 0.0f)) {
+                    const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
+                    const Float mis_r = select(
+                        li.pdf_solid / max(li.pdf_solid + ev.pdf_rough, 1.0e-12f),
+                        1.0f, li.is_delta);
+                    const Float mis_s = select(
+                        li.pdf_solid / max(li.pdf_solid + ev.pdf_smooth, 1.0e-12f),
+                        1.0f, li.is_delta);
+                    const Float3 C_nee_y = sanitize_radiance(
+                        sw.beta * (ev.f_rough * mis_r + ev.f_smooth * mis_s) *
+                        (li.Le / li.pdf_solid));
+                    $if(!is_black(C_nee_y)) {
+                      const Float3 o = offset_ray_origin_dir(y_p, dg.ng, li.wi);
+                      const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
+                      Var<GdptGradShadowItemGpu> gi{};
+                      gi.origin = o;
+                      gi.t_max = tmax;
+                      gi.dir = li.wi;
+                      gi.skip_inst0 = hit.inst;
+                      gi.skip_prim0 = hit.prim;
+                      gi.skip_inst1 = li.shadow_inst;
+                      gi.skip_prim1 = li.shadow_prim;
+                      gi.C_base = C_nee_x;
+                      gi.C_off = C_nee_y;
+                      gi.grad_idx = sw.grad_idx;
+                      gi.grad_axis_and_sign = sw.grad_axis_and_sign;
+                      gi.shift_w = 0.5f;
+                      shadow(gi);
+                      enqueued = true;
+                    };
+                  };
+                };
+              }
+              $if(!enqueued) {
+                gdpt_accum_grad(accum_gx, accum_gy, sw.grad_idx, sw.grad_axis_and_sign, -C_nee_x);
+              };
+            };
+
+            // 2. Finite-emitter reconnection em_rc at depth d + 1
+            $if(depth + 1u <= max_d) {
+              const auto rec_p1 = base_recs.read(rbase + depth + 1u);
+              $if((rec_p1.flags & kGdptBounceEmRcValid) != 0u) {
+                const Float3 d_vec = rec_p1.em_rc_p - y_p;
+                const Float dist_y2 = dot(d_vec, d_vec);
+                const Float inv_dist_y = rsqrt(max(dist_y2, 1.0e-20f));
+                const Float dist_y = dist_y2 * inv_dist_y;
+                const Float3 dir_y = d_vec * inv_dist_y;
+                const Float raw_cos = dot(rec_p1.em_rc_ng, -dir_y);
+                const Bool two_sided = (rec_p1.flags & kGdptBounceEmRcTwoSided) != 0u;
+                const Bool side_ok = two_sided | (raw_cos > kGdptCosMin);
+                const Float cos_ly = abs(raw_cos);
+                Bool enqueued = false;
+                $if((dist_y >= d_min) & side_ok & (cos_ly > kGdptCosMin) & (rec_p1.em_rc_prev_pdf > 0.0f)) {
+                  const auto ev_r = partitioned_bsdf::evaluate_partition(
+                      surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
+                  $if((ev_r.pdf_w > 0.0f) & !is_black(ev_r.f_cos)) {
+                    const Float J = rc_geom_jacobian(
+                        rec_p1.em_rc_prev_p, rec_p1.em_rc_p, rec_p1.em_rc_ng,
+                        dir_y, dist_y2);
+                    const Float l_pdf_w_y = select(
+                        0.0f, rec_p1.em_rc_pdf_pos * dist_y2 / cos_ly,
+                        rec_p1.em_rc_pdf_pos > 0.0f);
+                    const Float mis_y = select(
+                        ev_r.pdf_w / max(ev_r.pdf_w + l_pdf_w_y, 1.0e-12f),
+                        1.0f, rec_p1.em_rc_pdf_pos <= 0.0f);
+                    const Float inv_px = 1.0f / rec_p1.em_rc_prev_pdf;
+                    const Float3 C_off = sanitize_radiance(
+                        sw.beta * (ev_r.f_cos * (J * inv_px)) * rec_p1.em_rc_Le * mis_y);
+                    const Float r = (ev_r.pdf_w * inv_px) * J;
+                    $if(is_finite3(C_off) & !is_black(C_off) & !isnan(r) & !isinf(r) & (r >= 0.0f)) {
+                      const Float w = 1.0f / (1.0f + r);
+                      const Float3 o = offset_ray_origin_dir(y_p, dg.ng, dir_y);
+                      const Float tmax = max(dist_y - 2.0f * kRayEps, 0.0f);
+                      Var<GdptGradShadowItemGpu> gi{};
+                      gi.origin = o;
+                      gi.t_max = tmax;
+                      gi.dir = dir_y;
+                      gi.skip_inst0 = hit.inst;
+                      gi.skip_prim0 = hit.prim;
+                      gi.skip_inst1 = rec_p1.em_rc_inst;
+                      gi.skip_prim1 = rec_p1.em_rc_prim;
+                      gi.C_base = rec_p1.em_rc_base_C;
+                      gi.C_off = C_off;
+                      gi.grad_idx = sw.grad_idx;
+                      gi.grad_axis_and_sign = sw.grad_axis_and_sign;
+                      gi.shift_w = w;
+                      shadow(gi);
+                      enqueued = true;
+                    };
+                  };
+                };
+                $if(!enqueued) {
+                  gdpt_accum_grad(accum_gx, accum_gy, sw.grad_idx, sw.grad_axis_and_sign,
+                                  -rec_p1.em_rc_base_C);
+                };
+              };
+            };
+
+            // 3. Scattering reconnection at rc_depth == depth + 1, OR continue replay
+            $if(rc_meta.rc_depth == depth + 1u) {
+              const Float3 d_vec = rc_meta.x_k_p - y_p;
+              const Float dist_y2 = dot(d_vec, d_vec);
+              const Float inv_dist_y = rsqrt(max(dist_y2, 1.0e-20f));
+              const Float dist_y = dist_y2 * inv_dist_y;
+              const Float3 dir_y = d_vec * inv_dist_y;
+              const Float cos_ky = abs(dot(rc_meta.x_k_ng, -dir_y));
+              Bool enqueued = false;
+              $if((dist_y >= d_min) & (cos_ky > kGdptCosMin) & (rc_meta.prev_bsdf_pdf > 0.0f)) {
+                const auto ev_r = partitioned_bsdf::evaluate_partition(
+                    surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
+                $if((ev_r.pdf_w > 0.0f) & !is_black(ev_r.f_cos)) {
+                  const Float J = rc_geom_jacobian(
+                      rc_meta.x_prev_p, rc_meta.x_k_p, rc_meta.x_k_ng,
+                      dir_y, dist_y2);
+                  const Float inv_px = 1.0f / rc_meta.prev_bsdf_pdf;
+                  const Float3 pref = sanitize_radiance(sw.beta * (ev_r.f_cos * (J * inv_px)));
+                  const Float r_prev = (ev_r.pdf_w * inv_px) * J;
+                  $if(is_finite3(pref) & !is_black(pref) & !isnan(r_prev) & !isinf(r_prev) & (r_prev >= 0.0f)) {
+                    const Float3 o = offset_ray_origin_dir(y_p, dg.ng, dir_y);
+                    const Float tmax = max(dist_y - 2.0f * kRayEps, 0.0f);
+                    Var<GdptRcVisItemGpu> vi{};
+                    vi.origin = o;
+                    vi.t_max = tmax;
+                    vi.dir = dir_y;
+                    vi.skip_inst0 = hit.inst;
+                    vi.skip_prim0 = hit.prim;
+                    vi.skip_inst1 = rc_meta.x_k_inst;
+                    vi.skip_prim1 = rc_meta.x_k_prim;
+                    vi.y_prev_p = y_p;
+                    vi.y_prev_beta_f_over_pdf = pref;
+                    vi.base_lane = b;
+                    vi.grad_idx = sw.grad_idx;
+                    vi.grad_axis_and_sign = sw.grad_axis_and_sign;
+                    vi.r_prev = r_prev;
+                    vi.J_geom = J;
+                    reconnect(vi);
+                    enqueued = true;
+                  };
+                };
+              };
+              $if(!enqueued) {
+                gdpt_flush_rc_rec(rc_recs, base_rc_nee_vis, rc_base_C_deeper,
+                                  accum_gx, accum_gy, b, sw.grad_idx, sw.grad_axis_and_sign);
+              };
+            }
+            $elif((depth + 1u <= base_max_d) | ((rec_d.flags & kGdptBounceIsBssrdf) != 0u)) {
+              const Bool base_was_bssrdf = (rec_d.flags & kGdptBounceIsBssrdf) != 0u;
+              Bool replayed = false;
+              $if((depth < max_d) & (y_has_bsdf | y_has_bssrdf)) {
+                const Float3 u3 = gdpt_rand_bsdf(sw.path_seed, depth);
+                const auto bs = partitioned_bsdf::sample(surf_ctx, sd, pool, u3, tau_r);
+                $if(bs.valid) {
+                  if (has_sss) {
+                    $if(base_was_bssrdf) {
+                      $if(bs.is_bssrdf) {
+                        const Float3 cb = sw.beta * bs.weight;
+                        $if(is_finite3(cb) & !is_black(cb)) {
+                          subsurface(make_path_sss_item(
+                              y_p, hit.inst, dg.ng, hit.prim, wi, bs,
+                              cb, make_float3(0.0f),
+                              s_lane, b, 0u, depth, sw.path_seed, 0u,
+                              sw.grad_idx, sw.grad_axis_and_sign));
+                          replayed = true;
+                        };
+                      };
+                    }
+                    $elif(!bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
+                      const Float3 cb = sw.beta * bs.weight;
+                      $if(is_finite3(cb) & !is_black(cb)) {
+                        next_sw.ray_o = offset_ray_origin_dir(y_p, dg.ng, bs.wo);
+                        next_sw.ray_d = bs.wo;
+                        next_sw.beta = cb;
+                        next_sw.prev_bsdf_pdf = bs.pdf_w;
+                        next_sw.prev_p = y_p;
+                        next_sw.skip_inst = hit.inst;
+                        next_sw.skip_prim = hit.prim;
+                        next_sw.prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
+                                             select(0u, kGdptPrevRough, bs.is_rough);
+                        advance = true;
+                        replayed = true;
+                      };
+                    };
+                  } else {
+                    $if(!base_was_bssrdf & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
+                      const Float3 cb = sw.beta * bs.weight;
+                      $if(is_finite3(cb) & !is_black(cb)) {
+                        next_sw.ray_o = offset_ray_origin_dir(y_p, dg.ng, bs.wo);
+                        next_sw.ray_d = bs.wo;
+                        next_sw.beta = cb;
+                        next_sw.prev_bsdf_pdf = bs.pdf_w;
+                        next_sw.prev_p = y_p;
+                        next_sw.skip_inst = hit.inst;
+                        next_sw.skip_prim = hit.prim;
+                        next_sw.prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
+                                             select(0u, kGdptPrevRough, bs.is_rough);
+                        advance = true;
+                        replayed = true;
+                      };
+                    };
+                  }
+                };
+              };
+              $if(!replayed) {
+                if (has_sss) {
+                  $if(base_was_bssrdf) {
+                    const Float3 C_sss_x = gdpt_read_rgb3(base_sss_nee_rgb, rbase + depth);
+                    $if(!is_black(C_sss_x)) {
+                      gdpt_accum_grad(accum_gx, accum_gy, sw.grad_idx, sw.grad_axis_and_sign, -C_sss_x);
+                    };
+                  };
+                }
+                flush_failed_from(depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, depth + 2u);
+              };
+            };
+          };
+        });
+
+    $if(advance) {
+      emit(next_sw);
+    };
+  };
+}
+
+inline void resolve_shift_shadow(
+    const std::shared_ptr<SceneData> &scene, const Var<GdptGradShadowItemGpu> &it,
+    const BufferFloat &accum_gx, const BufferFloat &accum_gy) noexcept {
+  const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
+  const Bool missed = bidir::segment_visible(
+      scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
+  const Float3 delta = select(
+      -it.C_base,
+      it.shift_w * (it.C_off - it.C_base),
+      missed);
+  gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, delta);
+}
+
+template<typename Visible>
+inline void check_reconnection(
+    const std::shared_ptr<SceneData> &scene, const Var<GdptRcVisItemGpu> &it,
+    const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
+    const BufferFloat &rc_base_C_deeper, const BufferFloat &accum_gx,
+    const BufferFloat &accum_gy, Visible visible) noexcept {
+  const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
+  const Bool missed = bidir::segment_visible(
+      scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
+  $if(missed) {
+    visible();
+  }
+  $else {
+    gdpt_flush_rc_rec(rc_recs, base_rc_nee_vis, rc_base_C_deeper,
+                      accum_gx, accum_gy, it.base_lane,
+                      it.grad_idx, it.grad_axis_and_sign);
+  };
+}
+
+inline void evaluate_reconnection(
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
+    const Var<RenderKernelParameters> &params, const Var<GdptRcVisItemGpu> &it,
+    const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
+    const BufferFloat &rc_L_deeper, const BufferFloat &rc_base_C_deeper,
+    const BufferFloat &accum_gx, const BufferFloat &accum_gy, Float tau_r) noexcept {
+  using namespace bidir;
+  const UInt b = it.base_lane;
+  const auto rc = rc_recs.read(b);
+  const Float3 wi_world = safe_normalize(it.y_prev_p - rc.x_k_p);
+
+  BidirSurfaceContext surf_ctx{scene, params, proj};
+  bidir_with_surface_svm(
+      scene, surf_ctx, params, rc.x_k_inst, rc.x_k_prim, rc.x_k_bary, wi_world,
+      [&](shaders::ShaderData &sd,
+          const shaders::ClosurePool &pool,
+          const shaders::TransformState &,
+          const shaders::TriangleVertices &,
+          const shaders::TriangleNormals &,
+          Bool) noexcept {
+        // 1. rc_nee at x_k
+        $if(base_rc_nee_vis.read(b) != 0u) {
+          const auto ev_nee = partitioned_bsdf::evaluate_partition(
+              surf_ctx, sd, pool, rc.rc_nee_wi, Bool{true}, tau_r);
+          const Bool is_delta_l = (rc.flags & kGdptRcNeeIsDelta) != 0u;
+          const Float mis_nee_y = select(
+              rc.rc_nee_pdf_solid / max(rc.rc_nee_pdf_solid + ev_nee.pdf_w, 1.0e-12f),
+              1.0f, is_delta_l);
+          const Float3 C_off_nee = sanitize_radiance(
+              it.y_prev_beta_f_over_pdf * ev_nee.f_cos * rc.rc_nee_Le_over_pdf * mis_nee_y);
+          $if((ev_nee.pdf_w > 0.0f) & !is_black(ev_nee.f_cos) &
+              is_finite3(C_off_nee) & !is_black(C_off_nee)) {
+            const Float w_nee = 1.0f / (1.0f + it.r_prev);
+            gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign,
+                            w_nee * (C_off_nee - rc.rc_nee_base_C));
+          }
+          $else {
+            gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign,
+                            -rc.rc_nee_base_C);
+          };
+        };
+
+        // 2. rc_next_em + L_rc_deeper
+        $if((rc.flags & kGdptRcHasBsdfCont) != 0u) {
+          const Bool next_em_valid = (rc.flags & kGdptRcNextEmValid) != 0u;
+          const Float3 C_base_suf =
+              select(make_float3(0.0f), rc.rc_next_em_base_C, next_em_valid) +
+              gdpt_read_rgb3(rc_base_C_deeper, b);
+          $if(!is_black(C_base_suf)) {
+            const auto ev_k = partitioned_bsdf::evaluate_partition(
+                surf_ctx, sd, pool, rc.x_k_wo, Bool{true}, tau_r);
+            $if((ev_k.pdf_w > 0.0f) & (rc.x_k_bsdf_pdf > 0.0f) & !is_black(ev_k.f_cos)) {
+              const Float mis_next_y = select(
+                  ev_k.pdf_w / max(ev_k.pdf_w + rc.rc_next_em_l_pdf_w, 1.0e-12f),
+                  1.0f, rc.rc_next_em_l_pdf_w <= 0.0f);
+              const Float3 L_after_k =
+                  select(make_float3(0.0f), rc.rc_next_em_Le * mis_next_y, next_em_valid) +
+                  gdpt_read_rgb3(rc_L_deeper, b);
+              const Float ratio_k = ev_k.pdf_w / rc.x_k_bsdf_pdf;
+              const Float3 C_off_suf = sanitize_radiance(
+                  it.y_prev_beta_f_over_pdf * (ev_k.f_cos / rc.x_k_bsdf_pdf) * L_after_k);
+              const Float r_tot = it.r_prev * ratio_k;
+              $if(is_finite3(C_off_suf) & !is_black(C_off_suf) &
+                  !isnan(r_tot) & !isinf(r_tot) & (r_tot >= 0.0f)) {
+                const Float w_suf = 1.0f / (1.0f + r_tot);
+                gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign,
+                                w_suf * (C_off_suf - C_base_suf));
+              }
+              $else {
+                gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign,
+                                -C_base_suf);
+              };
+            }
+            $else {
+              gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign,
+                              -C_base_suf);
+            };
+          };
+        };
+      });
+}
+
+} // namespace psycles::render::detail::gdpt
