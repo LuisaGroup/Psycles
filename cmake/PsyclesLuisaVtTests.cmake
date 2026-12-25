@@ -17,6 +17,7 @@ _psycles_add_vt_test(
     psycles_luisa_virtual_texture_cache_tests
     tests/test_luisa_virtual_texture_cache.cpp
     luisa_virtual_texture_cache)
+target_link_libraries(psycles_luisa_virtual_texture_cache_tests PRIVATE Psycles::host_sensors)
 target_sources(psycles_luisa_virtual_texture_cache_tests PRIVATE
     tests/test_luisa_vt_disk.cpp
     tests/test_luisa_vt_ptex.cpp)
@@ -37,6 +38,7 @@ _psycles_add_vt_test(
     psycles_luisa_vt_preflight_tests
     tests/test_luisa_vt_preflight.cpp
     luisa_vt_preflight)
+target_link_libraries(psycles_luisa_vt_preflight_tests PRIVATE Psycles::host_sensors)
 _psycles_add_vt_test(
     psycles_luisa_vt_mipmap_tests
     tests/test_luisa_vt_mipmap.cpp

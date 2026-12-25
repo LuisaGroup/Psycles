@@ -4,7 +4,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_sobol_fallback.cpp)
     target_link_libraries(
         psycles_luisa_sobol_fallback_tests
-        PRIVATE Psycles::luisa)
+        PRIVATE Psycles::luisa Psycles::host_samplers)
     target_compile_features(
         psycles_luisa_sobol_fallback_tests
         PRIVATE cxx_std_20)
@@ -514,7 +514,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_camera_sampling.cpp)
     target_link_libraries(
         psycles_luisa_camera_sampling_tests
-        PRIVATE Psycles::luisa)
+        PRIVATE Psycles::luisa Psycles::host_sensors)
     target_compile_features(
         psycles_luisa_camera_sampling_tests
         PRIVATE cxx_std_20)
@@ -557,7 +557,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_background_sampling.cpp)
     target_link_libraries(
         psycles_luisa_background_sampling_tests
-        PRIVATE Psycles::engine)
+        PRIVATE Psycles::engine Psycles::host_lights)
     target_compile_features(
         psycles_luisa_background_sampling_tests
         PRIVATE cxx_std_20)

@@ -19,7 +19,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_displacement_scene.cpp
     TEST_STEM
         luisa_displacement_scene
-    LIBRARIES Psycles::engine)
+    LIBRARIES Psycles::engine Psycles::host_sensors)
 
 psycles_add_luisa_backend_test(
     TARGET

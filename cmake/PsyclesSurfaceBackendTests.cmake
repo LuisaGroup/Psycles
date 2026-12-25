@@ -88,7 +88,7 @@ psycles_add_luisa_backend_test(
     TARGET psycles_luisa_surface_nee_work_tests
     SOURCE tests/test_luisa_surface_nee_work.cpp
     TEST_STEM luisa_surface_nee_work
-    LIBRARIES Psycles::engine)
+    LIBRARIES Psycles::engine Psycles::host_samplers)
 if(TEST psycles.luisa_surface_nee_work_vk)
     set_tests_properties(psycles.luisa_surface_nee_work_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
@@ -146,7 +146,7 @@ psycles_add_luisa_backend_test(
     TARGET psycles_luisa_cycles_svm_background_tests
     SOURCE tests/test_luisa_cycles_svm_background.cpp
     TEST_STEM luisa_cycles_svm_background
-    LIBRARIES Psycles::engine)
+    LIBRARIES Psycles::engine Psycles::host_lights)
 target_compile_definitions(psycles_luisa_cycles_svm_background_tests PRIVATE
     PSYCLES_BACKGROUND_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_background.txt")
 if(TEST psycles.luisa_cycles_svm_background_vk)
@@ -492,7 +492,7 @@ psycles_add_luisa_backend_test(
     TARGET psycles_luisa_cycles_camera_ray_tests
     SOURCE tests/test_luisa_cycles_camera_ray.cpp
     TEST_STEM luisa_cycles_camera_ray
-    LIBRARIES Psycles::engine)
+    LIBRARIES Psycles::engine Psycles::host_sensors)
 target_compile_definitions(psycles_luisa_cycles_camera_ray_tests PRIVATE
     PSYCLES_CAMERA_RAY_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_ray.txt")
 if(TEST psycles.luisa_cycles_camera_ray_vk)
@@ -1375,7 +1375,7 @@ psycles_add_luisa_backend_test(
     TARGET psycles_luisa_light_tree_tests
     SOURCE tests/test_luisa_light_tree.cpp
     TEST_STEM luisa_light_tree
-    LIBRARIES Psycles::engine)
+    LIBRARIES Psycles::engine Psycles::host_lights)
 
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_cycles_svm_direct_jit_stack_tests

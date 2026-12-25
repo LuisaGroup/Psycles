@@ -149,6 +149,12 @@ def check(build, config, engine, headless, osl=True):
             verify(name, compiler | platform | pch, shared | platform | pch, True)
         dsl = shared | device | platform | pch | {"psycles_luisa"}
         verify("psycles_luisa", device | platform, dsl, True)
+        # The sampling fixtures use a host reference and device math.
+        # Pulling in the full engine would hide a missing reference library.
+        for name, reference in (("psycles_luisa_camera_sampling_tests", sensors),
+                                ("psycles_luisa_sobol_fallback_tests", {"psycles_host_samplers"})):
+            if name in by_name:
+                verify(name, {"psycles_luisa"} | reference, dsl | reference, True)
         categories = {f"psycles_{category}_objects" for category in (
             "manifold",
             "direct_lighting",
