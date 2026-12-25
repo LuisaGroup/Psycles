@@ -227,6 +227,22 @@ for each package. Missing imports or conflicting providers fail the install.
    blender --command extension install-file -r user_default -e psycles.zip
    ```
 
+### Importing hair from USD
+
+Enable the extension before importing the USD file. In Blender's USD import
+dialog, enable **Curves**, **Materials** and **Import All Materials**. Blender
+5.3 can omit materials referenced only by hair unless it imports all
+materials. The extension can then attach the imported materials to empty
+native hair slots. An earlier import with empty slots needs a fresh import
+or an explicit material assignment.
+
+The USD hook runs during import, independently of the active render engine.
+It uses the importer's ID map and leaves existing slots, missing materials,
+subsets and ambiguous bindings alone. Rendering a saved blend file does
+not need the original USD stage.
+
+### Runtime settings
+
 - **Shader cache location:** Inside Blender, Psycles stores compiled Luisa caches in Blender's writable user config directory (`user_resource('CONFIG', 'psycles_cache')`), configurable in **Edit → Preferences → Add-ons → Psycles**.
 - **Runtime override / dev workflow:** Without bundling `bin/`, `PSYCLES_BLENDER_LIB_DIR` or the add-on's **Runtime Library Directory** preference can point directly to `build/bin`.
 - **Headless / E2E plugin test suite:** `blender --background --factory-startup --python-exit-code 1 --python tests/test_blender_plugin.py -- --suite all --out-dir /tmp/psycles_test --bmw27 /path/to/bmw27_gpu.blend` (plus C++ CTest target `psycles.blender_capi`).

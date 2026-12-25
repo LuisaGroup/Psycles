@@ -83,6 +83,14 @@ active UV layer and the file format may store it twice. The offline
 exporter also handles generic mesh attributes and the file format for
 instances.
 
+The optional [Blender USD hook](../src/bridge/blender/addon/psycles/usd_curves.py)
+uses the open stage and the Blender IDs provided by the importer. It fills
+empty native curve slots only for unambiguous whole-object bindings. It
+never opens a stage during rendering or resolves materials by display name.
+The extension registers and removes the hook with the render engine.
+[Import settings](../BUILD.md#importing-hair-from-usd) control which
+materials are available to the hook.
+
 Each evaluated graph owns its material requests. A node edit can change
 the requested color layer while retaining the same Blender material
 pointer. Reinspect that graph before selecting attributes. The separate

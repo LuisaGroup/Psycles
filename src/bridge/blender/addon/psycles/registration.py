@@ -6,7 +6,7 @@ import atexit
 
 import bpy
 
-from . import bridge, engine, properties, scene_cache, ui
+from . import bridge, engine, properties, scene_cache, ui, usd_curves
 
 
 @bpy.app.handlers.persistent
@@ -27,6 +27,7 @@ def register() -> None:
     properties.register()
     ui.register()
     engine.register()
+    usd_curves.register()
     if _on_load_pre not in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.append(_on_load_pre)
     if _on_depsgraph_update_post not in bpy.app.handlers.depsgraph_update_post:
@@ -40,6 +41,7 @@ def unregister() -> None:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_update_post)
     if _on_load_pre in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(_on_load_pre)
+    usd_curves.unregister()
     engine.unregister()
     ui.unregister()
     properties.unregister()

@@ -1011,6 +1011,10 @@ if(PSYCLES_BUILD_TESTS)
         psycles_add_blender_test(
             NAME psycles.blender_cycles_sampler
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_cycles_sampler.py")
+        psycles_add_blender_test(
+            NAME psycles.blender_usd_curve_materials
+            SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_usd_curve_materials.py"
+            ARGUMENTS "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/blender/addon")
         set(blender_exporter
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/export_psycles_scene.py")
         set(blender_import_check "$<TARGET_FILE:psycles_blender_attribute_import_tests>")
