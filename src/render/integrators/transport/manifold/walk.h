@@ -5,6 +5,7 @@
 #include "../../../shaders/context/kernel_globals.h"
 
 #include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/closures/dispatch.h>
 #include <psycles/render/integrators/transport/lighting/limits.h>
 #include <psycles/compiler/translator.h>
 #include <psycles/render/spectra/spectrum.h>

@@ -6,6 +6,7 @@
 #include "../events/emissive_triangle.h"
 #include "emission.h"
 #include "mixture.h"
+#include "occlusion.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/vt/cache.h"
 
@@ -54,7 +55,6 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         auto &path_depth = sample.path_depth;
         const auto terminate_on_next_surface =
             sample.terminate_on_next_surface_requested();
-        auto &ray_events = sample.ray_events;
         auto &transparent_depth = sample.transparent_depth;
         auto &continuation_probability = sample.continuation_probability;
         auto &path_rng_offset = sample.path_rng_offset;
@@ -108,7 +108,9 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                     surface.path_surface_query.glossy_filter_roughness,
                 .include_runtime_flags = include_runtime_flags,
                 .include_aov = include_aov};
-            const PathSurfaceAmbientOcclusionContext ao_ctx{
+            auto occlusion = make_surface_occlusion({
+                .scene = scene,
+                .parameters = kernel_parameters,
                 .traversal = _options.traversal,
                 .source = {.object = surface.traversal_source_object(),
                            .primitive = source_primitive_index},
@@ -117,7 +119,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 .rng_hash = sample.rng_hash,
                 .rng_offset = sample.path_rng_offset,
                 .minimum_bsdf_pdf = sample.minimum_bsdf_pdf,
-                .ooc_miss_geometry = sample.ooc_miss_geometry};
+                .ooc_miss_geometry = sample.ooc_miss_geometry});
             populated_surface = population_component->populate(
                 {.surface_tag = surface_tag,
                  .point = point,
@@ -137,8 +139,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                  .rng_offset = sample.path_rng_offset,
                  .parameters = kernel_parameters,
                  .camera_projection = config.camera.projection,
-                 .ambient_occlusion =
-                     _options.traversal ? &ao_ctx : nullptr,
+                 .ambient_occlusion = std::move(occlusion),
                  .source_shader_flags =
                      surface.source_shader_flags
                          ? std::optional<Expr<std::uint32_t>>{

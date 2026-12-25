@@ -1,4 +1,5 @@
 #include "traversal_xir_shape.h"
+#include "../src/render/integrators/transport/surface/occlusion.h"
 #include <cmath>
 #include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
@@ -1150,16 +1151,40 @@ int main(int argc, char **argv) {
         ScenePrimitiveIdentity source{
             .object = select(11u, 489u, at_coincident_instances),
             .primitive = select(999u, 100u, at_coincident_instances)};
-        Bool occluded;
+        // Exercise both the direct traversal and the services seen by shader
+        // nodes. Keep the original six ray/identity expectations below.
+        const auto check_services = [&](const auto &backend, Expr<bool> only_local,
+                                        Expr<bool> reference) noexcept {
+          namespace shaders = psycles::render::shaders;
+          Var<RenderKernelParameters> parameters;
+          parameters.ambient_occlusion_distance = 2.75f;
+          parameters.ambient_occlusion_object_distance_count = 0u;
+          const auto service = make_surface_occlusion({
+              .scene = scene, .parameters = parameters, .traversal = backend,
+              .source = source, .minimum_bsdf_pdf = 0.1875f});
+          const auto n = make_float3(0.f, 0.f, 1.f);
+          const auto identity = luisa::make_float4x4(1.f);
+          const shaders::ShaderData sd{
+              origin, n, n, n, shaders::primitive_triangle, 0u, 0u, 0u,
+              source.primitive, 0.f, 0.f, source.object, 0.f, 1.f,
+              0.f, 0.f, 0.f, 0.f, 0.f, 0.f, n, n, identity, identity};
+          const auto queried = service->ambient_occluded(sd, ray, only_local);
+          return Bool{(queried == reference) &
+                      (service->global_ao_distance(sd) == 2.75f) &
+                      (service->bevel_min_ray_pdf() == 0.1875f)};
+        };
+        Bool occluded, consistent;
         $if(test == 5u) {
           source = {.object = 11u, .primitive = 100u};
           occluded = triangle_traversal->ambient_occluded(
               scene, ray, source, false);
+          consistent = check_services(triangle_traversal, false, occluded);
         }
         $else {
           occluded = traversal->ambient_occluded(scene, ray, source, local);
+          consistent = check_services(traversal, local, occluded);
         };
-        records.write(test, select(0u, 1u, occluded));
+        records.write(test, select(~0u, select(0u, 1u, occluded), consistent));
       };
   auto ambient_occlusion_shader = device.compile(
       evaluate_ambient_occlusion,

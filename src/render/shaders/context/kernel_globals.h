@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../integrators/transport/surface/context.h"
+#include "../../world/scene_data.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 
 #include <psycles/compiler/svm/compiler.h>
@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -44,8 +45,7 @@ domain_shader_mask(const SceneData &scene,
 // object enters device memory.
 class SceneKernelGlobals final
     : public shaders::KernelGlobals,
-      public shaders::InfoServices,
-      public shaders::AmbientOcclusionServices {
+      public shaders::InfoServices {
 
   private:
     [[nodiscard]] static Bool attribute_found(
@@ -87,7 +87,7 @@ class SceneKernelGlobals final
     UInt *_vt_miss_page{nullptr};
     const UInt *_vt_preflight_weight{nullptr};
     const Float *_volume_range_endpoint{nullptr};
-    const PathSurfaceAmbientOcclusionContext *_ambient_occlusion{nullptr};
+    std::shared_ptr<const shaders::AmbientOcclusionServices> _ambient_occlusion;
     const SpectrumInstance *_spectrum{nullptr};
     Bool _caustics_reflective;
     Bool _caustics_refractive;
@@ -117,15 +117,8 @@ class SceneKernelGlobals final
         const UInt *vt_preflight_weight = nullptr,
         const SpectrumInstance *spectrum = nullptr,
         std::optional<Expr<bool>> is_primary_camera_ray = std::nullopt,
-        const PartitionHitPayload *partition_hit = nullptr) noexcept;
-    SceneKernelGlobals(
-        std::shared_ptr<SceneData> scene,
-        const SurfacePopulationContext &context,
-        std::span<const std::uint8_t> explicit_shader_mask = {},
-        bool force_direct_textures = false,
-        UInt *vt_miss_page = nullptr,
-        const SpectrumInstance *spectrum = nullptr) noexcept;
-
+        const PartitionHitPayload *partition_hit = nullptr,
+        std::shared_ptr<const shaders::AmbientOcclusionServices> ambient_occlusion = {}) noexcept;
     [[nodiscard]] Bool caustics_reflective() const noexcept override;
     [[nodiscard]] Bool caustics_refractive() const noexcept override;
     [[nodiscard]] Bool background_use_sun_guiding() const noexcept override;
@@ -309,21 +302,6 @@ class SceneKernelGlobals final
         const shaders::ShaderData &shader_data) const noexcept override;
     [[nodiscard]] Float point_radius(
         const shaders::ShaderData &shader_data) const noexcept override;
-    [[nodiscard]] Float global_ao_distance(
-        const shaders::ShaderData &shader_data) const noexcept override;
-    [[nodiscard]] Bool ambient_occluded(
-        const shaders::ShaderData &shader_data,
-        const Var<luisa::compute::Ray> &ray,
-        Expr<bool> only_local) const noexcept override;
-    [[nodiscard]] Float bevel_min_ray_pdf() const noexcept override;
-    [[nodiscard]] UInt bevel_lcg_state_init() const noexcept override;
-    [[nodiscard]] Float2 bevel_sample_disk(
-        Expr<std::uint32_t> sample,
-        Expr<std::uint32_t> num_samples) const noexcept override;
-    [[nodiscard]] shaders::BevelLocalHitReservoir trace_bevel_local(
-        const shaders::ShaderData &shader_data,
-        const Var<luisa::compute::Ray> &ray,
-        UInt &lcg_state) const noexcept override;
 };
 
 [[nodiscard]] inline compiler::SvmTranslationRequest

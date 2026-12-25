@@ -2,25 +2,13 @@
 
 #include "../../../world/scene_data.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
-#include "../traversal/scene.h"
 #include "bsdf.h"
 
-#include <psycles/render/samplers/sampler.h>
+#include <psycles/render/shaders/context/shader.h>
 
-#include <limits>
+#include <memory>
 
 namespace psycles::render::detail {
-
-struct PathSurfaceAmbientOcclusionContext {
-    std::shared_ptr<const SceneTraversalComponent> traversal;
-    ScenePrimitiveIdentity source;
-    const SamplerInstance *sampler{nullptr};
-    luisa::compute::UInt sample_index{0u};
-    luisa::compute::UInt rng_hash{0u};
-    luisa::compute::UInt rng_offset{0u};
-    luisa::compute::Float minimum_bsdf_pdf{std::numeric_limits<float>::max()};
-    luisa::compute::UInt *ooc_miss_geometry{nullptr};
-};
 
 struct SurfacePopulationContext {
     Expr<std::uint32_t> surface_tag;
@@ -41,7 +29,7 @@ struct SurfacePopulationContext {
     Expr<std::uint32_t> rng_offset;
     const Var<RenderKernelParameters> &parameters;
     CameraProjection camera_projection;
-    const PathSurfaceAmbientOcclusionContext *ambient_occlusion;
+    std::shared_ptr<const shaders::AmbientOcclusionServices> ambient_occlusion;
     std::optional<Expr<std::uint32_t>> source_shader_flags{};
     std::optional<Expr<std::uint32_t>> source_object_flags{};
     bool may_filter_glossy{true};

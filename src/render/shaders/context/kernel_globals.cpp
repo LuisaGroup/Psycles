@@ -2,7 +2,6 @@
 #include "transform.h"
 #include "../../world/geometry/indexed_quad_access.h"
 #include <psycles/core/device/vector_math.h>
-#include <psycles/render/integrators/transport/dimensions.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
 #include "kernel_globals.h"
@@ -13,8 +12,6 @@
 #include "evaluation.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/core/device/lookup3.h>
-#include <psycles/render/integrators/transport/ray_differential.h>
 #include <psycles/core/device/transform.h>
 
 #include <algorithm>
@@ -49,10 +46,6 @@ namespace abi = ::psycles::compiler::svm;
 
 [[nodiscard]] Float4 unpack(Var<abi::packed_float4> value) noexcept {
   return make_float4(value.x, value.y, value.z, value.w);
-}
-
-[[nodiscard]] UInt3 unpack(Var<abi::packed_uint3> value) noexcept {
-  return make_uint3(value.x, value.y, value.z);
 }
 
 [[nodiscard]] Var<abi::KernelObject> object_record(
@@ -268,31 +261,6 @@ std::vector<std::uint8_t> domain_shader_mask(
 
 SceneKernelGlobals::SceneKernelGlobals(
     std::shared_ptr<SceneData> scene,
-    const SurfacePopulationContext &context,
-    std::span<const std::uint8_t> explicit_shader_mask,
-    bool force_direct_textures,
-    UInt *vt_miss_page,
-    const SpectrumInstance *spectrum) noexcept
-    : SceneKernelGlobals(
-          std::move(scene), context.parameters, context.camera_projection,
-          context.query.reflective_caustics,
-          context.query.refractive_caustics,
-          PathShaderDomain::surface_only,
-          explicit_shader_mask,
-          force_direct_textures,
-          vt_miss_page != nullptr ? vt_miss_page : context.vt_miss_page,
-          nullptr,
-          spectrum != nullptr ? spectrum : context.spectrum,
-          Bool(((context.point.ray_visibility &
-                 scene::visibility_bit(scene::RayVisibility::camera)) !=
-                0u) &
-               (context.portal_depth == 0u)),
-          context.partition_hit) {
-  _ambient_occlusion = context.ambient_occlusion;
-}
-
-SceneKernelGlobals::SceneKernelGlobals(
-    std::shared_ptr<SceneData> scene,
     const Var<RenderKernelParameters> &parameters,
     CameraProjection camera_projection, Expr<bool> reflective_caustics,
     Expr<bool> refractive_caustics,
@@ -303,10 +271,15 @@ SceneKernelGlobals::SceneKernelGlobals(
     const UInt *vt_preflight_weight,
     const SpectrumInstance *spectrum,
     std::optional<Expr<bool>> is_primary_camera_ray,
-    const PartitionHitPayload *partition_hit) noexcept
+    const PartitionHitPayload *partition_hit,
+    std::shared_ptr<const shaders::AmbientOcclusionServices> ambient_occlusion) noexcept
     : _scene{std::move(scene)},
       _parameters{parameters},
       _camera_projection{camera_projection},
+      _force_direct_textures{force_direct_textures},
+      _vt_miss_page{vt_miss_page},
+      _vt_preflight_weight{vt_preflight_weight},
+      _ambient_occlusion{std::move(ambient_occlusion)},
       _spectrum{spectrum},
       _caustics_reflective{reflective_caustics},
       _caustics_refractive{refractive_caustics},
@@ -316,9 +289,6 @@ SceneKernelGlobals::SceneKernelGlobals(
           is_primary_camera_ray.has_value()
               ? Bool(*is_primary_camera_ray)
               : Bool(false)},
-      _force_direct_textures{force_direct_textures},
-      _vt_miss_page{vt_miss_page},
-      _vt_preflight_weight{vt_preflight_weight},
       _partition_hit{partition_hit} {
   LUISA_ASSERT(_scene && _scene->shader_runtime &&
                    _scene->shader_runtime->geometry &&
@@ -688,10 +658,7 @@ SceneKernelGlobals::info_services() const noexcept {
 
 const shaders::AmbientOcclusionServices *
 SceneKernelGlobals::ambient_occlusion_services() const noexcept {
-  return (_ambient_occlusion != nullptr &&
-          _ambient_occlusion->traversal != nullptr)
-             ? this
-             : nullptr;
+  return _ambient_occlusion.get();
 }
 
 std::span<const compiler::osl::ScriptBinding>
@@ -1394,86 +1361,9 @@ Float SceneKernelGlobals::point_radius(
   return result;
 }
 
-Float SceneKernelGlobals::global_ao_distance(
-    const shaders::ShaderData &shader_data) const noexcept {
-  Float distance = _parameters.ambient_occlusion_distance;
-  if (_scene->ambient_occlusion_distance_buffer) {
-    const Expr<Buffer<float>> distance_buffer{
-        *_scene->ambient_occlusion_distance_buffer};
-    distance = distance_buffer->read(0u);
-  }
-  if (_scene->ambient_occlusion_object_distance_buffer) {
-    const Expr<Buffer<float>> object_distance_buffer{
-        _scene->ambient_occlusion_object_distance_buffer};
-    const auto has_object_distance =
-        (_parameters.ambient_occlusion_object_distance_count != 0u) &
-        (shader_data.object != shaders::object_none) &
-        (shader_data.object <
-         _parameters.ambient_occlusion_object_distance_count);
-    $if(has_object_distance) {
-      const auto object_distance =
-          object_distance_buffer->read(shader_data.object);
-      distance = select(distance, object_distance, object_distance != 0.0f);
-    };
-  }
-  return distance;
-}
-
-Bool SceneKernelGlobals::ambient_occluded(
-    const shaders::ShaderData &shader_data,
-    const Var<luisa::compute::Ray> &ray,
-    Expr<bool> only_local) const noexcept {
-  LUISA_ASSERT(_ambient_occlusion != nullptr &&
-                   _ambient_occlusion->traversal != nullptr,
-               "NODE_AMBIENT_OCCLUSION requires an AmbientOcclusion traversal context.");
-  static_cast<void>(shader_data);
-  return _ambient_occlusion->traversal->ambient_occluded(
-      _scene, ray, _ambient_occlusion->source, only_local,
-      _ambient_occlusion->ooc_miss_geometry);
-}
-
 UInt SceneKernelGlobals::triangle_shader(
     Expr<std::uint32_t> prim) const noexcept {
   return indexed::shader(*_scene, prim);
-}
-
-Float SceneKernelGlobals::bevel_min_ray_pdf() const noexcept {
-  if (_ambient_occlusion == nullptr) {
-    return 1.0e30f;
-  }
-  return _ambient_occlusion->minimum_bsdf_pdf;
-}
-
-UInt SceneKernelGlobals::bevel_lcg_state_init() const noexcept {
-  if (_ambient_occlusion == nullptr) {
-    return 0u;
-  }
-  return core::device::lookup3::hash(
-      _ambient_occlusion->rng_hash ^ 0x64c6a40eu,
-      _ambient_occlusion->rng_offset, _ambient_occlusion->sample_index);
-}
-
-Float2 SceneKernelGlobals::bevel_sample_disk(
-    Expr<std::uint32_t> sample,
-    Expr<std::uint32_t> num_samples) const noexcept {
-  if (_ambient_occlusion == nullptr ||
-      _ambient_occlusion->sampler == nullptr) {
-    return make_float2(0.0f);
-  }
-  return _ambient_occlusion->sampler->sample_branched_2d(
-      _ambient_occlusion->sample_index, _ambient_occlusion->rng_hash,
-      _ambient_occlusion->rng_offset, sample, num_samples,
-      psycles::render::integrators::transport::surface_bevel_dimension);
-}
-
-shaders::BevelLocalHitReservoir SceneKernelGlobals::trace_bevel_local(
-    const shaders::ShaderData &shader_data, const Var<luisa::compute::Ray> &ray,
-    UInt &lcg_state) const noexcept {
-  LUISA_ASSERT(_ambient_occlusion != nullptr &&
-                   _ambient_occlusion->traversal != nullptr,
-               "NODE_BEVEL requires a local traversal context.");
-  return _ambient_occlusion->traversal->trace_bevel_local(
-      _scene, ray, shader_data.object, lcg_state);
 }
 
 } // namespace psycles::render::detail

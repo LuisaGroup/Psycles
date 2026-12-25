@@ -463,9 +463,14 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         : _scene{std::move(scene)},
           _point{context.point},
           _kernel_globals{
-              _scene, context,
-              std::span<const std::uint8_t>{bucket.active_shader_mask},
-              false, context.vt_miss_page, context.spectrum},
+              _scene, context.parameters, context.camera_projection,
+              context.query.reflective_caustics, context.query.refractive_caustics,
+              PathShaderDomain::surface_only, bucket.active_shader_mask,
+              false, context.vt_miss_page, nullptr, context.spectrum,
+              Bool(((context.point.ray_visibility &
+                     scene::visibility_bit(scene::RayVisibility::camera)) != 0u) &
+                   (context.portal_depth == 0u)),
+              context.partition_hit, context.ambient_occlusion},
           _closures{[&]() noexcept {
             const auto &cu = _kernel_globals.closure_usage();
             constexpr std::uint64_t wide_closure_mask =

@@ -23,6 +23,7 @@ psycles_engine_component(surface_transport
     geometry/stage.cpp
     geometry/triangle.cpp
     geometry/triangle_primitive.cpp
+    occlusion.cpp
     partition.cpp
     population.cpp
     ray_portal.cpp

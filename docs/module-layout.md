@@ -137,6 +137,11 @@ emission entries contribute coefficients without reserving phase slots.
 
 ## Shading and scattering
 
+* Record ambient occlusion and bevel queries through the shader service
+  interface. Surface transport supplies traversal, source identity, sampler
+  coordinates and OOC miss reporting. The recorded shader owns no traversal
+  object. Curve shading, path hits and bidirectional walks read the same world
+  geometry through `world/geometry/curve_access.h`.
 * SVM and OSL share the host-side recording operations in
   [shaders/closures](../src/render/shaders/closures). Decode node inputs in
   the language adapter. Construct the same typed closure for either language.
