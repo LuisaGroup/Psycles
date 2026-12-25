@@ -1,3 +1,4 @@
+#include <psycles/core/device/equal_area.h>
 #include <psycles/core/device/recording.h>
 #include "environment.h"
 #include "../../schedule/memory/ooc/accel_cache.h"

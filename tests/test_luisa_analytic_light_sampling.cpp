@@ -28,8 +28,7 @@ namespace analytic_light =
     psycles::render::lighting::analytic::sampling;
 namespace analytic_intersection =
     psycles::render::lighting::analytic::intersection;
-namespace light_math =
-    psycles::render::lights;
+namespace light_math = psycles::render::lighting;
 
 struct PointCase {
     float distance_squared;
