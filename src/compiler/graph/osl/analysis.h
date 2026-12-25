@@ -26,6 +26,7 @@ struct ScriptAnalysis {
   std::uint32_t closure_slots{};
   std::uint32_t volume_phases{};
   bool has_medium{};
+  bool uniform_expression{true};
   bool has_bytecode{};
   bool has_loop{};
   bool has_transparent{};

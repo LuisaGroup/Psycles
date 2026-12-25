@@ -1107,7 +1107,7 @@ private:
       _metadata.has_surface_raytrace |=
           (node->get_feature() & kernel_feature_node_raytrace) != 0u;
     } else if (_current_type == SHADER_TYPE_VOLUME) {
-      _metadata.has_volume_spatial_varying |= node->has_spatial_varying();
+      _metadata.has_volume_spatial_varying |= node->has_volume_spatial_varying();
       _metadata.has_volume_attribute_dependency |=
           node->has_attribute_dependency();
     }

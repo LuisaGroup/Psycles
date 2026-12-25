@@ -24,6 +24,7 @@ public:
 
   [[nodiscard]] svm::ShaderNodeType shader_node_type() const noexcept override;
   [[nodiscard]] bool has_spatial_varying() const noexcept override;
+  [[nodiscard]] bool has_volume_spatial_varying() const noexcept override;
   [[nodiscard]] bool has_attribute_dependency() const noexcept override;
   [[nodiscard]] bool has_volume_support() const noexcept override;
   [[nodiscard]] bool has_surface_transparent() const noexcept override;

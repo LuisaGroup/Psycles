@@ -203,6 +203,9 @@ struct GraphNode {
   [[nodiscard]] virtual bool has_bump() const noexcept;
   [[nodiscard]] virtual bool has_bssrdf_bump() const noexcept;
   [[nodiscard]] virtual bool has_spatial_varying() const noexcept;
+  [[nodiscard]] virtual bool has_volume_spatial_varying() const noexcept {
+    return has_spatial_varying();
+  }
   [[nodiscard]] virtual bool has_attribute_dependency() const noexcept;
   [[nodiscard]] virtual bool has_volume_support() const noexcept;
   [[nodiscard]] virtual bool is_linear_operation() const noexcept;

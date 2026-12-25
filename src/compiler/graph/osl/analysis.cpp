@@ -163,6 +163,13 @@ ScriptAnalysis analyze_script(std::string_view oso) {
       }
     }
     const auto head = tokens[head_idx];
+    // Certify only straight-line closure arithmetic. Globals, renderer
+    // services and unknown opcodes can depend on the current ray position.
+    if (head == "global" ||
+        (in_code_section && head != "closure" && head != "mul" &&
+         head != "add" && head != "assign" && head != "end" && head != "code")) {
+      scan.uniform_expression = false;
+    }
     if ((head == "param" || head == "oparam") &&
         head_idx + 2u < tokens.size()) {
       std::string_view type_tok = tokens[head_idx + 1u];

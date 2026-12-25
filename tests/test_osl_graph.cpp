@@ -152,6 +152,8 @@ end
                     volume.table.osl_scripts.front().closure_output == compiler::svm::SHADER_TYPE_VOLUME,
                 "volume script did not reach the volume entry");
         const auto &metadata = volume.shader_metadata.at(0u);
+        require(!metadata.has_volume_spatial_varying,
+                "a literal phase should use the homogeneous segment sampler");
         const auto slots = std::string_view{name} == "rayleigh" ? 32u : 0u;
         require(metadata.num_closures == slots && metadata.surface_num_closures == 0u,
                 "OSL phase capacity was charged to the wrong domain");
@@ -167,6 +169,39 @@ end
                     volume.table.diagnostic.find("unsupported OSL volume closure") != std::string::npos &&
                     volume.table.diagnostic.find(name) != std::string::npos,
                 "unsupported OSL volume constructor failed without a diagnostic");
+    }
+}
+
+void check_volume_variation() {
+    for (const bool spatial : {false, true}) {
+        scene::ShaderGraph graph;
+        const osl::ScriptNode script{
+            .name = "medium",
+            .bytecode = std::string{R"oso(OpenShadingLanguage 1.00
+shader medium
+oparam closure color Volume
+temp closure color scatter
+temp closure color absorb
+const string hg "henyey_greenstein"
+const string a "absorption"
+const float g -0.3
+)oso"} + (spatial ? "global point P\n" : "const color P 0.25 0.5 0.375\n") + R"oso(code ___main___
+    closure scatter hg g
+    mul scatter scatter P
+    closure absorb a
+    add Volume scatter absorb
+end
+)oso",
+            .inputs = {},
+            .outputs = {{"Volume", SocketType::volume_closure}},
+            .strings = {}};
+        const auto node = script.add_to(graph, "Script");
+        graph.set_root(scene::ShaderDomain::volume, scene::OutputRef{node, "Volume"});
+        const auto result = compile(graph);
+        const auto &metadata = result.shader_metadata.at(0u);
+        require(metadata.has_volume_spatial_varying == spatial &&
+                    metadata.num_closures == 32u && metadata.surface_num_closures == 0u,
+                "OSL homogeneous and position-dependent volumes were not distinguished");
     }
 }
 
@@ -230,6 +265,7 @@ int main() {
         check_numeric_script();
         check_script_analysis_lifetime();
         check_closure_builtins();
+        check_volume_variation();
         check_closure_domain(scene::ShaderDomain::surface, SocketType::closure);
         check_closure_domain(scene::ShaderDomain::volume, SocketType::volume_closure);
         std::cout << "OSL graph sockets, defaults, strings and closure domains passed\n";

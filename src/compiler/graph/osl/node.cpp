@@ -23,6 +23,14 @@ ShaderNodeType ScriptGraphNode::shader_node_type() const noexcept {
 
 bool ScriptGraphNode::has_spatial_varying() const noexcept { return true; }
 
+bool ScriptGraphNode::has_volume_spatial_varying() const noexcept {
+  // A pure expression over literals and fixed parameters has constant
+  // coefficients along the ray. Leave unproven inputs on the tracking path.
+  return !_analysis.uniform_expression ||
+         std::any_of(inputs.begin(), inputs.end(),
+                     [](const GraphInput &input) { return input.link != nullptr; });
+}
+
 bool ScriptGraphNode::has_attribute_dependency() const noexcept {
   return _analysis.has_getattribute || !_analysis.attribute_names.empty() ||
          _analysis.needs_uv;
