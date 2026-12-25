@@ -389,6 +389,41 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertFalse(any(path.is_relative_to(private) and
                                  not path.is_relative_to(private / "transport") for path in closure))
 
+    def test_scattering_contracts(self):
+        """Keep storage writes and graph decoding out of scattering modules."""
+        violations = []
+        values = {"render/shaders/closures/closure.h", "render/shaders/closures/parameters.h"}
+        for path, deps in self.graph.items():
+            name = relative(path)
+            surface = name.startswith("render/surfaces/")
+            volume = name.startswith("render/volumes/")
+            if surface or volume:
+                for dep in deps:
+                    target = relative(dep)
+                    if target.startswith("render/shaders/") and (
+                            volume or dep.is_relative_to(SOURCE) or
+                            (path.suffix != ".cpp" and target not in values)):
+                        violations.append(f"{name} -> {target}")
+                code = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", self.files[path])
+                if re.search(r"\bnamespace\s+psycles::render::shaders::detail\b"
+                             r"|\bClosurePool::|\bbsdf_allocate(?:_typed)?\s*\("
+                             r"|\b(?:pool|closure)\s*(?:\.|->)\s*"
+                             r"(?:set_\w+|add_weight|add_sample_weight|allocate|reset)\s*\(", code):
+                    violations.append(f"{name} owns shader state or closure writes")
+            if name in values or name == "render/shaders/closures/pool.h":
+                seen = set()
+                pending = list(deps)
+                while pending:
+                    dep = pending.pop()
+                    if dep in seen:
+                        continue
+                    seen.add(dep)
+                    target = relative(dep)
+                    if target.startswith("render/shaders/context/") or dep.is_relative_to(SOURCE):
+                        violations.append(f"{name} depends on {target}")
+                    pending.extend(self.graph[dep])
+        self.assertFalse(violations, "\n".join(violations))
+
     def test_no_reverse_dependencies(self):
         errors = []
         for path, deps in self.graph.items():
