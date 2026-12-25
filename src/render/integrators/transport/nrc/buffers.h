@@ -1,7 +1,11 @@
 #pragma once
 
-#include "transport.h"
 #include "types.h"
+
+// Luisa defines DSL operators in the global namespace. They must be
+// visible where the shared scalar/device expressions are defined.
+#include <luisa/dsl/operators.h>
+#include "transport.h"
 #include <psycles/platform/device_execution.h>
 #include "../../../schedule/memory/buffer_plan.h"
 

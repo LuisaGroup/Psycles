@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../sensors/pixel_index.h"
 #include "../transport/bidir/traversal.h"
+#include "../../sensors/pixel_index.h"
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/surface.h"
 #include "../transport/surface/partitioned_bsdf.h"

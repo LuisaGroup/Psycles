@@ -1,9 +1,10 @@
 #pragma once
 
-#include "pixel_index.h"
-
 #include <psycles/platform/fast_div.h>
+#include <luisa/dsl/operators.h>
 #include <luisa/dsl/struct.h>
+
+#include "pixel_index.h"
 
 #include <cstdint>
 

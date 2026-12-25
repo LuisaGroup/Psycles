@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Record a synthetic transport prefix, then run the production inference and
 // film and training-target kernels against immutable parameters. No scene or optimizer is involved.
+#include "../src/render/integrators/transport/nrc/buffers.h"
 #include "../src/render/integrators/transport/nrc/pass.h"
 #include "../src/render/integrators/transport/nrc/stream.h"
 #include "../src/render/schedule/memory/render_memory.h"
