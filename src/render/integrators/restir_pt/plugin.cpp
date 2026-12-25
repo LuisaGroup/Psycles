@@ -1,3 +1,4 @@
+#include "../../schedule/queues/buffer_clear.h"
 #include "../../schedule/coro/wavefront_step.h"
 #include "../../samplers/pcg.h"
 #include "../../schedule/queues/command_batch.h"
@@ -149,8 +150,9 @@ public:
     _profile = (prof_env != nullptr && prof_env[0] == '1');
 
     const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
-    _tracer.initialize(_scene, _enable_cache);
-    ensure_kernels(is_cpu);
+    _clear_counts.compile(_scene->device, _enable_cache);
+    _clear_values.compile(_scene->device, _enable_cache);
+    compile_kernels(is_cpu);
   }
 
   [[nodiscard]] core::RenderMemoryPlan
@@ -187,7 +189,7 @@ public:
     const auto deep_cap = static_cast<std::uint32_t>(shape.deep());
 
     if (is_first_batch || _accum_passes == 0u) {
-      _tracer.clear_f32(stream, b.accum_rgb, pixel_count * 3u);
+      _clear_values(stream, b.accum_rgb, pixel_count * 3u);
       _accum_passes = 0u;
       _has_prev_pass = false;
     }
@@ -288,7 +290,7 @@ public:
         const bool run_smooth_vis = d <= max_depth;
         if (run_smooth_vis) {
           batch.flush(); // order counter[2] clear after prior dispatches
-          _tracer.clear_u32(stream, b.counters.view(2u, 1u), 1u);
+          _clear_counts(stream, b.counters.view(2u, 1u), 1u);
         }
 
         batch.push((*_init_indirect_k)(b.init_walks, in_act, b.closest.trace_hits,
@@ -360,7 +362,7 @@ public:
       if (do_temporal && _reuse_kernels.temporal_prep_k && _reuse_kernels.temporal_merge_k) {
         [[maybe_unused]] auto _hp_temporal = detail::host_profile_zone("psycles.restir_pt.temporal");
         batch.flush();
-        _tracer.clear_u32(stream, b.counters, 3u);
+        _clear_counts(stream, b.counters, 3u);
         batch.push((*_reuse_kernels.temporal_prep_k)(
                        b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
                        b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
@@ -380,7 +382,7 @@ public:
                          .dispatch(x2_gs));
         }
         batch.flush(); // order counter clear after first temporal direction
-        _tracer.clear_u32(stream, b.counters, 3u);
+        _clear_counts(stream, b.counters, 3u);
         batch.push((*_reuse_kernels.temporal_prep_k)(
                        b.previous.ng_depth, b.previous.p_flags, b.previous.ns_scale,
                        b.previous.alb, b.previous.beta, b.previous.wi_bu, b.previous.ip_bv,
@@ -431,7 +433,7 @@ public:
 
         const double tl0 = _profile ? prof_stamp() : 0.0;
         batch.flush();
-        _tracer.clear_u32(stream, b.counters, 3u);
+        _clear_counts(stream, b.counters, 3u);
         batch.push((*_shift_kernels.spatial_shift_lambert_k)(
                        b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
                        b.primary.alb, b.primary.beta, b.primary.ip_bv,
@@ -529,10 +531,7 @@ public:
   }
 
 private:
-  void ensure_kernels(bool is_cpu) {
-    if (_aux_kernels.accum_k) {
-      return;
-    }
+  void compile_kernels(bool is_cpu) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
@@ -1521,7 +1520,8 @@ private:
   bool _enable_cache{true};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
-  BidirWavefrontTracer _tracer;
+  scheduler::BufferClear<luisa::uint> _clear_counts;
+  scheduler::BufferClear<float> _clear_values;
   RestirInitAuxKernels _aux_kernels;
   RestirShiftKernels _shift_kernels;
   RestirReuseKernels _reuse_kernels;

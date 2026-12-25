@@ -20,17 +20,21 @@ struct Recorder {
   unsigned read_slot{};
   unsigned capacity{};
   unsigned trace_order{};
-  unsigned clear_order{};
 
   void trace_closest(unsigned &seq, int &, int &, Counts &, unsigned slot, unsigned lanes) {
     read_slot = slot;
     capacity = lanes;
     trace_order = ++seq;
   }
-  void clear_u32(unsigned &seq, unsigned *dst, unsigned size) {
+};
+
+struct ClearOrder {
+  unsigned order{};
+
+  void operator()(unsigned &seq, unsigned *dst, unsigned size) {
     if (dst && size == 1) {
       *dst = 0;
-      clear_order = ++seq;
+      order = ++seq;
     }
   }
 };
@@ -101,13 +105,10 @@ bool check_batches(unsigned depth, bool grouped) {
   return expected == stream.groups;
 }
 
-struct TraceRecorder {
+struct ClearRecorder {
   Counts &counts;
 
-  void trace_closest(Commands &log, int &, int &, Counts &, unsigned slot, unsigned lanes) {
-    log.push_back({Op::closest, slot, lanes});
-  }
-  void clear_u32(Commands &log, unsigned *dst, unsigned size) {
+  void operator()(Commands &log, unsigned *dst, unsigned size) {
     if (!dst) {
       log.push_back({Op::clear, ~0u, size});
       return;
@@ -116,6 +117,13 @@ struct TraceRecorder {
     for (unsigned i = 0; i < size; ++i) {
       dst[i] = 0;
     }
+  }
+};
+
+struct TraceRecorder {
+
+  void trace_closest(Commands &log, int &, int &, Counts &, unsigned slot, unsigned lanes) {
+    log.push_back({Op::closest, slot, lanes});
   }
   void trace_shadow_single(Commands &log, int &, Counts &active, unsigned slot,
                            unsigned lanes, unsigned &target, unsigned parameters) {
@@ -130,10 +138,11 @@ struct TraceRecorder {
 bool check_walks(unsigned depth, unsigned lanes) {
   using namespace psycles::render::detail::scheduler;
   Counts counts{{7, 7, 13, 17}};
-  TraceRecorder tracer{counts};
+  TraceRecorder tracer;
+  ClearRecorder clear{counts};
   Commands actual, expected;
   int a{}, b{}, rays{}, hits{}, items{};
-  const ImmediateWavefront traversal{actual, tracer, a, b, rays, hits, counts};
+  const ImmediateWavefront traversal{actual, tracer, clear, a, b, rays, hits, counts};
   unsigned proposal = 0, bootstrap = 100;
   traversal.walk(1u, 1u, lanes, [&](unsigned, auto) {
     actual.push_back({Op::bounce, 0, 0});
@@ -188,12 +197,13 @@ bool check_gradient_walks(unsigned depth, unsigned lanes, bool has_sss) {
   const unsigned base_shadows = base_capacity * (has_sss ? 2 : 1);
   const unsigned shift_shadows = shift_capacity * (has_sss ? 3 : 2);
   Counts counts{};
-  TraceRecorder tracer{counts};
+  TraceRecorder tracer;
+  ClearRecorder clear{counts};
   Commands actual, expected;
   int a{}, b{}, rays{}, hits{};
-  const ImmediateWavefront traversal{actual, tracer, a, b, rays, hits, counts};
+  const ImmediateWavefront traversal{actual, tracer, clear, a, b, rays, hits, counts};
   traversal.walk(0u, depth + 1u, lanes, [&](unsigned d, auto step) {
-    tracer.clear_u32(actual, counts.view(2, 2), 2);
+    clear(actual, counts.view(2, 2), 2);
     actual.push_back({Op::base, step.input_count, step.output_count, d});
     if (has_sss) {
       actual.push_back({Op::subsurface, 3, base_capacity, step.output_count});
@@ -201,13 +211,13 @@ bool check_gradient_walks(unsigned depth, unsigned lanes, bool has_sss) {
     actual.push_back({Op::shadow, 2, base_shadows});
   });
   traversal.walk(0u, depth + 1u, 4 * lanes, [&](unsigned d, auto step) {
-    tracer.clear_u32(actual, counts.view(2, 3), 3);
+    clear(actual, counts.view(2, 3), 3);
     actual.push_back({Op::shift, step.input_count, step.output_count, d});
     if (has_sss) {
       actual.push_back({Op::subsurface, 4, shift_capacity, step.output_count});
     }
     actual.push_back({Op::shadow, 2, shift_shadows});
-    tracer.clear_u32(actual, counts.view(2, 1), 1);
+    clear(actual, counts.view(2, 1), 1);
     actual.push_back({Op::visibility, 3, shift_capacity});
     actual.push_back({Op::reconnect, 2, shift_capacity});
   });
@@ -241,15 +251,16 @@ int main() {
   int a{}, b{}, rays{}, hits{};
   for (unsigned i = 0; i < 65; ++i) {
     Recorder recorder;
+    ClearOrder clear;
     Counts counts{{7, 7, 13, 17}};
     unsigned seq = 0;
     auto step = wavefront_step(a, b, i);
-    begin_wavefront_step(step, recorder, seq, rays, hits, counts, i * 3);
+    begin_wavefront_step(step, recorder, clear, seq, rays, hits, counts, i * 3);
     auto [in, out, src, dst] = step;
     if (&in != (i % 2 ? &b : &a) || &out != (i % 2 ? &a : &b) ||
         src != i % 2 || dst != 1 - src || recorder.read_slot != src ||
         recorder.capacity != i * 3 || recorder.trace_order != 1 ||
-        recorder.clear_order != 2 || counts.slots[src] != 7 || counts.slots[dst] ||
+        clear.order != 2 || counts.slots[src] != 7 || counts.slots[dst] ||
         counts.slots[2] != 13 || counts.slots[3] != 17) {
       return 1;
     }

@@ -9,6 +9,7 @@ psycles_engine_component(ooc
     memory/ooc/instance_trace.cpp)
 
 psycles_engine_component(queues
+    queues/buffer_clear.cpp
     queues/caustics_queue.cpp
     queues/direct_light_queue.cpp
     queues/shadow_storage.cpp

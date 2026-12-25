@@ -1,3 +1,4 @@
+#include "../../schedule/queues/buffer_clear.h"
 #include "../transport/bidir/traversal.h"
 #include "buffers.h"
 #include "../../sensors/pixel_index.h"
@@ -44,8 +45,8 @@ public:
     const bool scalar = platform::execution_policy(_scene->device).is_scalar_cpu();
     const bool staged = !scalar && scheduler::uses_staged_subpath(_scheduler);
     const bool has_sss = _scene->subsurface_accel.has_value();
-    _tracer.initialize(_scene, _enable_cache, (scalar || staged)
-        ? BidirWavefrontTracer::Tasks::clear_only : BidirWavefrontTracer::Tasks::all);
+    _clear_values.compile(_scene->device, _enable_cache);
+    if (!scalar) { _clear_counts.compile(_scene->device, _enable_cache); }
     _poisson.initialize(_scene->device, _enable_cache);
     // Depth and record stride are dispatch arguments in all three modes.
     if (scalar) {
@@ -56,6 +57,7 @@ public:
       _program.emplace();
       gdpt::compile_walks(*_program, exec_cfg, _scene, _camera_projection, _light_meta, has_sss);
     } else {
+      _tracer.compile_closest(_scene, _enable_cache);
       compile_queued(has_sss);
     }
   }
@@ -86,9 +88,9 @@ public:
     auto &b = _buffers;
     const bool grew = b.reserve(_scene->device, shape);
     if (is_first_batch || grew || _accum_samples == 0u) {
-      _tracer.clear_f32(stream, b.primal, pixel_count * 3u);
-      _tracer.clear_f32(stream, b.gx, pixel_count * 3u);
-      _tracer.clear_f32(stream, b.gy, pixel_count * 3u);
+      _clear_values(stream, b.primal, pixel_count * 3u);
+      _clear_values(stream, b.gx, pixel_count * 3u);
+      _clear_values(stream, b.gy, pixel_count * 3u);
       _accum_samples = 0u;
     }
 
@@ -128,15 +130,15 @@ private:
         const std::uint32_t num_shift = num_base * kGdptNeighborCount;
 
         // Clear per-wave scratch buffers
-        _tracer.clear_f32(stream, b.base_nee_replay_rgb, num_base * stride_d * 3u);
+        _clear_values(stream, b.base_nee_replay_rgb, num_base * stride_d * 3u);
         if (has_sss) {
-          _tracer.clear_f32(stream, b.base_sss_nee_rgb, num_base * stride_d * 3u);
+          _clear_values(stream, b.base_sss_nee_rgb, num_base * stride_d * 3u);
         } else {
-          _tracer.clear_f32(stream, b.base_sss_nee_rgb, 3u);
+          _clear_values(stream, b.base_sss_nee_rgb, 3u);
         }
-        _tracer.clear_u32(stream, b.base_rc_nee_vis, num_base);
-        _tracer.clear_f32(stream, b.rc_L_deeper, num_base * 3u);
-        _tracer.clear_f32(stream, b.rc_base_C_deeper, num_base * 3u);
+        _clear_counts(stream, b.base_rc_nee_vis, num_base);
+        _clear_values(stream, b.rc_L_deeper, num_base * 3u);
+        _clear_values(stream, b.rc_base_C_deeper, num_base * 3u);
 
         if (_program) {
           const auto launch = [&](std::uint32_t count, std::uint32_t shifted) {
@@ -153,10 +155,10 @@ private:
         }
 
         const scheduler::ImmediateWavefront traversal{
-            stream, _tracer, b.closest.active_a, b.closest.active_b,
+            stream, _tracer, _clear_counts, b.closest.active_a, b.closest.active_b,
             b.closest.trace_rays, b.closest.trace_hits, b.counters};
         // Phase 1: Base path wavefront
-        _tracer.clear_u32(stream, b.counters, 5u);
+        _clear_counts(stream, b.counters, 5u);
         stream << (*_base_init_k)(b.base_walks, b.base_recs, b.rc_recs,
                                   b.closest.active_a, b.closest.trace_rays, b.counters,
                                   dispatch.parameters, cam_params,
@@ -166,7 +168,7 @@ private:
 
         traversal.walk(0u, stride_d, num_base, [&](std::uint32_t d, auto step) {
           auto [in_idx, out_idx, in_cnt_off, out_cnt_off] = step;
-          _tracer.clear_u32(stream, b.counters.view(2u, 2u), 2u);
+          _clear_counts(stream, b.counters.view(2u, 2u), 2u);
           stream << (*_base_bounce_k)(b.base_walks, b.base_recs, b.rc_recs,
                                       b.rc_L_deeper, b.rc_base_C_deeper, b.primal,
                                       in_idx, b.closest.trace_hits, out_idx, b.closest.trace_rays,
@@ -191,7 +193,7 @@ private:
         });
 
         // Phase 2: 4-neighbor hybrid shift wavefront
-        _tracer.clear_u32(stream, b.counters, 5u);
+        _clear_counts(stream, b.counters, 5u);
         stream << (*_shift_init_k)(b.shift_walks, b.closest.active_a, b.closest.trace_rays, b.counters,
                                    dispatch.parameters, cam_params,
                                    p_off, p_cnt, sample_first,
@@ -200,7 +202,7 @@ private:
 
         traversal.walk(0u, stride_d, num_shift, [&](std::uint32_t d, auto step) {
           auto [in_idx, out_idx, in_cnt_off, out_cnt_off] = step;
-          _tracer.clear_u32(stream, b.counters.view(2u, 3u), 3u);
+          _clear_counts(stream, b.counters.view(2u, 3u), 3u);
           stream << (*_shift_bounce_k)(b.shift_walks, b.base_recs, b.base_nee_replay_rgb,
                                        b.base_sss_nee_rgb,
                                        b.rc_recs, b.base_rc_nee_vis, b.rc_base_C_deeper,
@@ -224,7 +226,7 @@ private:
           stream << (*_grad_shadow_k)(b.grad_shadows, b.counters, 2u, grad_shadow_cap,
                                       b.gx, b.gy)
                         .dispatch(grad_shadow_cap);
-          _tracer.clear_u32(stream, b.counters.view(2u, 1u), 1u);
+          _clear_counts(stream, b.counters.view(2u, 1u), 1u);
           stream << (*_rc_vis_k)(b.rc_vis_items, b.counters, 3u, 2u, rc_vis_cap,
                                  b.rc_vis_passed, b.rc_recs, b.base_rc_nee_vis,
                                  b.rc_base_C_deeper, b.gx, b.gy)
@@ -525,6 +527,8 @@ private:
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   BidirWavefrontTracer _tracer;
+  scheduler::BufferClear<luisa::uint> _clear_counts;
+  scheduler::BufferClear<float> _clear_values;
   GdptPoissonSolver _poisson;
 
   std::uint32_t _accum_samples{0u};

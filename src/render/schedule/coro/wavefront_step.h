@@ -40,22 +40,23 @@ void record_wavefront_steps(Queue &a, Queue &b, WavefrontRange range, Record &&r
 
 // Immediate streams only. Batched dispatches perform the same two operations
 // while constructing a command list.
-template<typename Queue, typename Tracer, typename Stream, typename Rays,
+template<typename Queue, typename Tracer, typename Clear, typename Stream, typename Rays,
          typename Hits, typename Counters>
-void begin_wavefront_step(WavefrontStep<Queue> step, Tracer &tracer, Stream &stream,
+void begin_wavefront_step(WavefrontStep<Queue> step, Tracer &tracer, Clear &clear, Stream &stream,
                           Rays &rays, Hits &hits, Counters &counts, std::uint32_t capacity) {
   tracer.trace_closest(stream, rays, hits, counts, step.input_count, capacity);
-  tracer.clear_u32(stream, counts.view(step.output_count, 1u), 1u);
+  clear(stream, counts.view(step.output_count, 1u), 1u);
 }
 
 // Host recorder for one stream. The shade continuation emits commands now,
 // so its references never need to outlive the call. No waits or readbacks
 // between bounces. The caller owns any barriers between distinct walks.
-template<typename Stream, typename Tracer, typename Queue, typename Rays,
+template<typename Stream, typename Tracer, typename Clear, typename Queue, typename Rays,
          typename Hits, typename Counters>
 struct ImmediateWavefront {
   Stream &stream;
   Tracer &tracer;
+  Clear &clear;
   Queue &a;
   Queue &b;
   Rays &rays;
@@ -67,7 +68,7 @@ struct ImmediateWavefront {
   void walk(std::uint32_t first_depth, std::uint32_t end_depth,
             std::uint32_t capacity, Shade &&shade) const {
     record_wavefront_steps(a, b, {first_depth, end_depth}, [&](auto depth, auto step) {
-      begin_wavefront_step(step, tracer, stream, rays, hits, counts, capacity);
+      begin_wavefront_step(step, tracer, clear, stream, rays, hits, counts, capacity);
       shade(depth, step);
     });
   }
@@ -77,7 +78,7 @@ struct ImmediateWavefront {
   template<typename Items, typename Target, typename Parameters, typename Emit>
   void shadows(Items &items, std::uint32_t slot, std::uint32_t capacity,
                Target &target, const Parameters &parameters, Emit &&emit) const {
-    tracer.clear_u32(stream, counts.view(slot, 1u), 1u);
+    clear(stream, counts.view(slot, 1u), 1u);
     emit();
     tracer.trace_shadow_single(stream, items, counts, slot, capacity, target, parameters);
   }

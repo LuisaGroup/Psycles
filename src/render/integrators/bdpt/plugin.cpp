@@ -1,3 +1,4 @@
+#include "../../schedule/queues/buffer_clear.h"
 #include "../transport/bidir/connections.h"
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/walk.h"
@@ -56,9 +57,15 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)},
         _execution{select_execution(_scene->device, exec_cfg.scheduler)} {
-    if (_execution == bdpt::Execution::staged) {
-      _walk_program.emplace();
-      bdpt::compile_walks(*_walk_program, exec_cfg, _scene, _camera_projection, _light_meta);
+    _clear_values.compile(_scene->device, _enable_cache);
+    if (_execution != bdpt::Execution::scalar) {
+      _tracer.compile_shadow(_scene, _enable_cache);
+      if (_execution == bdpt::Execution::staged) {
+        _walk_program.emplace();
+        bdpt::compile_walks(*_walk_program, exec_cfg, _scene, _camera_projection, _light_meta);
+      } else {
+        _tracer.compile_closest(_scene, _enable_cache);
+      }
     }
   }
 
@@ -66,11 +73,8 @@ public:
     const auto depth = subpath_depth(max_bounces);
     if (_prepared_depth == depth) { return; }
     if (_execution == bdpt::Execution::scalar) {
-      _tracer.initialize(_scene, _enable_cache, BidirWavefrontTracer::Tasks::clear_only);
       compile_cpu_kernels(depth);
     } else {
-      _tracer.initialize(_scene, _enable_cache, _walk_program
-          ? BidirWavefrontTracer::Tasks::shadows : BidirWavefrontTracer::Tasks::all);
       compile_kernels(depth);
     }
     _prepared_depth = depth;
@@ -96,7 +100,7 @@ public:
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
 
     if (_execution == bdpt::Execution::scalar) {
-      _tracer.clear_f32(stream, _buffers.splat_rgb, pixel_count * 3u);
+      _clear_values(stream, _buffers.splat_rgb, pixel_count * 3u);
       stream << (*_cpu_mega_k)(_buffers.splat_rgb, dispatch.combined, dispatch.sample_count,
                                dispatch.parameters, cam_params,
                                pixel_count, dispatch.sample_first, total_samples, max_verts)
@@ -108,8 +112,8 @@ public:
 
     const auto shadow_cap = shape.shadows();
 
-    _tracer.clear_f32(stream, _buffers.cam_rgb, pixel_count * 3u);
-    _tracer.clear_f32(stream, _buffers.splat_rgb, pixel_count * 3u);
+    _clear_values(stream, _buffers.cam_rgb, pixel_count * 3u);
+    _clear_values(stream, _buffers.splat_rgb, pixel_count * 3u);
 
     scheduler::CommandBatch batch{stream, luisa::compute::CommandList{}};
     shape.waves.record(dispatch.sample_first, [&](scheduler::SampleWaves::Wave wave) {
@@ -593,6 +597,7 @@ private:
   bdpt::Execution _execution;
   bdpt::Buffers _buffers;
   BidirWavefrontTracer _tracer;
+  scheduler::BufferClear<float> _clear_values;
   std::optional<bdpt::WalkProgram> _walk_program;
 
   std::optional<Shader1D<

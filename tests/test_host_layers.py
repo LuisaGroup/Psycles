@@ -299,7 +299,7 @@ class ModuleBoundaries(unittest.TestCase):
     def test_subpath_kernel_preparation(self):
         # Dispatch may grow scratch buffers but must not record shaders.
         root = SOURCE / "render/integrators"
-        for family in ("bdpt", "mmlt", "pssmlt", "veach_mlt", "gdpt"):
+        for family in ("bdpt", "mmlt", "pssmlt", "veach_mlt", "gdpt", "restir_pt"):
             plugin = (root / family / "plugin.cpp").read_text(encoding="utf-8")
             body = plugin.split("  void render(", 1)[1].split("\n  }", 1)[0]
             self.assertNotRegex(body, r"\b(?:compile\w*|ensure_\w*kernel\w*|initialize)\s*\(", family)

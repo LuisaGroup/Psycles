@@ -1,3 +1,4 @@
+#include "../../schedule/queues/buffer_clear.h"
 #include "../../schedule/coro/wavefront_step.h"
 #include "../../samplers/pcg.h"
 #include "program.h"
@@ -40,7 +41,9 @@ public:
       _program.emplace();
       pssmlt::compile_walk(*_program, exec_cfg, _scene, _camera_projection, _light_meta, _int_cfg);
     } else {
-      _tracer.initialize(_scene, _enable_cache);
+      _clear_counts.compile(_scene->device, _enable_cache);
+      _tracer.compile_closest(_scene, _enable_cache);
+      _tracer.compile_shadow(_scene, _enable_cache);
     }
     compile_kernels(platform::execution_policy(_scene->device).is_scalar_cpu());
   }
@@ -78,9 +81,9 @@ public:
       }
       auto &queue = storage.closest;
       const scheduler::ImmediateWavefront traversal{
-          stream, _tracer, queue.active_a, queue.active_b,
+          stream, _tracer, _clear_counts, queue.active_a, queue.active_b,
           queue.trace_rays, queue.trace_hits, storage.counters};
-      _tracer.clear_u32(stream, storage.counters, 4u);
+      _clear_counts(stream, storage.counters, 4u);
       stream << (*_start_k)(storage.pss_buffer, storage.chain_states, storage.chain_seeds,
                             storage.walk_states, storage.prop_L, queue.active_a, queue.trace_rays,
                             storage.counters, cam_params, lanes, phase, offset, batch_seed)
@@ -282,6 +285,7 @@ private:
   pssmlt::Storage _buffers;
   std::optional<pssmlt::WalkProgram> _program;
   BidirWavefrontTracer _tracer;
+  scheduler::BufferClear<luisa::uint> _clear_counts;
 
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<luisa::uint>,

@@ -3,10 +3,12 @@
 #include "../src/render/integrators/transport/photon/buffers.h"
 #include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/render_memory.h"
+#include "../src/render/schedule/queues/buffer_clear.h"
 #include "../src/render/schedule/queues/direct_light_storage.h"
 
 #include <luisa/runtime/context.h>
 
+#include <array>
 #include <iostream>
 #include <stdexcept>
 
@@ -21,6 +23,25 @@ using render::RenderMemoryRequest;
 
 void require(bool ok, const char *what) {
   if (!ok) { throw std::runtime_error{what}; }
+}
+
+template<typename T>
+void check_buffer_clear(Device &device) {
+  auto stream = device.create_stream();
+  impl::scheduler::BufferClear<T> clear;
+  clear.compile(device, true);
+  // Overrun both block sizes by one and retain guards on either side.
+  std::array<T, 141u> values;
+  values.fill(T{17});
+  auto buffer = device.create_buffer<T>(values.size());
+  stream << buffer.copy_from(values.data());
+  clear(stream, buffer.view(), 0u);
+  clear(stream, buffer.view(3u, 135u), 129u);
+  stream << buffer.copy_to(values.data()) << luisa::compute::synchronize();
+  for (std::size_t i = 0u; i < values.size(); ++i) {
+    const T expected = i >= 3u && i < 132u ? T{} : T{17};
+    require(values[i] == expected, "Queue clear changed the wrong range");
+  }
 }
 
 void check_dispatch_bindings(Device &device) {
@@ -354,6 +375,8 @@ void check_sppm(Device &device) {
 int main(int argc, char **argv) try {
   luisa::compute::Context context{argv[0]};
   auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
+  check_buffer_clear<luisa::uint>(device);
+  check_buffer_clear<float>(device);
   check_dispatch_bindings(device);
   check_gdpt(device);
   check_restir(device);

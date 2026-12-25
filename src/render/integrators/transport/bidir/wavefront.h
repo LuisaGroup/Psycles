@@ -176,17 +176,12 @@ inline void wf_enqueue_shadow(
   };
 }
 
-// Shared traversal and clear kernels. Opaque shadows need no SVM program.
+// Compile each traversal during runner construction only if that task
+// is dispatched separately from the selected walk.
 class BidirWavefrontTracer {
 public:
-  BidirWavefrontTracer() = default;
-
-  enum class Tasks { all, shadows, clear_only };
-  void initialize(std::shared_ptr<SceneData> scene, bool enable_cache = true,
-                  Tasks tasks = Tasks::all);
-
-  void clear_u32(Stream &stream, BufferView<luisa::uint> buf, std::uint32_t count);
-  void clear_f32(Stream &stream, BufferView<float> buf, std::uint32_t count);
+  void compile_closest(const std::shared_ptr<SceneData> &scene, bool enable_cache);
+  void compile_shadow(const std::shared_ptr<SceneData> &scene, bool enable_cache);
 
   void trace_closest(Stream &stream,
                      const Buffer<WfTraceRayGpu> &rays,
@@ -213,16 +208,12 @@ public:
   }
 
 private:
-  std::shared_ptr<SceneData> _scene;
-  bool _initialized{false};
   std::optional<Shader1D<
       Buffer<WfTraceRayGpu>, Buffer<WfTraceHitGpu>,
       Buffer<luisa::uint>, std::uint32_t, std::uint32_t>> _trace_closest_kernel;
   std::optional<Shader1D<
       Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
       Buffer<float>, Buffer<float>, RenderKernelParameters>> _trace_shadow_kernel;
-  std::optional<Shader1D<Buffer<luisa::uint>, std::uint32_t>> _clear_u32_kernel;
-  std::optional<Shader1D<Buffer<float>, std::uint32_t>> _clear_f32_kernel;
 };
 
 } // namespace psycles::render::detail::bidir

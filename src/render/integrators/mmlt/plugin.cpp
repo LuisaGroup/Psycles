@@ -1,3 +1,4 @@
+#include "../../schedule/queues/buffer_clear.h"
 #include "../../schedule/coro/wavefront_step.h"
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/wavefront_connect.h"
@@ -41,9 +42,12 @@ public:
         scheduler::SubpathMode::queued) {
       _program.emplace();
       mmlt::compile_walks(*_program, exec_cfg, _scene, _camera_projection, _light_meta, _int_cfg);
+    } else {
+      _tracer.compile_closest(_scene, _enable_cache);
     }
-    _tracer.initialize(_scene, _enable_cache, _program
-        ? BidirWavefrontTracer::Tasks::shadows : BidirWavefrontTracer::Tasks::all);
+    _tracer.compile_shadow(_scene, _enable_cache);
+    _clear_counts.compile(_scene->device, _enable_cache);
+    _clear_values.compile(_scene->device, _enable_cache);
   }
 
   void prepare_depth(std::uint32_t max_bounces) override {
@@ -82,7 +86,7 @@ public:
         samplers::pcg::hash(dispatch.parameters.seed ^ (dispatch.sample_first * 0x85ebca6bu + 31u));
 
     const scheduler::ImmediateWavefront traversal{
-        stream, _tracer, queue.active_a, queue.active_b, queue.trace_rays, queue.trace_hits, _buffers.counters};
+        stream, _tracer, _clear_counts, queue.active_a, queue.active_b, queue.trace_rays, queue.trace_hits, _buffers.counters};
     auto walk = [&](std::uint32_t lanes, bool camera, std::uint32_t phase, std::uint32_t offset) {
       auto &vertices = camera ? paths.cam_verts : paths.light_verts;
       auto &counts = camera ? paths.cam_counts : paths.light_counts;
@@ -95,7 +99,7 @@ public:
       }
       auto &init = camera ? _init_cam_k : _init_light_k;
       auto &step = camera ? _walk_cam_k : _walk_light_k;
-      _tracer.clear_u32(stream, _buffers.counters, 4u);
+      _clear_counts(stream, _buffers.counters, 4u);
       stream << (*init)(_buffers.pss_buffer, _buffers.chain_states,
                         _buffers.chain_seeds, paths.chain_depths, vertices, counts,
                         _buffers.walk_states, queue.active_a, queue.trace_rays, _buffers.counters,
@@ -118,7 +122,7 @@ public:
     const std::size_t boot_w_count = static_cast<std::size_t>(n_boot) * num_depths;
     for (std::uint32_t off = 0u; off < n_boot; off += boot_tile) {
       const std::uint32_t cnt = std::min(boot_tile, n_boot - off);
-      _tracer.clear_f32(stream, paths.boot_L, cnt * num_depths * 3u);
+      _clear_values(stream, paths.boot_L, cnt * num_depths * 3u);
 
       walk_pair(cnt, 0u, off);
 
@@ -196,7 +200,7 @@ public:
     }
 
     // 2. Initialize chains via replay
-    _tracer.clear_f32(stream, _buffers.prop_L, num_chains * 3u);
+    _clear_values(stream, _buffers.prop_L, num_chains * 3u);
     stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(init_seeds.data())
            << paths.chain_depths.view(0u, num_chains).copy_from(init_depths.data());
     walk_pair(num_chains, 1u, 0u);
@@ -211,7 +215,7 @@ public:
 
     // 3. Metropolis mutations
     for (std::uint64_t m = 0u; m < n_mut_per_chain; ++m) {
-      _tracer.clear_f32(stream, _buffers.prop_L, num_chains * 3u);
+      _clear_values(stream, _buffers.prop_L, num_chains * 3u);
       walk_pair(num_chains, 2u, 0u);
       traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
         stream << (*_connect_chain_k)(_buffers.pss_buffer, _buffers.chain_states, paths.cam_verts, paths.cam_counts,
@@ -513,6 +517,8 @@ private:
   mmlt::Storage _buffers;
   std::optional<mmlt::WalkProgram> _program;
   BidirWavefrontTracer _tracer;
+  scheduler::BufferClear<luisa::uint> _clear_counts;
+  scheduler::BufferClear<float> _clear_values;
 
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<luisa::uint>, Buffer<luisa::uint>,
