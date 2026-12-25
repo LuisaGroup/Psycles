@@ -58,6 +58,8 @@ memory planning and execution examples.
   headers and quoted relative includes for private ones. Keep headers
   independently compilable and acyclic. Move users with an interface change.
   Remove obsolete forwarding headers, unused factories and duplicate helpers.
+  Expose one canonical namespaced CMake target per library. Link the engine and
+  each adapter directly. Move build and package consumers with a target rename.
 - Prefer named values, constrained templates and typed payloads. Keep resource
   ownership explicit. Use RAII for handles and temporary state. A non-owning
   view needs a lifetime that covers its last asynchronous consumer.

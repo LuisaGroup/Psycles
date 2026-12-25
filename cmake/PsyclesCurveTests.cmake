@@ -20,7 +20,7 @@ add_executable(
     tests/test_curve_geometry_upload.cpp)
 target_link_libraries(
     psycles_curve_geometry_upload_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_curve_geometry_upload_tests
     PRIVATE cxx_std_20)
@@ -35,7 +35,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_scene_traversal.cpp
     TEST_STEM
         luisa_scene_traversal
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 
 # Run the same traversal and reordered coroutine-edge assertions with local
 # hit storage as well as the invocation-indexed SoA used by the default case.

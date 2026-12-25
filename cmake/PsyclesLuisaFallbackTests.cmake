@@ -154,7 +154,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_area_light_forward.cpp)
     target_link_libraries(
         psycles_luisa_area_light_forward_tests
-        PRIVATE Psycles::luisa_runtime)
+        PRIVATE Psycles::engine)
     target_compile_features(
         psycles_luisa_area_light_forward_tests
         PRIVATE cxx_std_20)
@@ -197,7 +197,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_emissive_triangle_forward_pdf.cpp)
     target_link_libraries(
         psycles_luisa_emissive_triangle_forward_pdf_tests
-        PRIVATE Psycles::luisa_runtime)
+        PRIVATE Psycles::engine)
     target_compile_features(
         psycles_luisa_emissive_triangle_forward_pdf_tests
         PRIVATE cxx_std_20)
@@ -240,7 +240,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_volume_path.cpp)
     target_link_libraries(
         psycles_luisa_volume_path_tests
-        PRIVATE Psycles::luisa_runtime)
+        PRIVATE Psycles::engine)
     target_compile_features(
         psycles_luisa_volume_path_tests
         PRIVATE cxx_std_20)
@@ -297,7 +297,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_volume_shadow_guard.cpp)
     target_link_libraries(
         psycles_luisa_volume_shadow_guard_tests
-        PRIVATE Psycles::luisa_runtime)
+        PRIVATE Psycles::engine)
     target_compile_features(
         psycles_luisa_volume_shadow_guard_tests
         PRIVATE cxx_std_20)
@@ -340,7 +340,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_volume_triangle.cpp)
     target_link_libraries(
         psycles_luisa_volume_triangle_tests
-        PRIVATE Psycles::luisa_runtime)
+        PRIVATE Psycles::engine)
     target_compile_features(
         psycles_luisa_volume_triangle_tests
         PRIVATE cxx_std_20)
@@ -383,7 +383,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_volume_environment.cpp)
     target_link_libraries(
         psycles_luisa_volume_environment_tests
-        PRIVATE Psycles::luisa_runtime)
+        PRIVATE Psycles::engine)
     target_compile_features(
         psycles_luisa_volume_environment_tests
         PRIVATE cxx_std_20)
@@ -557,7 +557,7 @@ if(TARGET luisa-compute-backend-fallback)
         tests/test_luisa_background_sampling.cpp)
     target_link_libraries(
         psycles_luisa_background_sampling_tests
-        PRIVATE Psycles::luisa_runtime)
+        PRIVATE Psycles::engine)
     target_compile_features(
         psycles_luisa_background_sampling_tests
         PRIVATE cxx_std_20)

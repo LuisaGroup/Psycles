@@ -1106,7 +1106,7 @@ int main(int argc,char **argv) try {
         check_asset(fs::absolute(argv[2]),std::uint32_t(std::stoul(argv[3])));
         return 0;
     }
-    expect(argc==2,"usage: psycles_frontend_pbrt_tests <entry.pbrt>");
+    expect(argc==2,"usage: psycles_bridge_pbrt_tests <entry.pbrt>");
     nested(fs::absolute(argv[1]));
     compound_lens(fs::absolute(argv[1]).parent_path().parent_path()/"realistic.pbrt");
     extended_lens(fs::absolute(argv[1]).parent_path().parent_path());

@@ -28,7 +28,8 @@ when changing rendering behavior.
   an independent test. Keep first-party files within 2,000 lines.
 - Add plugins through the host registry and the category CMake target.
   Preserve the public C ABI, serialized values, bridge inputs and CLI keys.
-  Keep format-specific names and aliases at the adapter boundary.
+  Keep format-specific mappings in adapters. Migrate callers and remove old
+  aliases, wrappers and link targets in the same change.
 - Put shared path behavior in `render/integrators/transport`. Give scheduling,
   tiling, queues, replay and allocation policy to `render/schedule`. Use the
   same typed buffer list for planning and allocation. Count retained buffers

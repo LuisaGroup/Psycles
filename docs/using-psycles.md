@@ -17,8 +17,8 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPSYCLES_ENABLE_LUISA_METAL=OFF -DPSYCLES_ENABLE_LUISA_METAL4=OFF \
   -DPSYCLES_ENABLE_LUISA_SIMD=OFF
 cmake --build build --parallel 2 --target psycles_render_pbrt_scene \
-  psycles_frontend_pbrt_tests psycles_pbrt_material_tests
-ctest --test-dir build -R '^frontend_pbrt(_materials)?$' --output-on-failure -j1
+  psycles_bridge_pbrt_tests psycles_pbrt_material_tests
+ctest --test-dir build -R '^psycles.bridge_pbrt(_materials)?$' --output-on-failure -j1
 build/bin/psycles_render_pbrt_scene tests/fixtures/pbrt/gbuffer.pbrt \
   --backend fallback --scheduler megakernel --spectrum hero4 --gbuffer \
   --spp 64 --seed 17 --report report.json --exr linear.exr --png preview.png

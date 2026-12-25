@@ -1,6 +1,6 @@
 # Native PBRT-v4 input
 
-`Psycles::frontend_pbrt` reads a PBRT source file and its dependencies into a shared `SceneDatabase`. A separate inspection executable uses the same loader as the full path tracer. Loading does not run PBRT, invoke another DCC, export a scene or rewrite source assets.
+`Psycles::bridge_pbrt` reads a PBRT source file and its dependencies into a shared `SceneDatabase`. A separate inspection executable uses the same loader as the full path tracer. Loading does not run PBRT, invoke another DCC, export a scene or rewrite source assets.
 
 ## Build
 
@@ -8,8 +8,8 @@ Use the same generator, dependency prefix, C++20 toolchain and LuisaCompute chec
 
 ```sh
 cmake -S . -B build-pbrt -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSYCLES_BUILD_TESTS=ON -DPSYCLES_BUILD_APPS=ON -DPSYCLES_ENABLE_OPENIMAGEIO=ON -DPSYCLES_ENABLE_OCIO=ON -DPSYCLES_ENABLE_LUISA=ON -DPSYCLES_ENABLE_LUISA_FALLBACK=ON -DPSYCLES_ENABLE_LUISA_VULKAN=ON -DPSYCLES_ENABLE_USD=OFF -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF
-cmake --build build-pbrt --target psycles_pbrt_inspect psycles_frontend_pbrt_tests psycles_render_pbrt_scene
-ctest --test-dir build-pbrt -R '^frontend_pbrt$' --output-on-failure
+cmake --build build-pbrt --target psycles_pbrt_inspect psycles_bridge_pbrt_tests psycles_render_pbrt_scene
+ctest --test-dir build-pbrt -R '^psycles.bridge_pbrt$' --output-on-failure
 ```
 
 OpenImageIO supplies texture and EXR support. Compressed sources need zlib. NanoVDB inputs need zlib and headers providing `nanovdb/util/IO.h`. If necessary pass `-DPSYCLES_PBRT_NANOVDB_INCLUDE_DIR=/path/to/include`. The upstream PBRT source tree is only used for reference tools and comparisons. No PBRT libraries are linked into the product.

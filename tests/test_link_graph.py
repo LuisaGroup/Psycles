@@ -58,8 +58,8 @@ def check(build, config, engine, headless, osl=True):
         "psycles_host_lenses", "psycles_lens_io", "psycles_host_sensors",
         "psycles_host_lights", "psycles_host_samplers", "psycles_contract"} | utility
     if "psycles_pbrt_inspect" in by_name:
-        verify("psycles_pbrt_inspect", {"psycles_frontend_pbrt"},
-               shared | {"psycles_frontend_pbrt"})
+        verify("psycles_pbrt_inspect", {"psycles_bridge_pbrt"},
+               shared | {"psycles_bridge_pbrt"})
     lenses = {"psycles_host_lenses", "psycles_lens_io"}
     verify("psycles_lens_calibration_tests", lenses, lenses)
     sensors = core | {"psycles_host_sensors"}
@@ -70,13 +70,14 @@ def check(build, config, engine, headless, osl=True):
         verify(test, {"psycles_host_lights"}, {"psycles_host_lights"})
     verify("psycles_light_distribution_tests", {"psycles_host_lights", "psycles_compiler"},
            compiler | utility | {"psycles_host_lights"})
-    graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
+    graph = {"psycles_bridge_cycles"}
     usd_graph = {"psycles_usd_graph"}
     registry = {"psycles_bridge_registry"} | usd_graph
+    verify("psycles_bridge_cycles_link_tests", graph | compiler, compiler | utility | graph)
     verify("psycles_usd_graph", {"psycles_contract"}, shared)
     verify("psycles_bridge_registry", usd_graph, shared | usd_graph)
-    verify("psycles_shader_frontends_tests", graph | registry, shared | graph | registry)
-    verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)
+    verify("psycles_shader_frontends_tests", graph | registry, shared | compiler | graph | registry)
+    verify("psycles_tests", graph | compiler, compiler | utility | graph)
     # Imported targets are absent from the file API. CMake checks their
     # static type. A locally compiled yyjson must be an actual static archive.
     json_lib = {"psycles_yyjson"} & by_name.keys()
@@ -87,8 +88,8 @@ def check(build, config, engine, headless, osl=True):
         verify("psycles_yyjson", set(), set())
     smaray = {"psycles_bridge_smaray"} | json_lib
     verify("psycles_bridge_smaray_tests", smaray, shared | smaray)
-    if "psycles_frontend_blender" in by_name:
-        importer = {"psycles_frontend_blender", "psycles_cycles_graph_objects"} | json_lib
+    if "psycles_bridge_blender_import" in by_name:
+        importer = {"psycles_bridge_blender_import"} | json_lib
         if "psycles_pbrt_inspect" in by_name:
             writers = {"psycles_blender_diagnostics"} | json_lib
             verify("psycles_blender_diagnostics", json_lib, json_lib)
@@ -99,16 +100,13 @@ def check(build, config, engine, headless, osl=True):
                          "psycles_blender_attribute_import_tests", "psycles_blender_curve_import_tests"})
         for name in sorted(adapters):
             verify(name, importer, shared | importer)
-    if "psycles_usd_import_objects" in by_name:
-        usd = shared | usd_graph | {"psycles_usd_import_objects"}
-        verify("psycles_usd_import_objects", {"psycles_contract"} | usd_graph, usd)
-        reader = ("psycles_bridge_usd_import" if "psycles_bridge_hydra" in by_name
-                  else "psycles_frontend_usd")
-        verify(reader, {"psycles_usd_import_objects"}, usd)
+    reader = "psycles_bridge_usd_import"
+    if reader in by_name:
+        usd = shared | usd_graph
+        verify(reader, {"psycles_contract"} | usd_graph, usd)
         if "psycles_bridge_hydra" in by_name:
-            verify("psycles_bridge_hydra", {"psycles_contract"}, shared)
-            verify("psycles_frontend_usd", {"psycles_bridge_hydra", "psycles_usd_import_objects"},
-                   usd | {"psycles_bridge_hydra"})
+            verify("psycles_bridge_hydra", scene, scene)
+            verify("psycles_public_headers_tests", {"psycles_bridge_hydra"}, scene | {"psycles_bridge_hydra"})
     if engine:
         # Both consumers of the DSL archive must share one recording owner.
         device_core = {"psycles_device_core_objects"}
@@ -182,22 +180,21 @@ def check(build, config, engine, headless, osl=True):
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
         if "psycles_pbrt_inspect" in by_name:
             app = runtime | {"psycles_engine"}
-            for name, bridge in (("pbrt", {"psycles_frontend_pbrt"}), ("sms", smaray)):
+            for name, bridge in (("pbrt", {"psycles_bridge_pbrt"}), ("sms", smaray)):
                 verify(f"psycles_render_{name}_scene", bridge | {"psycles_engine"},
                        app | bridge, True)
-            if "psycles_frontend_blender" in by_name:
+            if "psycles_bridge_blender_import" in by_name:
                 verify("psycles_render_blender_scene", importer | writers | {"psycles_engine"},
                        app | importer | writers, True)
-            if "psycles_usd_import_objects" in by_name:
+            if reader in by_name:
                 verify("psycles_render_usd_scene", {reader, "psycles_engine"},
                        app | usd | {reader}, True)
-        if headless:
-            compat = {"psycles_engine"} | graph
-            verify("psycles_runtime_link_tests", compat, runtime | compat, True)
+        verify("psycles_luisa_scene_delta_tests", {"psycles_engine"},
+               runtime | {"psycles_engine"}, True)
     elif {"psycles_dsl_pch", "psycles_platform", "psycles_device_core_objects", "psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
         raise ValueError("Device targets in a host-only configuration")
     if headless:
-        unexpected = {"psycles_frontend_blender", "psycles_frontend_usd", "psycles_blender",
+        unexpected = {"psycles_bridge_blender_import", "psycles_bridge_usd_import", "psycles_bridge_hydra", "psycles_blender",
                       "psycles_render_blender_scene", "psycles_render_usd_scene"} & by_name.keys()
         if unexpected:
             raise ValueError(f"Unexpected headless targets {sorted(unexpected)}")

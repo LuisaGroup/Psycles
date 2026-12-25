@@ -91,7 +91,7 @@ cmake -S . -B build -G Ninja
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `PSYCLES_ENABLE_OPENIMAGEIO` | `ON` | Multilayer OpenEXR output support (`ViewLayer.<pass>.<component>`) |
-| `PSYCLES_ENABLE_LUISA` | `ON` | Build the LuisaCompute DSL compiler and runtime renderer (`psycles_luisa`, `psycles_luisa_runtime`) |
+| `PSYCLES_ENABLE_LUISA` | `ON` | Build the LuisaCompute DSL compiler and runtime renderer (`psycles_luisa`, `psycles_engine`) |
 | `PSYCLES_PRECOMPILE_DSL` | `ON` with clang-cl | Share one private Luisa syntax header across renderer object libraries. Host-only targets and standalone header checks stay independent. Set `CMAKE_DISABLE_PRECOMPILE_HEADERS=ON` to disable all PCH use. |
 | `PSYCLES_ENABLE_LUISA_FALLBACK` | `ON` | Build LLVM/Embree scalar CPU backend (`fallback`) |
 | `PSYCLES_ENABLE_LUISA_SIMD` | `OFF` | Build LLVM/Embree W8 packet-vectorized CPU backend (`simd`) |
@@ -101,7 +101,7 @@ cmake -S . -B build -G Ninja
 | `LUISA_COMPUTE_ENABLE_VK_XIR_SPIRV` | `ON` | Use LuisaCompute native XIR-to-SPIR-V instead of DXC for `vk` |
 | `PSYCLES_ENABLE_LUISA_METAL` | `ON` on Apple | Build Apple Metal backend |
 | `PSYCLES_ENABLE_LUISA_METAL4` | `OFF` | Build Apple Metal 4 AIR backend |
-| `PSYCLES_ENABLE_USD` | `ON` | Build USD/Hydra frontend (`psycles_frontend_usd`, plus `HdPsyclesRenderDelegate` when OpenUSD `pxr` is found) |
+| `PSYCLES_ENABLE_USD` | `ON` | Build the USD reader and, when the imaging SDK provides `hd`, the Hydra delegate |
 | `PSYCLES_ENABLE_BLENDER_IMPORT` | ON with Luisa or a host yyjson package | Build the Blender JSON scene importer and allow the Blender scene CLI and extension bridge |
 | `PSYCLES_BUILD_BLENDER_PLUGIN` | `ON` | Build `psycles_blender` C ABI v2 shared library for the Blender extension |
 | `PSYCLES_BUILD_TESTS` | `ON` | Build C++ test targets and register CTest gates |
@@ -124,8 +124,8 @@ ctest --test-dir build-core -R 'psycles[._](scene_link|cycles_svm_compiler_color
 # Headless engine and C API with the usual Luisa backend options
 cmake -S . -B build-headless -G Ninja -DBUILD_SHARED_LIBS=ON -DPSYCLES_ENABLE_USD=OFF \
   -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF -DPSYCLES_ENABLE_BLENDER_IMPORT=OFF
-cmake --build build-headless --target psycles_capi psycles_runtime_link_tests
-ctest --test-dir build-headless -R 'psycles[._](capi_exports|runtime_link|host_layers|link_graph)$'
+cmake --build build-headless --target psycles_capi psycles_bridge_cycles_link_tests
+ctest --test-dir build-headless -R 'psycles[._](capi_exports|bridge_cycles_link|host_layers|link_graph)$'
 
 # Workstation GPU + CPU SIMD build
 cmake -S . -B build -G Ninja -DPSYCLES_ENABLE_LUISA_SIMD=ON
@@ -155,11 +155,10 @@ without either.
 With CMake 3.26, create an empty `.cmake/api/v1/query/codemodel-v2` file inside the build directory before configure to enable the link graph check. Newer versions request the model automatically.
 
 - `Psycles::scene` provides the scene database and shader graph contracts. `Psycles::compiler` adds shader translation, IR, bytecode and color IO. Neither target requires a renderer or DCC.
-- `Psycles::contract` preserves the combined archive for existing clients, including sampling and IO. `Psycles::core` adds normalized Cycles graph adaptation through `Psycles::cycles_graph`.
-- With Blender import enabled, `Psycles::bridge_blender_import` exposes the JSON reader. `Psycles::bridge_cycles` owns normalized graph conversion. The compatibility aliases `Psycles::core` and `Psycles::luisa_runtime` retain graph adaptation when import is off.
-- `psycles_frontend_usd` (`Psycles::frontend_usd`): Blender-free `.usda` loader/delta session (`UsdSceneSession`, `UsdStageSpace`) and optional OpenUSD/Hydra delegate (`src/bridge/usd/hydra/render_delegate.cpp` when `pxr` is available).
-- `psycles_luisa` groups device translators (`src/compiler/`), shader nodes and surface, light and volume functions. `psycles_engine` assembles the recorded path, estimator plugins, scheduler and world. `Psycles::luisa_runtime` remains the application link target. See the [module map](docs/module-layout.md) and [extension guide](docs/render-architecture.md#adding-and-testing-a-component).
-- `psycles_capi` (`Psycles::capi`) & `src/bridge/capi/psycles_core.py`: Blender-free C API shared library (`include/psycles/bridge/capi/api.h`, `PSYCLES_CORE_CAPI_VERSION == 1`) with synchronous/asynchronous viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) and Python `ctypes` bindings (`DirectMaterialBuilder`).
+- `Psycles::bridge_cycles` adapts normalized graphs. `Psycles::bridge_blender_import` reads Blender JSON when enabled. Importers link independently from the engine.
+- `Psycles::bridge_usd_import` provides the USD scene loader and delta session. Link `Psycles::bridge_hydra` for `HdPsyclesRenderDelegate` when the imaging SDK is available.
+- `Psycles::luisa` groups device translators, shader nodes and scattering functions. Link `Psycles::engine` for rendering and select each required bridge explicitly. See the [module map](docs/module-layout.md) and [extension guide](docs/render-architecture.md#adding-and-testing-a-component).
+- `psycles_capi` (`Psycles::bridge_capi`) & `src/bridge/capi/psycles_core.py`: Blender-free C API shared library (`include/psycles/bridge/capi/api.h`, `PSYCLES_CORE_CAPI_VERSION == 1`) with synchronous/asynchronous viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) and Python `ctypes` bindings (`DirectMaterialBuilder`).
 - `psycles_blender` (`src/bridge/blender/plugin/`) & `src/bridge/blender/addon/psycles/`: in-process C ABI v2 bridge (`PsyclesRenderParams`, `psycles_session_update_camera`) and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Spectrum/Sampler/Caustics UI, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport rendering).
 - Scene applications in `apps/` share argument handling, film output and memory reporting in `apps/common/`.
   - `psycles_pbrt_inspect` reads PBRT files without loading a renderer.

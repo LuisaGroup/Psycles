@@ -280,7 +280,7 @@ executables in `bin` and configure the compiler environment first.
 
 ```sh
 cmake --build build --parallel 1 --target psycles_render_pbrt_scene psycles_scattering_tests psycles_pbrt_material_tests psycles_luisa_scattering_tests psycles_luisa_scattering_packets_tests
-ctest --test-dir build -j 1 --output-on-failure -R 'scattering_models|frontend_pbrt_materials'
+ctest --test-dir build -j 1 --output-on-failure -R 'scattering_models|psycles[.]bridge_pbrt_materials'
 build/bin/psycles_luisa_scattering_packets_tests fallback --xyz3-only
 build/bin/psycles_luisa_scattering_packets_tests fallback --xyz3-multi
 python -B tests/reference/generate_material_charts.py out/maps --corpus ../pbrt-v4-scenes

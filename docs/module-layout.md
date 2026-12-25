@@ -235,16 +235,16 @@ They exercise scene contracts and shader translation without a rendering
 device. Use the Blender tests to feed real exported bundles into this
 importer, then test a packaged extension against the native engine.
 
-## Naming and compatibility
+## Naming and ownership
 
 * Use the shortest unambiguous name within a category. For example,
   `render/shaders/closures/microfacet_energy.cpp`, `render/sensors/camera.cpp` and
   `render/integrators/transport/nrc/kernels.h`. Retain algorithm and format names where
   they distinguish two implementations. Preserve third-party attribution.
 * Public includes start with `psycles/` and follow the module map. Old
-  forwarding headers were removed. Update downstream C++ includes and
-  rebuild consumers. Preserve exported C symbols, plugin keys, CMake aliases,
-  CLI switches, Python bindings, serialized enums and scene inputs.
+  forwarding headers and link aliases are retired with their callers. Each
+  library exposes a single namespaced target. Link the engine and the selected
+  adapters independently and rebuild downstream consumers.
 * Keep CLI applications in `apps/`, platform integrations in `bridge/`,
   and external dependency configuration in `cmake/`. List source files
   explicitly in their owning targets. Register a new category in its build

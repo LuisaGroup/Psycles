@@ -1,4 +1,4 @@
-#include "usd_frontend_fixture.h"
+#include "usd_import_fixture.h"
 
 namespace {
 constexpr const char *kTestUsdaScene = R"usda(#usda 1.0
@@ -250,7 +250,7 @@ int main(int argc, char **argv) {
            "incremental USD delta render diverged from fresh compile (diff=" +
                std::to_string(parity_diff) + ")");
 
-    std::cout << "[PASS] frontend_usd (" << backend
+    std::cout << "[PASS] usd_import (" << backend
               << "): lum0=" << mean_lum(frame0)
               << " lum2=" << mean_lum(frame2)
               << " parity_diff=" << parity_diff << "\n";

@@ -4,7 +4,7 @@ function(_psycles_add_vt_test target source stem)
         SOURCE ${source}
         TEST_STEM ${stem}
         TIMEOUT 300
-        LIBRARIES Psycles::luisa_runtime)
+        LIBRARIES Psycles::engine)
     if(ARGN)
         target_sources(${target} PRIVATE ${ARGN})
     endif()

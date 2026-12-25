@@ -86,7 +86,7 @@ def main():
     provenance = {"corpus": CORPUS, "reference": REFERENCE,
                   "manifest_sha256": digest(args.manifest), "exe_sha256": digest(args.exe)}
     for so in args.exe.parent.iterdir():
-        if "psycles_" in so.name and ("frontend_pbrt" in so.name or "contract" in so.name) and \
+        if "psycles_" in so.name and ("bridge_pbrt" in so.name or "contract" in so.name) and \
                 any(suffix in so.suffixes for suffix in (".dll", ".so", ".dylib")):
             provenance[so.name] = digest(so)
     if args.resume:

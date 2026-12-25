@@ -155,7 +155,7 @@ def main():
     env = dict(os.environ, LUISA_FALLBACK_THREADS="1", OMP_NUM_THREADS="1")
     flags = [args.backend, str(WIDTH), str(HEIGHT), str(args.spp), "--spectral-mode", "xyz3", "--combined-only"]
     runtime = runtime_hashes(exe)
-    provider = exe.parent / "psycles_frontend_blender.dll"
+    provider = exe.parent / "psycles_bridge_blender_import.dll"
     if provider.exists():
         runtime[str(provider)] = digest(provider)
     row = run([exe, folder, out / "render.ppm", *flags], out / "render", env)

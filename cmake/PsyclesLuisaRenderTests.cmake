@@ -10,7 +10,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_pointiness_scene.cpp
     TEST_STEM
         luisa_pointiness_scene
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 
 psycles_add_luisa_backend_test(
     TARGET
@@ -19,7 +19,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_displacement_scene.cpp
     TEST_STEM
         luisa_displacement_scene
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 
 psycles_add_luisa_backend_test(
     TARGET
@@ -29,7 +29,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_surface_nee_normal
     TIMEOUT 180
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 
 psycles_add_luisa_backend_test(
     TARGET
@@ -38,7 +38,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_curve_path.cpp
     TEST_STEM
         luisa_curve_path
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 
 add_executable(psycles_shader_capabilities_tests tests/test_shader_capabilities.cpp)
 target_link_libraries(psycles_shader_capabilities_tests PRIVATE Psycles::luisa)
@@ -53,7 +53,7 @@ if(PSYCLES_ENABLE_OSL)
         TEST_STEM
             luisa_cycles_svm_osl
         TIMEOUT 180
-        LIBRARIES Psycles::luisa_runtime)
+        LIBRARIES Psycles::engine)
 endif()
 
 # Keep paired scheduler/energy assertions in one process.
@@ -72,7 +72,7 @@ foreach(_method IN ITEMS mnee sms)
         SOURCE tests/test_${_stem}.cpp
         TEST_STEM ${_stem}
         VARIANTS ${_groups}
-        LIBRARIES Psycles::luisa_runtime)
+        LIBRARIES Psycles::engine)
     foreach(_backend IN LISTS _psycles_backends)
         if(_backend STREQUAL "dx" OR
            (_backend STREQUAL "simd" AND _method STREQUAL "sms"))
@@ -104,7 +104,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_spectral_volume_sss
     TIMEOUT 240
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_spectral_volume_sss_tests
     PRIVATE
@@ -135,7 +135,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_spectral_caustics_kitchen_sink
     VARIANTS ${_spectral_pairs}
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_spectral_caustics_kitchen_sink_tests
     PRIVATE
@@ -163,7 +163,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_spectral_xyz3
     TIMEOUT 240
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 if(TEST psycles.luisa_spectral_xyz3_fallback)
     add_test(NAME psycles.xyz3_detectors_fallback
              COMMAND psycles_luisa_spectral_xyz3_tests fallback --detectors-only)
@@ -192,7 +192,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_spectrum_plugins
     TIMEOUT 240
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_spectrum_plugins_tests
     PRIVATE
@@ -217,7 +217,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_sampler_plugins
     TIMEOUT 240
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_sampler_plugins_tests
     PRIVATE
@@ -242,7 +242,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_integrator_plugins
     TIMEOUT 240
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_integrator_plugins_tests
     PRIVATE
@@ -255,7 +255,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_bidir_mlt.cpp
     TEST_STEM
         luisa_bidir_mlt
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_bidir_mlt_tests
     PRIVATE
@@ -303,7 +303,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_gdpt.cpp
     TEST_STEM
         luisa_gdpt
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_gdpt_tests
     PRIVATE
@@ -329,7 +329,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_restir_pt.cpp
     TEST_STEM
         luisa_restir_pt
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_restir_pt_tests
     PRIVATE
@@ -372,7 +372,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_nrc.cpp
     TEST_STEM
         luisa_nrc
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_nrc_tests
     PRIVATE
@@ -415,7 +415,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_scheduler_tiling
     TIMEOUT 240
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_scheduler_tiling_tests
     PRIVATE
@@ -444,7 +444,7 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_ooc_accel_cache
     TIMEOUT 300
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_luisa_ooc_accel_cache_tests
     PRIVATE
@@ -470,7 +470,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_vram_residency_planner.cpp
     TEST_STEM
         vram_residency_planner
-    LIBRARIES Psycles::luisa_runtime)
+    LIBRARIES Psycles::engine)
 target_include_directories(
     psycles_vram_residency_planner_tests
     PRIVATE
@@ -489,7 +489,7 @@ add_executable(
     src/render/world/geometry.cpp)
 target_link_libraries(
     psycles_cycles_shader_identity_tests
-    PRIVATE Psycles::core)
+    PRIVATE Psycles::contract)
 target_compile_features(
     psycles_cycles_shader_identity_tests
     PRIVATE cxx_std_20)
@@ -502,7 +502,7 @@ add_executable(
     tests/test_cycles_instance_support.cpp)
 target_link_libraries(
     psycles_cycles_instance_support_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_cycles_instance_support_tests
     PRIVATE cxx_std_20)
@@ -515,7 +515,7 @@ add_executable(
     tests/test_cycles_tangent_space.cpp)
 target_link_libraries(
     psycles_cycles_tangent_space_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_cycles_tangent_space_tests
     PRIVATE cxx_std_20)
@@ -527,6 +527,6 @@ add_executable(
     psycles_cycles_svm_attribute_residency_tests
     tests/test_cycles_svm_attribute_residency.cpp)
 target_link_libraries(psycles_cycles_svm_attribute_residency_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 add_test(NAME psycles.cycles_svm_attribute_residency
     COMMAND psycles_cycles_svm_attribute_residency_tests)

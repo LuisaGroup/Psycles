@@ -152,6 +152,22 @@ class ModuleBoundaries(unittest.TestCase):
                                 r"(?i)\b(?:file\s*\(\s*glob(?:_recurse)?\b|aux_source_directory\s*\()",
                                 str(path))
 
+    def test_canonical_link_targets(self):
+        aliases = {}
+        for path in (ROOT / "CMakeLists.txt", ROOT / "apps/CMakeLists.txt", *(ROOT / "cmake").rglob("*.cmake"),
+                     *(ROOT / "src").rglob("CMakeLists.txt")):
+            text = re.sub(r"#[^\n]*", "", path.read_text(encoding="utf-8"))
+            self.assertNotRegex(text, r"\b(?:psycles_|Psycles::)(?:frontend_\w+|bridge_sms|luisa_runtime|cycles_graph)\b",
+                                str(path))
+            for name, target in re.findall(r"(?i)\badd_library\s*\(\s*(Psycles::\w+)\s+ALIAS\s+(\w+)\s*\)", text):
+                self.assertNotIn(target, aliases, f"{name} duplicates {aliases.get(target)}")
+                aliases[target] = name
+        self.assertTrue(aliases)
+        for target, name in aliases.items():
+            expected = {"psycles_blender": "bridge_blender_plugin", "psycles_capi": "bridge_capi"}.get(
+                target, target.removeprefix("psycles_"))
+            self.assertEqual(name, "Psycles::" + expected, target)
+
     def test_source_membership(self):
         listed = Counter()
         for cmake in SOURCE.rglob("CMakeLists.txt"):

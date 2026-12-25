@@ -1,14 +1,7 @@
 #pragma once
 
-#include <psycles/bridge/usd/import/space.h>
-
-// Older external consumers may only define PSYCLES_HAS_OPENUSD.
 #ifndef PSYCLES_HAS_HYDRA
-#  if defined(PSYCLES_HAS_OPENUSD) && __has_include(<pxr/imaging/hd/renderDelegate.h>)
-#    define PSYCLES_HAS_HYDRA 1
-#  else
-#    define PSYCLES_HAS_HYDRA 0
-#  endif
+#define PSYCLES_HAS_HYDRA 0
 #endif
 
 #if PSYCLES_HAS_HYDRA

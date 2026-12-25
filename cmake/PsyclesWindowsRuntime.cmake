@@ -31,7 +31,7 @@ function(psycles_windows_runtime)
     # Luisa discovers its backends at run time. Query each configured
     # plugin separately so even private imported targets (Embree, TBB)
     # resolve in the directory where the SDK was selected.
-    set(consumers psycles_capi psycles_blender psycles_bridge_smaray psycles_frontend_usd
+    set(consumers psycles_capi psycles_blender psycles_bridge_smaray psycles_bridge_usd_import
         psycles_render_sms_scene psycles_render_usd_scene psycles_usd_face_bindings_tests
         ${_psycles_backend_targets})
     set(linked)
@@ -61,7 +61,7 @@ function(psycles_windows_runtime)
             string(APPEND output "/$<CONFIG>")
         endif()
         set(usd_dir)
-        if(TARGET psycles_frontend_usd AND TARGET usd)
+        if(TARGET psycles_bridge_usd_import AND TARGET usd)
             get_target_property(kind usd TYPE)
             if(kind STREQUAL "SHARED_LIBRARY")
                 set(usd_dir "$<TARGET_FILE_DIR:usd>")
@@ -96,9 +96,9 @@ set(dumpbin [==[@PSYCLES_DUMPBIN@]==])
             add_dependencies(psycles_io_objects psycles_windows_runtime)
         endif()
         if(TARGET ZLIB::ZLIB)
-            add_dependencies(psycles_frontend_pbrt psycles_windows_runtime)
+            add_dependencies(psycles_bridge_pbrt psycles_windows_runtime)
         endif()
-        foreach(target IN ITEMS psycles_engine psycles_usd_import_objects psycles_bridge_smaray)
+        foreach(target IN ITEMS psycles_engine psycles_bridge_usd_import psycles_bridge_smaray)
             if(TARGET ${target})
                 add_dependencies(${target} psycles_windows_runtime)
             endif()
@@ -114,13 +114,13 @@ set(dumpbin [==[@PSYCLES_DUMPBIN@]==])
                     "--cmake=${CMAKE_COMMAND}" "--script=${script}" "--inputs=${inputs}"
                     "--usd-dir=${usd_dir}" ${expected}
                     "--library=$<TARGET_FILE:psycles_contract>"
-                    "--library=$<TARGET_FILE:psycles_frontend_pbrt>"
-                    "--pbrt=$<TARGET_FILE:psycles_frontend_pbrt_tests>"
+                    "--library=$<TARGET_FILE:psycles_bridge_pbrt>"
+                    "--pbrt=$<TARGET_FILE:psycles_bridge_pbrt_tests>"
                     "--linear=$<TARGET_FILE:psycles_linear_light_tests>" ${exr_test})
         endif()
 
         # Exercise actual entry points without the developer's SDK PATH.
-        foreach(test IN ITEMS psycles.linear_light psycles.openexr frontend_pbrt frontend_pbrt_materials
+        foreach(test IN ITEMS psycles.linear_light psycles.openexr psycles.bridge_pbrt psycles.bridge_pbrt_materials
                 psycles.capi_exports psycles.python_direct_material_builder usd_face_bindings)
             if(TEST ${test})
                 set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PATH=unset:")

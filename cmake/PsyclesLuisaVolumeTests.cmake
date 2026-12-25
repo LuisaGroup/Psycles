@@ -320,7 +320,7 @@ add_executable(
     tests/test_luisa_volume_majorant_prepass.cpp)
 target_link_libraries(
     psycles_luisa_volume_majorant_prepass_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_luisa_volume_majorant_prepass_tests
     PRIVATE cxx_std_20)
@@ -365,7 +365,7 @@ add_executable(
     tests/test_luisa_volume_majorant_scene.cpp)
 target_link_libraries(
     psycles_luisa_volume_majorant_scene_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_luisa_volume_majorant_scene_tests
     PRIVATE cxx_std_20)
@@ -410,7 +410,7 @@ add_executable(
     tests/test_luisa_volume_guiding.cpp)
 target_link_libraries(
     psycles_luisa_volume_guiding_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_luisa_volume_guiding_tests
     PRIVATE cxx_std_20)
@@ -455,7 +455,7 @@ add_executable(
     tests/test_luisa_triangle_primitive.cpp)
 target_link_libraries(
     psycles_luisa_triangle_primitive_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_luisa_triangle_primitive_tests
     PRIVATE cxx_std_20)
@@ -500,7 +500,7 @@ add_executable(
     tests/test_luisa_camera_volume_stack.cpp)
 target_link_libraries(
     psycles_luisa_camera_volume_stack_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_luisa_camera_volume_stack_tests
     PRIVATE cxx_std_20)
@@ -545,7 +545,7 @@ add_executable(
     tests/test_luisa_volume_point.cpp)
 target_link_libraries(
     psycles_luisa_volume_point_tests
-    PRIVATE Psycles::luisa_runtime)
+    PRIVATE Psycles::engine)
 target_compile_features(
     psycles_luisa_volume_point_tests
     PRIVATE cxx_std_20)

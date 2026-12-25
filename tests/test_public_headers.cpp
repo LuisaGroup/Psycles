@@ -32,6 +32,10 @@ static_assert(psycles::adapter::usd::openusd_hydra_enabled() == bool(EXPECT_HYDR
 
 int main() {
     if (psycles::scene::IntegratorConfig{}.plugin_name != "path") return 2;
+#if PSYCLES_HAS_HYDRA
+    psycles::adapter::usd::HdPsyclesRenderDelegate delegate;
+    if (delegate.GetSupportedRprimTypes().empty()) return 3;
+#endif
     psycles::scene::SceneDatabase scene;
     return scene.apply(psycles::scene::SceneDelta{}).committed ? 0 : 1;
 }

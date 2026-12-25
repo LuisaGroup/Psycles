@@ -14,8 +14,7 @@ serialized plugin identifiers and CLI switches keep their existing names.
   to their own base, so the optics code has no dependency on pixel filter storage.
   The host compiler consumes contracts and IO (linear light and illuminants)
   and emits SVM IR and bytecode. Device SVM evaluation belongs to `render/shaders/svm`.
-  Keep Psycles::contract as the compatibility archive. Psycles::core already
-  aggregates adapters. Leaf targets link the smaller host archives.
+  Link each component by its owner. Host targets have no adapter dependencies.
 * PBRT, Smaray, USD and Blender adapters produce inputs. Scene preparation owns
   derived geometry, upload and invalidation. Residency owns page lifetime,
   VT/OOC requests and replay eligibility. Neither chooses an estimator.
@@ -103,10 +102,9 @@ Keep ABI/export and host CTest gates separate from device acceptance.
 ## Implemented boundaries
 
 `Psycles::scene` and `Psycles::compiler` are independently linkable host
-archives. `Psycles::contract` retains the original aggregate. Use
-`Psycles::cycles_graph` to adapt a normalized graph. The optional Blender JSON
-frontend supplies the same symbols when enabled. No engine dependency flows
-through the scene or compiler targets. The two configurations in
+archives. `Psycles::bridge_cycles` adapts a normalized graph. Blender JSON,
+USD import and Hydra each have a separate target. `Psycles::engine` needs
+none of these adapters. The two configurations in
 [BUILD.md](../BUILD.md#common-configure-presets) exercise the real link lines.
 
 | Owner | Implementation and build boundary |
@@ -187,7 +185,7 @@ pipeline caches have separate lifetimes. Use the per-format `files_read`,
 to diagnose import work. Set `PSYCLES_USD_LOAD_PROFILE=1` to see the same
 counts under `shader_files` in `PSYCLES_USD_LOAD_PROFILE_JSON`. A fresh CLI
 process starts a new import session. Exercise parallel reads with `psycles.usd_shader_assets`
-and real OpenUSD reloads with `psycles.luisa_frontend_usd_fallback`.
+and real OpenUSD reloads with `psycles.luisa_usd_import_fallback`.
 
 ## Recording transport
 

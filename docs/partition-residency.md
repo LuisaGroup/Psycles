@@ -144,4 +144,4 @@ The hint can only change page order. A directory signature, dimensions and count
 
 ## Verification
 
-Run `psycles_luisa_frontend_usd_tests` with the backend name. GPU devices reporting static or dynamic TLAS sizes run the coarse and subpage eviction, off-camera shadow, stable placement and Ptex offset tests by default. Set `PSYCLES_TEST_PORTABLE_PARTITIONS=1` to exercise these tests on GPU devices without size estimates. For the optional external volume fixture, set `PSYCLES_TEST_MOANA_VDB` to a local copy of the original deep-water VDB. Run `psycles_luisa_ooc_accel_cache_tests --partition-heat-only` for the CPU planning tests.
+Run `psycles_luisa_usd_import_tests` with the backend name. GPU devices reporting static or dynamic TLAS sizes run the coarse and subpage eviction, off-camera shadow, stable placement and Ptex offset tests by default. Set `PSYCLES_TEST_PORTABLE_PARTITIONS=1` to exercise these tests on GPU devices without size estimates. For the optional external volume fixture, set `PSYCLES_TEST_MOANA_VDB` to a local copy of the original deep-water VDB. Run `psycles_luisa_ooc_accel_cache_tests --partition-heat-only` for the CPU planning tests.

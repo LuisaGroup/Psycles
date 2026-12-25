@@ -51,7 +51,7 @@ using namespace psycles::render;
 
 inline void expect(bool condition, const std::string &message) {
     if (!condition) {
-        std::cerr << "test_luisa_frontend_usd FAIL: " << message << std::endl;
+        std::cerr << "test_luisa_usd_import FAIL: " << message << std::endl;
         throw std::runtime_error{message};
     }
 }

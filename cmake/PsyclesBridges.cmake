@@ -26,50 +26,9 @@ foreach(_graph_target IN ITEMS psycles_usd_graph psycles_bridge_registry)
     endif()
 endforeach()
 
-set(PSYCLES_CYCLES_GRAPH_SOURCES
-    src/bridge/blender/cycles/shader_frontend.cpp
-    src/bridge/blender/cycles/shader_graph.cpp)
+include(cmake/PsyclesBlenderBridge.cmake)
 
-set(PSYCLES_FRONTEND_BLENDER_SOURCES
-    src/bridge/blender/import/graph_lower_closures.cpp
-    src/bridge/blender/import/graph_lower_inputs.cpp
-    src/bridge/blender/import/graph_lower_osl.cpp
-    src/bridge/blender/import/graph_lower_procedural.cpp
-    src/bridge/blender/import/graph_lower_values.cpp
-    src/bridge/blender/import/graph_lowering_components.cpp
-    src/bridge/blender/import/graph_normalizer.cpp
-    src/bridge/blender/import/graph_texture_mapping.cpp
-    src/bridge/blender/import/scene.cpp
-    src/bridge/blender/import/scene_geometry.cpp
-    src/bridge/blender/import/scene_json.cpp)
-
-set(PSYCLES_OPENUSD_STAGE_SOURCES
-    src/bridge/usd/import/geometry.cpp
-    src/bridge/usd/import/materials.cpp
-    src/bridge/usd/import/mesh.cpp
-    src/bridge/usd/import/partitions.cpp
-    src/bridge/usd/import/point_instances.cpp
-    src/bridge/usd/import/point_prototypes.cpp
-    src/bridge/usd/import/prototypes.cpp
-    src/bridge/usd/import/traversal.cpp
-    src/bridge/usd/import/stage_geometry.cpp
-    src/bridge/usd/import/stage_images.cpp
-    src/bridge/usd/import/stage_inspection.cpp
-    src/bridge/usd/import/stage_scene.cpp
-    src/bridge/usd/import/stage_shaders.cpp
-    src/bridge/usd/import/stage_loader.cpp)
-
-set(PSYCLES_FRONTEND_USD_SOURCES
-    src/bridge/usd/import/catmull_clark_subdiv.cpp
-    ${PSYCLES_OPENUSD_STAGE_SOURCES}
-    src/bridge/usd/import/openvdb_dense_reader.cpp
-    src/bridge/usd/import/scene_loader.cpp
-    src/bridge/usd/import/space.cpp
-    src/bridge/usd/import/usda_parser.cpp)
-
-include(cmake/PsyclesBlenderFrontend.cmake)
-
-add_library(psycles_frontend_pbrt
+add_library(psycles_bridge_pbrt
     src/bridge/pbrt/scene_loader.cpp
     src/bridge/pbrt/detector.cpp
     src/bridge/pbrt/parser.cpp
@@ -83,28 +42,27 @@ add_library(psycles_frontend_pbrt
     src/bridge/pbrt/material.cpp
     src/bridge/pbrt/media.cpp
     src/bridge/pbrt/lights.cpp)
-add_library(Psycles::bridge_pbrt ALIAS psycles_frontend_pbrt)
-add_library(Psycles::frontend_pbrt ALIAS psycles_frontend_pbrt)
-target_compile_features(psycles_frontend_pbrt PUBLIC cxx_std_20)
-target_link_libraries(psycles_frontend_pbrt PUBLIC Psycles::contract)
+add_library(Psycles::bridge_pbrt ALIAS psycles_bridge_pbrt)
+target_compile_features(psycles_bridge_pbrt PUBLIC cxx_std_20)
+target_link_libraries(psycles_bridge_pbrt PUBLIC Psycles::contract)
 if(TARGET OpenImageIO::OpenImageIO)
-    target_link_libraries(psycles_frontend_pbrt PRIVATE OpenImageIO::OpenImageIO)
+    target_link_libraries(psycles_bridge_pbrt PRIVATE OpenImageIO::OpenImageIO)
 endif()
 find_package(ZLIB QUIET)
 if(TARGET ZLIB::ZLIB)
     list(APPEND _psycles_image_libraries ZLIB::ZLIB)
-    target_link_libraries(psycles_frontend_pbrt PRIVATE ZLIB::ZLIB)
-    target_compile_definitions(psycles_frontend_pbrt PRIVATE PSYCLES_PBRT_WITH_ZLIB=1)
+    target_link_libraries(psycles_bridge_pbrt PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(psycles_bridge_pbrt PRIVATE PSYCLES_PBRT_WITH_ZLIB=1)
     find_path(PSYCLES_PBRT_NANOVDB_INCLUDE_DIR nanovdb/util/IO.h)
     if(PSYCLES_PBRT_NANOVDB_INCLUDE_DIR)
-        target_include_directories(psycles_frontend_pbrt SYSTEM PRIVATE
+        target_include_directories(psycles_bridge_pbrt SYSTEM PRIVATE
             "${PSYCLES_PBRT_NANOVDB_INCLUDE_DIR}")
-        target_compile_definitions(psycles_frontend_pbrt PRIVATE
+        target_compile_definitions(psycles_bridge_pbrt PRIVATE
             PSYCLES_PBRT_WITH_NANOVDB=1 NANOVDB_USE_ZIP=1)
     endif()
 endif()
 if(WIN32)
-    set_target_properties(psycles_frontend_pbrt PROPERTIES
+    set_target_properties(psycles_bridge_pbrt PROPERTIES
         WINDOWS_EXPORT_ALL_SYMBOLS ON
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
@@ -115,11 +73,11 @@ if(PSYCLES_BUILD_TESTS)
     set_target_properties(psycles_linear_light_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME psycles.linear_light COMMAND psycles_linear_light_tests
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_linear_light.ocio")
-    add_executable(psycles_frontend_pbrt_tests tests/test_frontend_pbrt.cpp)
-    target_link_libraries(psycles_frontend_pbrt_tests PRIVATE Psycles::bridge_pbrt)
-    set_target_properties(psycles_frontend_pbrt_tests PROPERTIES
+    add_executable(psycles_bridge_pbrt_tests tests/test_bridge_pbrt.cpp)
+    target_link_libraries(psycles_bridge_pbrt_tests PRIVATE Psycles::bridge_pbrt)
+    set_target_properties(psycles_bridge_pbrt_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-    add_test(NAME frontend_pbrt COMMAND psycles_frontend_pbrt_tests
+    add_test(NAME psycles.bridge_pbrt COMMAND psycles_bridge_pbrt_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pbrt/nested/entry.pbrt")
     add_executable(psycles_scattering_tests tests/test_scattering_models.cpp)
     target_link_libraries(psycles_scattering_tests PRIVATE Psycles::contract)
@@ -130,7 +88,7 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(psycles_pbrt_material_tests PRIVATE Psycles::bridge_pbrt)
     set_target_properties(psycles_pbrt_material_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-    add_test(NAME frontend_pbrt_materials COMMAND psycles_pbrt_material_tests
+    add_test(NAME psycles.bridge_pbrt_materials COMMAND psycles_pbrt_material_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pbrt/materials")
 endif()
 
@@ -182,9 +140,9 @@ endif()
 
 if(PSYCLES_BUILD_TESTS)
     add_executable(psycles_public_headers_tests tests/test_public_headers.cpp)
-    target_link_libraries(psycles_public_headers_tests PRIVATE Psycles::contract)
-    if(TARGET psycles_frontend_usd)
-        target_link_libraries(psycles_public_headers_tests PRIVATE Psycles::frontend_usd)
+    target_link_libraries(psycles_public_headers_tests PRIVATE Psycles::scene)
+    if(TARGET Psycles::bridge_hydra)
+        target_link_libraries(psycles_public_headers_tests PRIVATE Psycles::bridge_hydra)
     endif()
     target_compile_definitions(psycles_public_headers_tests PRIVATE
         EXPECT_HYDRA=$<TARGET_EXISTS:psycles_bridge_hydra>)

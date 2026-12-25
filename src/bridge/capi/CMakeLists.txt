@@ -2,7 +2,6 @@ add_library(psycles_capi SHARED
     api.cpp
     viewport.cpp)
 add_library(Psycles::bridge_capi ALIAS psycles_capi)
-add_library(Psycles::capi ALIAS psycles_capi)
 target_compile_definitions(psycles_capi
     PRIVATE PSYCLES_CAPI_BUILD=1)
 target_include_directories(psycles_capi

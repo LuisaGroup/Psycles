@@ -18,7 +18,7 @@ option(PSYCLES_BUILD_APPS "Build the scene inspection and rendering CLIs" "${_ps
 option(PSYCLES_BUILD_BLENDER_PLUGIN
     "Build Psycles native Blender plugin bridge shared library" ON)
 option(PSYCLES_ENABLE_USD
-    "Build Psycles USD/Hydra frontend (Psycles::bridge_usd_import)" ON)
+    "Build Psycles USD and Hydra bridges (Psycles::bridge_usd_import)" ON)
 option(PSYCLES_ENABLE_OPENIMAGEIO
     "Use OpenImageIO for Cycles-compatible multilayer OpenEXR output" ON)
 option(PSYCLES_ENABLE_LUISA "Build the LuisaCompute DSL interface when available" ON)
@@ -135,13 +135,6 @@ if(NOT PSYCLES_ENABLE_LUISA)
     psycles_select_yyjson()
 endif()
 include(cmake/PsyclesBridges.cmake)
-
-add_library(psycles_core INTERFACE)
-add_library(Psycles::core ALIAS psycles_core)
-target_link_libraries(psycles_core
-    INTERFACE
-        Psycles::contract
-        Psycles::bridge_cycles)
 
 set(_psycles_backends)
 set(_psycles_backend_targets)
@@ -349,21 +342,6 @@ if(PSYCLES_ENABLE_LUISA)
         endforeach()
         include(cmake/PsyclesRenderTargets.cmake)
 
-        add_library(psycles_luisa_runtime INTERFACE)
-        add_library(Psycles::luisa_runtime ALIAS psycles_luisa_runtime)
-        # Preserve the optional JSON API on the legacy runtime aggregate.
-        target_link_libraries(psycles_luisa_runtime INTERFACE Psycles::engine)
-        if(TARGET Psycles::bridge_blender_import)
-            target_link_libraries(psycles_luisa_runtime INTERFACE Psycles::bridge_blender_import)
-        else()
-            target_link_libraries(psycles_luisa_runtime INTERFACE Psycles::bridge_cycles)
-        endif()
-        if(PSYCLES_BUILD_TESTS)
-            add_executable(psycles_runtime_link_tests tests/test_runtime_link.cpp)
-            target_link_libraries(psycles_runtime_link_tests PRIVATE Psycles::luisa_runtime)
-            add_test(NAME psycles.runtime_link COMMAND psycles_runtime_link_tests)
-        endif()
-
         add_subdirectory(src/bridge/capi)
         if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
             add_test(NAME psycles.capi_exports
@@ -397,7 +375,7 @@ if(PSYCLES_ENABLE_LUISA)
                 TEST_STEM
                     luisa_coro_compile_cache
                 LIBRARIES
-                    Psycles::luisa_runtime
+                    Psycles::engine
                     luisa-compute-xir)
 
             psycles_add_luisa_backend_test(
@@ -482,7 +460,7 @@ if(PSYCLES_ENABLE_LUISA)
             if(TARGET Psycles::bridge_usd_import)
                 psycles_add_luisa_backend_test(
                     TARGET
-                        psycles_luisa_frontend_usd_tests
+                        psycles_luisa_usd_import_tests
                     SOURCE
                         tests/test_luisa_usd_geometry.cpp
                         tests/test_luisa_usd_animation.cpp
@@ -491,14 +469,14 @@ if(PSYCLES_ENABLE_LUISA)
                         tests/test_luisa_usd_primvars_and_instances.cpp
                         tests/test_luisa_usd_volumes_and_lighting.cpp
                         tests/test_luisa_usd_partition_parity.cpp
-                        tests/test_luisa_frontend_usd.cpp
+                        tests/test_luisa_usd_import.cpp
                     TEST_STEM
-                        luisa_frontend_usd
+                        luisa_usd_import
                     LIBRARIES
                         Psycles::engine
                         Psycles::bridge_usd_import)
                 if(TARGET OpenImageIO::OpenImageIO)
-                    target_link_libraries(psycles_luisa_frontend_usd_tests
+                    target_link_libraries(psycles_luisa_usd_import_tests
                         PRIVATE OpenImageIO::OpenImageIO)
                 endif()
             endif()
@@ -536,7 +514,7 @@ if(PSYCLES_ENABLE_LUISA)
                 tests/test_luisa_sample_dispatch_film.cpp)
             target_link_libraries(
                 psycles_luisa_sample_dispatch_film_tests
-                PRIVATE Psycles::luisa_runtime)
+                PRIVATE Psycles::engine)
             target_compile_features(
                 psycles_luisa_sample_dispatch_film_tests
                 PRIVATE cxx_std_20)
@@ -563,7 +541,7 @@ if(PSYCLES_ENABLE_LUISA)
                 tests/test_volume_scene_metadata.cpp)
             target_link_libraries(
                 psycles_volume_scene_metadata_tests
-                PRIVATE Psycles::luisa_runtime)
+                PRIVATE Psycles::engine)
             target_compile_features(
                 psycles_volume_scene_metadata_tests
                 PRIVATE cxx_std_20)
@@ -577,7 +555,7 @@ if(PSYCLES_ENABLE_LUISA)
                 tests/test_generated_coordinates.cpp)
             target_link_libraries(
                 psycles_generated_coordinates_tests
-                PRIVATE Psycles::luisa_runtime)
+                PRIVATE Psycles::engine)
             target_compile_features(
                 psycles_generated_coordinates_tests
                 PRIVATE cxx_std_20)
@@ -596,7 +574,6 @@ if(PSYCLES_ENABLE_LUISA)
                 src/bridge/blender/plugin/api.cpp
                 src/bridge/blender/plugin/viewport.cpp)
             add_library(Psycles::bridge_blender_plugin ALIAS psycles_blender)
-            add_library(Psycles::blender ALIAS psycles_blender)
             target_compile_definitions(psycles_blender
                 PRIVATE PSYCLES_BLENDER_BUILD=1)
             target_include_directories(psycles_blender

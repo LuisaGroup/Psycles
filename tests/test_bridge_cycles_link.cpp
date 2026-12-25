@@ -1,4 +1,4 @@
-// Legacy runtime consumers can adapt normalized graphs with JSON import off.
+// This consumer only links the normalized graph adapter, without a renderer or JSON reader.
 #include <psycles/bridge/blender/cycles/shader_graph.h>
 
 int main() {

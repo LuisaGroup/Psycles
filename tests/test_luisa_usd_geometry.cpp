@@ -1,4 +1,4 @@
-#include "usd_frontend_fixture.h"
+#include "usd_import_fixture.h"
 
 namespace psycles::test_support::usd_import {
 
