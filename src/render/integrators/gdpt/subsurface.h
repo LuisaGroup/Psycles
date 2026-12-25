@@ -100,12 +100,13 @@ struct ExitLighting {
 template<typename Visit>
 inline void visit_exit_light(const std::shared_ptr<SceneData> &scene,
                              const bidir::BidirLightMeta &lights,
+                             const Var<RenderKernelParameters> &params,
                              const Var<GdptSssExitResult> &exit,
                              const UInt &seed, Visit &&visit) noexcept {
   if (lights.light_dist_count == 0u) { return; }
   const Float choice = gdpt_rand_sss_nee_light(seed);
   const Float2 uv = gdpt_rand_sss_nee_2d(seed);
-  const auto light = bidir::bidir_light_sample_li(scene, lights, exit.exit_p, choice, uv);
+  const auto light = bidir::bidir_light_sample_li(scene, lights, params, exit.exit_p, choice, uv);
   $if(light.valid & (light.pdf_solid > 0.0f) & (dot(exit.exit_ng, light.wi) > 0.0f)) {
     const Float cosine = max(dot(exit.exit_ns, light.wi), 0.0f);
     $if(cosine > 0.0f) {
@@ -606,7 +607,7 @@ using GdptShiftSssShader = Shader1D<
       $if(res.valid) {
         const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
         const Float3 exit_beta_sub = bidir::sanitize_radiance(it.beta_sub * res.walk_throughput);
-        visit_exit_light(scene, light_meta, res, sss_seed, [&](const ExitLighting &light) {
+        visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
           const Float3 unit_nee = light.unit();
           const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
           $if(!bidir::is_black(contrib_p)) {
@@ -718,7 +719,7 @@ using GdptShiftSssShader = Shader1D<
         const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
         $if(!bidir::is_black(C_sss_x)) {
           Bool enqueued = false;
-          visit_exit_light(scene, light_meta, res, sss_seed, [&](const ExitLighting &light) {
+          visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
             const Float3 C_sss_y = light.shifted(exit_beta);
             $if(!bidir::is_black(C_sss_y)) {
               const UInt slot = counters.atomic(2u).fetch_add(1u);

@@ -49,7 +49,7 @@ struct SubpathRecorder {
             [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
         const auto al_hit = bidir_intersect_analytic_area_light(
-            scene, light_meta, ray_o, ray_d, tri_t);
+            scene, light_meta, params, ray_o, ray_d, tri_t);
         Var<BidirVertexGpu> prev = cam_verts[cur_idx - 1u];
         const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
             cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
@@ -108,7 +108,7 @@ struct SubpathRecorder {
       const Float u_l = rng.next_float();
       const Float2 u_p = rng.next_float2();
       const Float2 u_d = rng.next_float2();
-      start_emitter(scene, light_meta, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
+      start_emitter(scene, light_meta, params, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
         light_verts.write(0u, v0);
         light_cnt = 1u;
 

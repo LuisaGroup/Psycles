@@ -374,7 +374,7 @@ private:
 
           const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
           const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, ray_o, ray_d, tri_t);
+              scene, light_meta, params, ray_o, ray_d, tri_t);
 
           auto handle_emission_hit = [&](Float3 Le, Float l_pdf_w, Float3 hit_p,
                                          Float3 hit_ng, Float hit_t,
@@ -507,7 +507,7 @@ private:
                     $if((depth < max_d) & (light_meta.light_dist_count > 0u)) {
                       const Float u_l = gdpt_rand_nee_light(ws.path_seed, depth);
                       const Float2 u_2d = gdpt_rand_nee_2d(ws.path_seed, depth);
-                      const auto li = bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
+                      const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p, u_l, u_2d);
                       $if(li.valid & (li.pdf_solid > 0.0f)) {
                         const auto ev_r = partitioned_bsdf::evaluate_partition(
                             surf_ctx, sd, pool, li.wi, Bool{true}, tau_r);
@@ -578,7 +578,7 @@ private:
                       $if(has_bsdf) {
                         const Float u_l = gdpt_rand_nee_light(ws.path_seed, depth);
                         const Float2 u_2d = gdpt_rand_nee_2d(ws.path_seed, depth);
-                        const auto li = bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
+                        const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p, u_l, u_2d);
                         $if(li.valid & (li.pdf_solid > 0.0f)) {
                           const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
                           const Float mis_r = select(
@@ -913,7 +913,7 @@ private:
 
           const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
           const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, sw.ray_o, sw.ray_d, tri_t);
+              scene, light_meta, params, sw.ray_o, sw.ray_d, tri_t);
           const auto rec_d = base_recs.read(rbase + depth);
           const Bool has_em_replay = (rec_d.flags & kGdptBounceEmReplayValid) != 0u;
 
@@ -1011,7 +1011,7 @@ private:
                         $if(y_has_bsdf) {
                           const Float u_l = gdpt_rand_nee_light(sw.path_seed, depth);
                           const Float2 u_2d = gdpt_rand_nee_2d(sw.path_seed, depth);
-                          const auto li = bidir_light_sample_li(scene, light_meta, y_p, u_l, u_2d);
+                          const auto li = bidir_light_sample_li(scene, light_meta, params, y_p, u_l, u_2d);
                           $if(li.valid & (li.pdf_solid > 0.0f)) {
                             const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
                             const Float mis_r = select(

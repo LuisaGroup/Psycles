@@ -11,6 +11,7 @@ namespace psycles::render::detail::nrc {
 struct RadianceHit {
   const std::shared_ptr<SceneData> &scene;
   const BidirLightMeta &lights;
+  const Var<RenderKernelParameters> &params;
   const BidirSurfaceContext &surface;
   shaders::ShaderData &sd;
   const shaders::ClosurePool &pool;
@@ -28,7 +29,7 @@ struct RadianceHit {
   Bool delta = false;
 
   [[nodiscard]] Float3 direct() const noexcept {
-    return nrc_eval_nee(scene, lights, surface, sd, pool, dg.p, dg.ng, inst, prim, rng);
+    return nrc_eval_nee(scene, lights, params, surface, sd, pool, dg.p, dg.ng, inst, prim, rng);
   }
 
   [[nodiscard]] Var<BidirBsdfSample> sample() const noexcept {
@@ -105,7 +106,7 @@ struct RadianceWalk {
       const auto hit = bidir_trace_closest(scene, ray, prev_inst, prev_prim);
       const Bool miss = hit->miss();
       const Float distance = select(hit->committed_ray_t, kInfDist, miss);
-      const auto light = bidir_intersect_analytic_area_light(scene, lights, ray_o, ray_d, distance);
+      const auto light = bidir_intersect_analytic_area_light(scene, lights, params, ray_o, ray_d, distance);
       $if(light.valid) {
         const Float weight = emission_weight(light.pdf_pos, light.t, light.ng, -ray_d, false);
         radiance += sanitize_radiance(beta * light.Le * weight);
@@ -135,7 +136,7 @@ struct RadianceWalk {
               const Float weight = emission_weight(tri_area_pdf, distance, dg.ng, wi, true);
               radiance += sanitize_radiance(beta * em * weight);
             };
-            RadianceHit event{scene, lights, surface, sd, pool, dg, wi, distance,
+            RadianceHit event{scene, lights, params, surface, sd, pool, dg, wi, distance,
                               hit.inst, hit.prim, rng};
             visit(event);
             $if(event.continued) {

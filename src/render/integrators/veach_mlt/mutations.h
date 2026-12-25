@@ -334,7 +334,7 @@ inline void veach_retrace_camera_chain(
         const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
         const auto al_hit = bidir_intersect_analytic_area_light(
-            scene, light_meta, ray_o, ray_d, tri_t);
+            scene, light_meta, params, ray_o, ray_d, tri_t);
         $if(al_hit.valid) {
           $if((vi_idx == 0) & (target_idx == 0u)) {
             Var<VeachVertexGpu> vl{};
@@ -839,7 +839,7 @@ inline Float veach_mutate_multichain(
           const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
           const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
           const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, ray_o, ray_d, tri_t);
+              scene, light_meta, params, ray_o, ray_d, tri_t);
           $if(al_hit.valid) {
             $if((vi_idx == 0) & (b == 0)) {
               Var<VeachVertexGpu> vl{};
@@ -1631,7 +1631,7 @@ inline Float veach_mutate_bidir_full(
           ok = false;
         }
         $else {
-          const auto li = bidir_light_sample_li(scene, light_meta, v1_p.p, rng.next_float(), rng.next_float2());
+          const auto li = bidir_light_sample_li(scene, light_meta, params, v1_p.p, rng.next_float(), rng.next_float2());
           $if(!li.valid | (li.pdf_solid <= 0.0f) | is_black(li.Le)) {
             ok = false;
           }

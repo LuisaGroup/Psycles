@@ -52,8 +52,9 @@ inline void set_light_endpoint(Var<BidirVertexGpu> &v, const LightSample &sample
 // endpoint density and initial throughput for every light subpath.
 template<typename Begin>
 inline void start_emitter(const std::shared_ptr<SceneData> &scene, const BidirLightMeta &light_meta,
-                          const Float &u_l, const Float2 &u_p, const Float2 &u_d, Begin &&begin) noexcept {
-  const auto le = bidir_light_sample_le(scene, light_meta, u_l, u_p, u_d);
+                          const Var<RenderKernelParameters> &params, const Float &u_l,
+                          const Float2 &u_p, const Float2 &u_d, Begin &&begin) noexcept {
+  const auto le = bidir_light_sample_le(scene, light_meta, params, u_l, u_p, u_d);
   $if(le.valid & (le.pdf_pos > 0.0f) & (le.pdf_dir > 0.0f)) {
     const Float cos_l = select(max(0.0f, dot(le.ng, le.dir)),
                                abs(dot(le.ng, le.dir)), le.two_sided);

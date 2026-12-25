@@ -121,7 +121,7 @@ using GdptCpuMegaShader = Shader1D<
             const auto hit = bidir::bidir_trace_closest(scene, ray, skip_inst, skip_prim);
             const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
             const auto al_hit = bidir::bidir_intersect_analytic_area_light(
-                scene, light_meta, ray_o, ray_d, tri_t);
+                scene, light_meta, params, ray_o, ray_d, tri_t);
 
             auto handle_emission_hit = [&](Float3 Le, Float l_pdf_w, Float3 hit_p,
                                            Float3 hit_ng, Float hit_t,
@@ -264,7 +264,7 @@ using GdptCpuMegaShader = Shader1D<
                       $if(depth < max_d) {
                         const Float u_l = gdpt_rand_nee_light(path_seed, depth);
                         const Float2 u_2d = gdpt_rand_nee_2d(path_seed, depth);
-                        const auto li = bidir::bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
+                        const auto li = bidir::bidir_light_sample_li(scene, light_meta, params, hit_p, u_l, u_2d);
                         $if(li.valid & (li.pdf_solid > 0.0f)) {
                           const auto ev_r = partitioned_bsdf::evaluate_partition(
                               surf_ctx, sd, pool, li.wi, Bool{true}, tau_r);
@@ -324,7 +324,7 @@ using GdptCpuMegaShader = Shader1D<
                       $if(has_bsdf) {
                         const Float u_l = gdpt_rand_nee_light(path_seed, depth);
                         const Float2 u_2d = gdpt_rand_nee_2d(path_seed, depth);
-                        const auto li = bidir::bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
+                        const auto li = bidir::bidir_light_sample_li(scene, light_meta, params, hit_p, u_l, u_2d);
                         $if(li.valid & (li.pdf_solid > 0.0f)) {
                           const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
                           const Float mis_r = select(
@@ -418,7 +418,7 @@ using GdptCpuMegaShader = Shader1D<
                 $if(res.valid) {
                   const Float3 exit_beta = bidir::sanitize_radiance(sss_item.beta * res.walk_throughput);
                   const Float3 exit_beta_sub = bidir::sanitize_radiance(sss_item.beta_sub * res.walk_throughput);
-                  visit_exit_light(scene, light_meta, res, sss_seed, [&](const ExitLighting &light) {
+                  visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
                     const Float3 unit_nee = light.unit();
                     const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
                     $if(!bidir::is_black(contrib_p)) {
@@ -593,7 +593,7 @@ using GdptCpuMegaShader = Shader1D<
                   const auto hit = bidir::bidir_trace_closest(scene, ray, sw_skip_inst, sw_skip_prim);
                   const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
                   const auto al_hit = bidir::bidir_intersect_analytic_area_light(
-                      scene, light_meta, sw_ray_o, sw_ray_d, tri_t);
+                      scene, light_meta, params, sw_ray_o, sw_ray_d, tri_t);
 
                   $if(al_hit.valid) {
                     const Float cos_l = max(abs(dot(al_hit.ng, -sw_ray_d)), 1.0e-6f);
@@ -685,7 +685,7 @@ using GdptCpuMegaShader = Shader1D<
                               $if(y_has_bsdf) {
                                 const Float u_l = gdpt_rand_nee_light(path_seed, depth);
                                 const Float2 u_2d = gdpt_rand_nee_2d(path_seed, depth);
-                                const auto li = bidir::bidir_light_sample_li(scene, light_meta, y_p, u_l, u_2d);
+                                const auto li = bidir::bidir_light_sample_li(scene, light_meta, params, y_p, u_l, u_2d);
                                 $if(li.valid & (li.pdf_solid > 0.0f)) {
                                   const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
                                   const Float mis_r = select(
@@ -949,7 +949,7 @@ using GdptCpuMegaShader = Shader1D<
                         const Float3 exit_beta = bidir::sanitize_radiance(shift_sss_item.beta * res.walk_throughput);
                         $if(!bidir::is_black(C_sss_x)) {
                           Bool handled = false;
-                          visit_exit_light(scene, light_meta, res, sss_seed, [&](const ExitLighting &light) {
+                          visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
                             const Float3 C_sss_y = light.shifted(exit_beta);
                             $if(!bidir::is_black(C_sss_y)) {
                               const Bool missed = light.visible(scene);

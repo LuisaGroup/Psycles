@@ -120,11 +120,15 @@ void check_restir(Device &device) {
   pt::Buffers storage;
   const auto initial = storage.reserve(device, first);
   const auto warm = storage.plan(first);
-  require(initial.film && initial.emission && !initial.history &&
+  auto more_shaders = a;
+  more_shaders.kernel_shader_count = 4096u;
+  require(impl::plan_integrator_memory(more_shaders).peak() == cold.peak(),
+          "ReSTIR PT must not allocate one baked radiance per shader");
+  require(initial.film && !initial.history &&
               warm.current == cold.peak() && !warm.additional &&
               !storage.previous.ng_depth && !storage.history.di_fw &&
               storage.closest.trace_rays.size() == 13u && storage.trace_rays_b.size() == 13u &&
-              storage.counters.size() == 5u && storage.shader_const_em.size() == 3u &&
+              storage.counters.size() == 5u &&
               storage.init_deep_payloads.size() == 52u && storage.x2_svm_queue.size() == 52u,
           "ReSTIR PT cold plan disagrees with allocations");
 
@@ -139,7 +143,7 @@ void check_restir(Device &device) {
               with_history.retained == impl::plan_integrator_memory(a).peak(),
           "ReSTIR PT temporal delta");
   const auto history = storage.reserve(device, temporal);
-  require(!history.film && !history.emission && history.history, "ReSTIR PT history growth");
+  require(!history.film && history.history, "ReSTIR PT history growth");
   std::swap(storage.current, storage.next);
   std::swap(storage.current, storage.history);
   std::swap(storage.primary, storage.previous);
@@ -154,15 +158,15 @@ void check_restir(Device &device) {
               grow.retained == impl::plan_integrator_memory(b).peak() &&
               grow.peak() > grow.retained, "ReSTIR PT growing budget");
   const auto replacement = storage.reserve(device, large);
-  require(replacement.film && replacement.history && replacement.emission &&
+  require(replacement.film && replacement.history &&
               storage.rc_vis_items.size() == 29u * pt::kRestirMaxNeighbors * 2u &&
               storage.init_deep_rays.size() == 29u * pt::kRestirMaxDepth &&
-              storage.shader_const_em.size() == 7u && storage.history.x2_nee.size() == 29u,
+              storage.history.x2_nee.size() == 29u,
           "ReSTIR PT growing allocations");
   const auto shrink = storage.plan(first);
   require(shrink.current == grow.retained && !shrink.additional &&
               shrink.current == shrink.retained, "ReSTIR PT retained bytes on shrink");
-  const auto huge = pt::Shape::for_render(cfg, UINT32_MAX, 12u, 1u);
+  const auto huge = pt::Shape::for_render(cfg, UINT32_MAX, 12u);
   require(!huge.addressable() && huge.visibility() > UINT32_MAX &&
               storage.plan(huge).peak() > UINT32_MAX, "ReSTIR PT queue index overflow");
   try {

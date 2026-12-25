@@ -100,7 +100,7 @@ public:
       stream << (*init)(_buffers.pss_buffer, _buffers.chain_states,
                         _buffers.chain_seeds, paths.chain_depths, vertices, counts,
                         _buffers.walk_states, queue.active_a, queue.trace_rays, _buffers.counters,
-                        cam_params, lanes, phase, offset, batch_seed).dispatch(lanes);
+                        dispatch.parameters, cam_params, lanes, phase, offset, batch_seed).dispatch(lanes);
       traversal.walk(1u, max_verts, lanes, [&](std::uint32_t bounce, auto queues) {
         auto [in_idx, out_idx, in_off, out_off] = queues;
         stream << (*step)(_buffers.pss_buffer, _buffers.chain_states, vertices, counts, _buffers.walk_states,
@@ -255,6 +255,7 @@ private:
                        BufferUInt active_out,
                        BufferVar<WfTraceRayGpu> trace_rays,
                        BufferUInt counters,
+                       Var<RenderKernelParameters>,
                        Var<BidirCameraParams> cam,
                        UInt count,
                        UInt mode,
@@ -289,6 +290,7 @@ private:
                        BufferUInt active_out,
                        BufferVar<WfTraceRayGpu> trace_rays,
                        BufferUInt counters,
+                       Var<RenderKernelParameters> params,
                        Var<BidirCameraParams>,
                        UInt count,
                        UInt mode,
@@ -299,7 +301,7 @@ private:
         $if(lane < count) {
           Var<MmltWalkStateGpu> ws{};
           const mmlt::Walk path{pss, chains, light_verts, light_counts, ws, lane, count, sigma};
-          path.start_light(scene, light_meta, chain_seeds, max_verts, mode,
+          path.start_light(scene, light_meta, params, chain_seeds, max_verts, mode,
                            boot_off, batch_seed,
                            [&]() noexcept {
                              walks.write(lane, ws);
@@ -517,12 +519,12 @@ private:
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<luisa::uint>, Buffer<luisa::uint>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<MmltWalkStateGpu>,
       Buffer<luisa::uint>, Buffer<WfTraceRayGpu>, Buffer<luisa::uint>,
-      BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _init_cam_k;
+      RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _init_cam_k;
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<luisa::uint>, Buffer<luisa::uint>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<MmltWalkStateGpu>,
       Buffer<luisa::uint>, Buffer<WfTraceRayGpu>, Buffer<luisa::uint>,
-      BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _init_light_k;
+      RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _init_light_k;
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<MmltWalkStateGpu>,

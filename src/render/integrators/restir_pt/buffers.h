@@ -17,19 +17,17 @@ struct Shape {
   std::uint32_t pixels;
   std::uint32_t depth;
   std::uint32_t neighbors;
-  std::uint32_t shaders;
   bool temporal;
 
   [[nodiscard]] static Shape for_render(const scene::IntegratorConfig &cfg,
-                                        std::uint32_t pixels, std::uint32_t max_depth,
-                                        std::uint32_t shader_count) noexcept {
+                                        std::uint32_t pixels, std::uint32_t max_depth) noexcept {
     return {pixels, std::clamp(max_depth, 1u, kRestirMaxDepth),
             std::clamp(cfg.restir_spatial_neighbors, 1u, kRestirMaxNeighbors),
-            std::max(shader_count, 1u), cfg.restir_temporal_reuse};
+            cfg.restir_temporal_reuse};
   }
 
   [[nodiscard]] static Shape for_render(const RenderMemoryRequest &r) noexcept {
-    return for_render(r.integrator, r.pixels, r.max_bounces, r.kernel_shader_count);
+    return for_render(r.integrator, r.pixels, r.max_bounces);
   }
 
   // Reuse always needs at least two candidate slots. A shift can issue two
@@ -64,7 +62,6 @@ struct Reservoirs {
 
 struct Buffers {
   Buffer<luisa::uint> counters;
-  Buffer<luisa::float4> shader_const_em;
   Buffer<float> accum_rgb, direct_emit;
   Primary primary, previous;
   Reservoirs current, next, history;
@@ -102,7 +99,6 @@ struct Buffers {
   struct Growth {
     bool film;
     bool history;
-    bool emission;
   };
 
   [[nodiscard]] Growth reserve(Device &device, const Shape &shape) {
@@ -111,8 +107,7 @@ struct Buffers {
     }
     const Growth growth{
         !accum_rgb || accum_rgb.size() < std::size_t{shape.pixels} * 3u,
-        shape.temporal && (!previous.ng_depth || previous.ng_depth.size() < shape.pixels),
-        !shader_const_em || shader_const_em.size() < shape.shaders};
+        shape.temporal && (!previous.ng_depth || previous.ng_depth.size() < shape.pixels)};
     visit(*this, shape, scheduler::ReserveBuffers{device});
     return growth;
   }
@@ -142,7 +137,6 @@ private:
     };
     // Two active queues, direct or smooth visibility, deep visibility, delayed direct.
     request(s.counters, 5u);
-    request(s.shader_const_em, shape.shaders);
     request(s.accum_rgb, n * 3u);
     request(s.direct_emit, n * 3u);
     primary_buffers(s.primary, n);

@@ -31,7 +31,7 @@ inline Float3 veach_trace_direct_sample(
         cuts, path_transition::intersect_closest, [&] { return bidir_trace_closest(scene, ray0, UInt{kInvalidId}, UInt{kInvalidId}); });
     const Float tri_t0 = select(kInfDist, hit0->committed_ray_t, !hit0->miss());
     const auto al_hit0 = bidir_intersect_analytic_area_light(
-        scene, light_meta, ray_o, ray_d, tri_t0);
+        scene, light_meta, params, ray_o, ray_d, tri_t0);
 
     $if(al_hit0.valid) {
       L += sanitize_radiance(al_hit0.Le);
@@ -76,7 +76,7 @@ inline Float3 veach_trace_direct_sample(
                 $if(bidir_pool_has_connectable_bsdf(pool)) {
                   const Float u_l = rng.next_float();
                   const Float2 u_2d = rng.next_float2();
-                  const auto li = bidir_light_sample_li(scene, light_meta, hit_p0, u_l, u_2d);
+                  const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p0, u_l, u_2d);
                   $if(li.valid & (li.pdf_solid > 0.0f)) {
                     const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
                     $if(!is_black(ev.f_cos)) {
@@ -115,7 +115,7 @@ inline Float3 veach_trace_direct_sample(
             cuts, path_transition::intersect_bsdf, [&] { return bidir_trace_closest(scene, ray1, inst0, prim0); });
         const Float tri_t1 = select(kInfDist, hit1->committed_ray_t, !hit1->miss());
         const auto al_hit1 = bidir_intersect_analytic_area_light(
-            scene, light_meta, next_o, next_d, tri_t1);
+            scene, light_meta, params, next_o, next_d, tri_t1);
         $if(al_hit1.valid) {
           Float mis_w = 1.0f;
           $if(!next_is_delta) {

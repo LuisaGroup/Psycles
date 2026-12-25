@@ -3,6 +3,8 @@
 #include "../../../shaders/context/evaluation.h"
 #include "../../../lights/area_light.h"
 #include "../../../shaders/context/emission.h"
+#include "../../../shaders/context/kernel_globals.h"
+#include "../../../shaders/context/light.h"
 #include "../../../lights/light_distribution.h"
 
 #include <psycles/compiler/svm/types.h>
@@ -102,12 +104,63 @@ struct EmissiveTriGeom {
   return res;
 }
 
+
+// Project an actual emitter sample into the same shader setup used by path
+// tracing. The shader supplies radiance, while the sampling strategy below
+// owns shape, normalization, PDF and MIS. Never bake a graph at a dummy point.
+struct SampleEmission {
+  const std::shared_ptr<SceneData> &scene;
+  const BidirLightMeta &meta;
+  const Var<RenderKernelParameters> &params;
+  Bool deferred = false;
+
+  [[nodiscard]] Float3 factor(const UInt &shader, const Float3 &color,
+                              const Float &power) noexcept {
+    Float3 radiance = make_float3(1.0f);
+    $if(shader != kInvalidId) {
+      const Bool constant = lookup_constant_emission(*scene, shader, radiance);
+      if (meta.needs_light_graph) { deferred = !constant; }
+    };
+    return max(color * radiance * power, make_float3(0.0f));
+  }
+
+  [[nodiscard]] Float3 evaluate(const UInt &object, const UInt &primitive,
+                                const Float3 &origin, const Float3 &direction,
+                                const Float &distance) const noexcept {
+    Var<DirectLightTaskCall> task{};
+    task.light_object = object;
+    task.light_primitive = primitive & ~kAnalyticLightTag;
+    task.ray_origin = origin;
+    task.ray_direction = direction;
+    task.ray_maximum = distance;
+    task.rng_hash = params.seed;
+    const auto component = make_light_emission_component(scene, scene->camera.projection, true, true);
+    return max(component->evaluate(task, params), make_float3(0.0f));
+  }
+
+  template<typename Sample, typename Ray>
+  void resolve(Sample &sample, Ray &&ray) const noexcept {
+    if (!meta.needs_light_graph) { return; }
+    $if(sample.valid & deferred) {
+      sample.Le *= ray();
+      sample.valid = !is_black(sample.Le);
+    };
+  }
+};
+
 } // namespace
 
 BidirLightMeta build_bidir_light_meta(
     const SceneData &scene,
     const Var<RenderKernelParameters> *) noexcept {
   BidirLightMeta meta{};
+  if (scene.shader_runtime && (scene.emissive_triangle_count || scene.light_count)) {
+    const auto mask = domain_shader_mask(scene, PathShaderDomain::light_emission);
+    // With incomplete metadata the domain mask is empty. Keep the evaluator
+    // available for any shader that fails the constant-emission lookup.
+    meta.needs_light_graph = mask.empty() ||
+        std::any_of(mask.begin(), mask.end(), [](auto bit) { return bit != 0u; });
+  }
   meta.emissive_tri_count = scene.emissive_triangle_count;
   meta.light_dist_count = scene.light_distribution_count;
   meta.has_env_in_dist = scene.environment_in_light_distribution ? 1u : 0u;
@@ -172,6 +225,7 @@ Float3 bidir_eval_light_emission(
 Var<BidirLightLeSample> bidir_light_sample_le(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     Float u_light,
     Float2 u_pos,
     Float2 u_dir) noexcept {
@@ -184,6 +238,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
     return out;
   }
 
+  SampleEmission emission{scene, meta, params};
   using Kind = lights::LightDistributionEmitterKind;
   const auto sel = sample_light_dist(scene, u_light);
   const Float sel_pdf = sel.selection_pdf;
@@ -216,7 +271,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
           build_onb(n_emit, s_tan, t_tan);
           const Float3 d_local = sample_cosine_hemisphere(ud);
           $if(d_local.z > 1.0e-6f) {
-            const Float3 Le = bidir_eval_light_emission(*scene, g.shader_id, make_float3(1.0f), 1.0f);
+            const Float3 Le = emission.factor(g.shader_id, make_float3(1.0f), 1.0f);
             out.origin = p;
             out.ng = g.ng;
             out.dir = normalize(s_tan * d_local.x + t_tan * d_local.y + n_emit * d_local.z);
@@ -239,8 +294,8 @@ Var<BidirLightLeSample> bidir_light_sample_le(
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::analytic_light)) {
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
-        const Float3 base_em = bidir_eval_light_emission(
-            *scene, light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
+        const Float3 base_em = emission.factor(
+            light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
         out.light_dist_idx = sel.emitter_id;
         out.shader_id = light.cycles_shader_id;
         out.light_obj = light.cycles_object_index;
@@ -321,12 +376,19 @@ Var<BidirLightLeSample> bidir_light_sample_le(
       }
     };
   };
+  // An emitted ray starts at its light sample. The lookup direction is
+  // toward the emitter, opposite to the propagation direction.
+  emission.resolve(out, [&] {
+    return emission.evaluate(out.light_obj, out.light_prim, out.origin, -out.dir,
+                             select(0.0f, ray_maximum, out.is_infinite));
+  });
   return out;
 }
 
 Var<BidirLightLiSample> bidir_light_sample_li_selected(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     Float3 ref_p,
     const Var<LightDistributionGpu> &sel,
     Float2 u_2d,
@@ -341,6 +403,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     return out;
   }
 
+  SampleEmission emission{scene, meta, params};
   using Kind = lights::LightDistributionEmitterKind;
   const Float sel_pdf = sel.selection_pdf;
   $if(sel_pdf > 0.0f) {
@@ -367,7 +430,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
             const Bool side_ok = select(back_ok, front_ok, raw_cos > 0.0f);
             const Float cos_l = abs(raw_cos);
             $if(side_ok & (cos_l > 1.0e-6f)) {
-              const Float3 Le = bidir_eval_light_emission(*scene, g.shader_id, make_float3(1.0f), 1.0f);
+              const Float3 Le = emission.factor(g.shader_id, make_float3(1.0f), 1.0f);
               const Float pdf_pos = sel_pdf / g.area;
               const Float pdf_solid = pdf_pos * d2 / cos_l;
               const Float side_prob = select(1.0f, 0.5f, g.two_sided);
@@ -398,8 +461,8 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::analytic_light)) {
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
-        const Float3 base_em = bidir_eval_light_emission(
-            *scene, light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
+        const Float3 base_em = emission.factor(
+            light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
         out.light_dist_idx = sel.emitter_id;
         out.shader_id = light.cycles_shader_id;
         out.light_obj = light.cycles_object_index;
@@ -489,18 +552,23 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
       }
     };
   };
+  emission.resolve(out, [&] {
+    return emission.evaluate(out.light_obj, out.light_prim, ref_p, out.wi,
+                             select(out.dist, ray_maximum, out.is_infinite));
+  });
   return out;
 }
 
 Var<BidirLightLiSample> bidir_light_sample_li(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     Float3 ref_p,
     Float u_light,
     Float2 u_2d) noexcept {
   Float unif_pdf_solid = 0.0f;
   const auto sel = sample_light_dist(scene, u_light);
-  return bidir_light_sample_li_selected(scene, meta, ref_p, sel, u_2d, unif_pdf_solid);
+  return bidir_light_sample_li_selected(scene, meta, params, ref_p, sel, u_2d, unif_pdf_solid);
 }
 
 Var<BidirLightPdfPair> bidir_light_pdf_le(
@@ -638,6 +706,7 @@ Float3 bidir_eval_vertex_emission(
 Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     Float3 ray_o,
     Float3 ray_d,
     Float max_t) noexcept {
@@ -676,10 +745,14 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
             const Float area = max(length(cross(ax, ay)), 1.0e-12f);
             const Float norm_factor =
                 kInvPi * select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
-            const Float3 Le =
-                bidir_eval_light_emission(
-                    *scene, light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light)) *
-                norm_factor;
+            SampleEmission emission{scene, meta, params};
+            Float3 Le = emission.factor(light.cycles_shader_id, light_gpu_color(light),
+                                        light_gpu_power(light)) * norm_factor;
+            if (meta.needs_light_graph) {
+              $if(emission.deferred) {
+                Le *= emission.evaluate(light.cycles_object_index, i, ray_o, ray_d, t);
+              };
+            }
             $if(!is_black(Le)) {
               best_t = t;
               out.hit_p = hp;

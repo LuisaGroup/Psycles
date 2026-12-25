@@ -5,8 +5,6 @@
 #include "shift.h"
 #include "../../sensors/raster_layout.h"
 
-#include "../../shaders/context/emission.h"
-
 #include <psycles/render/sensors/filter_sampling.h>
 
 #include <memory>
@@ -15,9 +13,6 @@
 namespace psycles::render::detail::restir_pt {
 
 struct RestirInitAuxKernels {
-  std::optional<Shader1D<Buffer<luisa::float4>, RenderKernelParameters, std::uint32_t>>
-      bake_shader_em_k;
-
   std::optional<Shader1D<
         Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
         Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float2>,
@@ -57,41 +52,9 @@ struct RestirInitAuxKernels {
 inline void restir_compile_init_aux_kernels(
     const std::shared_ptr<SceneData> &scene,
     bool is_cpu,
-    bool has_nonconst_em,
     const ShaderOption &opt,
     RestirInitAuxKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
-
-  if (has_nonconst_em && !out.bake_shader_em_k) {
-    Kernel1D k = [scene](
-                     BufferFloat4 shader_const_em,
-                     Var<RenderKernelParameters> params,
-                     UInt shader_count) noexcept {
-      set_block_size(32u);
-      const UInt sid = dispatch_x();
-      $if(sid < shader_count) {
-        Float3 c_em = make_float3(0.0f);
-        const Bool is_const = lookup_constant_emission(*scene, sid, c_em);
-        $if(is_const) {
-          shader_const_em.write(sid, make_float4(max(c_em, make_float3(0.0f)), 1.0f));
-        }
-        $else {
-          const shaders::PathState lp_state{
-              0u, shaders::path_ray_emission, 1u, 0u, 0u, 0u, 0u, 0u};
-          const Float3 em = max(evaluate_lamp_emission(
-                                    scene, params, sid, shaders::object_none,
-                                    shaders::primitive_none,
-                                    make_float3(0.0f), make_float3(0.0f, 1.0f, 0.0f),
-                                    make_float3(0.0f, 1.0f, 0.0f), make_float2(0.0f),
-                                    1.0f, 0.0f, lp_state),
-                                make_float3(0.0f));
-          shader_const_em.write(sid, make_float4(em, 1.0f));
-        };
-      };
-    };
-    k.function()->set_name("restir_pt_bake_shader_em");
-    out.bake_shader_em_k = scene->device.compile(k, opt);
-  }
 
   if (!out.init_cam_k) {
     Kernel1D k = [block_sz](

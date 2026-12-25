@@ -15,6 +15,7 @@ struct BidirLightMeta {
   float light_selection_pdf{0.0f};
   luisa::float3 background{};
   bool has_background{false};
+  bool needs_light_graph{false};
 };
 
 struct BidirLightLeSample {
@@ -103,6 +104,7 @@ namespace psycles::render::detail::bidir {
 [[nodiscard]] Var<BidirLightLeSample> bidir_light_sample_le(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     Float u_light,
     Float2 u_pos,
     Float2 u_dir) noexcept;
@@ -111,6 +113,7 @@ namespace psycles::render::detail::bidir {
 [[nodiscard]] Var<BidirLightLiSample> bidir_light_sample_li(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     Float3 ref_p,
     Float u_light,
     Float2 u_2d) noexcept;
@@ -120,6 +123,7 @@ namespace psycles::render::detail::bidir {
 [[nodiscard]] Var<BidirLightLiSample> bidir_light_sample_li_selected(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     Float3 ref_p,
     const Var<LightDistributionGpu> &sel,
     Float2 u_2d,
@@ -162,6 +166,7 @@ namespace psycles::render::detail::bidir {
 [[nodiscard]] Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     Float3 ray_o,
     Float3 ray_d,
     Float max_t) noexcept;

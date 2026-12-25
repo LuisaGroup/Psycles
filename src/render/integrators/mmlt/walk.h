@@ -125,6 +125,7 @@ struct Walk {
 
   template<typename Emit>
   void start_light(const std::shared_ptr<SceneData> &scene, const BidirLightMeta &light_meta,
+                   const Var<RenderKernelParameters> &params,
                    const BufferUInt &chain_seeds, UInt max_verts, UInt mode, UInt boot_off,
                    UInt batch_seed, Emit &&emit) const noexcept {
     counts.write(lane, 0u);
@@ -162,7 +163,7 @@ struct Walk {
       };
 
       $if(max_l > 0u) {
-        start_emitter(scene, light_meta, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
+        start_emitter(scene, light_meta, params, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
           verts.write(lane, v0);
           counts.write(lane, 1u);
 
@@ -218,7 +219,7 @@ struct Walk {
       const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
       Bool handled = false;
       if (is_cam) {
-        const auto al_hit = bidir_intersect_analytic_area_light(scene, light_meta, ray_o, ray_d, tri_t);
+        const auto al_hit = bidir_intersect_analytic_area_light(scene, light_meta, params, ray_o, ray_d, tri_t);
         $if(al_hit.valid) {
           const auto vl = edge.analytic_light(al_hit);
           verts.write(cur_idx * num_lanes + lane, vl);

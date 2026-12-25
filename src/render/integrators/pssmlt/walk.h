@@ -113,7 +113,7 @@ struct Walk {
 
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
-        scene, light_meta, ray_o, ray_d, tri_t);
+        scene, light_meta, params, ray_o, ray_d, tri_t);
     $if(al_hit.valid) {
       Float mis_w = 1.0f;
       $if(!spec_bounce) {
@@ -185,7 +185,7 @@ struct Walk {
             $if((depth < max_depth) & bidir_pool_has_connectable_bsdf(pool) & (light_meta.light_dist_count > 0u)) {
               const Float u_l = next_rand();
               const Float2 u_2d = samplers::draw_yx(next_rand);
-              const auto li = bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
+              const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p, u_l, u_2d);
               $if(li.valid & (li.pdf_solid > 0.0f)) {
                 const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
                 $if(!is_black(ev.f_cos)) {

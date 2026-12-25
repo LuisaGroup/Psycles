@@ -45,7 +45,7 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
                                 phase, offset, batch_seed, emit);
             }
             $else {
-              path.start_light(scene, lights, seeds, max_verts, phase, offset, batch_seed, emit);
+              path.start_light(scene, lights, params, seeds, max_verts, phase, offset, batch_seed, emit);
             };
           },
           [&] { return intersect_closest_task(scene, walk_ray(ws)); },

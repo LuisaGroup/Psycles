@@ -88,7 +88,7 @@ struct ConnectionRecorder {
              const Float3 &dir_to_ptm, const UInt &t, samplers::pcg::Stream &rng, Emit emit) const noexcept {
     const Float u_light = rng.next_float();
     const Float2 u_2d = rng.next_float2();
-    const auto li = bidir_light_sample_li(scene, light_meta, pt.p, u_light, u_2d);
+    const auto li = bidir_light_sample_li(scene, light_meta, params, pt.p, u_light, u_2d);
     $if(li.valid & (li.pdf_solid > 0.0f)) {
       Var<BidirVertexGpu> sampled_end{};
       set_light_endpoint(sampled_end, li, li.light_p, li.light_ng);

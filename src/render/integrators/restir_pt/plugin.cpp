@@ -126,15 +126,7 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
-    _shader_count = std::max(_scene->kernel_shader_count(), 1u);
     if (_scene->shader_runtime) {
-      for (const auto &ks : _scene->shader_runtime->compilation.kernel_shaders) {
-        if ((ks.flags & static_cast<int>(compiler::svm::SD_HAS_EMISSION)) != 0 &&
-            (ks.flags & static_cast<int>(compiler::svm::SD_HAS_CONSTANT_EMISSION)) == 0) {
-          _has_nonconst_emission = true;
-          break;
-        }
-      }
       const auto smask = _scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask;
       const auto diff_bit = compiler::svm::ClosureUsage::bit(shaders::closure::type_diffuse);
       const bool pure_diff_only =
@@ -174,7 +166,7 @@ public:
     const std::uint32_t height = std::max(dispatch.height, 1u);
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const auto shape = restir_pt::Shape::for_render(
-        _int_cfg, pixel_count, dispatch.parameters.max_bounces, _shader_count);
+        _int_cfg, pixel_count, dispatch.parameters.max_bounces);
     const auto max_depth = shape.depth;
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
@@ -189,18 +181,9 @@ public:
 
     auto &b = _buffers;
     const auto growth = b.reserve(_scene->device, shape);
-    if (growth.emission) { _baked_shader_em = false; }
     if (growth.film) { _accum_passes = 0u; }
     if (growth.film || growth.history) { _has_prev_pass = false; }
     const auto deep_cap = static_cast<std::uint32_t>(shape.deep());
-
-    if (!_baked_shader_em) {
-      if (_has_nonconst_emission && _aux_kernels.bake_shader_em_k) {
-        stream << (*_aux_kernels.bake_shader_em_k)(b.shader_const_em, dispatch.parameters, _shader_count)
-                      .dispatch(_shader_count);
-      }
-      _baked_shader_em = true;
-    }
 
     if (is_first_batch || _accum_passes == 0u) {
       _tracer.clear_f32(stream, b.accum_rgb, pixel_count * 3u);
@@ -273,7 +256,7 @@ public:
                                     b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
                                     b.primary.fb, b.current.m_pair, b.direct_emit, b.closest.active_b, b.trace_rays_b,
                                     b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
-                                    b.shader_const_em, b.counters, pixel_count,
+                                    b.counters, pixel_count,
                                     dispatch.parameters, max_depth, pass_id, tau_r)
                      .dispatch(pixel_count));
       std::swap(b.closest.trace_rays, b.trace_rays_b);
@@ -317,7 +300,7 @@ public:
                                       b.init_deep_rays, b.init_deep_payloads,
                                       b.init_smooth_rays, b.init_smooth_payloads,
                                       b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
-                                      b.shader_const_em, b.counters,
+                                      b.counters,
                                       in_off, out_off, pixel_count, deep_cap, di_cap,
                                       dispatch.parameters, d, max_depth, pass_id, tau_r, d_min)
                        .dispatch(init_gs));
@@ -552,7 +535,6 @@ private:
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
-    const bool has_nonconst_em = _has_nonconst_emission;
     const bool use_lt = _use_light_tree;
     const std::uint32_t m_di_cands = _di_ris_candidates;
     const std::uint32_t m_gi_cands = _gi_ris_candidates;
@@ -564,28 +546,14 @@ private:
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
 
-    restir_compile_init_aux_kernels(scene, is_cpu, has_nonconst_em, opt, _aux_kernels);
+    restir_compile_init_aux_kernels(scene, is_cpu, opt, _aux_kernels);
     restir_compile_shift_kernels(scene, proj, is_cpu, _has_non_lambertian,
                                  opt, _shift_kernels);
     restir_compile_reuse_kernels(scene, proj, is_cpu, _int_cfg.restir_temporal_reuse,
                                  _has_non_lambertian, opt, _reuse_kernels);
 
-    auto resolve_li_em = [has_nonconst_em](
-                             const BufferVar<luisa::float4> &shader_const_em,
-                             Var<BidirLightLiSample> &li) noexcept {
-      if (has_nonconst_em) {
-        $if(li.valid & !li.is_infinite & (li.shader_id != kInvalidId)) {
-          const UInt sidx = li.shader_id & shaders::shader_mask;
-          const Float4 baked = shader_const_em.read(sidx);
-          $if(baked.w > 0.5f) {
-            li.Le = baked.xyz();
-          };
-        };
-      }
-    };
-
     // Helper: emit DI NEE (Light-Tree / Fast-Proxy RIS + 1 exact BSDF eval) at first rough vertex
-    auto emit_di_nee_at_primary = [scene, light_meta, m_di_cands, use_lt, lt_callables, resolve_li_em](
+    auto emit_di_nee_at_primary = [scene, light_meta, m_di_cands, use_lt, lt_callables](
                                       const BidirSurfaceContext &surf_ctx,
                                       shaders::ShaderData &sd,
                                       const shaders::ClosurePool &pool,
@@ -597,7 +565,6 @@ private:
                                       UInt pix, UInt path_seed, UInt pass_id,
                                       const Var<RenderKernelParameters> &params,
                                       Float tau_r,
-                                      const BufferVar<luisa::float4> &shader_const_em,
                                       BufferVar<RestirShadowRayGpu> &di_rays,
                                       BufferFloat4 &di_fw_pl,
                                       BufferVar<RestirDiGeomGpu> &di_geom_pl,
@@ -616,8 +583,7 @@ private:
         const Float u_l = restir_next_u(di_rng);
         const UInt raster = sensors::full_raster_pixel(params, pix);
         const Float2 u_2d = restir_r2_2d(params.seed, raster, pass_id, 0x2468ace0u);
-        auto li = bidir_light_sample_li(scene, light_meta, sp, u_l, u_2d);
-        resolve_li_em(shader_const_em, li);
+        auto li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d);
         $if(li.valid & (li.pdf_solid > 0.0f)) {
           best_li = li;
           best_unif_pdf_s = li.pdf_solid;
@@ -633,12 +599,11 @@ private:
           Var<BidirLightLiSample> li{};
           if (use_lt) {
             const auto sel = lt_callables->surface_sample(u_l, sp, ns, 0.0f, !pure_diff_surface);
-            li = bidir_light_sample_li_selected(scene, light_meta, sp, sel, u_2d, unif_ps);
+            li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
           } else {
-            li = bidir_light_sample_li(scene, light_meta, sp, u_l, u_2d);
+            li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d);
             unif_ps = li.pdf_solid;
           }
-          resolve_li_em(shader_const_em, li);
           $if(li.valid & (li.pdf_solid > 0.0f)) {
             const Float ndl = dot(ns, li.wi);
             const Float cos_p = select(max(ndl, 0.05f), max(ndl, 0.0f), pure_diff_surface);
@@ -786,7 +751,6 @@ private:
                        BufferVar<RestirShadowRayGpu> di_rays,
                        BufferFloat4 di_fw_pl,
                        BufferVar<RestirDiGeomGpu> di_geom_pl,
-                       BufferFloat4 shader_const_em,
                        BufferUInt counters,
                        UInt pixel_count,
                        Var<RenderKernelParameters> params,
@@ -803,7 +767,7 @@ private:
 
           const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
           const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, cr.origin, cr.dir, tri_t);
+              scene, light_meta, params, cr.origin, cr.dir, tri_t);
 
           $if(al_hit.valid) {
             const Float3 c0 = sanitize_radiance(al_hit.Le);
@@ -890,7 +854,7 @@ private:
                     emit_di_nee_at_primary(
                         surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                         make_float3(1.0f), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
-                        pix, path_seed, pass_id, params, tau_r, shader_const_em,
+                        pix, path_seed, pass_id, params, tau_r,
                         di_rays, di_fw_pl, di_geom_pl, counters, 2u, pixel_count * 2u);
 
                     const auto bs = partitioned_bsdf::sample(
@@ -940,7 +904,7 @@ private:
     // 2b. Lean Indirect Bounce Kernel (d >= 2 + Primary Specular Chain + Light Tree RIS!)
     {
       Kernel1D k = [scene, proj, light_meta, m_gi_cands, use_lt, lt_callables, block_sz,
-                    resolve_li_em, emit_di_nee_at_primary, delayed_di = _has_non_lambertian](
+                    emit_di_nee_at_primary, delayed_di = _has_non_lambertian](
                        BufferVar<RestirInitWalkGpu> walks,
                        BufferUInt active_in,
                        BufferVar<WfTraceHitGpu> trace_hits,
@@ -973,7 +937,6 @@ private:
                        BufferVar<RestirShadowRayGpu> delayed_di_rays,
                        BufferFloat4 delayed_di_fw_pl,
                        BufferVar<RestirDiGeomGpu> delayed_di_geom_pl,
-                       BufferFloat4 shader_const_em,
                        BufferUInt counters,
                        UInt in_off,
                        UInt out_off,
@@ -1002,7 +965,7 @@ private:
 
           const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
           const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), tri_t);
+              scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), tri_t);
 
           auto handle_em_hit = [&](Float3 Le, Float l_pdf_w, Float3 hp, Float3 hng, Float ht,
                                    UInt em_inst, UInt em_prim,
@@ -1199,7 +1162,7 @@ private:
                           emit_di_nee_at_primary(
                               surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                               ws.beta_skip_prim.xyz(), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
-                              pix, path_seed, pass_id, params, tau_r, shader_const_em,
+                              pix, path_seed, pass_id, params, tau_r,
                               delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl,
                               counters, 4u, di_cap);
                         }
@@ -1237,12 +1200,11 @@ private:
                           Var<BidirLightLiSample> li{};
                           if (use_lt) {
                             const auto sel = lt_callables->surface_sample(u_l, sp, dg.ns, 0.0f, !is_pure_lambert);
-                            li = bidir_light_sample_li_selected(scene, light_meta, sp, sel, u_2d, unif_ps);
+                            li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
                           } else {
-                            li = bidir_light_sample_li(scene, light_meta, sp, u_l, u_2d);
+                            li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d);
                             unif_ps = li.pdf_solid;
                           }
-                          resolve_li_em(shader_const_em, li);
                           $if(li.valid & (li.pdf_solid > 0.0f)) {
                             best_li = li;
                             best_unif_pdf_s = unif_ps;
@@ -1259,12 +1221,11 @@ private:
                             Var<BidirLightLiSample> li{};
                             if (use_lt) {
                               const auto sel = lt_callables->surface_sample(u_l, sp, dg.ns, 0.0f, !is_pure_lambert);
-                              li = bidir_light_sample_li_selected(scene, light_meta, sp, sel, u_2d, unif_ps);
+                              li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
                             } else {
-                              li = bidir_light_sample_li(scene, light_meta, sp, u_l, u_2d);
+                              li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d);
                               unif_ps = li.pdf_solid;
                             }
-                            resolve_li_em(shader_const_em, li);
                             $if(li.valid & (li.pdf_solid > 0.0f)) {
                               const Float ndl = dot(dg.ns, li.wi);
                               const Float cos_p = select(max(ndl, 0.05f), max(ndl, 0.0f), is_pure_lambert);
@@ -1564,13 +1525,10 @@ private:
   RestirReuseKernels _reuse_kernels;
 
   std::uint32_t _accum_passes{0u};
-  std::uint32_t _shader_count{1u};
   std::uint32_t _di_ris_candidates{1u};
   std::uint32_t _gi_ris_candidates{1u};
   bool _has_prev_pass{false};
-  bool _has_nonconst_emission{false};
   bool _use_light_tree{false};
-  bool _baked_shader_em{false};
   bool _has_non_lambertian{true};
   bool _profile{false};
 
@@ -1582,7 +1540,7 @@ private:
       Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
       Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<luisa::uint>, Buffer<WfTraceRayGpu>,
       Buffer<RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
-      Buffer<luisa::float4>, Buffer<luisa::uint>, std::uint32_t,
+      Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, std::uint32_t, std::uint32_t, float>> _init_primary_k;
 
   std::optional<Shader1D<
@@ -1596,7 +1554,7 @@ private:
       Buffer<RestirShadowRayGpu>, Buffer<RestirDeepNeePayloadGpu>,
       Buffer<RestirShadowRayGpu>, Buffer<RestirDeepNeePayloadGpu>,
       Buffer<RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
-      Buffer<luisa::float4>, Buffer<luisa::uint>,
+      Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
       RenderKernelParameters, std::uint32_t, std::uint32_t, std::uint32_t, float, float>>
       _init_indirect_k;

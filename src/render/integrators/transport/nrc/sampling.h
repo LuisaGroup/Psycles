@@ -44,6 +44,7 @@ namespace psycles::render::detail::nrc {
 [[nodiscard]] inline Float3 nrc_eval_nee(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &light_meta,
+    const Var<RenderKernelParameters> &params,
     const BidirSurfaceContext &surf_ctx,
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
@@ -57,7 +58,7 @@ namespace psycles::render::detail::nrc {
   if (light_meta.light_dist_count == 0u) {
     return L_nee;
   }
-  const auto li = bidir_light_sample_li(scene, light_meta, hit_p, light.choice, light.uv);
+  const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p, light.choice, light.uv);
   $if(li.valid & (li.pdf_solid > 0.0f)) {
     const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, cycles_radiance);
     $if(!is_black(ev.f_cos)) {
