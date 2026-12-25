@@ -8,16 +8,17 @@ namespace psycles::render::detail::bidir {
 inline constexpr std::uint32_t kWfSplatFlag = 0x80000000u;
 inline constexpr std::uint32_t kWfTargetMask = 0x7fffffffu;
 
+// Luisa float3 has 16-byte alignment. Keep all vectors together so
+// the CPU layout, device record and queue memory plan have one stride.
 struct WfTraceRayGpu {
   luisa::float3 origin{};
-  float t_max{kInfDist};
   luisa::float3 dir{0.0f, 0.0f, 1.0f};
+  float t_max{kInfDist};
   luisa::uint skip_inst{kInvalidId};
   luisa::uint skip_prim{kInvalidId};
   luisa::uint history{0u};
-  luisa::uint pad1{0u};
-  luisa::uint pad2{0u};
 };
+static_assert(sizeof(WfTraceRayGpu) == 48u);
 
 struct WfTraceHitGpu {
   luisa::float2 bary{};
@@ -29,27 +30,28 @@ struct WfTraceHitGpu {
 
 struct WfShadowItemGpu {
   luisa::float3 origin{};
-  float t_max{kInfDist};
   luisa::float3 dir{0.0f, 0.0f, 1.0f};
-  luisa::uint target_and_flag{0u};
   luisa::float3 contrib{};
+  float t_max{kInfDist};
+  luisa::uint target_and_flag{0u};
   luisa::uint skip_inst0{kInvalidId};
   luisa::uint skip_prim0{kInvalidId};
   luisa::uint skip_inst1{kInvalidId};
   luisa::uint skip_prim1{kInvalidId};
   luisa::uint history{0u};
 };
+static_assert(sizeof(WfShadowItemGpu) == 80u);
 
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::WfTraceRayGpu,
-             origin, t_max, dir, skip_inst, skip_prim, history, pad1, pad2){};
+             origin, dir, t_max, skip_inst, skip_prim, history){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::WfTraceHitGpu,
              bary, t, inst, prim, hit){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::WfShadowItemGpu,
-             origin, t_max, dir, target_and_flag, contrib,
+             origin, dir, contrib, t_max, target_and_flag,
              skip_inst0, skip_prim0, skip_inst1, skip_prim1, history){};
 
 namespace psycles::render::detail::bidir {
