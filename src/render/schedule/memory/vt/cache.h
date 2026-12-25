@@ -286,11 +286,6 @@ struct VirtualTextureCacheStats {
   double native_format_ms{}, native_encode_ms{}, native_lookup_ms{}, native_store_ms{};
 };
 
-[[nodiscard]] std::set<scene::ImageId> collect_shader_routine_image_ids(
-    const compiler::svm::CompiledShaderTable &compilation,
-    std::span<const std::uint32_t> shader_indices,
-    compiler::svm::ShaderType routine_type);
-
 [[nodiscard]] std::set<scene::ImageId> world_surface_image_ids(const SceneData &scene);
 
 // RAII guard for pre-render standalone passes (displacement bake and

@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -114,6 +115,47 @@ void test_global_link_matches_cycles_5_2_1() {
   require(linked.node_types_used[NODE_SHADER_JUMP] &&
               linked.node_types_used[NODE_CLOSURE_BSDF],
           "linked node-use domain is not the shader union");
+}
+
+void test_image_dependencies_per_routine() {
+  CompiledShaderTable compiled;
+  compiled.images = {{.resource_id = 41u}, {.resource_id = 42u},
+                     {.nishita = NishitaImageBinding{}}, {.resource_id = 43u}};
+  auto &table = compiled.table;
+  table.words = {0u, 1u, 2u, 3u};
+  table.ir.valid = true;
+  table.ir.shaders.resize(2u);
+  auto &first = table.ir.shaders[0].routines;
+  auto &second = table.ir.shaders[1].routines;
+  const auto op = [](ShaderNodeType type, std::uint32_t offset) {
+    return SvmOpIr{.instruction = {.opcode = type, .payload_offset = offset}};
+  };
+  first[SHADER_TYPE_SURFACE] = {
+      op(NODE_TEX_IMAGE, 0u), op(NODE_TEX_IMAGE_DERIVATIVE, 0u),
+      {.is_conditional = true,
+       .children = {op(NODE_TEX_IMAGE_BOX_DERIVATIVE, 1u),
+                    op(NODE_TEX_IMAGE, 2u)}},
+      op(NODE_VALUE_F, 3u)};
+  first[SHADER_TYPE_VOLUME] = {op(NODE_TEX_IMAGE_BOX, 3u)};
+  first[SHADER_TYPE_DISPLACEMENT] = {op(NODE_TEX_ENVIRONMENT, 1u)};
+  second[SHADER_TYPE_SURFACE] = {op(NODE_TEX_ENVIRONMENT_DERIVATIVE, 3u)};
+
+  using Images = std::set<ImageId>;
+  const auto ids = [&](ShaderType entry) {
+    return compiled.image_ids(std::array{0u}, entry);
+  };
+  require(ids(SHADER_TYPE_SURFACE) == Images{ImageId{41u}, ImageId{42u}},
+          "surface image dependencies lost a branch or included the generated sky");
+  require(ids(SHADER_TYPE_VOLUME) == Images{ImageId{43u}} &&
+              ids(SHADER_TYPE_DISPLACEMENT) == Images{ImageId{42u}},
+          "volume and displacement image bindings crossed routines");
+  const Images all{ImageId{41u}, ImageId{42u}, ImageId{43u}};
+  require(compiled.image_ids(std::array{0u, 1u, 7u}, SHADER_TYPE_SURFACE) == all &&
+              compiled.image_ids({}, SHADER_TYPE_SURFACE).empty(),
+          "image dependencies escaped the requested shader set");
+  table.ir.valid = false;
+  require(ids(SHADER_TYPE_SURFACE) == all,
+          "missing IR must retain every external image and no procedural sky");
 }
 
 void test_malformed_local_images_are_rejected() {
@@ -615,6 +657,7 @@ void test_scene_compile_transaction_preserves_shader_identity() {
 
 int main() {
   test_global_link_matches_cycles_5_2_1();
+  test_image_dependencies_per_routine();
   test_malformed_local_images_are_rejected();
   test_emission_sampling_keeps_dynamic_strength_scale();
   test_kernel_shader_image_matches_cycles_metadata();

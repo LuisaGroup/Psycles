@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -100,6 +101,12 @@ struct CompiledShaderTable {
   std::vector<ImageBinding> images;
   std::vector<io::LinearLightSpace> illuminants;
   std::vector<float> ies;
+
+  // Distinct scene images reachable from the selected entry routines.
+  // Without structured IR, conservatively include all external images.
+  [[nodiscard]] std::set<scene::ImageId>
+  image_ids(std::span<const std::uint32_t> shader_indices,
+            ShaderType routine_type) const;
 };
 
 // Link per-shader local images emitted by compile_shader into the exact global

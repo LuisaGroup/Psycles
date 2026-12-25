@@ -55,35 +55,6 @@ namespace {
   return std::max((high_precision ? 4096u : 8192u) / side, 1u);
 }
 
-void collect_block_image_ids(
-    const compiler::svm::SvmBlockIr &block,
-    std::span<const std::uint32_t> words,
-    std::span<const compiler::svm::ImageBinding> images,
-    std::set<scene::ImageId> &out_ids) {
-  namespace abi = compiler::svm;
-  for (const auto &op : block) {
-    if (op.is_conditional) {
-      collect_block_image_ids(op.children, words, images, out_ids);
-      continue;
-    }
-    const auto opcode = op.instruction.opcode;
-    if (opcode == abi::NODE_TEX_IMAGE ||
-        opcode == abi::NODE_TEX_IMAGE_DERIVATIVE ||
-        opcode == abi::NODE_TEX_IMAGE_BOX ||
-        opcode == abi::NODE_TEX_IMAGE_BOX_DERIVATIVE ||
-        opcode == abi::NODE_TEX_ENVIRONMENT ||
-        opcode == abi::NODE_TEX_ENVIRONMENT_DERIVATIVE) {
-      const auto offset = op.instruction.payload_offset;
-      if (offset < words.size()) {
-        const auto binding_id = words[offset];
-        if (binding_id < images.size() && !images[binding_id].nishita) {
-          out_ids.insert(scene::ImageId{images[binding_id].resource_id});
-        }
-      }
-    }
-  }
-}
-
 [[nodiscard]] constexpr std::uint32_t max_staging_pages(bool high_precision) noexcept {
   return high_precision ? 128u : 512u;
 }
@@ -181,47 +152,14 @@ void vt_init_pool_geometry(
       .pad1 = 0u};
 }
 
-std::set<scene::ImageId> collect_shader_routine_image_ids(
-    const compiler::svm::CompiledShaderTable &compilation,
-    std::span<const std::uint32_t> shader_indices,
-    compiler::svm::ShaderType routine_type) {
-  std::set<scene::ImageId> result;
-  if (compilation.images.empty()) {
-    return result;
-  }
-  const auto add_all = [&] {
-    for (const auto &img : compilation.images) {
-      if (!img.nishita) {
-        result.insert(scene::ImageId{img.resource_id});
-      }
-    }
-  };
-  if (!compilation.table.ir.valid) {
-    add_all();
-    return result;
-  }
-  const auto &shaders = compilation.table.ir.shaders;
-  const std::span<const std::uint32_t> words{compilation.table.words};
-  for (const auto idx : shader_indices) {
-    if (idx >= shaders.size()) {
-      continue;
-    }
-    const auto &block = shaders[idx].routine_for(routine_type);
-    if (!block.empty()) {
-      collect_block_image_ids(block, words, compilation.images, result);
-    }
-  }
-  return result;
-}
-
 std::set<scene::ImageId> world_surface_image_ids(const SceneData &scene) {
   if (!scene.world_surface || !scene.shader_runtime ||
       scene.world_surface->source_shader_index == shaders::identity::invalid_index) {
     return {};
   }
   const std::array<std::uint32_t, 1u> shaders{scene.world_surface->source_shader_index};
-  return collect_shader_routine_image_ids(scene.shader_runtime->compilation, shaders,
-                                          compiler::svm::SHADER_TYPE_SURFACE);
+  return scene.shader_runtime->compilation.image_ids(
+      shaders, compiler::svm::SHADER_TYPE_SURFACE);
 }
 
 TemporaryDirectTextureScope::TemporaryDirectTextureScope(
@@ -484,15 +422,9 @@ VirtualTextureCache::Impl::Impl(
   _source_partners.resize(_sources.size());
   if (compilation != nullptr && compilation->table.ir.valid &&
       !compilation->images.empty()) {
-    const std::span<const std::uint32_t> words{compilation->table.words};
-    for (const auto &shader : compilation->table.ir.shaders) {
-      const auto &block =
-          shader.routine_for(compiler::svm::SHADER_TYPE_SURFACE);
-      if (block.empty()) {
-        continue;
-      }
-      std::set<scene::ImageId> shader_img_ids;
-      collect_block_image_ids(block, words, compilation->images, shader_img_ids);
+    for (auto index = 0u; index < compilation->table.ir.shaders.size(); ++index) {
+      const auto shader_img_ids = compilation->image_ids(
+          std::array{index}, compiler::svm::SHADER_TYPE_SURFACE);
       if (shader_img_ids.size() < 2u) {
         continue;
       }

@@ -218,7 +218,52 @@ resolve_attribute_request(const AttributeRequest &request,
              : attribute_ids.get_attribute_id(request.name);
 }
 
+void collect_block_image_ids(
+    const SvmBlockIr &block, std::span<const std::uint32_t> words,
+    std::span<const ImageBinding> images, std::set<scene::ImageId> &out_ids) {
+  for (const auto &op : block) {
+    if (op.is_conditional) {
+      collect_block_image_ids(op.children, words, images, out_ids);
+      continue;
+    }
+    const auto opcode = op.instruction.opcode;
+    if (opcode == NODE_TEX_IMAGE ||
+        opcode == NODE_TEX_IMAGE_DERIVATIVE ||
+        opcode == NODE_TEX_IMAGE_BOX ||
+        opcode == NODE_TEX_IMAGE_BOX_DERIVATIVE ||
+        opcode == NODE_TEX_ENVIRONMENT ||
+        opcode == NODE_TEX_ENVIRONMENT_DERIVATIVE) {
+      const auto offset = op.instruction.payload_offset;
+      if (offset < words.size()) {
+        const auto binding_id = words[offset];
+        if (binding_id < images.size() && !images[binding_id].nishita) {
+          out_ids.insert(scene::ImageId{images[binding_id].resource_id});
+        }
+      }
+    }
+  }
+}
+
 } // namespace
+
+std::set<scene::ImageId> CompiledShaderTable::image_ids(
+    std::span<const std::uint32_t> shader_indices,
+    ShaderType routine_type) const {
+  std::set<scene::ImageId> result;
+  if (images.empty()) { return result; }
+  if (!table.ir.valid) {
+    for (const auto &img : images) {
+      if (!img.nishita) { result.insert(scene::ImageId{img.resource_id}); }
+    }
+    return result;
+  }
+  for (const auto index : shader_indices) {
+    if (index >= table.ir.shaders.size()) { continue; }
+    const auto &block = table.ir.shaders[index].routine_for(routine_type);
+    collect_block_image_ids(block, table.words, images, result);
+  }
+  return result;
+}
 
 ShaderTableImage link_shader_table(std::span<const ShaderImage> shaders) {
   constexpr auto maximum_int_offset =

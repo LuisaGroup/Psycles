@@ -170,10 +170,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
         for (std::uint32_t s = 0u; s < shader_count; ++s) {
             all_shaders[s] = s;
         }
-        vt_force_direct_ids = collect_shader_routine_image_ids(
-            data->shader_runtime->compilation,
-            all_shaders,
-            compiler::svm::SHADER_TYPE_VOLUME);
+        vt_force_direct_ids = data->shader_runtime->compilation.image_ids(
+            all_shaders, compiler::svm::SHADER_TYPE_VOLUME);
         // Volume evaluation cannot yield for VT misses. Apply this constraint
         // to every physical tile of a referenced logical image.
         for (const auto &[id, tile] : udim_tiles) {

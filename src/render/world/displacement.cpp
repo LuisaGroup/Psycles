@@ -379,10 +379,8 @@ MeshDisplacementSceneComponent::build(
             scene,
             stream,
             scene->virtual_texture_cache && !displacement_shader_indices.empty()
-                ? collect_shader_routine_image_ids(
-                      scene->shader_runtime->compilation,
-                      displacement_shader_indices,
-                      compiler::svm::SHADER_TYPE_DISPLACEMENT)
+                ? scene->shader_runtime->compilation.image_ids(
+                      displacement_shader_indices, compiler::svm::SHADER_TYPE_DISPLACEMENT)
                 : std::set<scene::ImageId>{}};
 
         // Cache compiled displacement shaders by their complete pass-time

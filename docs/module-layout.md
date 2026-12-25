@@ -25,7 +25,7 @@ directory shared by both trees unless the public column says otherwise.
 | `bridge/pbrt`, `bridge/smaray` | Loaders | Convert PBRT and Smaray (.sms) inputs |
 | `bridge/capi` | `api.h` | Native sessions, viewport tasks and the `psycles_core.py` binding |
 | `compiler/graph` | Graph and program construction | Graph normalization, differentiation, constant folding and material lowering |
-| `compiler/svm` | IR and bytecode | Host encoding and validation. The private device translator selects the VM recorder |
+| `compiler/svm` | IR and bytecode | Encode and validate programs, report per-entry scene image dependencies, and select the VM recorder for bytecode |
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
 | `compiler/translator.{h,cpp}` | Shader translation | Select the recording strategy shared by direct JIT and the bytecode VM |
 | `compiler/graph/osl` | Script nodes and socket schema | Read script metadata, sockets and graph properties |

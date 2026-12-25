@@ -7,7 +7,6 @@
 #include "../../shaders/context/shader_identity.h"
 #include "../geometry/curve_bezier_controls.h"
 #include "../generated_coordinates.h"
-#include "../../schedule/memory/vt/cache.h"
 
 #include <luisa/core/logging.h>
 #include <psycles/compiler/svm/attribute_request.h>
@@ -227,7 +226,8 @@ void append_standard_tangents(GeometryAttributeInput &input, bool undisplaced,
   if (values.empty()) { return; }
   for (const bool sign : {false, true}) {
     append_tangent(input, {.layer = {}, .undisplaced = undisplaced, .sign = sign},
-                   {.element = ATTR_ELEMENT_CORNER}, values);
+                   {.named_id = std::nullopt, .element = ATTR_ELEMENT_CORNER},
+                   values);
   }
 }
 
@@ -1369,10 +1369,8 @@ GeometrySceneImage build_geometry_scene_image(
   if (!ptex_image_ids.empty()) {
     for (std::uint32_t s = 0u; s < compilation.table.shader_count; ++s) {
       const std::array<std::uint32_t, 1u> one_shader{s};
-      const auto surf_imgs = collect_shader_routine_image_ids(
-          compilation, one_shader, SHADER_TYPE_SURFACE);
-      const auto disp_imgs = collect_shader_routine_image_ids(
-          compilation, one_shader, SHADER_TYPE_DISPLACEMENT);
+      const auto surf_imgs = compilation.image_ids(one_shader, SHADER_TYPE_SURFACE);
+      const auto disp_imgs = compilation.image_ids(one_shader, SHADER_TYPE_DISPLACEMENT);
       bool uses_ptex = false;
       for (const auto img_id : surf_imgs) {
         if (ptex_image_ids.contains(img_id.value)) {
