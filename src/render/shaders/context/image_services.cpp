@@ -11,7 +11,7 @@
 #include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/integrators/transport/ray_differential.h>
+#include <psycles/render/sensors/film/raster.h>
 #include <psycles/core/device/transform.h>
 
 #include <algorithm>
@@ -146,7 +146,7 @@ void SceneKernelGlobals::project_surface_footprint(
   // `_world_to_camera` uses Blender -Z while `camera_raster_to_camera`
   // uses Cycles +Z (`near_clip`).
   const Float forward_depth = -P_cam.z;
-  const Float persp_ratio = integrators::transport::differentials::perspective_footprint_scale(
+  const Float persp_ratio = sensors::film::perspective_footprint_scale(
       plane_cam.z, forward_depth);
   const Bool pinhole_valid =
       (_camera_projection == CameraProjection::perspective)

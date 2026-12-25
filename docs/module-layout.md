@@ -140,7 +140,10 @@ emission entries contribute coefficients without reserving phase slots.
 The shared [path flags](../include/psycles/render/path_flags.h) describe
 transport history and pass routing. Keep the bit allocation in this header.
 Shader nodes, film and spectrum plugins read the same bits as the integrator.
-Ray visibility remains a separate mask in the scene ABI.
+Ray visibility remains a separate mask in the scene ABI. Headers and
+implementations in `render/shaders` and `render/spectra` cannot include
+integrators. Raster projection and pixel footprints belong to the sensor.
+Bounce updates to ray differentials belong to transport.
 
 * Record ambient occlusion and bevel queries through the shader service
   interface. Surface transport supplies traversal, source identity, sampler

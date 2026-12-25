@@ -4,22 +4,9 @@
 #error "Include <psycles/render/integrators/transport/ray_differential.h> through the Psycles::luisa target."
 #endif
 
-#include <limits>
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::render::integrators::transport::differentials {
-
-// Both raster axes are measured on the projection plane. Changing the
-// near clip must not change their projected size at a given camera depth.
-// Return zero for degenerate projections so the caller can use its cone.
-[[nodiscard]] inline luisa::compute::Float perspective_footprint_scale(
-    luisa::compute::Float plane_z,
-    luisa::compute::Float depth) noexcept {
-    using namespace luisa::compute;
-    const auto valid = (plane_z > 0.f) & (depth > 0.f);
-    const Float scale = depth / select(1.f, plane_z, valid);
-    return select(0.f, scale, valid & (scale <= std::numeric_limits<float>::max()));
-}
 
 struct SurfaceBounceUpdate {
     luisa::compute::Float position;
