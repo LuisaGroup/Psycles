@@ -11,7 +11,7 @@
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/bsdf.h"
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/surfaces/diffuse.h"
 #include "../src/render/surfaces/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"

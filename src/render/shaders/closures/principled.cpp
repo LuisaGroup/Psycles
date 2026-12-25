@@ -4,10 +4,11 @@
 
 #include "principled.h"
 
-#include "../../surfaces/bssrdf.h"
+#include "bssrdf.h"
+#include "allocation.h"
 #include "../../surfaces/microfacet_closure.h"
-#include "../../surfaces/sheen.h"
-#include "../../surfaces/simple_closure.h"
+#include "sheen.h"
+#include "basic.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/fast_math.h>

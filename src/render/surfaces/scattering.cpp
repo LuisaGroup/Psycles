@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "scattering_closure.h"
 #include "scattering_ops.h"
-#include "microfacet_closure.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/compiler/graph/scattering_options.h>
-#include <psycles/scene/beam_diffusion.h>
 #include <psycles/platform/directions.h>
 #include <psycles/render/surfaces/scattering.h>
 #include <psycles/render/surfaces/layered.h>
@@ -15,69 +13,8 @@ namespace psycles::render::shaders {
 using namespace luisa::compute;
 namespace tag=shaders::closure;
 
-// Both the compact (64-byte) and full (80-byte) layouts use two slots.
-// Keep the roughness, IOR and auxiliary-slot index at the same offsets as
-// the microfacet layout. No type-punning of other fields is required.
-void ClosurePool::set_scattering(Expr<unsigned> i,const ScatteringParam &p) noexcept {
-    const auto tail=load_word(i,56u);
-    store_float(i,32u,p.alpha_u);
-    store_float(i,36u,p.alpha_v);
-    store_float(i,40u,p.ior);
-    store_float3(i,44u,p.tangent);
-    store_float(i,60u,p.tilt);
-    store_float3(tail,0u,p.primary);
-    store_float3(tail,12u,p.secondary);
-    store_float3(tail,24u,p.albedo);
-    store_float(tail,36u,p.thickness);
-    store_float(tail,40u,p.phase_g);
-    store_float(tail,44u,p.base_u);
-    store_float(tail,48u,p.base_v);
-    // The compiler bounds integration counts to positive int32 values.
-    // Packing the source flag keeps the two-slot payload unchanged.
-    store_word(tail,52u,p.depth|select(0u,0x80000000u,p.from_reflectance));
-    store_word(tail,56u,p.samples);
-    store_word(tail,60u,p.optical_table);
-}
-ScatteringParam ClosurePool::scattering(Expr<unsigned> i) const noexcept {
-    const auto tail=load_word(i,56u);
-    const auto source_depth=load_word(tail,52u);
-    return {load_float3(i,44u),load_float(i,32u),load_float(i,36u),load_float(i,40u),load_float(i,60u),
-            load_float3(tail,0u),load_float3(tail,12u),load_float3(tail,24u),
-            load_float(tail,36u),load_float(tail,40u),load_float(tail,44u),load_float(tail,48u),
-            source_depth&0x7fffffffu,load_word(tail,56u),load_word(tail,60u),
-            (source_depth&0x80000000u)!=0u};
-}
-
 namespace detail {
 using namespace compiler::svm;
-static_assert(tag::type_scattering_dielectric==CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID);
-static_assert(tag::type_scattering_subsurface==CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID);
-static_assert(tag::type_scattering_fresnel_exit==CLOSURE_BSDF_SCATTERING_FRESNEL_EXIT_ID);
-static_assert(tag::type_scattering_thin_dielectric==CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID);
-static_assert(tag::type_scattering_conductor==CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID);
-static_assert(tag::type_scattering_coated_diffuse==CLOSURE_BSDF_SCATTERING_COATED_DIFFUSE_ID);
-static_assert(tag::type_scattering_coated_conductor==CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID);
-static_assert(tag::type_scattering_fiber==CLOSURE_BSDF_SCATTERING_FIBER_ID);
-static_assert(tag::type_scattering_diffuse_transmission==CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID);
-
-void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,Expr<unsigned> table,
-                          Expr<luisa::float3> normal) noexcept {
-    namespace beam=scene::beam_diffusion;
-    auto &pool=*sd.closure;
-    const auto a=bsdf_allocate(sd,make_float3(1.f));
-    const Bool valid=pool.allocate_extra(a,1u);
-    $if(valid) {
-        const UInt offset=surfaces::bsdf_lut::total_size+table-1u;
-        const Float eta=kg.cycles_bsdf_data(offset+unsigned(beam::ior));
-        const Float norm=kg.cycles_bsdf_data(offset+unsigned(beam::exit_normalization));
-        const auto t=platform::sampling::make_orthonormals(normal).tangent;
-        pool.set_type(a.index,tag::type_scattering_fresnel_exit);
-        pool.set_normal(a.index,normal);
-        pool.set_scattering(a.index,{t,1.f,1.f,eta,0.f,make_float3(1.f),make_float3(0.f),
-                                    make_float3(0.f),norm,0.f,0.f,0.f,0u,0u,0u});
-        sd.flag|=shader_data_bsdf|shader_data_bsdf_has_eval;
-    };
-}
 
 namespace {
 using S=psycles::render::surfaces::SurfaceScattering<DeviceScatteringOps>;

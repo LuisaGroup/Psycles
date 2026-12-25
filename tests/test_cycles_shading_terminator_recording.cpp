@@ -1,5 +1,5 @@
 #include "../src/render/surfaces/bsdf.h"
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/shaders/closures/basic.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <filesystem>

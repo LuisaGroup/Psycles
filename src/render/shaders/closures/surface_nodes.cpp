@@ -4,10 +4,11 @@
 
 #include "surface_nodes.h"
 
-#include "../../surfaces/bssrdf.h"
+#include "bssrdf.h"
+#include "allocation.h"
 #include "../../surfaces/microfacet_closure.h"
-#include "../../surfaces/sheen.h"
-#include "../../surfaces/toon.h"
+#include "sheen.h"
+#include "basic.h"
 
 #include <psycles/platform/directions.h>
 #include <psycles/platform/vector_math.h>

@@ -8,7 +8,7 @@
 #include "../../surfaces/bsdf.h"
 #include "evaluation.h"
 #include "../../surfaces/mixture.h"
-#include "../../surfaces/subsurface.h"
+#include "../closures/subsurface_exit.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/lookup3.h>

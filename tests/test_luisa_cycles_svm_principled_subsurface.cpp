@@ -1,6 +1,6 @@
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/bssrdf.h"
+#include "../src/render/shaders/closures/bssrdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 

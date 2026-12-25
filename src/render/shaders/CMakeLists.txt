@@ -1,7 +1,13 @@
 psycles_device_component(closures
+    closures/allocation.cpp
+    closures/basic.cpp
+    closures/bssrdf.cpp
     closures/closure.cpp
     closures/closure_dispatch.cpp
     closures/microfacet_nodes.cpp
+    closures/scattering.cpp
+    closures/sheen.cpp
+    closures/subsurface_exit.cpp
     closures/surface_nodes.cpp
     closures/principled.cpp
     closures/principled_hair.cpp

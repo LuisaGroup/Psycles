@@ -24,9 +24,6 @@ namespace psycles::render::shaders::detail {
     luisa::compute::Expr<luisa::float3> next, ClosureTypeMask types, BsdfTransport transport,
     const KernelGlobals &kg) noexcept;
 
-void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,luisa::compute::Expr<unsigned> table,
-                          luisa::compute::Expr<luisa::float3> normal) noexcept;
-
 // Evaluate the optical functions at the wavelength packet before BSDF
 // sampling. BSDF values may far exceed one and are not reflectance colors.
 void scattering_sample_spectral(BsdfSpectralSample &result,const KernelGlobals &kg,

@@ -4,7 +4,7 @@
 #include "volume.h"
 #include "phase_set.h"
 #include "closure_layout.h"
-#include "../../surfaces/microfacet_closure.h"
+#include "allocation.h"
 #include "../../surfaces/scattering_ops.h"
 
 #include <psycles/compiler/svm/volume_emission.h>

@@ -2,7 +2,7 @@ psycles_device_component(surfaces
     ashikhmin_shirley.cpp
     bsdf.cpp
     bsdf_tables.cpp
-    bssrdf.cpp
+    diffuse.cpp
     hair.cpp
     measured.cpp
     microfacet.cpp
@@ -16,8 +16,6 @@ psycles_device_component(surfaces
     ray_portal.cpp
     scattering.cpp
     sheen.cpp
-    simple_closure.cpp
-    subsurface.cpp
     surface_fresnel.cpp
     thin_film_fresnel.cpp
     thin_film_table_5_2_1.cpp

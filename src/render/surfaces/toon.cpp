@@ -4,7 +4,6 @@
 
 #include "toon.h"
 
-
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/directions.h>
@@ -17,8 +16,6 @@ using namespace luisa::compute;
 using namespace compiler::svm;
 
 namespace {
-
-inline constexpr float half_pi = 1.57079632679489661923f;
 
 [[nodiscard]] Float safe_acos(Expr<float> value) noexcept {
   return acos(clamp(value, -1.0f, 1.0f));
@@ -35,22 +32,10 @@ inline constexpr float half_pi = 1.57079632679489661923f;
 }
 
 [[nodiscard]] Float toon_sample_angle(const ToonClosure &closure) noexcept {
-  return min(closure.param.size + closure.param.smooth, half_pi);
+  return min(closure.param.size + closure.param.smooth, core::half_pi);
 }
 
 } // namespace
-
-void toon_setup(ShaderData &shader_data, Expr<std::uint32_t> index,
-                Expr<std::uint32_t> type, Expr<luisa::float3> normal,
-                Expr<float> size_input, Expr<float> smooth_input) noexcept {
-  auto &pool = *shader_data.closure;
-  const auto size = clamp(size_input, 1.0e-5f, 1.0f) * half_pi;
-  const auto smooth = clamp(smooth_input, 0.0f, 1.0f) * half_pi;
-  pool.set_normal(index, normal);
-  pool.set_toon_param(index, {.size = size, .smooth = smooth});
-  pool.set_type(index, type);
-  shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
-}
 
 BsdfEvaluation bsdf_diffuse_toon_eval(const ToonClosure &closure,
                                       Expr<luisa::float3>,

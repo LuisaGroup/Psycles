@@ -1,7 +1,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/surfaces/diffuse.h"
 
 #include <algorithm>
 #include <array>

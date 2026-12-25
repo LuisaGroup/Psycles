@@ -5,8 +5,8 @@
 #include "principled_hair.h"
 #include <psycles/platform/vector_math.h>
 
-#include "../../surfaces/microfacet_closure.h"
-#include "../../surfaces/simple_closure.h"
+#include "allocation.h"
+#include "basic.h"
 
 #include <psycles/compiler/svm/hair.h>
 #include <psycles/render/shaders/closures/closure.h>

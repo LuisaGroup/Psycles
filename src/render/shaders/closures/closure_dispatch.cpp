@@ -4,10 +4,11 @@
 
 #include "closure_layout.h"
 #include "surface_nodes.h"
+#include "allocation.h"
 #include "../../surfaces/microfacet_closure.h"
 #include "principled.h"
 #include "principled_hair.h"
-#include "../../surfaces/simple_closure.h"
+#include "basic.h"
 
 #include <psycles/platform/vector_math.h>
 

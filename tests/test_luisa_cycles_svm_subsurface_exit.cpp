@@ -1,7 +1,7 @@
 #include "cycles_svm_subsurface_exit_fixture.h"
-#include "../src/render/surfaces/subsurface.h"
+#include "../src/render/shaders/closures/subsurface_exit.h"
 #include "../src/render/surfaces/mixture.h"
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/shaders/closures/basic.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <psycles/render/shaders/closures/closure.h>

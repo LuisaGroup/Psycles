@@ -3,11 +3,11 @@
 
 #include "../../surfaces/bsdf.h"
 #include "../context/evaluation.h"
+#include "../closures/allocation.h"
 #include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/microfacet_fresnel.h"
-#include "../../surfaces/sheen.h"
-#include "../../surfaces/simple_closure.h"
-#include "../../surfaces/toon.h"
+#include "../closures/sheen.h"
+#include "../closures/basic.h"
 #include "../../surfaces/microfacet_albedo.h"
 
 #include <psycles/render/surfaces/bsdf_tables.h>

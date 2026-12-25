@@ -20,7 +20,7 @@
 #include "principled_hair_huang.h"
 #include "ray_portal.h"
 #include "sheen.h"
-#include "simple_closure.h"
+#include "diffuse.h"
 #include "toon.h"
 #include "measured_closure.h"
 #include "scattering_closure.h"

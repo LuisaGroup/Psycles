@@ -8,12 +8,6 @@
 
 namespace psycles::render::shaders::detail {
 
-void toon_setup(ShaderData &shader_data, luisa::compute::Expr<std::uint32_t> index,
-                luisa::compute::Expr<std::uint32_t> type,
-                luisa::compute::Expr<luisa::float3> normal,
-                luisa::compute::Expr<float> size_input,
-                luisa::compute::Expr<float> smooth_input) noexcept;
-
 [[nodiscard]] BsdfEvaluation
 bsdf_diffuse_toon_eval(const ToonClosure &closure,
                        luisa::compute::Expr<luisa::float3> wi,

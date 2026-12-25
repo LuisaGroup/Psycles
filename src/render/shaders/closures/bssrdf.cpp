@@ -4,8 +4,9 @@
 
 #include "bssrdf.h"
 
-#include "microfacet_closure.h"
-#include "simple_closure.h"
+#include "allocation.h"
+#include "basic.h"
+#include "../../surfaces/diffuse.h"
 
 #include <psycles/platform/vector_math.h>
 

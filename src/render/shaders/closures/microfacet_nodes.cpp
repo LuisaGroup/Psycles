@@ -5,6 +5,7 @@
 #include "surface_nodes.h"
 
 #include "../context/node_data.h"
+#include "allocation.h"
 #include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/microfacet_energy.h"
 #include "../../surfaces/microfacet_fresnel.h"

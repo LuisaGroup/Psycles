@@ -1,16 +1,42 @@
 /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
-#include "subsurface.h"
+#include "subsurface_exit.h"
 
-#include "simple_closure.h"
-#include "scattering_closure.h"
+#include "allocation.h"
+#include "basic.h"
 
+#include <psycles/platform/directions.h>
+#include <psycles/scene/beam_diffusion.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 
 namespace psycles::render::shaders::detail {
 using namespace luisa::compute;
 namespace abi = compiler::svm;
 namespace closure = ::psycles::render::shaders::closure;
+
+namespace {
+
+void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,Expr<unsigned> table,
+                          Expr<luisa::float3> normal) noexcept {
+    namespace beam=scene::beam_diffusion;
+    auto &pool=*sd.closure;
+    const auto a=bsdf_allocate(sd,make_float3(1.f));
+    const Bool valid=pool.allocate_extra(a,1u);
+    $if(valid) {
+        const UInt offset=surfaces::bsdf_lut::total_size+table-1u;
+        const Float eta=kg.cycles_bsdf_data(offset+unsigned(beam::ior));
+        const Float norm=kg.cycles_bsdf_data(offset+unsigned(beam::exit_normalization));
+        const auto t=platform::sampling::make_orthonormals(normal).tangent;
+        pool.set_type(a.index,closure::type_scattering_fresnel_exit);
+        pool.set_normal(a.index,normal);
+        pool.set_scattering(a.index,{t,1.f,1.f,eta,0.f,make_float3(1.f),make_float3(0.f),
+                                    make_float3(0.f),norm,0.f,0.f,0.f,0u,0u,0u});
+        sd.flag|=shader_data_bsdf|shader_data_bsdf_has_eval;
+    };
+}
+
+} // namespace
 
 Bool surface_shader_material_eval_required(Expr<bool> subsurface_exit,
                                            Expr<std::uint32_t> flags) noexcept {

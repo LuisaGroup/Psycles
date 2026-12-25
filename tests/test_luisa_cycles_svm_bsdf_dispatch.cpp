@@ -8,7 +8,7 @@
 #include "../src/render/surfaces/microfacet_scattering.h"
 #include "../src/render/surfaces/principled_hair_chiang.h"
 #include "../src/render/surfaces/ray_portal.h"
-#include "../src/render/surfaces/simple_closure.h"
+#include "../src/render/surfaces/diffuse.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>
