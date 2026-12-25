@@ -38,4 +38,13 @@ public:
   plan_render_memory(const RenderMemoryRequest &request) const noexcept = 0;
 };
 
+// Optional extension for factories whose Coro phases have a finite width.
+// Report a positive upper bound over all phases, film extents and future
+// sample batches for the configuration. The scheduler may use fewer slots.
+class BoundedWavefrontProvider : public RenderMemoryProvider {
+public:
+  [[nodiscard]] virtual std::uint32_t wavefront_lane_limit(
+      const scene::IntegratorConfig &config) const noexcept = 0;
+};
+
 } // namespace psycles::render

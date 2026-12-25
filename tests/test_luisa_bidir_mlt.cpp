@@ -9,6 +9,7 @@
 #include "../src/render/samplers/dimensions.h"
 #include "../src/render/samplers/pcg.h"
 #include "../src/render/schedule/memory/render_memory.h"
+#include "../src/render/world/compiled_scene.h"
 #include <psycles/platform/device_execution.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
@@ -312,8 +313,8 @@ bool check_veach_storage(Device &device) {
   const auto film_bytes = 13u * 3u * sizeof(float);
   veach::Buffers storage;
   if (impl::plan_integrator_memory(direct).peak() != film_bytes ||
-      impl::uses_wavefront_frames(direct) == small.scalar ||
-      impl::uses_wavefront_frames(indirect) == large.scalar ||
+      impl::planned_wavefront_frames(direct, 4096u) != (small.scalar ? 0u : 4096u) ||
+      impl::planned_wavefront_frames(indirect, 4096u) != (large.scalar ? 0u : 4096u) ||
       impl::uses_wavefront_frames({device, cfg, 13u, Scheduler::wavefront, 2u, 4u})) {
     return false;
   }
@@ -356,8 +357,13 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
   for (auto schedule : {Scheduler::wavefront, Scheduler::megakernel, Scheduler::wavefront_staged}) {
     const b::RenderMemoryRequest request{device, cfg, 13u, schedule, 1u, 4u};
     const auto expected = schedule == Scheduler::wavefront ? explicit_plan : local_plan;
+    const bool staged = !scalar && schedule == Scheduler::wavefront_staged;
+    const b::RenderMemoryRequest cold{device, cfg, 0u, schedule};
     if (impl::plan_integrator_memory(request).peak() != expected.peak() ||
-        impl::uses_wavefront_frames(request) != (!scalar && schedule == Scheduler::wavefront_staged)) {
+        impl::planned_wavefront_frames(request, 0u) != 0u ||
+        impl::planned_wavefront_frames(request, 7u) != (staged ? 7u : 0u) ||
+        impl::planned_wavefront_frames(request, 4096u) != (staged ? 37u : 0u) ||
+        impl::planned_wavefront_frames(cold, 4096u) != (staged ? 37u : 0u)) {
       return false;
     }
   }
@@ -395,7 +401,10 @@ bool check_bdpt_storage(Device &device) {
   const auto host = cpu.plan(layout(Execution::scalar));
   if (q.additional != s.additional + 39u * lane_bytes ||
       host.additional != 13u * 3u * sizeof(float) ||
-      impl::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}) == scalar ||
+      impl::planned_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}, 1u << 20u) !=
+          (scalar ? 0u : Shape::lane_limit) ||
+      impl::planned_wavefront_frames({device, cfg, 13u, Scheduler::wavefront_staged}, 127u) !=
+          (scalar ? 0u : 127u) ||
       impl::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront})) {
     return false;
   }
@@ -429,6 +438,37 @@ bool check_bdpt_storage(Device &device) {
   return true;
 }
 
+bool check_frame_reservation(Device &device) {
+  b::EngineConfig opts{};
+  opts.scheduler = b::PathScheduler::wavefront_staged;
+  opts.wavefront_frame_capacity = 4096u;
+  opts.adaptive_wavefront_capacity = true;
+  opts.ooc_accel_cache.enabled = true;
+  opts.ooc_accel_cache.storage_mode = b::OocAccelStorageMode::memory;
+  opts.ooc_accel_cache.gpu_budget_bytes = 64ull << 20u;
+  b::Engine renderer{Device{device.impl_shared()}, opts};
+  c::RenderSettings settings{.full_extent = {27u, 21u}, .window = {4u, 3u, 19u, 13u}};
+  auto &config = settings.integrator.integrator_config;
+  config.plugin_name = "pssmlt";
+  config.mlt_bootstrap_samples = 521u;
+  config.mlt_num_chains = 257u;
+  const auto compiled = renderer.compile_scene(make_cornell_box(false), settings);
+  const auto *scene = dynamic_cast<const b::detail::DeviceScene *>(compiled.scene.get());
+  if (!compiled.ok() || !scene || !scene->data()) { return false; }
+  const auto &data = *scene->data();
+  const auto &plan = data.vram_plan;
+  const auto frames = psycles::platform::execution_policy(device).is_scalar_cpu() ? 0u : 521u;
+  const auto &estimate = plan.stage_d_inputs.wavefront;
+  if (plan.requested_wavefront_frames != frames ||
+      estimate.steady_bytes != frames * data.ooc_wavefront_frame_bytes) { return false; }
+  // There was no residency trim. Another integrator can use the full queue.
+  config.plugin_name = "path";
+  const auto budget = data.ooc_wavefront_capacity
+      ? data.ooc_wavefront_capacity : opts.wavefront_frame_capacity;
+  return b::detail::planned_wavefront_frames({device, config, 247u, opts.scheduler},
+                                              budget) == opts.wavefront_frame_capacity;
+}
+
 bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed,
                     c::PixelWindow window, std::string_view plugin, std::string_view label,
                     unsigned bounces = 4u, bool proposals_only = false) {
@@ -456,19 +496,24 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4u},
                      {.kind = c::PassKind::sample_count, .channels = 1u}};
   std::vector<float> reference;
-  std::vector<Scheduler> modes{Scheduler::wavefront, Scheduler::wavefront_staged};
+  struct Run {
+    Scheduler scheduler;
+    std::uint32_t capacity;
+  };
+  std::vector<Run> modes{{Scheduler::wavefront, 128u}, {Scheduler::wavefront_staged, 128u}};
   if ((plugin == "mmlt" || plugin == "pssmlt") &&
       !psycles::platform::execution_policy(device).is_scalar_cpu()) {
-    modes.push_back(Scheduler::megakernel);
+    // Compare the refill case with an overprovisioned request that must
+    // shrink to the odd bootstrap tile width without dropping any lanes.
+    modes.push_back({Scheduler::wavefront_staged, 4096u});
+    modes.push_back({Scheduler::megakernel, 128u});
   }
-  for (auto schedule : modes) {
+  for (auto [schedule, capacity] : modes) {
     const auto mode = b::path_scheduler_name(schedule);
-    // Force refills and an incomplete final block. Keep the sample and
-    // logical lane indices identical across the two schedule choices.
     b::Engine renderer{
         Device{device.impl_shared()},
         {.next_event_estimation = true, .scheduler = schedule,
-         .wavefront_frame_capacity = 128u, .wavefront_tail_megakernel_threshold = 0u}};
+         .wavefront_frame_capacity = capacity, .wavefront_tail_megakernel_threshold = 0u}};
     auto session = renderer.create_session(scene, settings);
     psycles::io::MemoryOutputSink output;
     if (!session || !session->render_samples(
@@ -503,7 +548,8 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
         if (delta > bound) {
           std::cerr << label << " mismatch seed=" << seed << " pixel=(" << x << ',' << y
                     << ") channel=" << ch << " queued=" << reference[k]
-                    << " " << mode << "=" << sample << " delta=" << delta << " bound=" << bound << '\n';
+                    << " capacity=" << capacity << " " << mode << "=" << sample
+                    << " delta=" << delta << " bound=" << bound << '\n';
           return false;
         }
         signed_sum += sample - reference[k];
@@ -514,7 +560,8 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
     if (reference.empty()) {
       reference = image->pixels;
     } else {
-      std::cout << "[PASS] " << label << " subpaths " << mode << " seed=" << seed << " origin=(" << window.x << ','
+      std::cout << "[PASS] " << label << " subpaths " << mode << " seed=" << seed
+                << " capacity=" << capacity << " origin=(" << window.x << ','
                 << window.y << ") max_abs=" << maximum << " signed_sum=" << signed_sum << '\n';
     }
   }
@@ -589,6 +636,10 @@ int main(int argc, char **argv) {
     const auto label = test == "subpaths" ? "BDPT" :
                        test == "pssmlt_subpaths" ? "PSSMLT" :
                        test == "mmlt_subpaths" ? "MMLT" : "Veach MLT";
+    if (test == "pssmlt_subpaths" && !check_frame_reservation(device)) {
+      std::cerr << "Initial Coro reservation disagrees with session capacity\n";
+      return 34;
+    }
     if (!check_veach_storage(device) ||
         !check_mlt_storage<b::detail::pssmlt::Storage>(device, "pssmlt") ||
         !check_mlt_storage<b::detail::mmlt::Storage>(device, "mmlt")) {

@@ -325,6 +325,24 @@ buffer visitor to allocate them. The registry resolves an explicit plugin key or
 pass bytes. Override `uses_wavefront_frames` on a factory that specializes
 a requested wavefront schedule to a serial kernel. The planning decision
 must match the selected recorder. Test explicit names and the default selection.
+
+A factory with a configuration-wide limit on concurrent work can implement
+`BoundedWavefrontProvider`. The scheduler uses the smaller of that limit and
+the user's frame budget in both the initial scene estimate and the recorded
+program. Residency pressure can reduce the budget further. A change of
+integrator discards the previous plugin's limit. Declare a bound only if it
+covers every phase and any subsequent film extent or sample batch.
+
+- BDPT uses one frame arena for its successive camera and light walks, each
+  bounded by the logical sample wave.
+- PSSMLT and MMLT reuse their slots across bootstrap, initialization and
+  mutations. The larger of the bootstrap tile and maximum chain count bounds
+  their frame storage. A smaller user budget causes Coro refill and leaves
+  both the chain count and sample addresses intact.
+- Veach MLT can dispatch a full film of direct paths. NRC can dispatch a
+  full film of prefix paths. Neither uses the chain limit or the size of
+  the first crop as a persistent limit.
+
 An extent change re-enters the live audit even with a reusable kernel.
 The request carries the scheduler, pixel and sample counts, bounce limit,
 subsurface capability and shader count. A progressive request with no finite sample count must cover

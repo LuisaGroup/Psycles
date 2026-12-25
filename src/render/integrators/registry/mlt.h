@@ -10,7 +10,7 @@ namespace psycles::render::detail::mlt {
 // All MLT estimators select the same traversal policy. Storage describes
 // the distinct primary sample and path-space layouts without allocating.
 template<typename Runner, typename Storage>
-class Plugin final : public RunnerPlugin<Runner>, public RenderMemoryProvider {
+class Plugin final : public RunnerPlugin<Runner>, public Storage::MemoryProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(
       const RenderMemoryRequest &request) const noexcept override {

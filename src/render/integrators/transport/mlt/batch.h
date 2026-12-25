@@ -23,6 +23,13 @@ struct Batch {
                 scalar ? 4096u : 65536u, pixels, samples, bounces);
   }
 
+  // Staged traversal uses the parallel layout. Bootstrap and mutations
+  // reuse the same slots. The session can grow beyond its first crop.
+  [[nodiscard]] static constexpr std::uint32_t staged_lane_limit(
+      const scene::IntegratorConfig &cfg) noexcept {
+    return for_render(cfg, false, UINT32_MAX, 0u, 1u).lanes();
+  }
+
   [[nodiscard]] static constexpr Batch make(
       std::uint32_t bootstrap, std::uint32_t requested, std::uint32_t chain_limit,
       std::uint32_t tile_limit, std::uint32_t pixels, std::uint32_t samples,

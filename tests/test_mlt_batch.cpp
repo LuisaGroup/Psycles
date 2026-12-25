@@ -1,5 +1,6 @@
 #include "../src/render/integrators/transport/mlt/batch.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 
@@ -11,7 +12,8 @@ int main() {
   const auto gpu = Batch::for_render(config, false, 100000u, 3u, 0u);
   if (cpu.tile != 4096u || cpu.chains != 256u || cpu.depth != 10u ||
       gpu.tile != 65536u || gpu.chains != 32768u || gpu.depth != 1u ||
-      cpu.bootstrap != 90000u || gpu.bootstrap != cpu.bootstrap) {
+      cpu.bootstrap != 90000u || gpu.bootstrap != cpu.bootstrap ||
+      Batch::staged_lane_limit(config) != gpu.tile) {
     std::cerr << "Unexpected default MLT batch limits\n";
     return 1;
   }
@@ -28,7 +30,25 @@ int main() {
     return 2;
   }
 
+  // The smallest first crop cannot fix capacity for a progressive session.
+  if (Batch::staged_lane_limit(config) != 17u) { return 5; }
+  config.mlt_bootstrap_samples = 8192u;
+  for (const auto chains : {0u, 2048u, 8193u, 70001u, UINT32_MAX}) {
+    config.mlt_num_chains = chains;
+    const auto limit = Batch::staged_lane_limit(config);
+    if (limit != (chains ? std::max(8192u, chains) : 32768u)) { return 6; }
+    for (const auto pixels : {1u, 1111u, 1048576u, UINT32_MAX}) {
+      for (const auto samples : {0u, 1u, 16u, UINT32_MAX}) {
+        if (Batch::for_render(config, false, pixels, samples, 4u).lanes() > limit) {
+          std::cerr << "Staged MLT dispatch exceeds the session lane bound\n";
+          return 7;
+        }
+      }
+    }
+  }
+
   // A small user-selected chain count can exceed 32-bit mutation counts.
+  config.mlt_bootstrap_samples = 0u;
   config.mlt_num_chains = 1u;
   const auto large = Batch::for_render(config, false, 1u << 24u, 512u, 5u);
   if (large.mutations_per_chain(512u) != (std::uint64_t{1} << 33u) ||

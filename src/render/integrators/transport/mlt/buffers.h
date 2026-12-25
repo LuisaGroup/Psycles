@@ -34,6 +34,14 @@ struct Connections {
 // traversal queues. Independent walks reuse storage after the prior drain.
 template<typename Walk, typename Chain, typename Paths>
 struct Buffers {
+  class MemoryProvider : public BoundedWavefrontProvider {
+  public:
+    [[nodiscard]] std::uint32_t wavefront_lane_limit(
+        const scene::IntegratorConfig &config) const noexcept final {
+      return Batch::staged_lane_limit(config);
+    }
+  };
+
   static constexpr bool paired = std::is_same_v<Paths, Connections>;
   bidir::BidirSplatFilm splat;
   luisa::compute::Buffer<float> boot_weights;

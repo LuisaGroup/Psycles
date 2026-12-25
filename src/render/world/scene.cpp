@@ -308,9 +308,9 @@ CompiledSceneDataResult compile_scene_data(
         data->volume_metadata =
             VolumeSceneMetadataComponent{}.analyze(snapshot, volume_materials);
     }
-    const bool wavefront = uses_wavefront_frames(
-        {data->device, initial_render.integrator.integrator_config, 0u, options.scheduler});
-    const auto frames = wavefront ? options.wavefront_frame_capacity : 0u;
+    const auto frames = planned_wavefront_frames(
+        {data->device, initial_render.integrator.integrator_config, 0u, options.scheduler},
+        options.wavefront_frame_capacity);
     if (options.ooc_accel_cache.enabled && options.adaptive_wavefront_capacity) {
         data->ooc_wavefront_capacity = frames;
     }
@@ -377,7 +377,7 @@ CompiledSceneDataResult compile_scene_data(
 
     const WavefrontMemoryEstimate wf_est = estimate_wavefront_bytes(
         WavefrontMemoryEstimateInput{
-            .enabled = wavefront && frames != 0u,
+            .enabled = frames != 0u,
             .frame_capacity = frames,
             .spectral_enabled = sampling_support.spectral,
             .volume_enabled = volume_enabled,
@@ -796,6 +796,11 @@ CompiledSceneDataResult compile_scene_data(
                    work.width, work.height, frame.grid.halo,
                    data->vram_plan.initial_ledger.stage_d_film_bytes,
                    data->ooc_wavefront_capacity ? data->ooc_wavefront_capacity : frames);
+    }
+    // Only actual residency pressure should limit a later integrator in
+    // this scene. Discard the initial plugin's width once placement is done.
+    if (frames && data->ooc_wavefront_capacity == frames) {
+        data->ooc_wavefront_capacity = options.wavefront_frame_capacity;
     }
     result.data = std::move(state.data);
     result.delta_state = std::move(state.delta_state);

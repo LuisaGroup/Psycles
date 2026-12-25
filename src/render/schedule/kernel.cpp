@@ -410,10 +410,16 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
                 .aperture_ratio = camera_aperture_ratio});
     const auto pass_alpha_threshold =
         std::clamp(settings.pass_alpha_threshold, 0.0f, 1.0f);
+    const auto requested_frames = scene->ooc_wavefront_capacity
+        ? std::min(scene->ooc_wavefront_capacity, _options.wavefront_frame_capacity)
+        : _options.wavefront_frame_capacity;
+    const auto frames = planned_wavefront_frames(
+        {scene->device, integrator.integrator_config, static_cast<std::uint32_t>(count),
+         _options.scheduler, _options.batch_film.samples, max_bounces,
+         scene->subsurface_accel.has_value(), scene->kernel_shader_count()},
+        requested_frames);
     const auto wavefront_capacity_plan =
-        WavefrontFrameCapacityPlan::make(
-            count, scene->ooc_wavefront_capacity ? scene->ooc_wavefront_capacity
-                                                 : _options.wavefront_frame_capacity);
+        WavefrontFrameCapacityPlan::make(count, frames ? frames : requested_frames);
     // A zero frame request is permitted for schedulers that do not allocate
     // coroutine frames. Keep their otherwise-unused ABI value valid without
     // weakening the nonzero validation of every wavefront scheduler.
@@ -962,8 +968,10 @@ void DeviceSession::initialize(const RenderSettings &settings,
         if (trim.should_trim) {
             std::uint64_t remaining = trim.target_reclaim_bytes;
             if (is_wf && _options.adaptive_wavefront_capacity &&
-                _scene->ooc_wavefront_capacity > (1u << 15u)) {
-                const std::uint32_t orig_frames = _scene->ooc_wavefront_capacity;
+                signature.wavefront_frame_capacity > (1u << 15u)) {
+                // Credit only frames in the current program, even if the
+                // scene budget permits a wider program on the next render.
+                const auto orig_frames = signature.wavefront_frame_capacity;
                 std::uint32_t next_frames = orig_frames;
                 while (next_frames > (1u << 15u)) {
                     const std::uint32_t candidate =

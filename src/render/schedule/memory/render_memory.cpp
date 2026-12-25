@@ -3,18 +3,26 @@
 #include <psycles/render/integrators/integrator.h>
 #include <psycles/render/schedule/path_scheduler.h>
 
+#include <algorithm>
+
 namespace psycles::render::detail {
 
-bool uses_wavefront_frames(const RenderMemoryRequest &request) {
+std::uint32_t planned_wavefront_frames(
+    const RenderMemoryRequest &request, std::uint32_t requested) {
   const auto scheduler = request.scheduler;
   if (scheduler != PathScheduler::wavefront &&
       scheduler != PathScheduler::wavefront_graph &&
       scheduler != PathScheduler::wavefront_staged) {
-    return false;
+    return 0u;
   }
   const auto plugin = IntegratorRegistry::instance().find(request.integrator);
   const auto *provider = dynamic_cast<const RenderMemoryProvider *>(plugin.get());
-  return !provider || provider->uses_wavefront_frames(request);
+  if (provider && !provider->uses_wavefront_frames(request)) { return 0u; }
+  if (const auto *bounded = dynamic_cast<const BoundedWavefrontProvider *>(provider)) {
+    const auto lanes = bounded->wavefront_lane_limit(request.integrator);
+    return std::min(requested, std::max(1u, lanes));
+  }
+  return requested;
 }
 
 core::RenderMemoryPlan plan_integrator_memory(const RenderMemoryRequest &request,

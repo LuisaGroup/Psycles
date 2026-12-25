@@ -635,8 +635,13 @@ private:
   std::uint32_t _compiled_cpu_max_verts{0u};
 };
 
-class BdptIntegratorPlugin final : public RunnerPlugin<BdptRunner>, public RenderMemoryProvider {
+class BdptIntegratorPlugin final : public RunnerPlugin<BdptRunner>, public BoundedWavefrontProvider {
 public:
+  [[nodiscard]] std::uint32_t wavefront_lane_limit(
+      const scene::IntegratorConfig &) const noexcept override {
+    return bdpt::Shape::lane_limit;
+  }
+
   [[nodiscard]] bool uses_wavefront_frames(
       const RenderMemoryRequest &request) const noexcept override {
     return select_execution(request.device, request.scheduler) == bdpt::Execution::staged;

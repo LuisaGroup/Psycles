@@ -37,6 +37,9 @@ struct Shape {
 };
 
 struct Buffers {
+  // The full-film direct pass can be wider than either MLT phase.
+  using MemoryProvider = RenderMemoryProvider;
+
   BidirSplatFilm splat;
   Buffer<float> boot_weights;
   Buffer<VeachPathHeaderGpu> boot_headers;

@@ -13,8 +13,8 @@ namespace psycles::render::detail::bdpt {
 enum class Execution { scalar, queued, staged };
 
 struct Shape {
-  // The PCG stream uses the logical wave lane. Scheduler frame capacity
-  // may be smaller, but must never change this partitioning.
+  // Both walks share this logical wave. The scheduler may admit fewer
+  // frames at once. Only full-raster pixel and sample IDs seed the path.
   static constexpr std::uint32_t lane_limit = 131072u;
   Execution execution;
   scheduler::SampleWaves waves;
