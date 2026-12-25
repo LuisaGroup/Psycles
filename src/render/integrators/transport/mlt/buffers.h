@@ -34,6 +34,7 @@ struct Connections {
 // traversal queues. Independent walks reuse storage after the prior drain.
 template<typename Walk, typename Chain, typename Paths>
 struct Buffers {
+  using WalkState = Walk;
   class MemoryProvider : public BoundedWavefrontProvider {
   public:
     [[nodiscard]] std::uint32_t wavefront_lane_limit(
@@ -83,7 +84,7 @@ private:
     request(self.pss_buffer, chains * bidir::kMaxPSSDims);
     request(self.chain_states, chains);
     request(self.chain_seeds, chains);
-    request(self.walk_states, lanes);
+    if (queued) { request(self.walk_states, lanes); }
     request(self.prop_L, (paired ? chains : lanes) * 3u);
     if constexpr (paired) {
       auto &paths = self.paths;

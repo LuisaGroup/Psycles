@@ -14,7 +14,7 @@ using namespace bidir;
 struct Walk {
   const BufferVar<PrimarySampleGpu> &pss;
   const BufferVar<PssmltChainStateGpu> &chains;
-  const BufferVar<PssmltWalkStateGpu> &walks;
+  Var<PssmltWalkStateGpu> &ws;
   const BufferFloat &prop_L;
   const UInt &lane;
   const UInt &count;
@@ -88,7 +88,6 @@ struct Walk {
 
     const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
     $if(cr.valid) {
-      Var<PssmltWalkStateGpu> ws{};
       ws.ray_o = cr.origin;
       ws.ray_d = cr.dir;
       ws.beta = make_float3(1.0f);
@@ -98,9 +97,7 @@ struct Walk {
       ws.s1_cursor = 0u;
       ws.replay_seed = rseed;
       ws.spec_bounce = 1u;
-      walks.write(lane, ws);
-
-      emit_trace_ray(emit, cr.origin, cr.dir);
+      emit();
     };
   }
 
@@ -109,7 +106,6 @@ struct Walk {
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
              UInt depth, UInt max_depth, Bool is_replay, Bool write_pss,
              const Var<WfTraceHitGpu> &hit, Emit &&emit, Shadow &&emit_shadow) const noexcept {
-    auto ws = walks.read(lane);
     const Float3 ray_o = ws.ray_o;
     const Float3 ray_d = ws.ray_d;
     const Float3 beta = ws.beta;
@@ -239,8 +235,7 @@ struct Walk {
           ws.spec_bounce = select(0u, 1u, next_spec);
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
-          walks.write(lane, ws);
-          emit_trace_ray(emit, next_o, next_d, hit.inst, hit.prim);
+          emit();
         };
       };
 

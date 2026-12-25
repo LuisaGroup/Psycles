@@ -54,17 +54,26 @@ LUISA_STRUCT(psycles::render::detail::bidir::WfShadowItemGpu,
 
 namespace psycles::render::detail::bidir {
 
-// Construct the same trace payload for explicit queues and Coro frames.
-template<typename Emit>
-inline void emit_trace_ray(Emit &&emit, const Float3 &origin, const Float3 &direction,
-                           UInt skip_inst = kInvalidId, UInt skip_prim = kInvalidId) noexcept {
+// An explicit queue needs a ray record. A resumed walk reconstructs it
+// directly from the live state, retaining the same self-intersection IDs.
+template<typename State>
+[[nodiscard]] inline Var<WfTraceRayGpu> walk_ray(const State &state) noexcept {
   Var<WfTraceRayGpu> ray{};
-  ray.origin = origin;
-  ray.dir = direction;
+  ray.origin = state.ray_o;
+  ray.dir = state.ray_d;
   ray.t_max = kInfDist;
-  ray.skip_inst = skip_inst;
-  ray.skip_prim = skip_prim;
-  emit(ray);
+  ray.skip_inst = state.skip_inst;
+  ray.skip_prim = state.skip_prim;
+  return ray;
+}
+
+template<typename State>
+inline void enqueue_walk_ray(const State &state, const UInt &lane, const BufferUInt &active,
+                             const BufferVar<WfTraceRayGpu> &rays, const BufferUInt &counters,
+                             UInt offset) noexcept {
+  const UInt slot = counters.atomic(offset).fetch_add(1u);
+  active.write(slot, lane);
+  rays.write(slot, walk_ray(state));
 }
 
 // Shared device recorders. Ray ownership (a frame or an explicit queue)

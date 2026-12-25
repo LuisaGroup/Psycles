@@ -90,7 +90,7 @@ public:
       if (_program) {
         _program->dispatch(stream, lanes, _buffers.pss_buffer, _buffers.chain_states,
                            _buffers.chain_seeds, paths.chain_depths, vertices, counts,
-                           _buffers.walk_states, dispatch.parameters, cam_params, lanes,
+                           dispatch.parameters, cam_params, lanes,
                            phase, offset, batch_seed, max_verts, camera ? 1u : 0u);
         return;
       }
@@ -263,12 +263,13 @@ private:
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < count) {
-          const mmlt::Walk path{pss, chains, cam_verts, cam_counts, walks, lane, count, sigma};
+          Var<MmltWalkStateGpu> ws{};
+          const mmlt::Walk path{pss, chains, cam_verts, cam_counts, ws, lane, count, sigma};
           path.start_camera(chain_seeds, chain_depths, cam, max_verts, large_prob, mode,
-                            boot_off, batch_seed, [&](const auto &ray) noexcept {
-                              const UInt slot = counters.atomic(0u).fetch_add(1u);
-                              active_out.write(slot, lane);
-                              trace_rays.write(slot, ray);
+                            boot_off, batch_seed,
+                            [&]() noexcept {
+                              walks.write(lane, ws);
+                              enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
                             });
         };
       };
@@ -296,12 +297,13 @@ private:
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < count) {
-          const mmlt::Walk path{pss, chains, light_verts, light_counts, walks, lane, count, sigma};
+          Var<MmltWalkStateGpu> ws{};
+          const mmlt::Walk path{pss, chains, light_verts, light_counts, ws, lane, count, sigma};
           path.start_light(scene, light_meta, chain_seeds, max_verts, mode,
-                           boot_off, batch_seed, [&](const auto &ray) noexcept {
-                             const UInt slot = counters.atomic(0u).fetch_add(1u);
-                             active_out.write(slot, lane);
-                             trace_rays.write(slot, ray);
+                           boot_off, batch_seed,
+                           [&]() noexcept {
+                             walks.write(lane, ws);
+                             enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
                            });
         };
       };
@@ -335,12 +337,13 @@ private:
         $if(tid < active_n) {
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
-          const mmlt::Walk path{pss, chains, verts, counts, walks, lane, num_lanes, sigma};
+          auto ws = walks.read(lane);
+          const mmlt::Walk path{pss, chains, verts, counts, ws, lane, num_lanes, sigma};
           path.shade(is_cam, scene, proj, light_meta, params, cam, cur_idx,
-                     is_replay_u != 0u, write_pss_u != 0u, hit, [&](const auto &ray) noexcept {
-                       const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
-                       active_out.write(slot, lane);
-                       out_rays.write(slot, ray);
+                     is_replay_u != 0u, write_pss_u != 0u, hit,
+                     [&]() noexcept {
+                       walks.write(lane, ws);
+                       enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
                      });
         };
       };

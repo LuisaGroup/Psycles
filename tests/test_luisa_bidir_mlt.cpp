@@ -343,7 +343,7 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
   const auto first = make_batch(1u);
   const auto progressive = make_batch(0u);
   const auto deeper = make_batch(3u, 7u);
-  constexpr auto explicit_per_lane = 2u * sizeof(luisa::uint) +
+  constexpr auto explicit_per_lane = sizeof(typename Storage::WalkState) + 2u * sizeof(luisa::uint) +
       sizeof(impl::bidir::WfTraceRayGpu) + sizeof(impl::bidir::WfTraceHitGpu);
   const auto queue_bytes = 19u * explicit_per_lane +
       (Storage::paired ? 0u : 4u * sizeof(luisa::uint) + 19u * sizeof(impl::bidir::WfShadowItemGpu));
@@ -374,7 +374,7 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
     const auto larger = storage.plan(deeper, queues);
     if (larger.current != cold.retained || !larger.additional ||
         larger.peak() != cold.retained + larger.additional ||
-        bool(storage.closest.trace_rays) != queues ||
+        bool(storage.walk_states) != queues || bool(storage.closest.trace_rays) != queues ||
         bool(storage.shadow_items) != (queues || Storage::paired)) { return false; }
     storage.reserve(device, deeper, queues);
     const auto smaller = storage.plan(first, queues);

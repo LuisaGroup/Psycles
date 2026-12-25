@@ -25,21 +25,22 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
                UInt max_v, UInt from_light) noexcept {
       const UInt lane = dispatch_id().x;
       $if(lane >= num_lanes) { $return(); };
-      const Walk path{scene, proj, light_meta, vertices, counts, walk_states,
+      Var<BdptWalkStateGpu> ws{};
+      const Walk path{scene, proj, light_meta, vertices, counts, ws,
                       params, cam, lane, num_lanes, max_v};
-      scheduler::record_subpath_walk<WfTraceRayGpu>(
+      scheduler::record_subpath_walk(
           cuts, 1u, max_v,
           [&](const auto &emit) noexcept {
             $if(from_light != 0u) { path.start_light(p_off, p_cnt, sample_first, emit); }
             $else { path.start_camera(p_off, p_cnt, sample_first, emit); };
           },
-          [&](const Var<WfTraceRayGpu> &ray) noexcept {
-            return intersect_closest_task(scene, ray);
-          },
+          [&] { return intersect_closest_task(scene, walk_ray(ws)); },
           [&](UInt depth, const Var<WfTraceHitGpu> &hit, const auto &emit) noexcept {
             $if(from_light != 0u) { path.step_light(depth, hit, emit); }
             $else { path.step_camera(depth, hit, emit); };
           });
+      // The connection pass continues the emitter RNG after the entire walk.
+      $if(from_light != 0u) { walk_states.write(lane, ws); };
     };
   }, "bdpt_subpaths", execution);
 }

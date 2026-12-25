@@ -21,7 +21,7 @@ struct Walk {
   const BidirLightMeta &light_meta;
   const BufferVar<BidirVertexGpu> &vertices;
   const BufferUInt &counts;
-  const BufferVar<BdptWalkStateGpu> &walk_states;
+  Var<BdptWalkStateGpu> &ws;
   const Var<RenderKernelParameters> &params;
   const Var<BidirCameraParams> &cam;
   const UInt &lane;
@@ -44,7 +44,6 @@ struct Walk {
       vertices.write(lane, v0);
       counts.write(lane, 1u);
 
-      Var<BdptWalkStateGpu> ws{};
       ws.ray_o = cam_ray.origin;
       ws.ray_d = cam_ray.dir;
       ws.beta = make_float3(1.0f);
@@ -53,17 +52,14 @@ struct Walk {
       ws.skip_prim = kInvalidId;
       ws.rng_state = rng.state;
       ws.rng_inc = rng.inc;
-      walk_states.write(lane, ws);
-
       $if(max_v > 1u) {
-        emit_trace_ray(emit, cam_ray.origin, cam_ray.dir);
+        emit();
       };
     };
   }
 
   template<typename Emit>
   void step_camera(UInt cur_idx, const Var<WfTraceHitGpu> &hit, Emit &&emit) const noexcept {
-    auto ws = walk_states.read(lane);
     samplers::pcg::Stream rng{};
     rng.state = ws.rng_state;
     rng.inc = ws.rng_inc;
@@ -115,12 +111,11 @@ struct Walk {
           ws.pdf_fwd = step.pdf;
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
-          emit_trace_ray(emit, step.origin, step.direction, hit.inst, hit.prim);
+          emit();
         };
       };
     };
     ws.rng_state = rng.state;
-    walk_states.write(lane, ws);
   }
 
   template<typename Emit>
@@ -140,7 +135,6 @@ struct Walk {
         $if(max_v > 1u) {
           const Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
                                       le.origin, le.is_infinite);
-          Var<BdptWalkStateGpu> ws{};
           ws.ray_o = ray_o;
           ws.ray_d = le.dir;
           ws.beta = v0.beta;
@@ -150,9 +144,7 @@ struct Walk {
           ws.prev_is_inf = select(0u, 1u, le.is_infinite);
           ws.rng_state = rng.state;
           ws.rng_inc = rng.inc;
-          walk_states.write(lane, ws);
-
-          emit_trace_ray(emit, ray_o, le.dir);
+          emit();
         };
       });
     };
@@ -161,7 +153,6 @@ struct Walk {
   template<typename Emit>
   void step_light(UInt cur_idx, const Var<WfTraceHitGpu> &hit, Emit &&emit) const noexcept {
     $if(hit.hit != 0u) {
-      auto ws = walk_states.read(lane);
       samplers::pcg::Stream rng{};
       rng.state = ws.rng_state;
       rng.inc = ws.rng_inc;
@@ -193,11 +184,10 @@ struct Walk {
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
           ws.prev_is_inf = 0u;
-          emit_trace_ray(emit, step.origin, step.direction, hit.inst, hit.prim);
+          emit();
         };
       };
       ws.rng_state = rng.state;
-      walk_states.write(lane, ws);
     };
   }
 };

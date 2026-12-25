@@ -198,13 +198,13 @@ private:
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < num_lanes) {
-          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, walk_states,
+          Var<BdptWalkStateGpu> ws{};
+          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, ws,
                                 params, cam, lane, num_lanes, max_v};
-          path.start_camera(p_off, p_cnt, sample_first, [&](const Var<WfTraceRayGpu> &ray) noexcept {
-            const UInt slot = counters.atomic(0u).fetch_add(1u);
-            active_out.write(slot, lane);
-            trace_rays.write(slot, ray);
+          path.start_camera(p_off, p_cnt, sample_first, [&]() noexcept {
+            enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
           });
+          walk_states.write(lane, ws);
         };
       };
       k.function()->set_name("bdpt_wf_init_cam");
@@ -234,13 +234,14 @@ private:
         $if(tid < active_n) {
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
-          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, walk_states,
+          auto ws = walk_states.read(lane);
+          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, ws,
                                 params, cam, lane, num_lanes, max_v};
-          path.step_camera(cur_idx, hit, [&](const Var<WfTraceRayGpu> &ray) noexcept {
-            const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
-            active_out.write(slot, lane);
-            out_rays.write(slot, ray);
+          path.step_camera(cur_idx, hit,
+          [&]() noexcept {
+            enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
           });
+          walk_states.write(lane, ws);
         };
       };
       k.function()->set_name("bdpt_wf_walk_cam");
@@ -265,13 +266,13 @@ private:
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < num_lanes) {
-          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, walk_states,
+          Var<BdptWalkStateGpu> ws{};
+          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, ws,
                                 params, cam, lane, num_lanes, max_v};
-          path.start_light(p_off, p_cnt, sample_first, [&](const Var<WfTraceRayGpu> &ray) noexcept {
-            const UInt slot = counters.atomic(0u).fetch_add(1u);
-            active_out.write(slot, lane);
-            trace_rays.write(slot, ray);
+          path.start_light(p_off, p_cnt, sample_first, [&]() noexcept {
+            enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
           });
+          walk_states.write(lane, ws);
         };
       };
       k.function()->set_name("bdpt_wf_init_light");
@@ -301,13 +302,14 @@ private:
         $if(tid < active_n) {
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
-          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, walk_states,
+          auto ws = walk_states.read(lane);
+          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, ws,
                                 params, cam, lane, num_lanes, max_v};
-          path.step_light(cur_idx, hit, [&](const Var<WfTraceRayGpu> &ray) noexcept {
-            const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
-            active_out.write(slot, lane);
-            out_rays.write(slot, ray);
+          path.step_light(cur_idx, hit,
+          [&]() noexcept {
+            enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
           });
+          walk_states.write(lane, ws);
         };
       };
       k.function()->set_name("bdpt_wf_walk_light");

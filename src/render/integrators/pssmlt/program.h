@@ -9,7 +9,7 @@ namespace psycles::render::detail::pssmlt {
 
 using WalkProgram = scheduler::SubpathProgram<
     Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<luisa::uint>,
-    Buffer<PssmltWalkStateGpu>, Buffer<float>, RenderKernelParameters, BidirCameraParams,
+    Buffer<float>, RenderKernelParameters, BidirCameraParams,
     luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
 
 inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig execution,
@@ -25,20 +25,19 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
   program.compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
     return [scene, proj, lights, probability, sigma, cuts](
                BufferVar<PrimarySampleGpu> pss, BufferVar<PssmltChainStateGpu> chains,
-               BufferUInt seeds, BufferVar<PssmltWalkStateGpu> walks, BufferFloat radiance,
+               BufferUInt seeds, BufferFloat radiance,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> camera,
                UInt count, UInt phase, UInt offset, UInt batch_seed, UInt max_depth) noexcept {
       const UInt lane = dispatch_x();
       $if(lane >= count) { $return(); };
-      const Walk path{pss, chains, walks, radiance, lane, count, sigma};
-      scheduler::record_subpath_walk<WfTraceRayGpu>(
+      Var<PssmltWalkStateGpu> ws{};
+      const Walk path{pss, chains, ws, radiance, lane, count, sigma};
+      scheduler::record_subpath_walk(
           cuts, 0u, max_depth + 1u,
           [&](const auto &emit) noexcept {
             path.start(probability, seeds, camera, phase, offset, batch_seed, emit);
           },
-          [&](const Var<WfTraceRayGpu> &ray) noexcept {
-            return intersect_closest_task(scene, ray);
-          },
+          [&] { return intersect_closest_task(scene, walk_ray(ws)); },
           [&](UInt depth, const Var<WfTraceHitGpu> &hit, const auto &emit) noexcept {
             scheduler::record_shadow_step<WfShadowItemGpu>(
                 cuts,

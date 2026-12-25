@@ -73,7 +73,7 @@ public:
       auto &storage = _buffers;
       if (_program) {
         _program->dispatch(stream, lanes, storage.pss_buffer, storage.chain_states,
-                           storage.chain_seeds, storage.walk_states, storage.prop_L,
+                           storage.chain_seeds, storage.prop_L,
                            dispatch.parameters, cam_params, lanes, phase, offset, batch_seed, max_depth);
         return;
       }
@@ -178,12 +178,12 @@ private:
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < count) {
-          const pssmlt::Walk path{pss, chains, walks, prop_L, lane, count, sigma};
+          Var<PssmltWalkStateGpu> ws{};
+          const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma};
           path.start(large_prob, chain_seeds, cam, mode, boot_off, batch_seed,
-                     [&](const auto &ray) noexcept {
-                       const UInt slot = counters.atomic(0u).fetch_add(1u);
-                       active_out.write(slot, lane);
-                       trace_rays.write(slot, ray);
+                     [&]() noexcept {
+                       walks.write(lane, ws);
+                       enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
                      });
         };
       };
@@ -216,12 +216,12 @@ private:
         $if(tid < active_n) {
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
-          const pssmlt::Walk path{pss, chains, walks, prop_L, lane, count, sigma};
+          auto ws = walks.read(lane);
+          const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma};
           path.shade(scene, proj, light_meta, params, depth, max_depth, phase != 2u, phase != 0u, hit,
-                     [&](const auto &ray) noexcept {
-                       const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
-                       active_out.write(slot, lane);
-                       out_rays.write(slot, ray);
+                     [&]() noexcept {
+                       walks.write(lane, ws);
+                       enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
                      },
                      [&](const auto &item) noexcept {
                        enqueue_shadow_task(shadow_items, counters, 2u, count, item);

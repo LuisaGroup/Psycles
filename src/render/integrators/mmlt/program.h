@@ -9,7 +9,7 @@ namespace psycles::render::detail::mmlt {
 
 using WalkProgram = scheduler::SubpathProgram<
     Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<luisa::uint>, Buffer<luisa::uint>,
-    Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<MmltWalkStateGpu>,
+    Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
     RenderKernelParameters, BidirCameraParams, luisa::uint, luisa::uint, luisa::uint,
     luisa::uint, luisa::uint, luisa::uint>;
 
@@ -29,14 +29,15 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
     return [scene, proj, lights, probability, sigma, cuts](
                BufferVar<PrimarySampleGpu> pss, BufferVar<MmltChainStateGpu> chains,
                BufferUInt seeds, BufferUInt depths, BufferVar<BidirVertexGpu> vertices,
-               BufferUInt counts, BufferVar<MmltWalkStateGpu> walks,
+               BufferUInt counts,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> camera,
                UInt lanes, UInt phase, UInt offset, UInt batch_seed, UInt max_verts,
                UInt from_camera) noexcept {
       const UInt lane = dispatch_x();
       $if(lane >= lanes) { $return(); };
-      const Walk path{pss, chains, vertices, counts, walks, lane, lanes, sigma};
-      scheduler::record_subpath_walk<WfTraceRayGpu>(
+      Var<MmltWalkStateGpu> ws{};
+      const Walk path{pss, chains, vertices, counts, ws, lane, lanes, sigma};
+      scheduler::record_subpath_walk(
           cuts, 1u, max_verts,
           [&](const auto &emit) noexcept {
             $if(from_camera != 0u) {
@@ -47,9 +48,7 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
               path.start_light(scene, lights, seeds, max_verts, phase, offset, batch_seed, emit);
             };
           },
-          [&](const Var<WfTraceRayGpu> &ray) noexcept {
-            return intersect_closest_task(scene, ray);
-          },
+          [&] { return intersect_closest_task(scene, walk_ray(ws)); },
           [&](UInt index, const Var<WfTraceHitGpu> &hit, const auto &emit) noexcept {
             const auto step = [&](bool camera_path) noexcept {
               path.shade(camera_path, scene, proj, lights, params, camera, index,

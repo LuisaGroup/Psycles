@@ -18,7 +18,7 @@ struct Walk {
   const BufferVar<MmltChainStateGpu> &chains;
   const BufferVar<BidirVertexGpu> &verts;
   const BufferUInt &counts;
-  const BufferVar<MmltWalkStateGpu> &walks;
+  Var<MmltWalkStateGpu> &ws;
   const UInt &lane;
   const UInt &num_lanes;
   float sigma;
@@ -109,7 +109,6 @@ struct Walk {
       counts.write(lane, 1u);
 
       $if(max_cam > 1u) {
-        Var<MmltWalkStateGpu> ws{};
         ws.ray_o = cr.origin;
         ws.ray_d = cr.dir;
         ws.beta = make_float3(1.0f);
@@ -119,9 +118,7 @@ struct Walk {
         ws.cursor = s1_cur;
         ws.max_verts = max_cam;
         ws.replay_seed = rseed;
-        walks.write(lane, ws);
-
-        emit_trace_ray(emit, cr.origin, cr.dir);
+        emit();
       };
     };
   }
@@ -172,7 +169,6 @@ struct Walk {
           $if(max_l > 1u) {
             const Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
                                         le.origin, le.is_infinite);
-            Var<MmltWalkStateGpu> ws{};
             ws.ray_o = ray_o;
             ws.ray_d = le.dir;
             ws.beta = v0.beta;
@@ -183,9 +179,7 @@ struct Walk {
             ws.max_verts = max_l;
             ws.replay_seed = rseed;
             ws.prev_is_inf = select(0u, 1u, le.is_infinite);
-            walks.write(lane, ws);
-
-            emit_trace_ray(emit, ray_o, le.dir);
+            emit();
           };
         });
       };
@@ -197,7 +191,6 @@ struct Walk {
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
              const Var<BidirCameraParams> &cam, UInt cur_idx, Bool is_replay, Bool write_pss,
              const Var<WfTraceHitGpu> &hit, Emit &&emit) const noexcept {
-    auto ws = walks.read(lane);
     $if(cur_idx < ws.max_verts) {
       const std::uint32_t stream_id = is_cam ? 1u : 2u;
       samplers::pcg::Stream rng{};
@@ -274,8 +267,7 @@ struct Walk {
               ws.skip_inst = hit.inst;
               ws.skip_prim = hit.prim;
               ws.prev_is_inf = 0u;
-              walks.write(lane, ws);
-              emit_trace_ray(emit, step.origin, step.direction, hit.inst, hit.prim);
+              emit();
             };
           };
         };

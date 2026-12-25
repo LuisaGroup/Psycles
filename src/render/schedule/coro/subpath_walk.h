@@ -16,27 +16,23 @@ template<typename Trace>
   return trace();
 }
 
-// One lane may publish at most one successor per step. No publication
-// completes the walk, including an invalid start or an absorbed ray.
+// The recorder owns its lane-local payload. The continuation flag only
+// signals that it has updated this payload. Keeping a second copy of the
+// ray here would also spill it across any shadow suspension.
 // Use logical dispatch IDs for all payload addresses, never frame indices.
 // Multiple walks and any global reduction stay outside this recorder.
-template<typename Ray, typename Start, typename Intersect, typename Shade>
+template<typename Start, typename Intersect, typename Shade>
 void record_subpath_walk(PathCoroutineCutPolicy cuts,
                          luisa::compute::UInt first_depth,
                          luisa::compute::UInt end_depth,
                          Start &&start, Intersect &&intersect, Shade &&shade) noexcept {
   using namespace luisa::compute;
-  Var<Ray> pending{};
   Bool active = false;
-  const auto emit = [&](const Var<Ray> &ray) noexcept {
-    pending = ray;
-    active = true;
-  };
+  const auto emit = [&]() noexcept { active = true; };
   start(emit);
   UInt depth = first_depth;
   $while(active & (depth < end_depth)) {
-    const auto hit = record_intersection(cuts, path_transition::intersect_closest,
-                                         [&] { return intersect(pending); });
+    const auto hit = record_intersection(cuts, path_transition::intersect_closest, intersect);
     active = false;
     shade(depth, hit, emit);
     depth += 1u;
