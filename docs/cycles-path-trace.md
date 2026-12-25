@@ -6,11 +6,11 @@ Image-space EXR comparisons show *which* pass diverges, not *where* along a path
 
 ## 1. Contract & Schema (`v3`, 344 RGB Slots)
 
-`tools/cycles_path_trace_schema.py` defines the indexed layout shared across:
+`tools/cycles_path_trace/cycles_path_trace_schema.py` defines the indexed layout shared across:
 
-- Cycles Blender trace rendering (`tools/render_cycles_path_trace.py`)
-- OpenEXR multipart/channel decoding (`tools/decode_cycles_path_trace.py`)
-- Field-by-field comparison (`tools/compare_cycles_path_traces.py`)
+- Cycles Blender trace rendering (`tools/cycles_path_trace/render_cycles_path_trace.py`)
+- OpenEXR multipart/channel decoding (`tools/cycles_path_trace/decode_cycles_path_trace.py`)
+- Field-by-field comparison (`tools/cycles_path_trace/compare_cycles_path_traces.py`)
 - Luisa device capture (`include/psycles/render/integrators/transport/trace_schema.h`, verified byte-identical to the schema generator by CTest)
 
 Schema version 3 allocates **344 RGB records** (`PsyTrace000`–`PsyTrace343`):
@@ -26,7 +26,7 @@ All 32-bit integer RNG hashes and flags split cleanly across two 16-bit floats s
 
 ## 2. Field-Level Comparison Policy
 
-`tools/compare_cycles_path_traces.py` enforces tiered invariants rather than one global epsilon:
+`tools/cycles_path_trace/compare_cycles_path_traces.py` enforces tiered invariants rather than one global epsilon:
 
 - **Exact gates:** sampled random dimensions, bounce counters, flags, object/shader IDs, closure types, and event labels.
 - **Float32 tolerances:** continuous geometry, BSDF, light, PDF, and throughput quantities allow `1e-6 + 2e-6 * max(|reference|, |actual|)`.
@@ -45,7 +45,7 @@ Coordinates use Cycles lower-left `(0, 0)` pixel convention over the **full-fram
    SCENE=/path/to/scene.blend
 
    "$TRACE_BLENDER" "$SCENE" --background --python-exit-code 1 \
-     --python tools/render_cycles_path_trace.py -- \
+     --python tools/cycles_path_trace/render_cycles_path_trace.py -- \
      /tmp/psycles-trace/cycles.exr \
      --width 32 --height 32 --pixel-x 17 --pixel-y 16 \
      --total-samples 128 --sample 6 \
@@ -63,7 +63,7 @@ Coordinates use Cycles lower-left `(0, 0)` pixel convention over the **full-fram
      hip 32 32 128 1 \
      /tmp/psycles-trace/psycles.raw.json 17 16 6 6 1
 
-   python tools/compare_cycles_path_traces.py \
+   python tools/cycles_path_trace/compare_cycles_path_traces.py \
      /tmp/psycles-trace/cycles.exr \
      /tmp/psycles-trace/psycles.raw.json \
      /tmp/psycles-trace/diff.json

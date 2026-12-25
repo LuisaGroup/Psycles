@@ -973,8 +973,8 @@ def _probe_gate_failures(
 
 def _main() -> int:
     arguments = _arguments()
-    root = pathlib.Path(__file__).resolve().parent.parent
-    create_script = root / "tools/create_cycles_shader_probe.py"
+    root = pathlib.Path(__file__).resolve().parents[2]
+    create_script = root / "tools/probes/create_cycles_shader_probe.py"
     golden_script = root / "tools/render_cycles_golden.py"
     export_script = root / "tools/export_psycles_scene.py"
     compare_script = root / "tools/compare_cycles.py"

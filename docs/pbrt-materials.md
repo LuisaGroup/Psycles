@@ -297,7 +297,7 @@ named declarations, and compiles the graphs to SVM. This does not construct
 meshes or test per-shape bindings. Failures and pending entries remain distinct.
 
 ```sh
-python -B tools/pbrt_corpus.py ../pbrt-v4-scenes out/corpus --gate inventory
+python -B tools/pbrt/pbrt_corpus.py ../pbrt-v4-scenes out/corpus --gate inventory
 python -B tests/reference/check_pbrt_materials.py --exe build/bin/psycles_pbrt_material_tests --manifest out/corpus/manifest.json --corpus ../pbrt-v4-scenes --out out/declarations
 ```
 

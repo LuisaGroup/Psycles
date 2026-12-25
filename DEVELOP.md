@@ -131,6 +131,26 @@ SHAs when comparing results.
   delayed sample exactly once. Keep a comparison path and check analytical
   and fixed-weight fixtures before measuring a trained model.
 
+## Tools and references
+
+Keep the offline exporter and its identity inputs, packaging, benchmarks
+and repository checks in `tools/`. They support the documented entry
+points and share a content-based scene cache. Put reusable utilities under
+the narrowest relevant directory.
+
+| Directory | Responsibility |
+| --- | --- |
+| `tools/pbrt/` | Corpus runs, preflight, CPU references and image reports |
+| `tools/probes/` | Blender shader input generation, binding audits and coverage gates |
+| `tools/cycles_path_trace/` | External observer patch, schema, decoding and event comparisons |
+| `tools/diagnostics/` | Profiling, memory reports, pixel inspection and image previews |
+| [tests/reference/cycles](tests/reference/cycles/README.md) | Reproduce original input scenes, native observations and fixture extraction |
+
+Keep local experiments and job launchers outside the repository. A new
+tool needs a maintained use case, a documented invocation and a check
+using the real entry point. Take input and output paths from the caller.
+Keep captured artifacts and reference data separate from scripts.
+
 ## Verification
 
 Run these fast checks from the repository root.

@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/pbrt"))
 from pbrt_corpus import run_guarded, save, available_mib
 from pbrt_compare import read_rgb
 from pbrt_gbuffer import channels, vector

@@ -3,7 +3,7 @@
 Run with Blender's bundled Python:
 
     blender/4.5/python/bin/python3.11 \
-      tools/visualize_cycles_component_grid.py \
+      tools/diagnostics/visualize_cycles_component_grid.py \
       cycles.exr psycles-output-stem output.png
 
 The Psycles stem resolves the linear PFM files emitted by

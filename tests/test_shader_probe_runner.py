@@ -533,7 +533,7 @@ if __name__ == "__main__":
     if len(runner_path) != 1:
         raise SystemExit(
             "usage: test_shader_probe_runner.py "
-            "tools/run_cycles_shader_probes.py"
+            "tools/probes/run_cycles_shader_probes.py"
         )
     # Preserve the path for setUpClass without exposing it to unittest.
     sys.argv.append(runner_path[0])

@@ -963,7 +963,7 @@ if(PSYCLES_BUILD_TESTS)
             NAME psycles.cycles_shader_node_inventory
             COMMAND
                 "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cycles_shader_node_coverage.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/check_cycles_shader_node_coverage.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/docs/cycles-shader-nodes-4.5.10.json"
                 --probe-baselines
                 "${CMAKE_CURRENT_SOURCE_DIR}/docs/cycles-shader-probe-baselines-4.5.10.json")
@@ -971,20 +971,20 @@ if(PSYCLES_BUILD_TESTS)
             NAME psycles.cycles_integrator_baselines
             COMMAND
                 "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cycles_integrator_baselines.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/check_cycles_integrator_baselines.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/docs/cycles-integrator-probe-baselines-4.5.10.json")
         add_test(
             NAME psycles.cycles_light_baselines
             COMMAND
                 "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cycles_light_baselines.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/check_cycles_light_baselines.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/docs/cycles-light-probe-baselines-4.5.10.json")
         add_test(
             NAME psycles.shader_probe_runner_contract
             COMMAND
                 "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_shader_probe_runner.py"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/run_cycles_shader_probes.py")
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/run_cycles_shader_probes.py")
         add_test(
             NAME psycles.scene_benchmark_runner_contract
             COMMAND
@@ -1125,7 +1125,7 @@ if(PSYCLES_BUILD_TESTS)
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_export_render_settings.py"
             ARGUMENTS
                 "${blender_exporter}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/create_cycles_shader_probe.py")
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/create_cycles_shader_probe.py")
         psycles_add_blender_test(
             NAME psycles.blender_golden_pass_contract
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_golden_pass_contract.py"
@@ -1134,9 +1134,9 @@ if(PSYCLES_BUILD_TESTS)
             NAME psycles.blender_diagnostic_probes
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_diagnostic_probes.py"
             ARGUMENTS
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/create_blender_shader_stage_probe.py"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probe_cycles_world.py"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/create_blender_surface_cost_probe.py")
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/create_blender_shader_stage_probe.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/probe_cycles_world.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/create_blender_surface_cost_probe.py")
         psycles_add_blender_test(
             NAME psycles.blender_multilayer_exr_api
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_multilayer_exr_api.py"

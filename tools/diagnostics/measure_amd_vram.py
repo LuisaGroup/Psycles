@@ -2,7 +2,7 @@
 
 Example:
 
-    python3 tools/measure_amd_vram.py \
+    python3 tools/diagnostics/measure_amd_vram.py \
         --output /tmp/cycles-vram.json -- \
         blender scene.blend --background --python render.py
 

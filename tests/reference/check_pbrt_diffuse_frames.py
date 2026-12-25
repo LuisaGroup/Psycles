@@ -16,7 +16,7 @@ import numpy as np
 from generate_material_charts import CARD, png
 from run_material_pairs import digest, fixture_hashes, run, runtime_hashes, save
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/pbrt"))
 from pbrt_compare import read_rgb
 from pbrt_gbuffer import channels, vector
 

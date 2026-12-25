@@ -11,7 +11,7 @@ import argparse, json, math, os, platform, re, shutil, statistics, subprocess, s
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 LC_ROOT = Path(os.environ.get("PSYCLES_LUISA_DIR", REPO_ROOT / "third_party" / "LuisaCompute"))
 LC_SCRIPTS = LC_ROOT / "scripts"
 LC_PROFILING = LC_SCRIPTS / "profiling"
@@ -532,7 +532,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
         print(f"error: test executable not found: {exe}", file=sys.stderr)
         return EXIT_TOOL_MISSING
     slug = common.safe_slug(f"{args.backend}_{args.kernel}")
-    common.write_run_metadata(run_dir, args.backend, args.kernel, ["tools/profile_psycles_kernels.py"] + sys.argv[1:])
+    common.write_run_metadata(run_dir, args.backend, args.kernel, ["tools/diagnostics/profile_psycles_kernels.py"] + sys.argv[1:])
     tools = (["nsys", "ngfx", "renderdoc"] if args.backend == "vk" else ["ngfx", "renderdoc", "pix"]) if args.tool == "all" else [args.tool]
     env = {"LUISA_PROFILE_MARKERS": "1", "LUISA_CORO_SHADER_MAP": "1",
            "LUISA_SHADER_MANIFEST": str(common.ensure_dir(run_dir / "artifacts" / args.backend))}

@@ -232,7 +232,7 @@ def frames(opts):
             raise ValueError("provide one diagnostic pixel window per requested entry")
     rows = []
     if opts.startup:
-        test = Path(__file__).resolve().parents[1] / "tests/fixtures/pbrt" / (
+        test = Path(__file__).resolve().parents[2] / "tests/fixtures/pbrt" / (
             "scattering_resources.pbrt" if opts.material_probe else "resources.pbrt")
         rows.append(dict(label="_startup", entry=str(test.resolve(strict=True)),
                          width=96, height=64, spp=1, depth=4, startup=True, gbuffer=opts.gbuffer or opts.authored_gbuffer))

@@ -135,9 +135,9 @@ The optional planner bins triangle centroids on a grid with at most 64 cells per
 
 To match source triangles, use `PbrtMeshBlock::source_triangle(local)` with the block's source shape. In a JSON report, each entry of `mesh_blocks` with an empty or absent `source_runs` array maps local index i to `first_triangle + i`. Otherwise select the last pair `[local, source]` where `local <= i` and return `source + i - local`. This indexes the finalized mesh before partitioning. The accelerator's geometry and primitive IDs can change. A ray hitting a shared edge at an equal floating-point distance can select either adjacent triangle when the build order changes.
 
-For a Windows validation run, first produce a CPU `--inspect --report` with the chosen partition options. Pass the same options, that report as `--partition-report` and matching `--planning-evidence` to `tools/pbrt_visual.py`. The queue checks coverage, world identity and the primitive map fingerprint. To cap persistent mesh data, specify both `--persistent-mesh-mib` and `--local-geometry-mib`. Insufficient resident capacity fails the run. Frame state, acceleration structures, textures, transient buffers and host allocations need separate headroom.
+For a Windows validation run, first produce a CPU `--inspect --report` with the chosen partition options. Pass the same options, that report as `--partition-report` and matching `--planning-evidence` to `tools/pbrt/pbrt_visual.py`. The queue checks coverage, world identity and the primitive map fingerprint. To cap persistent mesh data, specify both `--persistent-mesh-mib` and `--local-geometry-mib`. Insufficient resident capacity fails the run. Frame state, acceleration structures, textures, transient buffers and host allocations need separate headroom.
 
-The Windows queue uses `Local\Psycles.SerialGpuQueue` for the complete selected batch, including its device and startup checks. By default a live renderer blocks admission. The optional `--cpu-reference PATH` only recognizes the pinned PBRT CPU executable at the specified path under its restricted small-window argument contract. It does not override memory limits or allow other rendering processes. Set `--curve-span-limit` only after checking curve memory against the device. `--binding-audit` records the runtime material bindings for `tools/pbrt_material_audit.py`. Diagnostic windows and depth overrides belong in distinct output roots.
+The Windows queue uses `Local\Psycles.SerialGpuQueue` for the complete selected batch, including its device and startup checks. By default a live renderer blocks admission. The optional `--cpu-reference PATH` only recognizes the pinned PBRT CPU executable at the specified path under its restricted small-window argument contract. It does not override memory limits or allow other rendering processes. Set `--curve-span-limit` only after checking curve memory against the device. `--binding-audit` records the runtime material bindings for `tools/pbrt/pbrt_material_audit.py`. Diagnostic windows and depth overrides belong in distinct output roots.
 
 ## Reproduce the corpus gates
 
@@ -146,14 +146,14 @@ The audit pins [mmp/pbrt-v4-scenes](https://github.com/mmp/pbrt-v4-scenes/tree/3
 Use Python 3.10 or newer, NumPy and OpenImageIO Python bindings. Choose fresh output directories. Each gate is separate so a memory limit or an untested scene cannot masquerade as a pass.
 
 ```sh
-python tools/pbrt_corpus.py "$SCENES" evidence --gate inventory
-python tools/pbrt_corpus.py "$SCENES" evidence --gate parse --exe build-pbrt/bin/psycles_pbrt_inspect --threads 1
-python tools/pbrt_corpus.py "$SCENES" evidence --gate build --exe build-pbrt/bin/psycles_pbrt_inspect --threads 1
-python tools/pbrt_corpus.py "$SCENES" evidence --gate smoke --exe build-pbrt/bin/psycles_render_pbrt_scene --threads 1 --full-frame-from evidence --width 48 --spp 1 --spectrum xyz3 --entry '^killeroos/'
-python tools/pbrt_report.py audit evidence
+python tools/pbrt/pbrt_corpus.py "$SCENES" evidence --gate inventory
+python tools/pbrt/pbrt_corpus.py "$SCENES" evidence --gate parse --exe build-pbrt/bin/psycles_pbrt_inspect --threads 1
+python tools/pbrt/pbrt_corpus.py "$SCENES" evidence --gate build --exe build-pbrt/bin/psycles_pbrt_inspect --threads 1
+python tools/pbrt/pbrt_corpus.py "$SCENES" evidence --gate smoke --exe build-pbrt/bin/psycles_render_pbrt_scene --threads 1 --full-frame-from evidence --width 48 --spp 1 --spectrum xyz3 --entry '^killeroos/'
+python tools/pbrt/pbrt_report.py audit evidence
 ```
 
-The smoke example intentionally selects one group. Omit `--entry` to request every entry. Use `--launch-mib`, `--reserve-mib` and `--timeout` to bound large scenes on Windows. `--resume` skips recorded attempts. Use another output root for retries and pass all roots to the report from oldest to newest. A 48-pixel smoke only checks loading, sample completion and image finiteness. A separate Windows queue, `tools/pbrt_visual.py`, verifies a frozen runtime and runs full images under a serial GPU mutex. It records settings, sample audits, timings and memory telemetry. `tools/pbrt_visual_report.py` cross-checks finished EXRs against independently generated upstream windows and retains each attempt.
+The smoke example intentionally selects one group. Omit `--entry` to request every entry. Use `--launch-mib`, `--reserve-mib` and `--timeout` to bound large scenes on Windows. `--resume` skips recorded attempts. Use another output root for retries and pass all roots to the report from oldest to newest. A 48-pixel smoke only checks loading, sample completion and image finiteness. A separate Windows queue, `tools/pbrt/pbrt_visual.py`, verifies a frozen runtime and runs full images under a serial GPU mutex. It records settings, sample audits, timings and memory telemetry. `tools/pbrt/pbrt_visual_report.py` cross-checks finished EXRs against independently generated upstream windows and retains each attempt.
 
 The visual queue now passes `--vt-mib auto` to the renderer by default.
 Use a numeric `--vt-mib` for reproducible fixed-budget runs. See
@@ -176,7 +176,7 @@ guards still apply. Estimates cannot guarantee peak residency.
 A CPU-only reference command for the center of Watercolor is
 
 ```sh
-python tools/pbrt_reference.py "$SCENES" watercolor/camera-1.pbrt reference/watercolor --source-repo "$PBRT_SOURCE" --pbrt "$PBRT_EXE" --bounds 960,1088,720,816 --size 2048 1536 --spp 64 --threads 1 --run
+python tools/pbrt/pbrt_reference.py "$SCENES" watercolor/camera-1.pbrt reference/watercolor --source-repo "$PBRT_SOURCE" --pbrt "$PBRT_EXE" --bounds 960,1088,720,816 --size 2048 1536 --spp 64 --threads 1 --run
 ```
 
 Only the Film resolution literals are changed in the in-memory stdin stream, whose exact bytes are saved. The official renderer runs from the original entry directory with explicit `--spp` and `--pixelbounds`. No quick mode or fitted exposure is used. Paired numbers are linear EXR measurements over the named window. Independent sampling patterns, spectral response, visibility definitions, material approximations and finite sample noise can all affect them.

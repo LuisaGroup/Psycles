@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/pbrt"))
 from pbrt_corpus import available_mib, git
 
 CORPUS = "30cf4a0346ae5a80a2d7a530a3ef7d0fa4f70572"

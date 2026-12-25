@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/pbrt'))
 from pbrt_preflight import (estimate, world_key, mesh_bound, partition_evidence,
                             mesh_block_counts, mesh_block_fingerprint)
 from pbrt_visual import counters, vt_budget

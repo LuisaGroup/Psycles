@@ -136,7 +136,7 @@ Use `PSYCLES_OOC_PART_BANK_MASK=1` to combine intersected pages by hardware TLAS
 ## Optional placement experiment
 
 1. Capture a representative render of the same scene with the mapped bank mask and `PSYCLES_OOC_PART_TELEMETRY=1`, `PSYCLES_OOC_PART_PAGE_LIFETIMES=1`, `PSYCLES_OOC_PART_HEAT_OUT=1`. Save the renderer log.
-2. Run `python tools/partition_heat.py render.log pages.txt` and disable heat capture and lifetime profiling for timing.
+2. Run `python tools/diagnostics/partition_heat.py render.log pages.txt` and disable heat capture and lifetime profiling for timing.
 3. With the same mask settings, time the original layout, then `PSYCLES_OOC_PART_HEAT_IN` set to the absolute path of the hint. The second run groups complete pages by proxy queries per placement record. It preserves spatial order among the remaining pages.
 4. Keep the same hint and add `PSYCLES_OOC_PART_HOT_LOCAL=1` to try device-local memory for the first bank. The planner uses native AS sizes and at most half the unused partition allowance. Before building the first bank it also checks current local headroom after mandatory bindings, transient storage and a safety margin. The backend may decline local placement. Unavailable or oversized allocations use host storage. Check actual bytes in `PSYCLES_PART_PLACEMENT_JSON`.
 

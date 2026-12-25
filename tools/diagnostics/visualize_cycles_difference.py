@@ -3,7 +3,7 @@
 Run with Blender's bundled Python:
 
     blender/4.5/python/bin/python3.11 \
-      tools/visualize_cycles_difference.py \
+      tools/diagnostics/visualize_cycles_difference.py \
       cycles.exr Combined psycles-combined.pfm output.png
 
 The output contains Cycles, Psycles, and an automatically normalized absolute

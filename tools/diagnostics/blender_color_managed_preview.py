@@ -4,7 +4,7 @@ Run with Blender's bundled Python, which includes OpenImageIO, NumPy, and
 PyOpenColorIO:
 
     blender/4.5/python/bin/python3.11 \
-      tools/blender_color_managed_preview.py \
+      tools/diagnostics/blender_color_managed_preview.py \
       psycles-combined.pfm preview.png \
       --reference cycles.exr \
       --scene exported-scene/scene.json \

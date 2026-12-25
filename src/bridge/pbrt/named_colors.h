@@ -1,5 +1,5 @@
 // Derived estimates from mmp/pbrt-v4 b606ad9939ba076952c99e3a1a3e0a5d10f37fd9.
-// Regenerate with tools/generate_pbrt_color_table.py. See docs/pbrt-v4.md.
+// Regenerate with tools/pbrt/generate_pbrt_color_table.py. See docs/pbrt-v4.md.
 // Metal samples at 610, 550 and 460 nm. Glass fields are nd and Vd.
 #pragma once
 

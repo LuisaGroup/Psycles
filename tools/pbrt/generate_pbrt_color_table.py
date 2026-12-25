@@ -46,7 +46,7 @@ def generate(root):
         return "{" + ", ".join(f"{v:.8e}f" for v in t) + "}"
 
     yield f"// Derived estimates from mmp/pbrt-v4 {PIN}."
-    yield "// Regenerate with tools/generate_pbrt_color_table.py. See docs/pbrt-v4.md."
+    yield "// Regenerate with tools/pbrt/generate_pbrt_color_table.py. See docs/pbrt-v4.md."
     yield "// Metal samples at 610, 550 and 460 nm. Glass fields are nd and Vd."
     yield """#pragma once
 
@@ -93,5 +93,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pbrt", type=Path)
     args = parser.parse_args()
-    dest = Path(__file__).resolve().parents[1] / "src/bridge/pbrt/named_colors.h"
+    dest = Path(__file__).resolve().parents[2] / "src/bridge/pbrt/named_colors.h"
     dest.write_bytes(("\n".join(generate(args.pbrt)) + "\n").encode("utf-8"))

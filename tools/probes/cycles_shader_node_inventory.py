@@ -4,7 +4,7 @@
 Run through Blender, not the system Python:
 
     blender --background --factory-startup \
-      --python tools/cycles_shader_node_inventory.py -- output.json
+      --python tools/probes/cycles_shader_node_inventory.py -- output.json
 
 The resulting file is intentionally versioned. CI compares a fresh inventory
 with it so a Blender upgrade cannot silently add or change shader nodes without

@@ -18,7 +18,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="psycles-cycles-sampler-") as directory:
         for script in (
             TOOLS / "render_cycles_golden.py",
-            TOOLS / "render_cycles_path_trace.py",
+            TOOLS / "cycles_path_trace/render_cycles_path_trace.py",
             Path(__file__).parent / "reference/cycles/scenes/create_cycles_area_light_surface_oracle.py",
         ):
             module = runpy.run_path(str(script), run_name="sampler_test")

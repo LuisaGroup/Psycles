@@ -22,10 +22,11 @@ from typing import Any
 
 import bpy
 
-_TOOLS = pathlib.Path(__file__).resolve().parent
-if str(_TOOLS) not in sys.path:
-    sys.path.insert(0, str(_TOOLS))
-sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
+_TRACE = pathlib.Path(__file__).resolve().parent
+_TOOLS = _TRACE.parent
+for directory in (_TOOLS.parent / "src/bridge/blender/addon", _TOOLS, _TRACE):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
 
 from psycles._export import hashing  # noqa: E402
 from render_cycles_golden import _configure_sampler  # noqa: E402

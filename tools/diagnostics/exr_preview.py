@@ -2,7 +2,7 @@
 
 Run this with Blender's bundled Python, which ships OpenImageIO and NumPy:
 
-    blender/4.5/python/bin/python3.11 tools/exr_preview.py \
+    blender/4.5/python/bin/python3.11 tools/diagnostics/exr_preview.py \
         render.exr preview.png [channel-prefix] [exposure]
 
 The default channel prefix is ``View Layer.Combined``. This conversion is
