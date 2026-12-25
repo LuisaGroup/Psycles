@@ -151,6 +151,19 @@ void bidir_with_ray_hit_svm(
 [[nodiscard]] Bool bidir_pool_has_connectable_bsdf(
     const shaders::ClosurePool &pool) noexcept;
 
+struct TriangleEmissionSides {
+  Bool front;
+  Bool back;
+
+  [[nodiscard]] Bool samples(const Bool &backfacing) const noexcept {
+    return select(front, back, backfacing);
+  }
+};
+
+[[nodiscard]] TriangleEmissionSides sampled_faces(
+    const std::shared_ptr<SceneData> &scene, const shaders::ShaderData &sd,
+    const UInt &instance) noexcept;
+
 // Extract emission radiance from evaluated ShaderData.
 [[nodiscard]] Float3 bidir_shader_emission_radiance(
     const shaders::ShaderData &sd) noexcept;

@@ -368,6 +368,20 @@ Bool bidir_pool_has_connectable_bsdf(const shaders::ClosurePool &pool) noexcept 
   return connectable;
 }
 
+TriangleEmissionSides sampled_faces(const std::shared_ptr<SceneData> &scene,
+                                    const shaders::ShaderData &sd,
+                                    const UInt &instance) noexcept {
+  if (!scene->emissive_triangle_count) { return {Bool{false}, Bool{false}}; }
+  const UInt visibility = scene->instance_buffer->read(instance).visibility_mask;
+  const Bool curve = (sd.type & unsigned(abi::PRIMITIVE_CURVE)) != 0u;
+  // Match transport/surface/shader_geometry.cpp. Emission alone does not
+  // put the hit face in the mesh-light distribution.
+  const Bool eligible = ((sd.flag & unsigned(abi::SD_HAS_EMISSION)) != 0u) &
+                        ((visibility & mesh_light_sampling_visibility) != 0u) & !curve;
+  return {eligible & ((sd.flag & unsigned(abi::SD_MIS_FRONT)) != 0u),
+          eligible & ((sd.flag & unsigned(abi::SD_MIS_BACK)) != 0u)};
+}
+
 Float3 bidir_shader_emission_radiance(const shaders::ShaderData &sd) noexcept {
   return select(make_float3(0.0f),
                 max(sd.closure_emission_background, make_float3(0.0f)),

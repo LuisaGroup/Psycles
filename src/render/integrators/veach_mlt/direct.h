@@ -5,6 +5,8 @@
 #include "path.h"
 #include "../../schedule/coro/subpath_walk.h"
 
+#include <algorithm>
+
 namespace psycles::render::detail::bidir {
 
 // Unbiased direct-lighting pass covering ALL paths of length len == 2 (directly visible emitters/sky)
@@ -151,7 +153,8 @@ inline Float3 veach_trace_direct_sample(
                   $if(!is_black(em1)) {
                     const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                     Float mis_w = 1.0f;
-                    $if(!next_is_delta & (light_meta.triangle_area_pdf > 0.0f)) {
+                    const auto faces = sampled_faces(scene, sd, hit1.inst);
+                    $if(!next_is_delta & faces.samples(backfacing) & (light_meta.triangle_area_pdf > 0.0f)) {
                       const Float cos_l = max(abs(dot(dg.ng, -next_d)), 1.0e-6f);
                       const Float l_pdf_w = light_meta.triangle_area_pdf * (hit_t1 * hit_t1) / cos_l;
                       mis_w = next_pdf / max(next_pdf + l_pdf_w, 1.0e-12f);
@@ -174,7 +177,8 @@ inline void veach_direct_pixel(
     UInt pix, UInt sample_first, UInt total_samples, UInt max_depth,
     PathCoroutineCutPolicy cuts) noexcept {
   const bool may_have_emissive_mesh =
-      light_meta.emissive_tri_count > 0u || scene->emissive_triangle_count > 0u;
+      std::any_of(scene->material_bindings.begin(), scene->material_bindings.end(),
+                  [](const auto &entry) { return (entry.second.flags & material_flag_may_emit) != 0u; });
   const UInt px = pix % cam.window_w;
   const UInt py = pix / cam.window_w;
   BidirSurfaceContext surf_ctx{scene, params, proj};

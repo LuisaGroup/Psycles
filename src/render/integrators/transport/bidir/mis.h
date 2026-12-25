@@ -11,8 +11,9 @@ namespace psycles::render::detail::bidir {
 
 [[nodiscard]] inline Bool unguided_camera_emission(
     const BidirLightMeta &lights, UInt s, const Var<BidirVertexGpu> &pt) noexcept {
-  return (s == 0u) & has_flag(pt, kFlagInfiniteLight) &
-         (pt.prim_id == kInvalidId) & Bool{lights.has_env_in_dist == 0u};
+  const Bool unsampled_sky = has_flag(pt, kFlagInfiniteLight) &
+                             (pt.prim_id == kInvalidId) & Bool{lights.has_env_in_dist == 0u};
+  return (s == 0u) & (unsampled_sky | has_flag(pt, kFlagCameraOnlyEmission));
 }
 
 // Balance heuristic for a connected pair. The caller has evaluated the
@@ -97,7 +98,9 @@ template<typename Vertices>
   Float weight = 1.0f;
   $if(s + t > 2u) {
     const Var<BidirVertexGpu> pt = cam_verts[t - 1u];
-    $if(!unguided_camera_emission(lights, s, pt)) {
+    // A missing light-origin strategy has zero probability. The neutral
+    // factor for a singular intermediate edge cannot be used at this endpoint.
+    $if(!unguided_camera_emission(lights, s, pt) & ((s != 0u) | (pt_rev > 0.0f))) {
       weight = balance_weight(light_verts, cam_verts, sampled_end, s, t,
                               pt_rev, pt_minus_rev, qs_rev, qs_minus_rev,
                               pt_delta, qs_delta);

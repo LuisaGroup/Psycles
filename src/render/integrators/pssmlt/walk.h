@@ -174,7 +174,8 @@ struct Walk {
             const Float3 em = bidir_shader_emission_radiance(sd);
             $if(!is_black(em)) {
               Float mis_w = 1.0f;
-              $if(!spec_bounce & (light_meta.triangle_area_pdf > 0.0f)) {
+              const auto faces = sampled_faces(scene, sd, hit.inst);
+              $if(!spec_bounce & faces.samples(backfacing) & (light_meta.triangle_area_pdf > 0.0f)) {
                 const Float cos_l = max(abs(dot(dg.ng, wi)), 1.0e-6f);
                 const Float l_pdf_w = light_meta.triangle_area_pdf * (hit.t * hit.t) / cos_l;
                 mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf_w, 1.0e-12f);

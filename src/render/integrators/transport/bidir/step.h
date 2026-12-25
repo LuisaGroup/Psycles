@@ -116,7 +116,10 @@ struct SurfaceStep {
           if (edge.from_camera()) {
             const Float3 emission = bidir_shader_emission_radiance(sd);
             $if(!is_black(emission)) {
-              flags |= kFlagEmissive | kFlagTwoSidedLight;
+              const auto faces = sampled_faces(scene, sd, hit.inst);
+              flags |= kFlagEmissive;
+              $if(faces.front & faces.back) { flags |= kFlagTwoSidedLight; };
+              $if(!faces.samples(backfacing)) { flags |= kFlagCameraOnlyEmission; };
               // The graph may depend on UVs, ray direction or backfacing.
               // A shader index alone cannot reproduce this camera hit.
               vertex.emission = emission;

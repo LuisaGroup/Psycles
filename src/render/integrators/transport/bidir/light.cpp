@@ -273,7 +273,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
           $if(d_local.z > 1.0e-6f) {
             const Float3 Le = emission.factor(g.shader_id, make_float3(1.0f), 1.0f);
             out.origin = p;
-            out.ng = g.ng;
+            out.ng = n_emit;
             out.dir = normalize(s_tan * d_local.x + t_tan * d_local.y + n_emit * d_local.z);
             out.Le = Le;
             out.pdf_pos = sel_pdf / g.area;
@@ -436,7 +436,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
               const Float side_prob = select(1.0f, 0.5f, g.two_sided);
               out.wi = wi;
               out.light_p = lp;
-              out.light_ng = g.ng;
+              out.light_ng = select(g.ng, -g.ng, raw_cos < 0.0f);
               out.Le = Le;
               out.dist = dist;
               out.pdf_solid = pdf_solid;

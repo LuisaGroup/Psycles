@@ -29,6 +29,7 @@ inline constexpr std::uint32_t kFlagSmooth = 1u << 3u;
 inline constexpr std::uint32_t kFlagEmissive = 1u << 4u;
 inline constexpr std::uint32_t kFlagTwoSidedLight = 1u << 5u;
 inline constexpr std::uint32_t kFlagSpecTransmit = 1u << 6u;
+inline constexpr std::uint32_t kFlagCameraOnlyEmission = 1u << 7u;
 
 // Invalid sentinel matching surfaces::ray::invalid_primitive.
 inline constexpr std::uint32_t kInvalidId = 0xffffffffu;
