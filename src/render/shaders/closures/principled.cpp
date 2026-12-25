@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled.h"
+#include "../../surfaces/fresnel.h"
 
 #include "bssrdf.h"
 #include "allocation.h"
@@ -340,10 +341,6 @@ using platform::vector_math::square;
                                  Expr<float> exponent) noexcept {
   return make_float3(pow(value.x, exponent), pow(value.y, exponent),
                      pow(value.z, exponent));
-}
-
-[[nodiscard]] Float f0_from_ior(Expr<float> ior) noexcept {
-  return square((ior - 1.0f) / (ior + 1.0f));
 }
 
 [[nodiscard]] Float ior_from_f0(Expr<float> f0) noexcept {
@@ -955,7 +952,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         const auto level = specular.level;
         Float adjusted_eta = base_eta;
         $if(level != 0.5f) {
-          const auto adjusted_f0 = f0_from_ior(base_eta) * (2.0f * level);
+          const auto adjusted_f0 = surfaces::f0_from_ior(base_eta) * (2.0f * level);
           adjusted_eta = ior_from_f0(adjusted_f0);
           $if(ior < 1.0f) { adjusted_eta = 1.0f / adjusted_eta; };
         };
@@ -978,7 +975,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       $if(specular_active) {
         // Defer F0's scalar division until the specular lobe is live.
         // SpecularTint carries the authored RGB F0 in this model.
-        const auto f0 = select(f0_from_ior(eta), 1.0f, rgb_f0);
+        const auto f0 = select(surfaces::f0_from_ior(eta), 1.0f, rgb_f0);
         const auto layer_albedo = principled_specular_setup(
             kernel_globals, shader_data, weight * specular.reflectance_scale,
             valid_reflection_normal, tangent, alpha_x, alpha_y, eta, f0, specular.f0_tint,
@@ -1086,7 +1083,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
           const auto base = max(data.base_color(stack), make_float3(0.0f));
           $if (reflective_caustics) {
             const auto metal = min(base, make_float3(1.0f));
-            const auto dielectric = make_float3(f0_from_ior(
+            const auto dielectric = make_float3(surfaces::f0_from_ior(
                 max(data.ior(stack), 0.0f)));
             Float3 f0 = lerp(dielectric, metal, metallic);
             if (has_rgb_f0) {

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "scattering_closure.h"
+#include "fresnel.h"
 #include <psycles/render/shaders/context/shader.h>
 #include "microfacet_energy.h"
 

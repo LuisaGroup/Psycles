@@ -30,9 +30,6 @@ struct MicrofacetFresnelSpectralEvaluation {
   SampledSpectrum cosine_transmitted;
 };
 
-[[nodiscard]] luisa::compute::Float
-f0_from_ior(luisa::compute::Expr<float> ior) noexcept;
-
 [[nodiscard]] DielectricFresnel
 fresnel_dielectric(luisa::compute::Expr<float> cosine_incoming,
                    luisa::compute::Expr<float> ior) noexcept;

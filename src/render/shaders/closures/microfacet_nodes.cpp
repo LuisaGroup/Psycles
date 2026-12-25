@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "surface_nodes.h"
+#include "../../surfaces/fresnel.h"
 
 #include "../context/node_data.h"
 #include "allocation.h"

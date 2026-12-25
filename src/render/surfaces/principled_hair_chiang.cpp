@@ -8,7 +8,7 @@
 #include "principled_hair_chiang.h"
 
 #include "principled_hair_math.h"
-#include "surface_fresnel.h"
+#include "fresnel.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/directions.h>
@@ -21,7 +21,6 @@ using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
 namespace hair_math = principled_hair_math;
 namespace sample_mapping = ::psycles::platform::sampling;
-namespace surface_detail = ::psycles::render::detail;
 
 namespace {
 
@@ -270,7 +269,7 @@ BsdfEvaluation bsdf_hair_chiang_eval(const shaders::KernelGlobals &kernel_global
                                      const shaders::ShaderData &shader_data,
                                      Expr<luisa::float3> wo) noexcept {
   const auto geometry = hair_geometry(closure, shader_data);
-  const auto fresnel = surface_detail::fresnel_dielectric_cos(
+  const auto fresnel = dielectric_reflectance(
       geometry.cos_theta_o * cos_from_sin(closure.param.h), closure.param.eta);
   ArrayFloat3<lobe_count> attenuation;
   ArrayFloat<lobe_count> energy;
@@ -305,7 +304,7 @@ BsdfSample bsdf_hair_chiang_sample(const shaders::KernelGlobals &kernel_globals,
                     .eta = 1.0f,
                     .label = closure_type::label_none};
   const auto geometry = hair_geometry(closure, shader_data);
-  const auto fresnel = surface_detail::fresnel_dielectric_cos(
+  const auto fresnel = dielectric_reflectance(
       geometry.cos_theta_o * cos_from_sin(closure.param.h), closure.param.eta);
   ArrayFloat3<lobe_count> attenuation;
   ArrayFloat<lobe_count> energy;
@@ -374,7 +373,7 @@ Float3 bsdf_hair_chiang_albedo(const shaders::ChiangHairClosure &closure,
   const auto cos_theta_o = cos_from_sin(
       dot(shader_data.wi, platform::vector_math::normalize_with_length_floor(shader_data.dPdu)));
   const auto cos_gamma_o = cos_from_sin(closure.param.h);
-  const auto fresnel = surface_detail::fresnel_dielectric_cos(
+  const auto fresnel = dielectric_reflectance(
       cos_theta_o * cos_gamma_o, closure.param.eta);
   const auto x = closure.param.v;
   const auto roughness_scale =

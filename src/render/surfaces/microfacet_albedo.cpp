@@ -1,6 +1,6 @@
 #include "microfacet_albedo.h"
 
-#include "surface_fresnel.h"
+#include "fresnel.h"
 #include "thin_film_fresnel.h"
 
 #include <psycles/render/surfaces/bsdf_tables.h>
@@ -133,7 +133,7 @@ Float microfacet_dielectric_reflection_albedo(
             16u,
             16u,
             16u);
-        result = lerp(f0_from_ior(ior), 1.0f, interpolation);
+        result = lerp(surfaces::guarded_f0_from_ior(ior), 1.0f, interpolation);
     };
     return result;
 }
@@ -206,10 +206,10 @@ Float3 microfacet_conductor_albedo(
                 cosine_incoming);
         }
         $else {
-            result = fresnel_conductor(cosine_incoming, ior, extinction);
+            result = surfaces::conductor_reflectance_rgb(cosine_incoming, ior, extinction);
         };
     } else {
-        result = fresnel_conductor(cosine_incoming, ior, extinction);
+        result = surfaces::conductor_reflectance_rgb(cosine_incoming, ior, extinction);
     }
     return result;
 }

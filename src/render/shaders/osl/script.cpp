@@ -1,4 +1,5 @@
 #include "script.h"
+#include "../../surfaces/fresnel.h"
 #include "../../../compiler/osl/device/compile.h"
 
 #include "../../surfaces/bsdf.h"

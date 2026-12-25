@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "microfacet.h"
+#include "../../surfaces/fresnel.h"
 #include "allocation.h"
 #include "basic.h"
 #include "../../surfaces/microfacet_energy.h"

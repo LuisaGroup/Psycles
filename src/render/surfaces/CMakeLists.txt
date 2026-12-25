@@ -3,6 +3,7 @@ psycles_device_component(surfaces
     bsdf.cpp
     bsdf_tables.cpp
     diffuse.cpp
+    fresnel.cpp
     hair.cpp
     measured.cpp
     microfacet_albedo.cpp
@@ -16,7 +17,6 @@ psycles_device_component(surfaces
     ray_portal.cpp
     scattering.cpp
     sheen.cpp
-    surface_fresnel.cpp
     thin_film_fresnel.cpp
     thin_film_table_5_2_1.cpp
     toon.cpp)

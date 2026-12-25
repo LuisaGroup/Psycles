@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "microfacet_fresnel.h"
+#include "fresnel.h"
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/platform/vector_math.h>
 
@@ -526,11 +527,6 @@ generalized_schlick_fresnel_spectral(
 }
 
 } // namespace
-
-Float f0_from_ior(Expr<float> ior) noexcept {
-  const auto ratio = (ior - 1.0f) / (ior + 1.0f);
-  return ratio * ratio;
-}
 
 DielectricFresnel fresnel_dielectric(Expr<float> cosine_incoming,
                                      Expr<float> ior) noexcept {

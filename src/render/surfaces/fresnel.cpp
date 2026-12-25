@@ -1,8 +1,8 @@
-#include "surface_fresnel.h"
+#include "fresnel.h"
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::detail {
+namespace psycles::render::surfaces {
 
 using luisa::compute::abs;
 using luisa::compute::clamp;
@@ -13,7 +13,7 @@ using luisa::compute::max;
 using luisa::compute::select;
 using luisa::compute::sqrt;
 
-Float fresnel_dielectric_cos(Float cosine, Float eta) noexcept {
+Float dielectric_reflectance(Float cosine, Float eta) noexcept {
     const auto c = abs(cosine);
     const auto g_squared = eta * eta - 1.0f + c * c;
     const auto g = sqrt(max(g_squared, 0.0f));
@@ -25,12 +25,12 @@ Float fresnel_dielectric_cos(Float cosine, Float eta) noexcept {
     return select(1.0f, 0.5f * a * a * (1.0f + b * b), g_squared > 0.0f);
 }
 
-Float f0_from_ior(Float ior) noexcept {
+Float guarded_f0_from_ior(Float ior) noexcept {
     const auto ratio = (ior - 1.0f) / max(ior + 1.0f, 1.0e-20f);
     return ratio * ratio;
 }
 
-Float3 fresnel_conductor(Float cosine, Float3 ior, Float3 extinction) noexcept {
+Float3 conductor_reflectance_rgb(Float cosine, Float3 ior, Float3 extinction) noexcept {
     // Exact unpolarized Fresnel at an air/conductor interface. This is the
     // vector form of the two polarized rational equations used by Cycles;
     // n and k are already canonical non-negative physical parameters.
@@ -58,4 +58,4 @@ Float3 fresnel_conductor(Float cosine, Float3 ior, Float3 extinction) noexcept {
     return clamp(0.5f * (rs + rp), make_float3(0.0f), make_float3(1.0f));
 }
 
-} // namespace psycles::render::detail
+} // namespace psycles::render::surfaces
