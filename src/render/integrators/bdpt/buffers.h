@@ -1,6 +1,7 @@
 #pragma once
 
 #include "state.h"
+#include "../transport/bidir/depth.h"
 #include "../../schedule/sample_waves.h"
 #include "../../schedule/memory/buffer_plan.h"
 #include "../../schedule/queues/subpath.h"
@@ -23,7 +24,7 @@ struct Shape {
   [[nodiscard]] static constexpr Shape for_render(
       Execution mode, std::uint32_t pixels, std::uint32_t samples,
       std::uint32_t bounces) noexcept {
-    return {mode, {pixels, samples, lane_limit}, std::clamp(bounces, 1u, 10u)};
+    return {mode, {pixels, samples, lane_limit}, bidir::subpath_depth(bounces)};
   }
   [[nodiscard]] constexpr std::uint32_t max_vertices() const noexcept {
     return std::min(depth + 2u, bidir::kMaxSubpathVerts);

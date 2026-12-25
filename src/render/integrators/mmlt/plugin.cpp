@@ -23,7 +23,8 @@ using luisa::compute::isnan;
 using mmlt::MmltChainStateGpu;
 using mmlt::MmltWalkStateGpu;
 
-class MmltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
+class MmltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
+                         public DepthSpecializedKernels {
 public:
   static constexpr std::string_view key{"mmlt"};
 
@@ -36,11 +37,22 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
     prepare_resident_subpath(config, exec_cfg);
+    _buffers.splat.compile(_scene->device, _enable_cache);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) !=
         scheduler::SubpathMode::queued) {
       _program.emplace();
       mmlt::compile_walks(*_program, exec_cfg, _scene, _camera_projection, _light_meta, _int_cfg);
     }
+    _tracer.initialize(_scene, _enable_cache, _program
+        ? BidirWavefrontTracer::Tasks::shadows : BidirWavefrontTracer::Tasks::all);
+  }
+
+  void prepare_depth(std::uint32_t max_bounces) override {
+    const auto depth = subpath_depth(max_bounces);
+    if (_prepared_depth == depth) { return; }
+    compile_kernels(depth + 1u, std::min(depth + 2u, kMaxSubpathVerts),
+                    platform::execution_policy(_scene->device).is_scalar_cpu());
+    _prepared_depth = depth;
   }
 
   [[nodiscard]] core::RenderMemoryPlan
@@ -60,12 +72,10 @@ public:
     const std::uint32_t max_verts = std::min(max_depth + 2u, kMaxSubpathVerts);
     const std::uint32_t boot_shadow_cap = batch.lanes() * 2u;
 
-    _tracer.initialize(_scene, _enable_cache, _program
-        ? BidirWavefrontTracer::Tasks::shadows : BidirWavefrontTracer::Tasks::all);
-    _buffers.reserve(_scene->device, batch, !_program, _enable_cache);
+    LUISA_ASSERT(_prepared_depth == max_depth, "MMLT dispatch depth was not prepared.");
+    _buffers.reserve(_scene->device, batch, !_program);
     auto &queue = _buffers.closest;
     auto &paths = _buffers.paths;
-    ensure_kernels(max_depth, num_depths, max_verts, is_cpu);
 
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
@@ -149,7 +159,7 @@ public:
       }
     }
 
-    _buffers.splat.clear(stream);
+    _buffers.splat.clear(stream, pixel_count);
     if (b_total <= 0.0) {
       _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, dispatch.samples, 0.0f, true);
@@ -224,14 +234,7 @@ public:
   }
 
 private:
-  void ensure_kernels(std::uint32_t max_depth,
-                      std::uint32_t num_depths,
-                      std::uint32_t max_verts,
-                      bool is_cpu) {
-    if (_connect_chain_k && _compiled_max_verts == max_verts) {
-      return;
-    }
-    _compiled_max_verts = max_verts;
+  void compile_kernels(std::uint32_t num_depths, std::uint32_t max_verts, bool is_cpu) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
@@ -496,7 +499,6 @@ private:
       k.function()->set_name("mmlt_wf_mh_step");
       _mh_step_k = _scene->device.compile(k, opt);
     }
-    (void)max_depth;
   }
 
   std::shared_ptr<SceneData> _scene;
@@ -545,7 +547,7 @@ private:
   std::optional<Shader1D<
       Buffer<float>, Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<float>,
       BidirCameraParams, std::uint32_t, float>> _mh_step_k;
-  std::uint32_t _compiled_max_verts{0u};
+  std::uint32_t _prepared_depth{};
 };
 
 } // namespace

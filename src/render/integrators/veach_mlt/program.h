@@ -114,16 +114,22 @@ public:
     _execution.on_after_coroutine_build = {};
   }
 
+  void prepare(bool indirect) {
+    if (indirect) {
+      if (!std::holds_alternative<Indirect>(_program)) { compile_indirect(); }
+    } else if (!std::holds_alternative<Direct>(_program)) {
+      compile_direct();
+    }
+  }
+
   void direct(Stream &stream, const PathKernelDispatch &dispatch, const BidirCameraParams &cam,
               Shape shape, Buffers &storage) {
     const auto pixels = shape.batch.pixels;
     if (shape.vertices() < kVeachIndirectMinLen) {
-      if (!std::holds_alternative<Direct>(_program)) { compile_direct(); }
       std::get<Direct>(_program).dispatch(
           stream, pixels, dispatch.combined, dispatch.parameters, cam, pixels,
           dispatch.sample_first, std::max(dispatch.samples, 1u), shape.batch.depth);
     } else {
-      if (!std::holds_alternative<Indirect>(_program)) { compile_indirect(); }
       launch(stream, dispatch, cam, shape, storage, pixels, Phase::direct);
     }
   }

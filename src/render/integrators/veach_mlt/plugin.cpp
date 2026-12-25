@@ -24,7 +24,8 @@ using luisa::compute::isnan;
 
 using veach_mlt::kVeachIndirectMinLen;
 
-class VeachMltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
+class VeachMltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
+                             public DepthSpecializedKernels {
 public:
   static constexpr std::string_view key{"veach_mlt"};
 
@@ -37,10 +38,24 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
     prepare_resident_subpath(config, exec_cfg);
+    _buffers.splat.compile(_scene->device, _enable_cache);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) ==
         scheduler::SubpathMode::staged) {
       _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg);
     }
+  }
+
+  void prepare_depth(std::uint32_t max_bounces) override {
+    const auto depth = subpath_depth(max_bounces);
+    const auto vertices = std::min(depth + 2u, kVeachMaxVerts);
+    const bool indirect = vertices >= kVeachIndirectMinLen;
+    const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
+    if (_traversal) {
+      _traversal->prepare(indirect);
+    } else {
+      ensure_direct_kernel(is_cpu);
+    }
+    if (indirect) { ensure_mlt_kernels(depth, vertices, is_cpu); }
   }
 
   [[nodiscard]] core::RenderMemoryPlan
@@ -65,7 +80,9 @@ public:
       _norm_count = 0u;
     }
 
-    _buffers.reserve(_scene->device, shape, _enable_cache);
+    LUISA_ASSERT(max_verts < kVeachIndirectMinLen || _compiled_vertices == max_verts,
+                 "Veach MLT dispatch depth was not prepared.");
+    _buffers.reserve(_scene->device, shape);
     auto &storage = _buffers;
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
@@ -76,7 +93,6 @@ public:
     if (_traversal) {
       _traversal->direct(stream, dispatch, cam_params, shape, storage);
     } else {
-      ensure_direct_kernel(is_cpu);
       stream << (*_direct_kernel)(dispatch.combined, dispatch.parameters, cam_params,
                                   pixel_count, dispatch.sample_first, total_samples, max_depth)
                     .dispatch(pixel_count);
@@ -84,7 +100,7 @@ public:
 
     // If max_verts < 4 (max_bounces <= 1), there is no indirect transport (len >= 4).
     if (max_verts < kVeachIndirectMinLen) {
-      storage.splat.clear(stream);
+      storage.splat.clear(stream, pixel_count);
       storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, total_samples, 0.0f, true);
       return;
@@ -97,7 +113,6 @@ public:
     const auto num_chains = shape.batch.chains;
     const auto n_mut_per_chain = shape.batch.mutations_per_chain(total_samples);
     const auto actual_mutations = std::uint64_t{num_chains} * n_mut_per_chain;
-    ensure_mlt_kernels(max_depth, max_verts, is_cpu);
 
     const std::uint32_t batch_seed =
         samplers::pcg::hash(dispatch.parameters.seed ^ (dispatch.sample_first * 0xbf58476du + 53u));
@@ -123,7 +138,7 @@ public:
     _norm_sum += boot_sum;
     _norm_count += static_cast<std::uint64_t>(n_boot);
 
-    storage.splat.clear(stream);
+    storage.splat.clear(stream, pixel_count);
     if (boot_sum <= 0.0) {
       storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, total_samples, 0.0f, true);

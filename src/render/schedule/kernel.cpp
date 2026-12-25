@@ -45,6 +45,14 @@
 namespace psycles::render::detail {
 namespace {
 
+// Both initial compilation and reuse after a settings update must prepare
+// the same kernels. A sample dispatch only binds resources and launches them.
+void prepare_runner_depth(CustomIntegratorRunner *runner, std::uint32_t max_bounces) {
+    if (auto *kernels = dynamic_cast<DepthSpecializedKernels *>(runner)) {
+        kernels->prepare_depth(max_bounces);
+    }
+}
+
 [[nodiscard]] bool render_shader_cache_enabled(
     const RenderTuningConfig &tuning) noexcept {
   return !tuning.disable_shader_cache;
@@ -776,6 +784,7 @@ void DeviceSession::initialize_executor(
     if (_integrator) {
         _custom_integrator_runner = _integrator->create_custom_runner(
             kernel_config, executor_config);
+        prepare_runner_depth(_custom_integrator_runner.get(), _kernel_parameters.max_bounces);
     }
     if (!_custom_integrator_runner) {
         if (signature.sppm.enabled) {
@@ -1059,6 +1068,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
         initialize_executor(signature, count, /*clear_film_on_build=*/true);
         _kernel_signature = signature;
     } else {
+        prepare_runner_depth(_custom_integrator_runner.get(), _kernel_parameters.max_bounces);
         clear_film_buffers(count);
     }
 }
@@ -1109,6 +1119,9 @@ bool DeviceSession::update_camera(
         _rendered_samples = 0u;
         _path_trace_delivered = false;
         _last_render_timings.reset();
+        if (_kernel_parameters.max_bounces != saved_parameters.max_bounces) {
+            prepare_runner_depth(_custom_integrator_runner.get(), _kernel_parameters.max_bounces);
+        }
         prepare_film_buffers(count, settings);
         return true;
     }

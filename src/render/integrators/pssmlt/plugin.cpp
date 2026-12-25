@@ -35,11 +35,15 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
     prepare_resident_subpath(config, exec_cfg);
+    _buffers.splat.compile(_scene->device, _enable_cache);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) !=
         scheduler::SubpathMode::queued) {
       _program.emplace();
       pssmlt::compile_walk(*_program, exec_cfg, _scene, _camera_projection, _light_meta, _int_cfg);
+    } else {
+      _tracer.initialize(_scene, _enable_cache);
     }
+    compile_kernels(platform::execution_policy(_scene->device).is_scalar_cpu());
   }
 
   [[nodiscard]] core::RenderMemoryPlan
@@ -56,9 +60,7 @@ public:
     const auto [pixel_count, n_boot, boot_tile, num_chains, max_depth] = batch;
     const auto n_mut_per_chain = batch.mutations_per_chain(dispatch.samples);
 
-    if (!_program) { _tracer.initialize(_scene, _enable_cache); }
-    _buffers.reserve(_scene->device, batch, !_program, _enable_cache);
-    ensure_kernels(is_cpu);
+    _buffers.reserve(_scene->device, batch, !_program);
 
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
@@ -113,7 +115,7 @@ public:
       }
     }
     const float b = static_cast<float>(sum_w / static_cast<double>(n_boot));
-    _buffers.splat.clear(stream);
+    _buffers.splat.clear(stream, pixel_count);
     if (b <= 0.0f) {
       _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, dispatch.samples, 0.0f, true);
@@ -149,10 +151,7 @@ public:
   }
 
 private:
-  void ensure_kernels(bool is_cpu) {
-    if (_mh_step_k) {
-      return;
-    }
+  void compile_kernels(bool is_cpu) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;

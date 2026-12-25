@@ -42,7 +42,8 @@ using bdpt::BdptWalkStateGpu;
       request.samples ? request.samples : bdpt::Shape::lane_limit, request.max_bounces);
 }
 
-class BdptRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
+class BdptRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
+                         public DepthSpecializedKernels {
 public:
   static constexpr std::string_view key{"bdpt"};
 
@@ -62,6 +63,20 @@ public:
     }
   }
 
+  void prepare_depth(std::uint32_t max_bounces) override {
+    const auto depth = subpath_depth(max_bounces);
+    if (_prepared_depth == depth) { return; }
+    if (_execution == bdpt::Execution::scalar) {
+      _tracer.initialize(_scene, _enable_cache, BidirWavefrontTracer::Tasks::clear_only);
+      compile_cpu_kernels(depth);
+    } else {
+      _tracer.initialize(_scene, _enable_cache, _walk_program
+          ? BidirWavefrontTracer::Tasks::shadows : BidirWavefrontTracer::Tasks::all);
+      compile_kernels(depth);
+    }
+    _prepared_depth = depth;
+  }
+
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     return _buffers.plan(planned_shape(_execution, request));
@@ -75,14 +90,13 @@ public:
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const auto shape = bdpt::Shape::for_render(
         _execution, pixel_count, total_samples, dispatch.parameters.max_bounces);
-    const auto max_depth = shape.depth;
+    LUISA_ASSERT(_prepared_depth == shape.depth, "BDPT dispatch depth was not prepared.");
     const auto max_verts = shape.max_vertices();
     _buffers.reserve(_scene->device, shape);
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
 
     if (_execution == bdpt::Execution::scalar) {
-      ensure_cpu_kernels(max_depth, max_verts);
       _tracer.clear_f32(stream, _buffers.splat_rgb, pixel_count * 3u);
       stream << (*_cpu_mega_k)(_buffers.splat_rgb, dispatch.combined, dispatch.sample_count,
                                dispatch.parameters, cam_params,
@@ -94,9 +108,6 @@ public:
     }
 
     const auto shadow_cap = shape.shadows();
-    _tracer.initialize(_scene, _enable_cache, _walk_program
-        ? BidirWavefrontTracer::Tasks::shadows : BidirWavefrontTracer::Tasks::all);
-    ensure_kernels(max_depth, max_verts);
 
     _tracer.clear_f32(stream, _buffers.cam_rgb, pixel_count * 3u);
     _tracer.clear_f32(stream, _buffers.splat_rgb, pixel_count * 3u);
@@ -304,7 +315,7 @@ private:
     }
   }
 
-  void ensure_kernels(std::uint32_t max_depth, std::uint32_t max_verts) {
+  void compile_kernels(std::uint32_t max_depth) {
     if (!_clear_u32_k) {
       Kernel1D k = [](BufferUInt buf, UInt count) noexcept {
         set_block_size(64u);
@@ -316,10 +327,6 @@ private:
       k.function()->set_name("bdpt_wf_clear_u32_local");
       _clear_u32_k = _scene->device.compile(k, ShaderOption{.enable_cache = _enable_cache});
     }
-    if (_connect_k && _compiled_max_verts == max_verts) {
-      return;
-    }
-    _compiled_max_verts = max_verts;
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
@@ -414,12 +421,7 @@ private:
     }
   }
 
-  void ensure_cpu_kernels(std::uint32_t max_depth, std::uint32_t max_verts) {
-    _tracer.initialize(_scene, _enable_cache, BidirWavefrontTracer::Tasks::clear_only);
-    if (_cpu_mega_k && _compiled_cpu_max_verts == max_verts) {
-      return;
-    }
-    _compiled_cpu_max_verts = max_verts;
+  void compile_cpu_kernels(std::uint32_t max_depth) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
@@ -631,8 +633,7 @@ private:
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _cpu_mega_k;
   std::optional<Shader1D<
       Buffer<float>, Buffer<luisa::float4>, std::uint32_t>> _cpu_add_splat_k;
-  std::uint32_t _compiled_max_verts{0u};
-  std::uint32_t _compiled_cpu_max_verts{0u};
+  std::uint32_t _prepared_depth{};
 };
 
 class BdptIntegratorPlugin final : public RunnerPlugin<BdptRunner>, public BoundedWavefrontProvider {

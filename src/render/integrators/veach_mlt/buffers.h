@@ -70,9 +70,8 @@ struct Buffers {
     return result;
   }
 
-  void reserve(Device &device, Shape shape, bool shader_cache) {
+  void reserve(Device &device, Shape shape) {
     visit(*this, shape, scheduler::ReserveBuffers{device});
-    splat.initialize(device, shape.batch.pixels, shader_cache);
   }
 
 private:

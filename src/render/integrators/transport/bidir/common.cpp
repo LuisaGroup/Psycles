@@ -93,13 +93,7 @@ std::uint32_t HostAliasTable::sample_host(float u, float *out_pmf) const noexcep
   return picked;
 }
 
-void BidirSplatFilm::initialize(Device &device,
-                                std::uint32_t pixel_count,
-                                bool enable_shader_cache) {
-  _pixel_count = pixel_count;
-  if (!pixel_count) { return; }
-  LUISA_ASSERT(_splat_rgb && _splat_rgb.size() >= value_count(pixel_count),
-               "MLT splat film must be reserved with the chain buffers.");
+void BidirSplatFilm::compile(Device &device, bool enable_shader_cache) {
   const ShaderOption opt{.enable_cache = enable_shader_cache};
   if (!_clear_shader) {
     Kernel1D clear_k = [](BufferFloat splat, UInt n) noexcept {
@@ -141,8 +135,10 @@ void BidirSplatFilm::initialize(Device &device,
   }
 }
 
-void BidirSplatFilm::clear(Stream &stream) {
-  const std::uint32_t total = _pixel_count * 3u;
+void BidirSplatFilm::clear(Stream &stream, std::uint32_t pixel_count) {
+  LUISA_ASSERT(_splat_rgb && _splat_rgb.size() >= value_count(pixel_count),
+               "MLT splat film must be reserved with the chain buffers.");
+  const std::uint32_t total = pixel_count * 3u;
   stream << _clear_shader(_splat_rgb, total).dispatch(total);
 }
 

@@ -318,12 +318,12 @@ bool check_veach_storage(Device &device) {
       impl::uses_wavefront_frames({device, cfg, 13u, Scheduler::wavefront, 2u, 4u})) {
     return false;
   }
-  storage.reserve(device, small, true);
+  storage.reserve(device, small);
   if (storage.boot_verts || storage.chain_verts || storage.mut_counts) { return false; }
   const auto grow = storage.plan(large);
   if (!grow.additional || grow.current != film_bytes ||
       grow.peak() != impl::plan_integrator_memory(indirect).peak()) { return false; }
-  storage.reserve(device, large, true);
+  storage.reserve(device, large);
   const auto shrink = storage.plan(small);
   if (shrink.current != grow.retained || shrink.additional || shrink.retained != grow.retained ||
       bool(storage.mut_counts) == large.scalar || storage.bidir_cam.size() != 17u * 6u ||
@@ -370,13 +370,13 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
   for (const bool queues : {true, false}) {
     Storage storage;
     const auto cold = storage.plan(first, queues);
-    storage.reserve(device, first, queues, true);
+    storage.reserve(device, first, queues);
     const auto larger = storage.plan(deeper, queues);
     if (larger.current != cold.retained || !larger.additional ||
         larger.peak() != cold.retained + larger.additional ||
         bool(storage.closest.trace_rays) != queues ||
         bool(storage.shadow_items) != (queues || Storage::paired)) { return false; }
-    storage.reserve(device, deeper, queues, true);
+    storage.reserve(device, deeper, queues);
     const auto smaller = storage.plan(first, queues);
     if (smaller.current != larger.retained || smaller.additional ||
         smaller.retained != larger.retained) { return false; }
@@ -499,6 +499,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
   struct Run {
     Scheduler scheduler;
     std::uint32_t capacity;
+    bool change_depth{};
   };
   std::vector<Run> modes{{Scheduler::wavefront, 128u}, {Scheduler::wavefront_staged, 128u}};
   if ((plugin == "mmlt" || plugin == "pssmlt") &&
@@ -508,15 +509,41 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
     modes.push_back({Scheduler::wavefront_staged, 4096u});
     modes.push_back({Scheduler::megakernel, 128u});
   }
-  for (auto [schedule, capacity] : modes) {
+  if (!window.x && !window.y && bounces > 1u && !proposals_only) {
+    modes.push_back({Scheduler::wavefront_staged, 128u, true});
+  }
+  for (auto [schedule, capacity, change_depth] : modes) {
     const auto mode = b::path_scheduler_name(schedule);
     b::Engine renderer{
         Device{device.impl_shared()},
         {.next_event_estimation = true, .scheduler = schedule,
          .wavefront_frame_capacity = capacity, .wavefront_tail_megakernel_threshold = 0u}};
     auto session = renderer.create_session(scene, settings);
+    if (!session) { return false; }
+    if (change_depth) {
+      // Exercise both settings reuse paths. Veach switches to the direct-only
+      // program and back. The restored result still faces the queued oracle.
+      const auto builds = session->executor_build_count();
+      const auto *compiled = dynamic_cast<const b::detail::DeviceScene *>(&scene);
+      if (!compiled || !compiled->data()) { return false; }
+      auto shallow = settings;
+      shallow.integrator.max_bounces = 0u;
+      session->reset(shallow);
+      psycles::io::MemoryOutputSink direct;
+      if (!session->render_samples({.first = 0u, .count = 1u, .total = 1u}, direct) ||
+          direct.cancelled()) { return false; }
+      const auto *count = direct.find(c::PassKind::sample_count);
+      if (!count || count->pixels.size() != width * height ||
+          !std::all_of(count->pixels.begin(), count->pixels.end(),
+                       [](float v) { return v == 1.0f; })) { return false; }
+      if (!session->update_camera(compiled->data()->camera, settings) ||
+          session->executor_build_count() != builds) {
+        std::cerr << label << " rebuilt its executor for a depth-only update\n";
+        return false;
+      }
+    }
     psycles::io::MemoryOutputSink output;
-    if (!session || !session->render_samples(
+    if (!session->render_samples(
             {.first = 5u, .count = spp, .offset = 0u, .total = 8u}, output) || output.cancelled()) {
       return false;
     }
@@ -561,6 +588,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
       reference = image->pixels;
     } else {
       std::cout << "[PASS] " << label << " subpaths " << mode << " seed=" << seed
+                << " depth_update=" << change_depth
                 << " capacity=" << capacity << " origin=(" << window.x << ','
                 << window.y << ") max_abs=" << maximum << " signed_sum=" << signed_sum << '\n';
     }

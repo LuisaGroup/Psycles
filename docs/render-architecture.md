@@ -211,6 +211,18 @@ program and payloads through completion and index RNG by full raster address.
 The main executor and the subpath share launch, frame compaction and refill
 settings in `schedule/wavefront_config.h`.
 
+BDPT, PSSMLT, MMLT and Veach MLT record the selected traversal, connection,
+shadow, mutation and film shaders during executor setup. The selected
+integrator owns its kernels. The optional private host interface
+`DepthSpecializedKernels` lets reset and camera updates refresh captured
+depths without rebuilding the executor. Use `bidir::subpath_depth` for the
+specialization key and the storage shape. Veach switches between a direct
+program and a shared direct/indirect program at the indirect depth boundary.
+Only dispatch-time storage depends on the number of pixels and chains.
+Measure setup, the first sample range and subsequent ranges separately.
+A structural scene update or a sampler that first learns the total sample
+count can still rebuild the executor.
+
 This version handles resident inputs. Call `prepare_resident_subpath` before
 recording a raw traversal. It waits for VT preflight, prepares eager direct
 textures and geometry, and requires all partition cells to fit. It provides

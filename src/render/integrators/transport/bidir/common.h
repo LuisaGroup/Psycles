@@ -181,8 +181,8 @@ public:
   [[nodiscard]] static constexpr std::size_t value_count(std::uint32_t pixels) noexcept {
     return std::size_t{pixels} * 3u;
   }
-  void initialize(Device &device, std::uint32_t pixel_count, bool enable_shader_cache = true);
-  void clear(Stream &stream);
+  void compile(Device &device, bool enable_shader_cache);
+  void clear(Stream &stream, std::uint32_t pixel_count);
   void add_to_combined(Stream &stream,
                        BufferView<luisa::float4> combined,
                        BufferView<luisa::uint> sample_count,
@@ -193,10 +193,8 @@ public:
 
   [[nodiscard]] Buffer<float> &buffer() noexcept { return _splat_rgb; }
   [[nodiscard]] const Buffer<float> &buffer() const noexcept { return _splat_rgb; }
-  [[nodiscard]] std::uint32_t pixel_count() const noexcept { return _pixel_count; }
 
 private:
-  std::uint32_t _pixel_count{0u};
   Buffer<float> _splat_rgb;
   Shader1D<Buffer<float>, std::uint32_t> _clear_shader;
   Shader1D<Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../bidir/depth.h"
+
 #include <psycles/scene/render.h>
 
 #include <algorithm>
@@ -41,7 +43,7 @@ struct Batch {
     const auto available = samples ? std::uint64_t{pixels} * samples : UINT64_MAX;
     const auto chains = static_cast<std::uint32_t>(std::min<std::uint64_t>(desired, available));
     return {pixels, n, std::min(n, tile_limit),
-            std::max(1u, chains), std::clamp(bounces, 1u, 10u)};
+            std::max(1u, chains), bidir::subpath_depth(bounces)};
   }
 
   [[nodiscard]] constexpr std::uint32_t lanes() const noexcept {

@@ -19,6 +19,14 @@ namespace psycles::render::detail {
 struct PathKernelConfig;
 class PathKernelExecutorImpl;
 
+// Optional, host-only specialization for runners whose kernels capture a
+// path depth. Depth changes need not invalidate the whole scene executor.
+class DepthSpecializedKernels {
+public:
+    virtual ~DepthSpecializedKernels() noexcept = default;
+    virtual void prepare_depth(std::uint32_t max_bounces) = 0;
+};
+
 struct PathKernelExecutorConfig {
   PathScheduler scheduler{PathScheduler::megakernel};
     std::uint32_t render_pixel_count{0u};

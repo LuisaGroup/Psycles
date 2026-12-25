@@ -67,9 +67,8 @@ struct Buffers {
     return result;
   }
 
-  void reserve(luisa::compute::Device &device, Batch batch, bool queued, bool shader_cache) {
+  void reserve(luisa::compute::Device &device, Batch batch, bool queued) {
     visit(*this, batch, queued, scheduler::ReserveBuffers{device});
-    splat.initialize(device, batch.pixels, shader_cache);
   }
 
 private:

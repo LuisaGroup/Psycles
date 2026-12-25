@@ -261,6 +261,17 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertNotRegex(path.read_text(encoding="utf-8"),
                                 r"\bcreate_(?:byte_)?buffer\s*[(<]", relative(path))
 
+    def test_subpath_kernel_preparation(self):
+        # Dispatch may grow scratch buffers but must not record shaders.
+        root = SOURCE / "render/integrators"
+        for family in ("bdpt", "mmlt", "pssmlt", "veach_mlt"):
+            plugin = (root / family / "plugin.cpp").read_text(encoding="utf-8")
+            body = plugin.split("  void render(", 1)[1].split("\n  }", 1)[0]
+            self.assertNotRegex(body, r"\b(?:compile\w*|ensure_\w*kernel\w*|initialize)\s*\(", family)
+        for family in ("transport/mlt", "veach_mlt"):
+            buffers = (root / family / "buffers.h").read_text(encoding="utf-8")
+            self.assertNotRegex(buffers, r"\b(?:compile|initialize)\s*\(", family)
+
     def test_integrator_families(self):
         root = SOURCE / "render/integrators"
         for path in sources(root):
