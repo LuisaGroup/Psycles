@@ -153,7 +153,8 @@ def main():
         return
     exe = args.exe.resolve(strict=True)
     env = dict(os.environ, LUISA_FALLBACK_THREADS="1", OMP_NUM_THREADS="1")
-    flags = [args.backend, str(WIDTH), str(HEIGHT), str(args.spp), "--spectrum", "xyz3", "--combined-only"]
+    flags = ["--backend", args.backend, "--width", str(WIDTH), "--height", str(HEIGHT),
+             "--spp", str(args.spp), "--spectrum", "xyz3", "--combined-only"]
     runtime = runtime_hashes(exe)
     provider = exe.parent / "psycles_bridge_blender_import.dll"
     if provider.exists():

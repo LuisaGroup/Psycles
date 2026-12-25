@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 from pathlib import Path
@@ -45,9 +46,9 @@ def main() -> None:
     def render(name: str, *opts: str, expect_error: bool = False) -> str:
         dst = out / f"{name}.ppm"
         cmd = [
-            str(args.exe.resolve()), str(scene), str(dst), args.backend,
-            str(WIDTH), str(HEIGHT), str(SPP), "0", "-", "0", "0", "0",
-            "0", str(SPP), "-", "1", "0", args.scheduler,
+            str(args.exe.resolve()), str(scene), str(dst),
+            "--backend", args.backend, "--scheduler", args.scheduler,
+            "--width", str(WIDTH), "--height", str(HEIGHT), "--spp", str(SPP),
             "--device-index", args.device, "--integrator=path", *opts,
         ]
         env = dict(os.environ, PSYCLES_SAMPLE_AUDIT="1", PSYCLES_OPTIONAL_LIGHT_PASSES="1")
@@ -80,6 +81,23 @@ def main() -> None:
     rmse = math.sqrt(math.fsum(d * d for d in errors) / len(errors))
     print(f"{args.backend}: linear RGB RMSE {rmse:.9g} max {max(errors):.9g}")
     assert rmse < 1e-5 and max(errors) < 1e-4
+
+    # Sample addresses are absolute within the total Sobol sequence, even for
+    # a single pixel, a nonzero start and a short final chunk.
+    trace, chunks = out / "path.json", out / "chunks.json"
+    for path in (trace, chunks):
+        path.unlink(missing_ok=True)
+    render("probe", "--sample-first", "1", "--sample-count=3", "--trace-x", "39", "--trace-y", "21",
+           "--path-trace", str(trace), "--trace-sample", "2", "--sample-chunks", str(chunks),
+           "--probe-chunk-size", "2", "--probe-full-frame", "0")
+    sample, probe = (json.loads(path.read_text()) for path in (trace, chunks))
+    for data in (sample, probe):
+        assert (data["pixel_x"], data["pixel_y"]) == (39, 21)
+    assert sample["sample"] == 2 and sample["slots"]
+    assert probe["total_samples"] == SPP
+    assert [(c["sample_first"], c["sample_count"]) for c in probe["chunks"]] == [(1, 2), (3, 1)]
+    for chunk in probe["chunks"]:
+        assert chunk["passes"] and all(math.isfinite(v) for p in chunk["passes"].values() for v in p)
 
 
 if __name__ == "__main__":

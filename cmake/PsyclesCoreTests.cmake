@@ -917,6 +917,17 @@ if(PSYCLES_BUILD_TESTS)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        if(TARGET psycles_render_blender_scene)
+            add_test(NAME psycles.blender_cli_selection
+                COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_blender_cli_selection.py"
+                        "$<TARGET_FILE:psycles_render_blender_scene>")
+            if(TARGET luisa-compute-backend-fallback)
+                add_test(NAME psycles.blender_render_window_fallback
+                    COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_blender_render_window.py"
+                            "$<TARGET_FILE:psycles_render_blender_scene>"
+                            --out "${CMAKE_CURRENT_BINARY_DIR}/blender-render-window" --backend fallback)
+            endif()
+        endif()
         if(TARGET psycles_render_usd_scene)
             add_test(NAME psycles.usd_cli_selection
                 COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_usd_cli_selection.py"

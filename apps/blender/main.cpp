@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -123,8 +122,6 @@ int main(int argc, char **argv) {
 }
 
 int psycles::apps::blender::Command::run() {
-    int argc = static_cast<int>(positional_argv.size());
-    char **argv = positional_argv.data();
     const auto program_begin = std::chrono::steady_clock::now();
     auto emit_phase = [&](std::string_view phase,
                           const std::string &detail = {}) {
@@ -158,57 +155,41 @@ int psycles::apps::blender::Command::run() {
         std::cout << '\n' << std::flush;
         std::fflush(stdout);
     };
-    if (show_help || (!devices.list_devices && (argc < 3 || argc > 33))) {
-      (show_help ? std::cout : std::cerr) << "usage: psycles_render_blender_scene "
-                   "<export-directory> <output.ppm> "
-                   "[backend=fallback] [width] [height] [samples] "
-                   "[host-progressive-chunk=0] "
-                   "[path-trace.json|-] [trace-x] [trace-y] "
-                   "[trace-sample=0] [sample-first=0] "
-                   "[sample-count=samples-sample-first] "
-                   "[sample-chunk-pixel.json|-] "
-                   "[probe-chunk-size=1] [probe-full-frame=0] "
-                   "[scheduler=megakernel|megakernel-per-sample|wavefront|"
-                   "wavefront-graph|wavefront-staged|persistent] "
-                   "[wavefront-execution-block-size=32] "
-                   "[persistent-workers=32768] "
-                   "[persistent-block-size=32] "
-                   "[persistent-fetch-size=1] "
-                   "[staged-surface-sorting=1] "
-                   "[staged-direct-light-queue=1] "
-                   "[wavefront-counter-readback-batch-size=4] "
-                   "[wavefront-counter-readback-pipeline-depth=2] "
-                   "[wavefront-tail-megakernel-threshold=auto] "
-                   "[wavefront-graph-worker-count=0] "
-                   "[wavefront-graph-selective=0] "
-                   "[wavefront-graph-refill-threshold=0] "
-                   "[fast-math=1] "
-                   "[wavefront-frame-capacity=auto|N] "
-                   "[surface-closure-count-histogram.json|-]\n"
-                   "  --backend <name>          Alternative to the positional backend.\n"
-                << "  --combined-only           Omit default auxiliary passes\n"
-              << "  --spectrum <name>         Select the spectrum plugin\n"
-              << "  --integrator <name>       Select the integrator (default path)\n"
-              << "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
-              << "  --depth-pass              Include camera Z in the linear EXR\n"
-                << "  --crop x,y,w,h            Render a window of the full frame (top left origin)\n"
-                << "  --vram-trace              Record device memory beside the output (.vram.csv)\n"
-                << "  --require-free-vram-mib N  Require N MiB of device budget before scene upload\n"
-                << psycles::apps::device_help;
-      return show_help ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (show_help || (!devices.list_devices && (bundle.empty() || output.empty()))) {
+        (show_help ? std::cout : std::cerr)
+            << "usage: psycles_render_blender_scene <export-directory> <output.ppm> [options]\n"
+               "  --backend <name> (default fallback)\n"
+               "  --width <px> --height <px> --spp <n> (default from scene)\n"
+               "  --sample-first <index> --sample-count <n> --progressive-chunk <n>\n"
+               "  --crop x,y,w,h (top left origin)\n"
+               "  --path-trace <file> --trace-x <x> --trace-y <y> --trace-sample <index>\n"
+               "  --sample-chunks <file> --probe-chunk-size <n> --probe-full-frame <0|1>\n"
+               "  --surface-closure-count-histogram <file>\n"
+               "  --scheduler <megakernel|megakernel-per-sample|wavefront|wavefront-graph|"
+               "wavefront-staged|persistent>\n"
+               "  --wavefront-frame-capacity <auto|n> --wavefront-execution-block-size <n>\n"
+               "  --wavefront-counter-readback-batch-size <n> --wavefront-counter-readback-pipeline-depth <n>\n"
+               "  --wavefront-tail-megakernel-threshold <auto|n> --wavefront-graph-worker-count <n>\n"
+               "  --wavefront-graph-selective <0|1> --wavefront-graph-refill-threshold <n>\n"
+               "  --persistent-worker-count <n> --persistent-block-size <n> --persistent-fetch-size <n>\n"
+               "  --staged-surface-sorting <0|1> --staged-direct-light-queue <0|1> --fast-math <0|1>\n"
+               "  --spectrum <name> --sampler <name> --integrator <name> (default path)\n"
+               "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
+               "  --combined-only           Omit default auxiliary passes\n"
+               "  --depth-pass              Include camera Z in the linear EXR\n"
+               "  --vram-trace              Record device memory beside the output (.vram.csv)\n"
+               "  --require-free-vram-mib N  Require N MiB of device budget before scene upload\n"
+            << psycles::apps::device_help;
+        return show_help ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    if (devices.backend.empty() && argc > 3 &&
-        devices.set_backend(argv[3]) == Parse::invalid) return EXIT_FAILURE;
     if (devices.backend.empty()) devices.backend = "fallback";
     const auto backend_name = std::string_view{devices.backend};
-    if (!devices.prepare(argv[0])) return EXIT_FAILURE;
+    if (!devices.prepare(executable)) return EXIT_FAILURE;
     if (devices.list_devices) return EXIT_SUCCESS;
-    const auto bundle = std::filesystem::path{argv[1]};
-    const auto output = std::filesystem::path{argv[2]};
 
     emit_phase("start", "backend=" + std::string{backend_name});
     const auto load_begin = std::chrono::steady_clock::now();
-  auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle);
+    auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle);
     const auto load_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                       load_begin)
@@ -298,322 +279,50 @@ int psycles::apps::blender::Command::run() {
         imported.integrator.sms_max_trials = *sms_max_trials_override;
     }
 
-    auto width = imported.width;
-    auto height = imported.height;
-    auto samples = imported.samples;
-    std::optional<std::uint32_t> host_progressive_chunk_samples;
-    if (argc > 4) {
-        auto value = parse_unsigned<std::uint32_t>(argv[4]);
-        if (!value || *value == 0u) {
-            return EXIT_FAILURE;
-        }
-        width = *value;
-    }
-    if (argc > 5) {
-        auto value = parse_unsigned<std::uint32_t>(argv[5]);
-        if (!value || *value == 0u) {
-            return EXIT_FAILURE;
-        }
-        height = *value;
-    }
+    const auto width = width_override.value_or(imported.width);
+    const auto height = height_override.value_or(imported.height);
+    const auto samples = samples_override.value_or(imported.samples);
     if (crop && (crop->x >= width || crop->y >= height ||
                  crop->width > width - crop->x || crop->height > height - crop->y)) {
         std::cerr << "error: --crop exceeds the full frame\n";
         return EXIT_FAILURE;
     }
-    if (argc > 6) {
-        auto value = parse_unsigned<std::uint32_t>(argv[6]);
-        if (!value || *value == 0u) {
-            return EXIT_FAILURE;
-        }
-        samples = *value;
+    if (sample_first >= samples) {
+        std::cerr << "error: --sample-first must be below the total sample count\n";
+        return EXIT_FAILURE;
     }
-    if (argc > 7) {
-        auto value = parse_unsigned<std::uint32_t>(argv[7]);
-        if (!value) {
-            return EXIT_FAILURE;
-        }
-        if (*value > 0u) {
-            host_progressive_chunk_samples = *value;
-        }
+    const auto sample_count = sample_count_override.value_or(samples - sample_first);
+    if (sample_count > samples - sample_first || probe_chunk_size > sample_count) {
+        std::cerr << "error: invalid sample range or probe chunk size\n";
+        return EXIT_FAILURE;
     }
-    std::optional<std::filesystem::path> path_trace_output;
-    auto path_trace_x = width / 2u;
-    auto path_trace_y = height / 2u;
-    auto path_trace_sample = std::uint32_t{0u};
-    if (argc > 8 && std::string_view{argv[8]} != "-") {
-    path_trace_output = std::filesystem::path{argv[8]};
+    const auto path_trace_x = trace_x.value_or(width / 2u);
+    const auto path_trace_y = trace_y.value_or(height / 2u);
+    const auto path_trace_sample = trace_sample.value_or(sample_first);
+    if (path_trace_x >= width || path_trace_y >= height || path_trace_sample >= samples ||
+        (path_trace_output && (path_trace_sample < sample_first ||
+                               path_trace_sample - sample_first >= sample_count))) {
+        std::cerr << "error: trace pixel or sample outside the requested range\n";
+        return EXIT_FAILURE;
     }
-    if (argc > 9) {
-        auto value = parse_unsigned<std::uint32_t>(argv[9]);
-        if (!value || *value >= width) {
-            return EXIT_FAILURE;
-        }
-        path_trace_x = *value;
-    }
-    if (argc > 10) {
-        auto value = parse_unsigned<std::uint32_t>(argv[10]);
-        if (!value || *value >= height) {
-            return EXIT_FAILURE;
-        }
-        path_trace_y = *value;
-    }
-    if (argc > 11) {
-        auto value = parse_unsigned<std::uint32_t>(argv[11]);
-        if (!value || *value >= samples) {
-            return EXIT_FAILURE;
-        }
-        path_trace_sample = *value;
-    }
-    auto sample_first = std::uint32_t{0u};
-    if (argc > 12) {
-        auto value = parse_unsigned<std::uint32_t>(argv[12]);
-        if (!value || *value >= samples) {
-            return EXIT_FAILURE;
-        }
-        sample_first = *value;
-    }
-    auto sample_count = samples - sample_first;
-    if (argc > 13) {
-        auto value = parse_unsigned<std::uint32_t>(argv[13]);
-        if (!value || *value == 0u ||
-            static_cast<std::uint64_t>(sample_first) +
-                    static_cast<std::uint64_t>(*value) >
-                static_cast<std::uint64_t>(samples)) {
-            return EXIT_FAILURE;
-        }
-        sample_count = *value;
-    }
+    std::shared_ptr<MemoryPathTraceSink> path_trace_sink;
     if (path_trace_output) {
-        if (argc <= 11) {
-            path_trace_sample = sample_first;
-        }
-    const auto sample_end = static_cast<std::uint64_t>(sample_first) +
-            static_cast<std::uint64_t>(sample_count);
-        if (path_trace_sample < sample_first ||
-        static_cast<std::uint64_t>(path_trace_sample) >= sample_end) {
-            return EXIT_FAILURE;
-        }
+        path_trace_sink = std::make_shared<MemoryPathTraceSink>();
+        backend_options.path_trace = render::PathTraceRequest{
+            .pixel_x = path_trace_x,
+            .pixel_y = path_trace_y,
+            .sample = path_trace_sample,
+            .sink = path_trace_sink};
     }
-    std::optional<std::filesystem::path> sample_chunk_output;
-    if (argc > 14) {
-        const auto output_argument = std::string_view{argv[14]};
-        if (output_argument != "-") {
-      sample_chunk_output = std::filesystem::path{output_argument};
-            if (sample_chunk_output->empty()) {
-                return EXIT_FAILURE;
-            }
-        }
+    std::shared_ptr<MemorySurfaceClosureCountHistogramSink> surface_closure_count_histogram_sink;
+    if (surface_closure_count_histogram_output) {
+        surface_closure_count_histogram_sink = std::make_shared<MemorySurfaceClosureCountHistogramSink>();
+        backend_options.surface_closure_count_histogram =
+            render::SurfaceClosureCountHistogramRequest{.sink = surface_closure_count_histogram_sink};
     }
-    auto probe_chunk_size = std::uint32_t{1u};
-    if (argc > 15) {
-        auto value = parse_unsigned<std::uint32_t>(argv[15]);
-        if (!value || *value == 0u || *value > sample_count) {
-            return EXIT_FAILURE;
-        }
-        probe_chunk_size = *value;
-    }
-    auto probe_full_frame = false;
-    if (argc > 16) {
-        auto value = parse_unsigned<std::uint32_t>(argv[16]);
-        if (!value || *value > 1u) {
-            return EXIT_FAILURE;
-        }
-        probe_full_frame = *value != 0u;
-    }
-  auto scheduler = psycles::render::PathScheduler::megakernel;
-    if (argc > 17) {
-        const auto parsed =
-        psycles::render::parse_path_scheduler(argv[17]);
-        if (!parsed) {
-      std::cerr << "error: invalid path scheduler '" << argv[17]
-                << "' (expected megakernel, megakernel-per-sample, "
-                   "wavefront, wavefront-graph, wavefront-staged, or "
-                   "persistent)\n";
-            return EXIT_FAILURE;
-        }
-        scheduler = *parsed;
-    }
-    auto wavefront_execution_block_size = std::uint32_t{32u};
-    if (argc > 18) {
-        auto value = parse_unsigned<std::uint32_t>(argv[18]);
-        if (!value ||
-        !psycles::render::valid_execution_block_size(
-            *value)) {
-      std::cerr << "error: wavefront execution block size must be a "
-                   "multiple of 32 in [32, 1024]\n";
-            return EXIT_FAILURE;
-        }
-        wavefront_execution_block_size = *value;
-    }
-    auto persistent_worker_count = std::uint32_t{1u << 15u};
-    if (argc > 19) {
-        auto value = parse_unsigned<std::uint32_t>(argv[19]);
-        if (!value || *value == 0u) {
-      std::cerr << "error: persistent worker count must be positive\n";
-            return EXIT_FAILURE;
-        }
-        persistent_worker_count = *value;
-    }
-    auto persistent_block_size = std::uint32_t{32u};
-    if (argc > 20) {
-        auto value = parse_unsigned<std::uint32_t>(argv[20]);
-        if (!value ||
-        !psycles::render::valid_execution_block_size(*value)) {
-      std::cerr << "error: persistent block size must be a multiple of 32 "
-                   "in [32, 1024]\n";
-            return EXIT_FAILURE;
-        }
-        persistent_block_size = *value;
-    }
-    auto persistent_fetch_size = std::uint32_t{1u};
-    if (argc > 21) {
-        auto value = parse_unsigned<std::uint32_t>(argv[21]);
-        if (!value || *value == 0u) {
-      std::cerr << "error: persistent fetch size must be positive\n";
-            return EXIT_FAILURE;
-        }
-        persistent_fetch_size = *value;
-    }
-    auto staged_surface_sorting = true;
-    if (argc > 22) {
-        auto value = parse_unsigned<std::uint32_t>(argv[22]);
-        if (!value || *value > 1u) {
-      std::cerr << "error: staged surface sorting must be 0 or 1\n";
-            return EXIT_FAILURE;
-        }
-        staged_surface_sorting = *value != 0u;
-    }
-    auto staged_direct_light_queue = true;
-  if (argc > 23) {
-    auto value = parse_unsigned<std::uint32_t>(argv[23]);
-    if (!value || *value > 1u) {
-      std::cerr << "error: staged direct-light queue must be 0 or 1\n";
-      return EXIT_FAILURE;
-    }
-    staged_direct_light_queue = *value != 0u;
-  }
-  auto wavefront_counter_readback_batch_size = std::uint32_t{4u};
-  if (argc > 24) {
-    auto value = parse_unsigned<std::uint32_t>(argv[24]);
-    if (!value || *value == 0u) {
-      std::cerr << "error: wavefront counter readback batch size must be "
-                   "positive\n";
-      return EXIT_FAILURE;
-    }
-    wavefront_counter_readback_batch_size = *value;
-  }
-  auto wavefront_counter_readback_pipeline_depth = std::uint32_t{2u};
-  if (argc > 25) {
-    auto value = parse_unsigned<std::uint32_t>(argv[25]);
-    if (!value || *value == 0u) {
-      std::cerr << "error: wavefront counter readback pipeline depth must be "
-                   "positive\n";
-      return EXIT_FAILURE;
-    }
-    wavefront_counter_readback_pipeline_depth = *value;
-  }
-  auto wavefront_tail_megakernel_threshold =
-      psycles::render::wavefront_auto_tail_threshold;
-  if (argc > 26) {
-    if (std::string_view{argv[26]} != "auto") {
-      auto value = parse_unsigned<std::uint32_t>(argv[26]);
-      if (!value) {
-        std::cerr << "error: invalid wavefront tail megakernel threshold\n";
-        return EXIT_FAILURE;
-      }
-      wavefront_tail_megakernel_threshold = *value;
-    }
-  }
-  auto wavefront_graph_worker_count = std::uint32_t{0u};
-  if (argc > 27) {
-    auto value = parse_unsigned<std::uint32_t>(argv[27]);
-    if (!value) {
-      std::cerr << "error: invalid graph-wavefront worker count\n";
-      return EXIT_FAILURE;
-    }
-    wavefront_graph_worker_count = *value;
-  }
-  auto wavefront_graph_selective = false;
-  if (argc > 28) {
-    auto value = parse_unsigned<std::uint32_t>(argv[28]);
-    if (!value || *value > 1u) {
-      std::cerr << "error: graph-wavefront selective must be 0 or 1\n";
-      return EXIT_FAILURE;
-    }
-    wavefront_graph_selective = *value != 0u;
-  }
-  auto wavefront_graph_refill_threshold = std::uint32_t{0u};
-  if (argc > 29) {
-    auto value = parse_unsigned<std::uint32_t>(argv[29]);
-    if (!value) {
-      std::cerr << "error: invalid graph-wavefront refill threshold\n";
-      return EXIT_FAILURE;
-    }
-    wavefront_graph_refill_threshold = *value;
-  }
-  auto enable_fast_math = true;
-  if (argc > 30) {
-    auto value = parse_unsigned<std::uint32_t>(argv[30]);
-    if (!value || *value > 1u) {
-      std::cerr << "error: fast math must be 0 or 1\n";
-      return EXIT_FAILURE;
-    }
-    enable_fast_math = *value != 0u;
-  }
-  auto wavefront_frame_capacity = std::uint32_t{1u << 20u};
-  const bool auto_capacity = argc <= 31 || std::string_view{argv[31]} == "auto";
-  if (!auto_capacity) {
-    auto value = parse_unsigned<std::uint32_t>(argv[31]);
-    if (!value || *value == 0u) {
-      std::cerr << "error: wavefront frame capacity must be positive\n";
-      return EXIT_FAILURE;
-    }
-    wavefront_frame_capacity = *value;
-  }
-  std::optional<std::filesystem::path>
-      surface_closure_count_histogram_output;
-  if (argc > 32 && std::string_view{argv[32]} != "-") {
-      surface_closure_count_histogram_output =
-          std::filesystem::path{argv[32]};
-      if (surface_closure_count_histogram_output->empty()) {
-          return EXIT_FAILURE;
-      }
-  }
-  if (!psycles::render::valid_persistent_scheduler_shape(
-          persistent_worker_count, persistent_block_size,
-                persistent_fetch_size)) {
-    std::cerr << "error: persistent block-size times fetch-size exceeds "
-               "the uint scheduler ABI\n";
-        return EXIT_FAILURE;
-    }
-  auto path_trace_sink = path_trace_output
-            ? std::make_shared<MemoryPathTraceSink>()
-            : std::shared_ptr<MemoryPathTraceSink>{};
-  auto surface_closure_count_histogram_sink =
-      surface_closure_count_histogram_output
-          ? std::make_shared<MemorySurfaceClosureCountHistogramSink>()
-          : std::shared_ptr<MemorySurfaceClosureCountHistogramSink>{};
-  std::optional<psycles::render::PathTraceRequest>
-        path_trace_request;
-    if (path_trace_sink) {
-    path_trace_request = psycles::render::PathTraceRequest{
-                .pixel_x = path_trace_x,
-                .pixel_y = path_trace_y,
-                .sample = path_trace_sample,
-                .sink = path_trace_sink};
-    }
-  std::optional<psycles::render::
-                    SurfaceClosureCountHistogramRequest>
-      surface_closure_count_histogram_request;
-  if (surface_closure_count_histogram_sink) {
-    surface_closure_count_histogram_request =
-        psycles::render::SurfaceClosureCountHistogramRequest{
-            .sink = surface_closure_count_histogram_sink};
-  }
 
     const auto device_begin = std::chrono::steady_clock::now();
-    auto device = devices.create_device(argv[0]);
+    auto device = devices.create_device(executable);
     std::optional<psycles::apps::VramPeakMonitor> memory;
     if (trace_vram || required_free_mib != 0u) {
         memory.emplace(device, trace_vram ? output : std::filesystem::path{}, true);
@@ -633,36 +342,9 @@ int psycles::apps::blender::Command::run() {
     emit_phase("device_created", "backend=" + std::string{backend_name} +
                                      " device_s=" +
                                      std::to_string(device_seconds));
-    psycles::render::EngineConfig backend_options{
-        .next_event_estimation = true,
-        .enable_fast_math = enable_fast_math,
-        .scheduler = scheduler,
-        .wavefront_frame_capacity = wavefront_frame_capacity,
-        .wavefront_execution_block_size = wavefront_execution_block_size,
-        .wavefront_graph_worker_count = wavefront_graph_worker_count,
-        .wavefront_graph_selective_scheduling = wavefront_graph_selective,
-        .wavefront_graph_refill_threshold = wavefront_graph_refill_threshold,
-        .wavefront_counter_readback_batch_size =
-            wavefront_counter_readback_batch_size,
-        .wavefront_counter_readback_pipeline_depth =
-            wavefront_counter_readback_pipeline_depth,
-        .wavefront_tail_megakernel_threshold =
-            wavefront_tail_megakernel_threshold,
-        .staged_surface_sorting = staged_surface_sorting,
-        .staged_direct_light_queue = staged_direct_light_queue,
-        .persistent_worker_count = persistent_worker_count,
-        .persistent_block_size = persistent_block_size,
-        .persistent_fetch_size = persistent_fetch_size,
-        .path_trace = path_trace_request,
-        .surface_closure_count_histogram =
-            surface_closure_count_histogram_request,
-        .virtual_texture_cache = vt_options,
-        .ooc_accel_cache = ooc_accel_options,
-        .direct_texture_mip_mode = direct_texture_mip_mode,
-        .build_light_tree = imported.integrator.use_light_tree};
-    backend_options.adaptive_wavefront_capacity =
-        backend_options.ooc_accel_cache.enabled && auto_capacity;
+    backend_options.build_light_tree = imported.integrator.use_light_tree;
     psycles::render::apply_psycles_env_overrides(backend_options);
+    const auto scheduler = backend_options.scheduler;
     psycles::render::Engine renderer{
         luisa::compute::Device{device.impl_shared()}, std::move(backend_options)};
     psycles::scene::RenderSettings settings{
@@ -803,7 +485,7 @@ int psycles::apps::blender::Command::run() {
     psycles::io::PixelOutputSink pixel_sink{path_trace_x, raster_y};
         psycles::io::ProgressivePixelAccumulator accumulator;
         std::vector<psycles::io::ProgressiveSampleChunk> records;
-    records.reserve((sample_count + probe_chunk_size - 1u) / probe_chunk_size);
+        records.reserve(1u + (sample_count - 1u) / probe_chunk_size);
     const auto render_begin = std::chrono::steady_clock::now();
     double chunk_integration_seconds = 0.0;
     bool has_chunk_integration_timings = true;
@@ -938,12 +620,10 @@ int psycles::apps::blender::Command::run() {
                 chunk->render_call_seconds;
         }
     };
-    if (host_progressive_chunk_samples.has_value() &&
-        *host_progressive_chunk_samples < sample_count) {
+    if (progressive_chunk && progressive_chunk < sample_count) {
         FrameOutput chunk_sink;
         for (std::uint32_t offset = 0u; offset < sample_count;) {
-            const auto step = std::min(*host_progressive_chunk_samples,
-                                       sample_count - offset);
+            const auto step = std::min(progressive_chunk, sample_count - offset);
             const bool is_last = (offset + step) >= sample_count;
             if (!session->render_samples(
                     {.first = sample_first + offset,

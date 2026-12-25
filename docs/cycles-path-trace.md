@@ -60,8 +60,10 @@ Coordinates use Cycles lower-left `(0, 0)` pixel convention over the **full-fram
    ./build/bin/psycles_render_blender_scene \
      /path/to/export-package \
      /tmp/psycles-trace/psycles.ppm \
-     hip 32 32 128 1 \
-     /tmp/psycles-trace/psycles.raw.json 17 16 6 6 1
+     --backend hip --width 32 --height 32 --spp 128 \
+     --sample-first 6 --sample-count 1 \
+     --path-trace /tmp/psycles-trace/psycles.raw.json \
+     --trace-x 17 --trace-y 16 --trace-sample 6
 
    python tools/cycles_path_trace/compare_cycles_path_traces.py \
      /tmp/psycles-trace/cycles.exr \
@@ -71,13 +73,16 @@ Coordinates use Cycles lower-left `(0, 0)` pixel convention over the **full-fram
 
 ### Progressive Sample-Chunk Capture
 
-To capture film deltas for one pixel across multi-sample chunks `[chunk_json] [chunk_size] [full_frame=0|1]` without writing trace slots (`-`):
+To capture film deltas for one pixel across multi-sample chunks, specify
+`--sample-chunks` and omit `--path-trace`. A full-frame probe renders the
+whole image while recording the selected pixel.
 
 ```bash
 ./build/bin/psycles_render_blender_scene \
-  /path/to/export-package /tmp/unused.ppm hip 1152 480 128 4 \
-  - 1047 253 0 0 128 \
-  /tmp/chunks.json 4 1
+  /path/to/export-package /tmp/unused.ppm \
+  --backend hip --width 1152 --height 480 --spp 128 \
+  --trace-x 1047 --trace-y 253 --sample-chunks /tmp/chunks.json \
+  --probe-chunk-size 4 --probe-full-frame 1
 ```
 
 Recorded deltas represent `delta(progressive_output * rendered_sample_count)` (`ProgressivePixelAccumulator`), tested across all backends by `psycles.progressive_pixel_probe`.

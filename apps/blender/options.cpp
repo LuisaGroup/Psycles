@@ -1,15 +1,26 @@
 #include "options.h"
 
-
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <string>
+#include <string_view>
 
 namespace psycles::apps::blender {
 namespace {
+
+template<typename T>
+[[nodiscard]] std::optional<T> parse_unsigned(std::string_view text) {
+    if (text.empty()) return std::nullopt;
+    T result{};
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, result);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return std::nullopt;
+    return result;
+}
 
 [[nodiscard]] std::optional<psycles::scene::PixelWindow>
 parse_crop(std::string_view text) {
@@ -30,11 +41,114 @@ parse_crop(std::string_view text) {
 
 } // namespace
 
-int Command::parse(int argc, char **argv) {
-    positional_argv.reserve(static_cast<std::size_t>(argc));
-    if (argc > 0) {
-        positional_argv.push_back(argv[0]);
+Command::Parse Command::parse_render_option(int &index, int argc, char **argv) {
+    const std::string_view arg{argv[index]};
+    const auto equals = arg.find('=');
+    const auto name = arg.substr(0, equals);
+    const auto value = [&]() -> std::string_view {
+        if (equals != arg.npos) return arg.substr(equals + 1u);
+        if (index + 1 >= argc || std::string_view{argv[index + 1]}.starts_with("--")) return {};
+        return argv[++index];
+    };
+    const auto invalid = [&](std::string_view expected) {
+        std::cerr << "error: " << name << " expects " << expected << '\n';
+        return Parse::invalid;
+    };
+    const auto number = [&](auto &target, std::uint32_t minimum = 0u) {
+        const auto parsed = parse_unsigned<std::uint32_t>(value());
+        if (!parsed || *parsed < minimum) {
+            return invalid(minimum ? "a positive integer" : "a non-negative integer");
+        }
+        target = *parsed;
+        return Parse::handled;
+    };
+    const auto flag = [&](bool &target) {
+        const auto parsed = value();
+        if (parsed != "0" && parsed != "1") return invalid("0 or 1");
+        target = parsed == "1";
+        return Parse::handled;
+    };
+    const auto path = [&](std::optional<std::filesystem::path> &target) {
+        const auto parsed = value();
+        if (parsed.empty() || parsed == "-") return invalid("an output filename");
+        target = std::filesystem::path{parsed};
+        return Parse::handled;
+    };
+    const auto block_size = [&](std::uint32_t &target) {
+        const auto parsed = parse_unsigned<std::uint32_t>(value());
+        if (!parsed || !render::valid_execution_block_size(*parsed)) {
+            return invalid("a multiple of 32 in [32, 1024]");
+        }
+        target = *parsed;
+        return Parse::handled;
+    };
+
+    if (name == "--width") return number(width_override, 1u);
+    if (name == "--height") return number(height_override, 1u);
+    if (name == "--spp") return number(samples_override, 1u);
+    if (name == "--progressive-chunk") return number(progressive_chunk);
+    if (name == "--sample-first") return number(sample_first);
+    if (name == "--sample-count") return number(sample_count_override, 1u);
+    if (name == "--path-trace") return path(path_trace_output);
+    if (name == "--trace-x") return number(trace_x);
+    if (name == "--trace-y") return number(trace_y);
+    if (name == "--trace-sample") return number(trace_sample);
+    if (name == "--sample-chunks") return path(sample_chunk_output);
+    if (name == "--probe-chunk-size") return number(probe_chunk_size, 1u);
+    if (name == "--probe-full-frame") return flag(probe_full_frame);
+    if (name == "--surface-closure-count-histogram") return path(surface_closure_count_histogram_output);
+
+    auto &config = backend_options;
+    if (name == "--scheduler") {
+        const auto parsed = render::parse_path_scheduler(value());
+        if (!parsed) return invalid("a path scheduler name");
+        config.scheduler = *parsed;
+        return Parse::handled;
     }
+    if (name == "--wavefront-frame-capacity") {
+        const auto text = value();
+        if (text == "auto") {
+            wavefront_capacity.reset();
+        } else {
+            const auto count = parse_unsigned<std::uint32_t>(text);
+            if (!count || !*count) return invalid("auto or a positive integer");
+            wavefront_capacity = *count;
+        }
+        return Parse::handled;
+    }
+    if (name == "--wavefront-tail-megakernel-threshold") {
+        const auto text = value();
+        const auto count = text == "auto" ? render::wavefront_auto_tail_threshold
+                                          : parse_unsigned<std::uint32_t>(text);
+        if (!count) return invalid("auto or a non-negative integer");
+        config.wavefront_tail_megakernel_threshold = *count;
+        return Parse::handled;
+    }
+    if (name == "--wavefront-execution-block-size") return block_size(config.wavefront_execution_block_size);
+    if (name == "--persistent-worker-count") return number(config.persistent_worker_count, 1u);
+    if (name == "--persistent-block-size") return block_size(config.persistent_block_size);
+    if (name == "--persistent-fetch-size") return number(config.persistent_fetch_size, 1u);
+    if (name == "--staged-surface-sorting") return flag(config.staged_surface_sorting);
+    if (name == "--staged-direct-light-queue") return flag(config.staged_direct_light_queue);
+    if (name == "--wavefront-counter-readback-batch-size") {
+        return number(config.wavefront_counter_readback_batch_size, 1u);
+    }
+    if (name == "--wavefront-counter-readback-pipeline-depth") {
+        return number(config.wavefront_counter_readback_pipeline_depth, 1u);
+    }
+    if (name == "--wavefront-graph-worker-count") return number(config.wavefront_graph_worker_count);
+    if (name == "--wavefront-graph-selective") return flag(config.wavefront_graph_selective_scheduling);
+    if (name == "--wavefront-graph-refill-threshold") return number(config.wavefront_graph_refill_threshold);
+    if (name == "--fast-math") return flag(config.enable_fast_math);
+    return Parse::unrecognized;
+}
+
+int Command::parse(int argc, char **argv) {
+    if (argc == 0) return EXIT_FAILURE;
+    executable = argv[0];
+    auto &vt_options = backend_options.virtual_texture_cache;
+    auto &ooc_accel_options = backend_options.ooc_accel_cache;
+    auto &direct_texture_mip_mode = backend_options.direct_texture_mip_mode;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
         const auto device_arg = devices.parse(i, argc, argv);
@@ -859,15 +973,29 @@ int Command::parse(int argc, char **argv) {
             continue;
         }
         if (arg.starts_with("--")) {
-            std::cerr << "error: unknown option " << arg << '\n';
+            const auto result = parse_render_option(i, argc, argv);
+            if (result == Parse::handled) continue;
+            if (result == Parse::unrecognized) std::cerr << "error: unknown option " << arg << '\n';
             return EXIT_FAILURE;
         }
-        positional_argv.push_back(argv[i]);
+        if (bundle.empty()) {
+            bundle = argv[i];
+        } else if (output.empty()) {
+            output = argv[i];
+        } else {
+            std::cerr << "error: unexpected argument '" << arg
+                      << "'. Use named render options after the two paths.\n";
+            return EXIT_FAILURE;
+        }
     }
-    // Keep the legacy positional layout for the remaining render options.
-    if (!devices.backend.empty() && !devices.list_devices && positional_argv.size() >= 3u) {
-        positional_argv.insert(positional_argv.begin() + 3, devices.backend.data());
+    if (!render::valid_persistent_scheduler_shape(
+            backend_options.persistent_worker_count, backend_options.persistent_block_size,
+            backend_options.persistent_fetch_size)) {
+        std::cerr << "error: persistent block-size times fetch-size exceeds the uint scheduler ABI\n";
+        return EXIT_FAILURE;
     }
+    if (wavefront_capacity) backend_options.wavefront_frame_capacity = *wavefront_capacity;
+    backend_options.adaptive_wavefront_capacity = ooc_accel_options.enabled && !wavefront_capacity;
     return EXIT_SUCCESS;
 }
 

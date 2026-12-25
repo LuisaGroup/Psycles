@@ -4,36 +4,34 @@
 #include <psycles/scene/render.h>
 #include <psycles/render/schedule/renderer.h>
 
-#include <charconv>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
-#include <string_view>
-#include <vector>
+#include <string>
 
 namespace psycles::apps::blender {
 
-template<typename T>
-[[nodiscard]] std::optional<T> parse_unsigned(std::string_view text) {
-    T result{};
-  const auto parsed =
-      std::from_chars(text.data(), text.data() + text.size(), result);
-  if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
-        return std::nullopt;
-    }
-    return result;
-}
-
-// Own the positional argv view together with the storage for parsed options.
 struct Command {
-    psycles::render::VirtualTextureCacheOptions vt_options{};
+    const char *executable{};
+    std::filesystem::path bundle;
+    std::filesystem::path output;
+    psycles::render::EngineConfig backend_options{};
+    std::optional<std::uint32_t> width_override, height_override, samples_override;
+    std::optional<std::uint32_t> wavefront_capacity;
+    std::uint32_t progressive_chunk{};
+    std::uint32_t sample_first{};
+    std::optional<std::uint32_t> sample_count_override;
+    std::optional<std::uint32_t> trace_x, trace_y, trace_sample;
+    std::uint32_t probe_chunk_size{1u};
+    bool probe_full_frame{};
+    std::optional<std::filesystem::path> path_trace_output;
+    std::optional<std::filesystem::path> sample_chunk_output;
+    std::optional<std::filesystem::path> surface_closure_count_histogram_output;
     bool trace_vram = false;
     bool combined_only = false;
     bool depth_pass = false;
     std::optional<psycles::scene::PixelWindow> crop;
     std::uint32_t required_free_mib = 0u;
-    psycles::render::OocAccelCacheOptions ooc_accel_options{};
-    psycles::render::TextureMipMode direct_texture_mip_mode =
-        psycles::render::TextureMipMode::mip0;
     std::optional<psycles::scene::SpectrumConfig> spectrum_override;
     std::optional<psycles::scene::SamplerConfig> sampler_override;
     std::optional<psycles::scene::IntegratorConfig> integrator_override;
@@ -55,7 +53,7 @@ struct Command {
     psycles::apps::RenderDeviceOptions devices;
     using Parse = psycles::apps::RenderDeviceOptions::Parse;
     bool show_help = false;
-    std::vector<char *> positional_argv;
+    [[nodiscard]] Parse parse_render_option(int &index, int argc, char **argv);
 
     [[nodiscard]] int parse(int argc, char **argv);
     [[nodiscard]] int run();

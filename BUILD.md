@@ -264,30 +264,34 @@ not need the original USD stage.
 ### Blender Export Package Renderer
 
 ```bash
-./build/bin/psycles_render_blender_scene /path/to/export-package output.ppm vk 1920 1080 256
+./build/bin/psycles_render_blender_scene /path/to/export-package output.ppm \
+    --backend vk --width 1920 --height 1080 --spp 256
 ```
 
-Key positional arguments (`apps/blender/main.cpp`):
+The two paths select an exported Blender scene (`scene.json` and `geometry.bin`)
+and the output stem. The renderer writes a preview, linear per-pass PFMs and,
+with OpenImageIO, a multilayer EXR. All remaining arguments are named.
 
-1. `export_dir` — Blender export directory (`scene.json` + `geometry.bin`)
-2. `output.ppm` — base output path (writes `-combined.pfm` / per-pass PFMs and `<stem>.exr` when OpenImageIO is enabled)
-3. `backend` — `hip`, `dx`, `vk`, `metal`, `metal4`, `fallback`, or `simd`
-4. `width` *(optional)* — render width (default: scene width)
-5. `height` *(optional)* — render height (default: scene height)
-6. `samples` *(optional)* — total AA sample count (`SampleRange.total`, which keys the full Tabulated Sobol sequence)
-7. `host_progressive_chunk_samples` *(optional)* — if set below `sample_count`, chunks host `render_samples(...)` submissions for progressive inspection (dispatch tiling is owned internally by schedulers)
-8. `path_trace_output` *(optional, `-` to skip)*, followed by `pixel_x`, `pixel_y`, `sample_index`, `sample_first`, `sample_count`, `chunk_probe_json` (`-` to skip), `chunk_size`, `probe_full_frame`
-9. `scheduler` *(optional, position 17)* — `megakernel` *(default)*, `megakernel-per-sample`, `wavefront`, `wavefront-graph`, `wavefront-staged`, or `persistent`
-10. `wavefront_block_size` *(optional, position 18, multiple of 32 in `[32, 1024]`, default `32`)*
-
-Optional plugin & spectral CLI flags (may be appended after positional arguments):
-
+- `--backend` selects `hip`, `dx`, `vk`, `metal`, `metal4`, `fallback` (default) or `simd`.
+- `--width`, `--height` and `--spp` override scene values. The total `--spp`
+  fixes the sample sequence even when `--sample-first` and `--sample-count`
+  request only part of it. `--progressive-chunk` limits samples per host submission.
+  The scheduler still controls device tiling.
+- `--path-trace FILE` records `--trace-x`, `--trace-y` and `--trace-sample`.
+  Coordinates default to the center pixel and the sample defaults to the first
+  in the requested range. `--sample-chunks FILE` uses the same pixel with
+  `--probe-chunk-size N` and `--probe-full-frame 0|1`.
+- `--surface-closure-count-histogram FILE` writes closure counts.
+- `--scheduler` selects `megakernel` (default), `megakernel-per-sample`, `wavefront`,
+  `wavefront-graph`, `wavefront-staged` or `persistent`. The default
+  `--wavefront-execution-block-size` is 32. Use a multiple of 32 up to 1024.
+  Run `--help` for capacity, sorting and worker options.
 - **Spectrum:** `--spectrum=srgb|xyz3|hero_4|hero_8|one|<custom>`
 - **Sampler:** `--sampler=tabulated_sobol|sobol_burley|pmj02bn|independent|<custom>`
 - **Integrator:** `--integrator=path|direct_lighting|debug_albedo|debug_normal|debug_ao|sppm|bdpt|pssmlt|mmlt|veach_mlt|gdpt|restir_pt|nrc|<custom>`, `--ao-samples=<n>`
 - **Caustics:** `--caustics=none|mnee|sms`, `--sms-unbiased` / `--sms-biased`, `--sms-max-trials=<n>`
 
-Note that `psycles_render_blender_scene` aggregates `integration_seconds`, `pass_output_seconds`, and `render_call_seconds` across progressive chunks when `host_progressive_chunk_samples > 0`. When running `vk`, `psycles_render_blender_scene` enforces `LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1` unless already set in the environment. On multi-GPU AMD systems (APU iGPU + discrete Radeon GPU), set `HIP_VISIBLE_DEVICES=1` before running `hip`.
+Note that `psycles_render_blender_scene` aggregates `integration_seconds`, `pass_output_seconds`, and `render_call_seconds` across progressive chunks when `--progressive-chunk` is positive. When running `vk`, `psycles_render_blender_scene` enforces `LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1` unless already set in the environment. On multi-GPU AMD systems (APU iGPU + discrete Radeon GPU), set `HIP_VISIBLE_DEVICES=1` before running `hip`.
 
 ### Shader Cache Behavior
 

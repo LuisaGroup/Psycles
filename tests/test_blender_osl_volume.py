@@ -81,7 +81,8 @@ def render(exporter, renderer, directory, tree, scripted, strategy):
         sys.argv = original
     env = dict(os.environ, PSYCLES_SVM_BACKEND=strategy)
     subprocess.run(
-        [renderer, directory, directory / "frame.ppm", "fallback", "48", "32", "4", "1"],
+        [renderer, directory, directory / "frame.ppm", "--backend", "fallback",
+         "--width", "48", "--height", "32", "--spp", "4", "--progressive-chunk", "1"],
         cwd=directory, env=env, timeout=180, check=True,
     )
     with (directory / "frame-combined.pfm").open("rb") as image:

@@ -183,10 +183,11 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
         )
         self.assertEqual(
             command[3:],
-            ["fallback", "640", "480", "64", "8"],
+            ["--backend", "fallback", "--width", "640", "--height", "480",
+             "--spp", "64", "--progressive-chunk", "8"],
         )
 
-    def test_psycles_command_selects_scheduler_positionally(self) -> None:
+    def test_psycles_command_names_scheduler_options(self) -> None:
         command = self.runner._psycles_command(
             pathlib.Path("/build/psycles_render_blender_scene"),
             pathlib.Path("/out/export"),
@@ -200,32 +201,23 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
             wavefront_execution_block_size=64,
         )
         self.assertEqual(
-            command[8:],
+            command[13:],
             [
-                "-",
-                "320",
-                "240",
-                "0",
-                "0",
-                "64",
-                "-",
-                "1",
-                "0",
-                "wavefront-graph",
-                "64",
-                "32768",
-                "32",
-                "1",
-                "1",
-                "1",
-                "4",
-                "2",
-                "auto",
-                "0",
-                "0",
-                "0",
-                "1",
-                "1048576",
+                "--scheduler", "wavefront-graph",
+                "--wavefront-execution-block-size", "64",
+                "--persistent-worker-count", "32768",
+                "--persistent-block-size", "32",
+                "--persistent-fetch-size", "1",
+                "--staged-surface-sorting", "1",
+                "--staged-direct-light-queue", "1",
+                "--wavefront-counter-readback-batch-size", "4",
+                "--wavefront-counter-readback-pipeline-depth", "2",
+                "--wavefront-tail-megakernel-threshold", "auto",
+                "--wavefront-graph-worker-count", "0",
+                "--wavefront-graph-selective", "0",
+                "--wavefront-graph-refill-threshold", "0",
+                "--fast-math", "1",
+                "--wavefront-frame-capacity", "1048576",
             ],
         )
         self.assertEqual(self.runner._wavefront_block_size("32"), 32)
@@ -260,16 +252,16 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
             wavefront_graph_selective=True,
         )
         self.assertEqual(
-            command[-8:],
+            command[-16:],
             [
-                "1",
-                "1",
-                "auto",
-                "131072",
-                "1",
-                "0",
-                "1",
-                "1048576",
+                "--wavefront-counter-readback-batch-size", "1",
+                "--wavefront-counter-readback-pipeline-depth", "1",
+                "--wavefront-tail-megakernel-threshold", "auto",
+                "--wavefront-graph-worker-count", "131072",
+                "--wavefront-graph-selective", "1",
+                "--wavefront-graph-refill-threshold", "0",
+                "--fast-math", "1",
+                "--wavefront-frame-capacity", "1048576",
             ],
         )
 

@@ -72,7 +72,7 @@ python3 tools/run_scene_benchmark.py \
    - **Cycles render time (`render_seconds`):** extracted from `--debug-cycles` `Rendering in main loop is done in ... seconds.` (excludes scene sync/Python wrapper overhead).
    - **Psycles render time (`render_seconds`):** render-only integration wall time (`Rendered ... in ... s` / aggregated `integration_s` across progressive sample chunks in `psycles_render_blender_scene`).
    - **Separate overhead metrics:** scene compilation time (`compile_scene_s`), session initialization (`shader_jit_seconds` / `session_compile_pso_s`, covering JIT compile + PSO creation + setup/baking), total render call time (`render_call_s` + `pass_output_s`), and full process wall time are recorded independently. Always report first post-compile (`r0`) vs warm (`r1+`) initialization explicitly.
-   - Standalone `psycles_render_blender_scene` invocations also accept optional plugin/spectral flags (`--spectrum`, `--sampler`, `--integrator`, `--caustics`) after the positional arguments when benchmarking non-default configurations.
+   - Standalone `psycles_render_blender_scene` invocations also accept optional plugin/spectral flags (`--spectrum`, `--sampler`, `--integrator`, `--caustics`) alongside `--backend`, `--width`, `--height` and `--spp`. Only the input directory and output file are positional.
 3. **Differential Reports & Visual Inspection:**
    - Every `(Cycles device, Psycles backend)` pair writes JSON error metrics (RMSE, MAE, relative error, invalid/non-finite counts) and labeled reference/actual/absolute-difference EXR/PNG triptychs across all 15 passes.
    - Always inspect invalid pixel counts and visual triptychs alongside timing; never overlap timed benchmarks with background builds or concurrent renders.
