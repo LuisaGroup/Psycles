@@ -7,15 +7,6 @@
 namespace psycles::render::detail::ris {
 
 struct RestirShiftKernels {
-  // Grid-stride pure-hardware-RT closest-hit ray tracer (resets next counter inline!).
-  std::optional<Shader1D<
-      Buffer<bidir::WfTraceRayGpu>,
-      Buffer<bidir::WfTraceHitGpu>,
-      Buffer<luisa::uint>,
-      std::uint32_t,
-      std::uint32_t,
-      std::uint32_t>> trace_closest_gs_k;
-
   // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
   // Also records non-Lambertian pixels into nonlamb_queue if any exist.
   std::optional<Shader1D<
@@ -81,68 +72,6 @@ inline void restir_compile_shift_kernels(
     const ShaderOption &opt,
     RestirShiftKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
-
-  if (!out.trace_closest_gs_k) {
-    Kernel1D k = [scene, block_sz, is_cpu](
-                     BufferVar<bidir::WfTraceRayGpu> rays,
-                     BufferVar<bidir::WfTraceHitGpu> hits,
-                     BufferUInt counters,
-                     UInt cnt_off,
-                     UInt reset_off,
-                     UInt max_items) noexcept {
-      set_block_size(block_sz);
-      const UInt n = min(counters.read(cnt_off), max_items);
-      UInt tid = dispatch_x();
-      $if((tid == 0u) & (reset_off != kInvalidId)) {
-        counters.write(reset_off, 0u);
-      };
-      $while(tid < n) {
-        const auto r = rays.read(tid);
-        const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
-        Var<bidir::WfTraceHitGpu> ho{};
-        if (scene->curve_geometries.empty() && !is_cpu) {
-          auto sh = scene->accel->intersect(ray, {.visibility_mask = 0xffu});
-          $if(!sh->miss() & (r.skip_inst != kInvalidId) &
-              (sh.inst == r.skip_inst) & (sh.prim == r.skip_prim)) {
-            const auto ray2 = make_ray(r.origin, r.dir, sh.committed_ray_t + kRayEps, r.t_max);
-            sh = scene->accel->intersect(ray2, {.visibility_mask = 0xffu});
-          };
-          $if(sh->miss()) {
-            ho.hit = 0u;
-            ho.t = kInfDist;
-            ho.inst = kInvalidId;
-            ho.prim = kInvalidId;
-          }
-          $else {
-            ho.hit = 1u;
-            ho.t = sh.committed_ray_t;
-            ho.bary = sh.bary;
-            ho.inst = sh.inst;
-            ho.prim = sh.prim;
-          };
-        } else {
-          const auto q = bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim);
-          $if(q->miss()) {
-            ho.hit = 0u;
-            ho.t = kInfDist;
-            ho.inst = kInvalidId;
-            ho.prim = kInvalidId;
-          }
-          $else {
-            ho.hit = 1u;
-            ho.t = q->committed_ray_t;
-            ho.bary = q.bary;
-            ho.inst = q.inst;
-            ho.prim = q.prim;
-          };
-        }
-        hits.write(tid, ho);
-        tid += dispatch_size_x();
-      };
-    };
-    k.function()->set_name("restir_pt_trace_closest_gs");
-    out.trace_closest_gs_k = scene->device.compile(k, opt);
-  }
 
   // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
   if (!out.spatial_shift_lambert_k) {
