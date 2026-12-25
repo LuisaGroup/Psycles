@@ -91,7 +91,6 @@ public:
     if (!output_is_live(this, "AO")) {
       return;
     }
-    const bool normal_linked = bool_property(this, "NormalLinked", false);
     std::uint8_t flags = 0u;
     if (bool_property(this, "OnlyLocal", false)) {
       flags |= NODE_AO_ONLY_LOCAL;
@@ -104,15 +103,13 @@ public:
     }
     const auto samples = static_cast<std::uint8_t>(
         uint_property(this, "Samples", 16u));
-    const auto normal_offset =
-        normal_linked ? compiler.input_link("Normal") : SVM_STACK_INVALID;
     compiler.add_node(
         this, NODE_AMBIENT_OCCLUSION,
         SVMNodeAmbientOcclusion{.color = input_float3(1.0f, 1.0f, 1.0f),
                                 .dist = compiler.input_float("Distance"),
                                 .flags = flags,
                                 .samples = samples,
-                                .normal_offset = normal_offset,
+                                .normal_offset = compiler.input_link("Normal"),
                                 .out_ao_offset = compiler.output("AO"),
                                 .out_color_offset = SVM_STACK_INVALID,
                                 ._pad = {0u, 0u, 0u}});

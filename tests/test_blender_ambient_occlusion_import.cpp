@@ -12,6 +12,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -49,7 +50,9 @@ public:
   }
 };
 
-void write_scene_bundle(const std::filesystem::path &directory) {
+void write_scene_bundle(const std::filesystem::path &directory, std::string_view normal_socket) {
+  const bool link_normal = !normal_socket.empty();
+  const auto geometry_output = link_normal ? normal_socket : std::string_view{"Normal"};
   {
     std::ofstream geometry{directory / "geometry.bin", std::ios::binary};
     geometry.write("PSYGEO1\0", 8);
@@ -68,9 +71,13 @@ void write_scene_bundle(const std::filesystem::path &directory) {
       "volume_root":null,
       "displacement_root":null,
       "links":[
-        {"from_node":"Geometry","from_socket":"Normal",
-         "to_node":"AO","to_socket":"Normal"},
-        {"from_node":"AO","from_socket":"Color",
+)JSON";
+  if (link_normal) {
+    scene << R"JSON(        {"from_node":"Geometry","from_socket":")JSON"
+          << normal_socket << R"JSON(","to_node":"AO","to_socket":"Normal"},
+)JSON";
+  }
+  scene << R"JSON(        {"from_node":"AO","from_socket":"Color",
          "to_node":"Emission","to_socket":"Color"},
         {"from_node":"AO","from_socket":"AO",
          "to_node":"Emission","to_socket":"Strength"}
@@ -79,8 +86,10 @@ void write_scene_bundle(const std::filesystem::path &directory) {
         {
           "name":"Geometry","type":"NEW_GEOMETRY","mute":false,
           "internal_links":[],"inputs":[],
-          "outputs":[{"identifier":"Normal","name":"Normal",
-            "type":"NodeSocketVector","linked":true,
+          "outputs":[{"identifier":")JSON" << geometry_output
+        << R"JSON(","name":")JSON" << geometry_output << R"JSON(",
+            "type":"NodeSocketVector","linked":)JSON"
+        << (link_normal ? "true" : "false") << R"JSON(,
             "default":[0.0,0.0,0.0]}],
           "properties":{},"special":{}
         },
@@ -94,7 +103,8 @@ void write_scene_bundle(const std::filesystem::path &directory) {
             {"identifier":"Distance","name":"Distance",
              "type":"NodeSocketFloat","linked":false,"default":0.0},
             {"identifier":"Normal","name":"Normal",
-             "type":"NodeSocketVector","linked":true,
+             "type":"NodeSocketVector","linked":)JSON"
+        << (link_normal ? "true" : "false") << R"JSON(,
              "default":[0.0,0.0,0.0]}
           ],
           "outputs":[
@@ -133,9 +143,9 @@ void write_scene_bundle(const std::filesystem::path &directory) {
 })JSON";
 }
 
-void test_ambient_occlusion_import() {
+void test_ambient_occlusion_import(std::string_view normal_socket) {
   TemporaryDirectory temporary;
-  write_scene_bundle(temporary.path());
+  write_scene_bundle(temporary.path(), normal_socket);
 
   const auto imported = load_blender_scene_bundle(temporary.path());
   require(imported.ok(), "Ambient Occlusion scene did not import");
@@ -175,7 +185,10 @@ void test_ambient_occlusion_import() {
   };
   require(property_u64("Samples") == 17u,
           "AO Samples did not preserve Cycles' uint8 SVM narrowing");
-  require(property_bool("NormalLinked") && property_bool("Inside") &&
+  const auto normal = ao_node->inputs.find("Normal");
+  require((normal != ao_node->inputs.end() && normal->second.source.has_value()) == !normal_socket.empty(),
+          "AO normal connection did not survive Blender import");
+  require(property_bool("Inside") &&
               property_bool("OnlyLocal") && property_bool("GlobalRadius"),
           "AO immutable configuration was not preserved");
 
@@ -199,10 +212,18 @@ void test_ambient_occlusion_import() {
           "NODE_AMBIENT_OCCLUSION did not request kernel_feature_node_raytrace");
   const auto &routine =
       table.table.ir.shaders.at(0u).routine_for(abi::SHADER_TYPE_SURFACE);
+  // An empty socket receives the graph's default shading normal. A linked
+  // True Normal must instead read the geometric normal's actual stack slot.
+  const auto expected = normal_socket == "True Normal" ? abi::NODE_GEOM_Ng : abi::NODE_GEOM_N;
+  unsigned source_offset = abi::SVM_STACK_INVALID;
   bool found_ao = false;
   for (const auto &op : routine) {
-    if (!op.is_conditional &&
-        op.instruction.opcode == abi::NODE_AMBIENT_OCCLUSION) {
+    if (op.is_conditional) continue;
+    if (op.instruction.opcode == abi::NODE_GEOMETRY) {
+      const auto packed = table.table.words.at(op.instruction.payload_offset);
+      if ((packed & 0xffu) == expected) source_offset = (packed >> 24u) & 0xffu;
+    }
+    if (op.instruction.opcode == abi::NODE_AMBIENT_OCCLUSION) {
       found_ao = true;
       require(op.instruction.payload_word_count == 6u,
               "SVMNodeAmbientOcclusion payload size mismatch");
@@ -213,6 +234,9 @@ void test_ambient_occlusion_import() {
                         abi::NODE_AO_GLOBAL_RADIUS),
               "NODE_AMBIENT_OCCLUSION flags mismatch");
       require(samples == 17u, "NODE_AMBIENT_OCCLUSION samples mismatch");
+      const auto normal_offset = (word4 >> 16u) & 0xffu;
+      require(normal_offset != abi::SVM_STACK_INVALID && normal_offset == source_offset,
+              "AO bytecode does not read the expected geometry output");
     }
   }
   require(found_ao, "NODE_AMBIENT_OCCLUSION op missing from surface IR");
@@ -558,7 +582,9 @@ void test_bevel_import() {
 
 int main() {
   try {
-    test_ambient_occlusion_import();
+    test_ambient_occlusion_import("");
+    test_ambient_occlusion_import("Normal");
+    test_ambient_occlusion_import("True Normal");
     test_closure_zone_import();
     test_bevel_import();
   } catch (const std::exception &exception) {
