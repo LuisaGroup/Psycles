@@ -22,4 +22,22 @@ template<typename Draw>
   return luisa::compute::make_float3(x, y, z);
 }
 
+// Some published streams assign their first draw to the last component.
+// Keep these mappings explicit across compilers. The cursor still advances
+// in increasing order, with no change to stored primary-sample addresses.
+template<typename Draw>
+[[nodiscard]] auto draw_yx(Draw &&next) noexcept {
+  const auto y = next();
+  const auto x = next();
+  return luisa::compute::make_float2(x, y);
+}
+
+template<typename Draw>
+[[nodiscard]] auto draw_zyx(Draw &&next) noexcept {
+  const auto z = next();
+  const auto y = next();
+  const auto x = next();
+  return luisa::compute::make_float3(x, y, z);
+}
+
 } // namespace psycles::render::samplers

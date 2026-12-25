@@ -2,6 +2,7 @@
 // Record a synthetic transport prefix, then run the production inference and
 // film and training-target kernels against immutable parameters. No scene or optimizer is involved.
 #include "../src/render/integrators/transport/nrc/pass.h"
+#include "../src/render/integrators/transport/nrc/stream.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include <psycles/platform/device_execution.h>
 #include "../src/render/integrators/transport/nrc/prefix.h"
@@ -322,9 +323,50 @@ void check_targets(Device &device, Stream &stream, Shader &finalize, Model &mode
   std::cout << "[PASS] frozen NRC training targets and bounded writes" << std::endl;
 }
 
+// Low 24 bits of nine successive reference PCG draws. Record the pair used
+// for a training ray, then a light, a scatter and roulette. The last word
+// checks that preserving the component assignment did not move the cursor.
+void check_stream(Device &device, Stream &stream) {
+  constexpr std::array<unsigned, 20u> expected{
+      0xb19f14u, 0x31965fu, 0xb4b836u, 0x9cf0d9u, 0xfe75ceu,
+      0x4ed6bbu, 0x5202ceu, 0x1b8202u, 0xe34ee3u, 0x69e34ee3u,
+      0x932a2du, 0x91135au, 0x0261f7u, 0x89fc84u, 0x935a0du,
+      0xf95588u, 0x3e762fu, 0xc938e1u, 0x242639u, 0x27242639u};
+  Kernel1D draw = [](BufferVar<luisa::uint> result) {
+    const UInt lane = dispatch_x();
+    NrcStream rng{0u - lane};
+    const auto jitter = rng.pair();
+    const auto light = rng.light();
+    const auto bsdf = rng.triple();
+    const auto rr = rng();
+    const auto record = [&](unsigned i, Float value) {
+      result.write(10u * lane + i, cast<luisa::uint>(value * 0x1.0p+24f));
+    };
+    record(0u, jitter.x);
+    record(1u, jitter.y);
+    record(2u, light.choice);
+    record(3u, light.uv.x);
+    record(4u, light.uv.y);
+    record(5u, bsdf.x);
+    record(6u, bsdf.y);
+    record(7u, bsdf.z);
+    record(8u, rr);
+    result.write(10u * lane + 9u, rng.state);
+  };
+  auto shader = device.compile(draw, ShaderOption{.enable_cache = false, .enable_fast_math = true});
+  auto buffer = device.create_buffer<luisa::uint>(expected.size());
+  std::array<unsigned, expected.size()> values{};
+  stream << shader(buffer).dispatch(2u) << buffer.copy_to(values.data()) << synchronize();
+  for (unsigned i = 0u; i < expected.size(); ++i) {
+    require(values[i] == expected[i], "NRC primary sample component", i);
+  }
+  std::cout << "[PASS] NRC filter, NEE, BSDF and roulette dimensions" << std::endl;
+}
+
 void run(Device &device) {
   check_storage(device);
   auto stream = device.create_stream();
+  check_stream(device, stream);
   using Program = transport::scheduler::SubpathProgram<
       Buffer<NrcQueryRecordGpu>, Buffer<luisa::float4>, Buffer<luisa::float4>,
       Buffer<luisa::float4>, Buffer<luisa::uint4>, BidirCameraParams>;

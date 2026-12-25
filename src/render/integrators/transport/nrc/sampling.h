@@ -1,27 +1,13 @@
 #pragma once
 
 #include "../bidir/traversal.h"
-#include "../../../samplers/dimensions.h"
+#include "stream.h"
 #include "../../../samplers/pcg.h"
 #include "types.h"
 
 #include <psycles/render/sensors/filter_sampling.h>
 
 namespace psycles::render::detail::nrc {
-
-// Camera paths and training rays use independent initial keys but advance
-// the same sequence. Draw the light choice before its two shape dimensions.
-struct NrcStream {
-  UInt state;
-
-  [[nodiscard]] Float operator()() noexcept {
-    state = samplers::pcg::hash(state + 0x9e3779b9u);
-    return cast<float>(state & 0x00ffffffu) * (1.0f / 16777216.0f);
-  }
-
-  [[nodiscard]] Float2 pair() noexcept { return samplers::draw_2d(*this); }
-  [[nodiscard]] Float3 triple() noexcept { return samplers::draw_3d(*this); }
-};
 
 // Cranley-Patterson rotated R2 low-discrepancy 2D sequence (Roberts 2018)
 // for stratified subpixel anti-aliasing across progressive passes.
@@ -66,13 +52,12 @@ struct NrcStream {
     UInt hit_inst,
     UInt hit_prim,
     NrcStream &rng) noexcept {
-  const Float u_light = rng();
-  const Float2 u_2d = rng.pair();
+  const auto light = rng.light();
   Float3 L_nee = make_float3(0.0f);
   if (light_meta.light_dist_count == 0u) {
     return L_nee;
   }
-  const auto li = bidir_light_sample_li(scene, light_meta, hit_p, u_light, u_2d);
+  const auto li = bidir_light_sample_li(scene, light_meta, hit_p, light.choice, light.uv);
   $if(li.valid & (li.pdf_solid > 0.0f)) {
     const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, cycles_radiance);
     $if(!is_black(ev.f_cos)) {
