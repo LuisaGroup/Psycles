@@ -13,4 +13,13 @@ namespace psycles::render::detail {
     const VolumeStackEntry &entry, const VolumeMajorantGrid &grid,
     UInt cell_index, bool grid_in_object_space = false) noexcept;
 
+[[nodiscard]] std::uint32_t volume_majorant_eval_block_size() noexcept;
+[[nodiscard]] VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
+    const std::shared_ptr<SceneData> &scene,
+    const luisa::compute::Var<RenderKernelParameters> &parameters,
+    const VolumeStackEntry &entry,
+    const VolumeMajorantGrid &grid,
+    luisa::compute::UInt3 coordinate,
+    bool grid_in_object_space) noexcept;
+
 } // namespace psycles::render::detail

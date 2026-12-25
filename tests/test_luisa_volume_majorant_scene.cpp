@@ -5,6 +5,7 @@
 #include "../src/render/integrators/transport/volume/majorant/provider.h"
 #include "../src/render/world/generated_coordinates.h"
 #include "../src/render/world/volume_majorant.h"
+#include "../src/render/world/volume_majorant_prepass.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
@@ -30,17 +31,6 @@
 #include <vector>
 
 #include <luisa/luisa-compute.h>
-
-namespace psycles::render::detail {
-[[nodiscard]] std::uint32_t volume_majorant_eval_block_size() noexcept;
-[[nodiscard]] VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
-    const std::shared_ptr<SceneData> &scene,
-    const luisa::compute::Var<RenderKernelParameters> &parameters,
-    const VolumeStackEntry &entry,
-    const VolumeMajorantGrid &grid,
-    luisa::compute::UInt3 coordinate,
-    bool grid_in_object_space) noexcept;
-} // namespace psycles::render::detail
 
 namespace {
 
