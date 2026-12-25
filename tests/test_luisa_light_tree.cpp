@@ -1,17 +1,17 @@
-#include "../src/render/world/analytic_light.h"
+#include "../src/render/world/lights/analytic.h"
 #include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
 #include "../src/render/world/shader_scene.h"
-#include "../src/render/lights/light_tree.h"
-#include "../src/render/lights/light_tree_importance.h"
-#include "../src/render/world/light_tree.h"
-#include "../src/render/world/light_sampling.h"
-#include "../src/render/world/mesh_light.h"
+#include "../src/render/integrators/transport/lights/tree.h"
+#include "../src/render/integrators/transport/lights/importance.h"
+#include "../src/render/world/lights/tree_upload.h"
+#include "../src/render/world/lights/sampling.h"
+#include "../src/render/world/lights/mesh.h"
 #include "../src/render/world/geometry.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/render/lights/distribution.h>
+#include <psycles/render/world/lights/distribution.h>
 
 #include <algorithm>
 #include <array>

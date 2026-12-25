@@ -11,18 +11,18 @@
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../../sensors/footprint.h"
-#include "../../../lights/area_light.h"
-#include "../../../lights/environment.h"
-#include <psycles/render/lights/background_sampling.h>
+#include "../lights/area.h"
+#include "../../../shaders/context/environment.h"
+#include <psycles/render/integrators/transport/lights/background_sampling.h>
 #include "../volume/boundary.h"
 #include "../volume/shadow.h"
-#include "../../../lights/light_links.h"
+#include "../lights/links.h"
 #include "../traversal/shadow_intersection.h"
 #include "../../../shaders/context/emission.h"
 #include "../../../schedule/memory/vt/cache.h"
 
-#include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/render/lights/light.h>
+#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lights/limits.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>

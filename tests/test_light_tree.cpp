@@ -1,4 +1,4 @@
-#include <psycles/render/lights/tree.h>
+#include <psycles/render/world/lights/tree.h>
 
 #include <algorithm>
 #include <array>

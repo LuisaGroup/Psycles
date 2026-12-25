@@ -1,13 +1,14 @@
 #include "cycles_svm_background_fixture.h"
 #include "../src/render/shaders/context/background.h"
+#include "../src/render/shaders/context/environment.h"
 #include "../src/render/shaders/context/kernel_globals.h"
-#include "../src/render/shaders/context/light.h"
-#include "../src/render/lights/environment.h"
+#include "../src/render/integrators/transport/direct/emission.h"
+#include "../src/render/world/lights/environment.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/shader_program.h>
-#include <psycles/render/lights/background_distribution.h>
+#include <psycles/render/world/lights/background_distribution.h>
 
 #include <algorithm>
 #include <array>
@@ -319,7 +320,7 @@ bool run(const char *program, const char *backend) {
 }
 
 // Matches the production importance-bake kernel in
-// src/render/lights/environment.cpp.
+// src/render/shaders/context/environment.cpp.
 [[nodiscard]] auto make_bench_importance_eval(
     const std::shared_ptr<SceneData> &scene, std::uint32_t width,
     std::uint32_t height) {

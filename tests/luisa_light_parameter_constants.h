@@ -1,5 +1,5 @@
 #pragma once
-#include <psycles/render/lights/analytic_light_parameters.h>
+#include <psycles/render/integrators/transport/lights/analytic_parameters.h>
 
 namespace psycles::test_support {
 // Embed scene-owned fixture inputs as DSL constants. These functions only

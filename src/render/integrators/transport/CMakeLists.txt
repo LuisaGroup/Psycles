@@ -1,3 +1,4 @@
+add_subdirectory(lights)
 add_subdirectory(surface)
 add_subdirectory(volume)
 
@@ -28,8 +29,12 @@ psycles_engine_component(manifold
     manifold/task.cpp
     manifold/walk.cpp)
 
+psycles_engine_component(light_mis
+    mis/light.cpp)
+
 psycles_engine_component(direct_lighting
     direct/consumer.cpp
+    direct/emission.cpp
     direct/nee.cpp
     direct/nee_analytic.cpp
     direct/nee_emissive_mesh.cpp

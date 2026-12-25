@@ -19,13 +19,6 @@ enum class BackgroundEvaluation { forward, light, importance_bake };
     Float differential, Float time, UInt visibility,
     BackgroundEvaluation evaluation) noexcept;
 
-struct BackgroundBakeRay {
-  Float3 direction;
-  Float differential;
-};
-[[nodiscard]] BackgroundBakeRay background_bake_ray(
-    Float u, Float v, std::uint32_t width, std::uint32_t height) noexcept;
-
 [[nodiscard]] Float3 evaluate_background_emission(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,

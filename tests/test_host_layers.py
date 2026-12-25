@@ -14,7 +14,7 @@ HOST = {
     "core": set(),
     "scene": {"core"},
     "render/lenses": {"core", "scene"},
-    "render/lights": {"core", "scene"},
+    "render/world/lights": {"core", "scene"},
     "render/samplers": {"core", "scene"},
     "render/integrators/transport/surface": {"core", "scene"},
     "render/integrators/transport/surface/lobes": {"core", "scene", "render/shaders/closures"},
@@ -36,7 +36,7 @@ DEVICE_COMPILER = ("compiler/direct/", "compiler/translator.cpp", "compiler/tran
                    "compiler/osl/translator.cpp", "compiler/osl/translator.h",
                    "compiler/osl/abi.h", "compiler/svm/translator.cpp")
 RENDER_OWNERS = {
-    "integrators", "lenses", "lights", "samplers",
+    "integrators", "lenses", "samplers",
     "schedule", "sensors", "shaders", "spectra",
     "world",
 }
@@ -251,7 +251,7 @@ class ModuleBoundaries(unittest.TestCase):
         for root in (SOURCE, PUBLIC):
             for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
                           "compiler/osl/device", "compiler/svm/device",
-                          "render/integrators/transport/bsdf", "render/volumes",
+                          "render/integrators/transport/bsdf", "render/volumes", "render/lights",
                           "render/math", "render/surfaces", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():
@@ -525,7 +525,8 @@ class ModuleBoundaries(unittest.TestCase):
                 if rel.startswith("render/shaders/") and (
                         surface_scattering(target) or target.startswith((
                             "render/integrators/transport/bssrdf/", "render/integrators/transport/volume/",
-                            "render/integrators/transport/phase/"))):
+                            "render/integrators/transport/phase/", "render/integrators/transport/lights/",
+                            "render/integrators/transport/direct/", "render/integrators/transport/mis/"))):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/samplers/") and target.startswith(
                         ("render/sensors/", "render/lenses/", "render/integrators/transport/")):
@@ -536,7 +537,8 @@ class ModuleBoundaries(unittest.TestCase):
                         target.endswith(("/sobol_table.h", "/tabulated_sobol.h", "/sobol_burley.h"))):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/lenses/") and target.startswith(
-                        ("render/sensors/", "render/schedule/", "render/lights/")):
+                        ("render/sensors/", "render/schedule/", "render/world/lights/",
+                         "render/integrators/transport/lights/")):
                     errors.append(f"{rel} -> {target}")
                 if (not rel.startswith("render/integrators/") and
                         dep.is_relative_to(SOURCE / "render/integrators") and

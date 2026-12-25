@@ -7,12 +7,12 @@
 #include <psycles/render/shaders/closures/microfacet_fresnel.h>
 #include "../surface/mixture.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
-#include "../../../lights/area_light.h"
+#include "../lights/area.h"
 #include "../../../schedule/builder.h"
-#include "../../../shaders/context/light.h"
+#include "../direct/emission.h"
 #include "../../../shaders/context/shadow.h"
 
-#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>

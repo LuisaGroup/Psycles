@@ -1,5 +1,5 @@
 #include <psycles/bridge/pbrt/scene_loader.h>
-#include <psycles/render/lights/portal.h>
+#include <psycles/render/shaders/nodes/portal.h>
 #include <psycles/render/sensors/pixel_filter.h>
 #include <psycles/render/sensors/response.h>
 #include <psycles/render/shaders/nodes/cloud.h>
@@ -1072,7 +1072,7 @@ void portal_photometry() {
 }
 
 void portals(const fs::path &entry) {
-    using psycles::render::lights::environment_portal_visible;
+    using psycles::render::shaders::environment_portal_visible;
     const Vec3f o{.1f,.2f,-2.f};
     expect(environment_portal_visible(o,Vec3f{0,0,1}),"normal portal ray");
     expect(!environment_portal_visible(o,Vec3f{.5f,0,1}),"off-axis outside aperture");

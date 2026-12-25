@@ -6,7 +6,7 @@
 #include "../transport/direct/trace.h"
 #include "../transport/events/primary_closest.h"
 
-#include <psycles/render/lights/distribution.h>
+#include <psycles/render/world/lights/distribution.h>
 
 #include <memory>
 #include <utility>

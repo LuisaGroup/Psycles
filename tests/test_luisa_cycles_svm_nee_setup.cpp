@@ -1,6 +1,6 @@
 #include "cycles_svm_nee_setup_fixture.h"
 #include "../src/render/shaders/context/kernel_globals.h"
-#include "../src/render/shaders/context/light.h"
+#include "../src/render/integrators/transport/direct/emission.h"
 
 #include <psycles/compiler/svm/geometry_scene.h>
 

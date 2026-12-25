@@ -1,6 +1,6 @@
 #include "../../../sensors/film/light_pass.h"
-#include "../../../lights/light_visibility.h"
-#include "../../../lights/light_links.h"
+#include "../lights/visibility.h"
+#include "../lights/links.h"
 #include "../../../schedule/builder.h"
 #include "../../../schedule/memory/vt/cache.h"
 

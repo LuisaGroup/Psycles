@@ -6,7 +6,7 @@
 #include "../shaders/context/shader_identity.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include "../schedule/memory/ooc/instance_partition_cache.h"
-#include "light_sampling.h"
+#include "lights/sampling.h"
 #include "upload.h"
 
 #include <luisa/core/logging.h>

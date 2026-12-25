@@ -1,5 +1,5 @@
 #include <psycles/compiler/graph/emitter_builder.h>
-#include <psycles/render/lights/distribution.h>
+#include <psycles/render/world/lights/distribution.h>
 
 #include <cmath>
 #include <cstdlib>

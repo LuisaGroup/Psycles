@@ -4,7 +4,7 @@
 #error "Include <psycles/render/integrators/transport/volume/analytic_light_sampling.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
 
 namespace psycles::render {
 

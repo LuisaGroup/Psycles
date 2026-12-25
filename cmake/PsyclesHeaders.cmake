@@ -82,10 +82,9 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/lenses/trace.h
     include/psycles/render/lenses/transfer.h
     include/psycles/render/lenses/zernike.h
-    include/psycles/render/lights/background_distribution.h
-    include/psycles/render/lights/distribution.h
-    include/psycles/render/lights/portal.h
-    include/psycles/render/lights/tree.h
+    include/psycles/render/world/lights/background_distribution.h
+    include/psycles/render/world/lights/distribution.h
+    include/psycles/render/world/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
     include/psycles/platform/device_options.h
     include/psycles/render/integrators/transport/bssrdf/beam_diffusion.h
@@ -109,6 +108,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/sensors/viewplane.h
     include/psycles/render/shaders/closures/fresnel_math.h
     include/psycles/render/shaders/nodes/cloud.h
+    include/psycles/render/shaders/nodes/portal.h
     include/psycles/render/spectra/thermal.h
     include/psycles/scene/abi.h
     include/psycles/scene/beam_diffusion.h
@@ -134,6 +134,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/compiler/translator.h
         include/psycles/core/device/directions.h
         include/psycles/core/device/disk.h
+        include/psycles/core/device/equal_area.h
         include/psycles/core/device/fast_div.h
         include/psycles/core/device/features.h
         include/psycles/core/device/frame.h
@@ -141,6 +142,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/core/device/pack.h
         include/psycles/core/device/recording.h
         include/psycles/core/device/scalar_math.h
+        include/psycles/core/device/spherical.h
         include/psycles/core/device/transform.h
         include/psycles/core/device/types.h
         include/psycles/core/device/vector_math.h
@@ -151,6 +153,14 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_math.h
         include/psycles/render/integrators/integrator.h
+        include/psycles/render/integrators/transport/lights/analytic_intersection.h
+        include/psycles/render/integrators/transport/lights/analytic_parameters.h
+        include/psycles/render/integrators/transport/lights/analytic_sampling.h
+        include/psycles/render/integrators/transport/lights/area_sampling.h
+        include/psycles/render/integrators/transport/lights/background_sampling.h
+        include/psycles/render/integrators/transport/lights/limits.h
+        include/psycles/render/integrators/transport/lights/spherical_triangle.h
+        include/psycles/render/integrators/transport/lights/triangle_sampling.h
         include/psycles/render/integrators/transport/phase/distribution.h
         include/psycles/render/integrators/transport/phase/mixture.h
         include/psycles/render/integrators/transport/ray_differential.h
@@ -184,15 +194,6 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/lenses/aperture.h
         include/psycles/render/lenses/lens.h
         include/psycles/render/lenses/ray.h
-        include/psycles/render/lights/analytic_light_intersection.h
-        include/psycles/render/lights/analytic_light_parameters.h
-        include/psycles/render/lights/analytic_light_sampling.h
-        include/psycles/render/lights/area_light_sampling.h
-        include/psycles/render/lights/background_sampling.h
-        include/psycles/render/lights/equal_area.h
-        include/psycles/render/lights/light.h
-        include/psycles/render/lights/spherical_geometry.h
-        include/psycles/render/lights/triangle_light_sampling.h
         include/psycles/render/samplers/address.h
         include/psycles/render/samplers/owen.h
         include/psycles/render/samplers/sampler.h

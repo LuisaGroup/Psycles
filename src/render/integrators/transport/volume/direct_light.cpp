@@ -1,25 +1,25 @@
 #include "direct_light.h"
-#include "../../../lights/light_links.h"
+#include "../lights/links.h"
 
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
-#include "../../../lights/area_light.h"
-#include "../../../lights/cylinder_light.h"
+#include "../lights/area.h"
+#include "../lights/cylinder.h"
 #include "../direct/task.h"
 #include "environment_light.h"
 #include "mesh_light.h"
 #include "shadow.h"
-#include "../../../shaders/context/light.h"
+#include "../direct/emission.h"
 #include "../../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/spectra/value.h>
-#include <psycles/render/lights/light.h>
+#include <psycles/render/integrators/transport/lights/limits.h>
 
-#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/integrators/transport/volume/analytic_light_sampling.h>
 #include <psycles/render/integrators/transport/volume/light_interval.h>
-#include <psycles/render/lights/distribution.h>
+#include <psycles/render/world/lights/distribution.h>
 
 #include <utility>
 #include <vector>

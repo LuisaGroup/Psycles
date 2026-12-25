@@ -1,6 +1,6 @@
 #include <psycles/render/integrators/transport/volume/light_interval.h>
 
-#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
 
 #include <limits>
 

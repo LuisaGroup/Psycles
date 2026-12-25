@@ -1,6 +1,6 @@
 #include "upload.h"
 
-#include "../lights/cylinder_light_geometry.h"
+#include "lights/cylinder.h"
 #include "../shaders/context/shader_identity.h"
 #include "../schedule/memory/geometry_residency_plan.h"
 #include "../schedule/memory/vram_residency_planner.h"

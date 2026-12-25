@@ -2,7 +2,7 @@
 #include "../src/render/integrators/transport/events/environment_light.h"
 
 #include <luisa/luisa-compute.h>
-#include <psycles/render/lights/background_sampling.h>
+#include <psycles/render/integrators/transport/lights/background_sampling.h>
 
 #include <algorithm>
 #include <array>

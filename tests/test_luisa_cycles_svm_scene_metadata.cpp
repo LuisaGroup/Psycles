@@ -1,7 +1,7 @@
-#include "../src/render/world/analytic_light.h"
+#include "../src/render/world/lights/analytic.h"
 #include "../src/render/world/shader_scene.h"
-#include "../src/render/world/light_sampling.h"
-#include "../src/render/world/mesh_light.h"
+#include "../src/render/world/lights/sampling.h"
+#include "../src/render/world/lights/mesh.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/shaders/context/shader.h>

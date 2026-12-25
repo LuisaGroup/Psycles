@@ -1,7 +1,7 @@
 #include "../src/render/integrators/transport/events/background_portal.h"
 
-#include <psycles/render/lights/background_sampling.h>
-#include <psycles/render/lights/background_distribution.h>
+#include <psycles/render/integrators/transport/lights/background_sampling.h>
+#include <psycles/render/world/lights/background_distribution.h>
 
 #include <array>
 #include <cmath>
@@ -27,7 +27,7 @@ is_near(float actual, float expected, float tolerance) noexcept {
 // Asymmetric, sparse CDF with an empty first row and interior gaps. A
 // rotated frame ensures evaluation and generation agree in world space.
 bool check_equal_area(Device &device, Stream &stream) {
-    namespace ea = psycles::render::lights::equal_area;
+    namespace ea = psycles::core::equal_area;
     // Integrate a central texel and an off-centre hot corner of an
     // odd-sized source into an even 2 x 2 CDF. The centre straddles all
     // four bins and must contribute equal mass to each.

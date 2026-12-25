@@ -4,7 +4,7 @@
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/builder.h"
 #include "../../../sensors/film/accumulator.h"
-#include "../../../shaders/context/light.h"
+#include "../direct/emission.h"
 #include "../../../schedule/memory/vt/cache.h"
 
 namespace psycles::render::detail {

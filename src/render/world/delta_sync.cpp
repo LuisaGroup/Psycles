@@ -3,14 +3,14 @@
 #include <psycles/render/lenses/table.h>
 #include "compiled_scene.h"
 #include "upload_internal.h"
-#include "light_links.h"
+#include "lights/links.h"
 
 #include "../shaders/context/shader_identity.h"
 #include "../schedule/memory/ooc/instance_partition_cache.h"
-#include "analytic_light.h"
+#include "lights/analytic.h"
 #include "shader_scene.h"
-#include "../lights/environment.h"
-#include "light_sampling.h"
+#include "lights/environment.h"
+#include "lights/sampling.h"
 #include "upload.h"
 #include "volume_majorant.h"
 #include "../schedule/memory/vt/cache.h"

@@ -1,6 +1,6 @@
 #include <psycles/platform/device_execution.h>
-#include "../lights/light_links.h"
-#include "../lights/light_visibility.h"
+#include "../integrators/transport/lights/links.h"
+#include "../integrators/transport/lights/visibility.h"
 #include <psycles/render/shaders/nodes/noise.h>
 #include "builder.h"
 #include "../integrators/transport/volume/boundary.h"
@@ -25,7 +25,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/integrators/transport/volume/boundary.h>
-#include <psycles/render/lights/distribution.h>
+#include <psycles/render/world/lights/distribution.h>
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>

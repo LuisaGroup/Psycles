@@ -40,9 +40,9 @@ add_library(psycles_lens_io OBJECT
 target_link_libraries(psycles_lens_io PRIVATE Psycles::host_lenses)
 
 add_library(psycles_host_lights OBJECT
-    src/render/lights/background_distribution.cpp
-    src/render/lights/distribution.cpp
-    src/render/lights/tree.cpp)
+    src/render/world/lights/background_distribution.cpp
+    src/render/world/lights/distribution.cpp
+    src/render/world/lights/tree.cpp)
 add_library(Psycles::host_lights ALIAS psycles_host_lights)
 target_link_libraries(psycles_host_lights PUBLIC psycles_host_headers)
 

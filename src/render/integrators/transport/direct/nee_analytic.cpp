@@ -1,12 +1,12 @@
-#include "../../../lights/cylinder_light.h"
+#include "../lights/cylinder.h"
 #include "../../../schedule/builder.h"
 
-#include "../../../lights/area_light.h"
+#include "../lights/area.h"
 #include "trace.h"
 
-#include <psycles/render/lights/analytic_light_intersection.h>
+#include <psycles/render/integrators/transport/lights/analytic_intersection.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/lights/light.h>
+#include <psycles/render/integrators/transport/lights/limits.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>

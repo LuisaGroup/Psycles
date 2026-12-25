@@ -153,6 +153,7 @@ def check(build, config, engine, headless, osl=True):
             "film",
             "integrator",
             "lens",
+            "light_mis",
             "light_services",
             "memory",
             "nrc",

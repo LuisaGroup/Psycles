@@ -7,7 +7,7 @@
 #include "../world/geometry/curve_ribbon_component.h"
 #include "../world/geometry/curve_ribbon_audit.h"
 #include "scheduler_tiling.h"
-#include "../lights/nee_ris_tile_table.h"
+#include "../integrators/transport/ris/nee_tiles.h"
 #include "memory/vt/cache.h"
 #include "memory/ooc/accel_cache.h"
 #include "memory/geometry_replay.h"

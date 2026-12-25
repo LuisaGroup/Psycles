@@ -9,7 +9,6 @@
 #include "emission.h"
 #include "kernel_globals.h"
 
-#include <psycles/render/lights/background_sampling.h>
 #include <psycles/compiler/translator.h>
 
 namespace psycles::render::detail {
@@ -61,16 +60,6 @@ shaders::ShaderData setup_background_shader_data(
   sd.background_importance_bake =
       evaluation == BackgroundEvaluation::importance_bake;
   return sd;
-}
-
-BackgroundBakeRay background_bake_ray(
-    Float u, Float v, std::uint32_t width, std::uint32_t height) noexcept {
-  const auto direction = lights::background::equirectangular_to_direction(u, v);
-  const auto du = lights::background::equirectangular_to_direction(
-      u + 1.0f / width, v);
-  const auto dv = lights::background::equirectangular_to_direction(
-      u, v + 1.0f / height);
-  return {direction, 0.5f * (length(du - direction) + length(dv - direction))};
 }
 
 Float3 evaluate_background_emission(

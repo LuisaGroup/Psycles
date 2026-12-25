@@ -1,7 +1,7 @@
 #include "cycles_camera_transform_fixture.h"
 #include <psycles/core/device/pack.h>
 #include "../src/render/shaders/context/kernel_globals.h"
-#include "../src/render/shaders/context/light.h"
+#include "../src/render/integrators/transport/direct/emission.h"
 
 #include <psycles/core/transform.h>
 

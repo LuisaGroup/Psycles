@@ -2,17 +2,17 @@
 #include "../shift/measure.h"
 
 #include "../../../shaders/context/evaluation.h"
-#include "../../../lights/area_light.h"
+#include "../lights/area.h"
 #include "../../../shaders/context/emission.h"
 #include "../../../shaders/context/kernel_globals.h"
-#include "../../../shaders/context/light.h"
-#include "../../../lights/light_distribution.h"
+#include "../direct/emission.h"
+#include "../lights/distribution.h"
 
 #include <psycles/compiler/svm/types.h>
-#include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/render/lights/light.h>
+#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lights/limits.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/render/lights/distribution.h>
+#include <psycles/render/world/lights/distribution.h>
 
 #include <algorithm>
 #include <cmath>

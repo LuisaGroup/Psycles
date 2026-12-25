@@ -1,4 +1,4 @@
-#include <psycles/render/lights/background_distribution.h>
+#include <psycles/render/world/lights/background_distribution.h>
 
 #include <array>
 #include <cmath>

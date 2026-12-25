@@ -1,12 +1,12 @@
 #include "../../../world/geometry/indexed_quad_access.h"
-#include "../../../lights/cylinder_light.h"
+#include "../lights/cylinder.h"
 #include "../../../schedule/builder.h"
 #include <psycles/platform/device_execution.h>
 #include "../../../shaders/context/shader_identity.h"
 #include "../surface/geometry/curve_primitive.h"
 #include "../surface/geometry/triangle_primitive.h"
 
-#include <psycles/render/lights/analytic_light_intersection.h>
+#include <psycles/render/integrators/transport/lights/analytic_intersection.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>

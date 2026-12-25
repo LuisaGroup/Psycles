@@ -1,6 +1,6 @@
 // Inspect production device consumers, not a host light evaluator. Parameters
 // owned by Cycles scene synchronization must not record per-ray trigonometry.
-#include <psycles/render/lights/area_light_sampling.h>
+#include <psycles/render/integrators/transport/lights/area_sampling.h>
 #include <psycles/render/integrators/transport/volume/light_interval.h>
 #include <luisa/luisa-compute.h>
 

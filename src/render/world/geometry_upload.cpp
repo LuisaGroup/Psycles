@@ -11,7 +11,7 @@
 #include "displacement_plan.h"
 #include "displacement.h"
 #include "generated_coordinates.h"
-#include "light_sampling.h"
+#include "lights/sampling.h"
 #include "upload.h"
 #include "tangent_space.h"
 

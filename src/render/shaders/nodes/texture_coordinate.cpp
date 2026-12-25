@@ -8,7 +8,7 @@
 #include <psycles/core/device/vector_math.h>
 
 #include <psycles/core/device/transform.h>
-#include <psycles/render/lights/portal.h>
+#include <psycles/render/shaders/nodes/portal.h>
 
 #include <bit>
 
@@ -285,7 +285,7 @@ using core::vector_math::is_zero;
   const auto origin = core::transform::point(matrix, sd.ray_P);
   const auto direction = core::transform::direction(matrix, sd.P);
   return make_float3(select(0.0f, 1.0f,
-      psycles::render::lights::environment_portal_visible(origin, direction)));
+      psycles::render::shaders::environment_portal_visible(origin, direction)));
 }
 
 [[nodiscard]] Float3 evaluate_plain_case(

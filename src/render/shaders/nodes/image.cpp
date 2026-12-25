@@ -8,7 +8,7 @@
 
 #include "surface_image_sampling.h"
 
-#include <psycles/render/lights/equal_area.h>
+#include <psycles/core/device/equal_area.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -295,7 +295,7 @@ using core::vector_math::is_zero;
 }
 
 [[nodiscard]] Float2 direction_to_equal_area(Float3 d) noexcept {
-  return lights::equal_area::coordinates(d);
+  return core::equal_area::coordinates(d);
 }
 
 [[nodiscard]] Dual2 direction_to_equal_area(const Dual3 &d) noexcept {

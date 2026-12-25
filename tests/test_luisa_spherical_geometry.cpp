@@ -1,4 +1,5 @@
-#include <psycles/render/lights/spherical_geometry.h>
+#include <psycles/core/device/spherical.h>
+#include <psycles/render/integrators/transport/lights/spherical_triangle.h>
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,7 @@ constexpr std::array radii{1.0e-7f,
                            1.0e-4f,
                            0.5f * 0.01745329238474369f,
                            0.1f,
-                           0.5f * spherical::pi};
+                           0.5f * psycles::core::spherical::pi};
 
 constexpr std::array triangle_random{luisa::float2{0.1f, 0.8f},
                                      luisa::float2{0.75f, 0.2f},
@@ -51,8 +52,8 @@ int main(int argc, char **argv) {
     Kernel1D evaluate = [](BufferFloat radii, BufferFloat2 results) noexcept {
         const auto radius = radii.read(dispatch_x());
         results.write(dispatch_x(),
-                      make_float2(spherical::unit_cap_height(radius),
-                                  spherical::cap_solid_angle(radius)));
+                      make_float2(psycles::core::spherical::unit_cap_height(radius),
+                                  psycles::core::spherical::cap_solid_angle(radius)));
     };
     auto shader = device.compile(evaluate);
     std::array<luisa::float2, radii.size()> results{};
@@ -66,7 +67,7 @@ int main(int argc, char **argv) {
         const auto sine_half = std::sin(0.5 * radius);
         const auto expected_height = 2.0 * sine_half * sine_half;
         const auto expected_solid_angle =
-            2.0 * static_cast<double>(spherical::pi) * expected_height;
+            2.0 * static_cast<double>(psycles::core::spherical::pi) * expected_height;
         if (!approximately_equal(results[i].x, expected_height, 2.0e-5) ||
             !approximately_equal(results[i].y, expected_solid_angle, 2.0e-5)) {
             std::cerr << "spherical-cap invariant failed on " << backend

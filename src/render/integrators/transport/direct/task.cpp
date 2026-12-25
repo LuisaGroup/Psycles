@@ -1,5 +1,5 @@
 #include "task.h"
-#include "../../../lights/light_links.h"
+#include "../lights/links.h"
 #include "../../../schedule/builder.h"
 #include "../../../sensors/film/film.h"
 #include "../../../sensors/film/accumulator.h"
@@ -7,7 +7,7 @@
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../../schedule/memory/vt/cache.h"
-#include "../../../shaders/context/light.h"
+#include "emission.h"
 
 #include <psycles/render/integrators/transport/surface/ray.h>
 #include <luisa/dsl/coro_func.h>

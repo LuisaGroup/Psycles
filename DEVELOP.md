@@ -26,7 +26,7 @@ A private integrator needs no installed headers.
 | Estimator math and global algorithm phases | `render/integrators/<name>` |
 | Shared transport, caustics, SPPM and neural cache hooks | `render/integrators/transport` |
 | Shader execution, node evaluation and closure construction | `render/shaders` |
-| Physical scattering and emission | `render/integrators/transport/surface`, `render/integrators/transport/volume`, `render/lights` |
+| Physical scattering and emission | `render/integrators/transport/surface`, `render/integrators/transport/volume`, `render/integrators/transport/lights` |
 | Raster sampling, detector response, AOVs and film | `render/sensors` |
 | Apertures, optical projection, transmission and differentials | `render/lenses` |
 | Random sequences, wavelengths, conversion and spectral LUTs | `render/samplers`, `render/spectra` |

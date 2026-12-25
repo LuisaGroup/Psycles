@@ -2,7 +2,7 @@
 #include "trace.h"
 #include "../events/environment_light.h"
 
-#include <psycles/render/lights/light.h>
+#include <psycles/render/integrators/transport/lights/limits.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>

@@ -8,16 +8,16 @@
 #include "../world/volume_majorant_resources.h"
 #include <psycles/platform/device_execution.h>
 #include "../integrators/transport/direct/task.h"
-#include "../lights/nee_ris_tile_table.h"
+#include "../integrators/transport/ris/nee_tiles.h"
 #include "../integrators/transport/traversal/plan.h"
 #include "stage_policy.h"
 #include "../integrators/transport/volume/state.h"
 #include "../sensors/camera.h"
-#include "../lights/environment.h"
+#include "../world/lights/environment.h"
 #include "../integrators/transport/traversal/shadow_intersection.h"
-#include "../lights/light_distribution.h"
-#include "../lights/light_tree.h"
-#include "../lights/lighting.h"
+#include "../integrators/transport/lights/distribution.h"
+#include "../integrators/transport/lights/tree.h"
+#include "../integrators/transport/mis/light.h"
 #include "../integrators/transport/surface/context.h"
 #include "queues/ray_spatial_order.h"
 
@@ -26,7 +26,7 @@
 #include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/integrators/transport/volume/guiding.h>
-#include <psycles/render/lights/distribution.h>
+#include <psycles/render/world/lights/distribution.h>
 
 #include <cstddef>
 #include <cstdint>

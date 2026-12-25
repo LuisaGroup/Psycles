@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../traversal/shadow_intersection.h"
-#include "../../../lights/lighting.h"
+#include "../mis/light.h"
 #include "../direct/task.h"
 
 #include <psycles/render/spectra/spectrum.h>

@@ -1,7 +1,7 @@
 #include "shadow_intersection.h"
 
 #include "../../../schedule/memory/ooc/accel_cache.h"
-#include "../../../lights/light_links.h"
+#include "../lights/links.h"
 #include "scene.h"
 #include "../../../schedule/queues/shadow_storage.h"
 #include "../../../shaders/context/shadow.h"

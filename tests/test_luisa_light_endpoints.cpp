@@ -1,5 +1,5 @@
 #include "cycles_light_endpoint_fixture.h"
-#include "../src/render/lights/light_visibility.h"
+#include "../src/render/integrators/transport/lights/visibility.h"
 #include "../src/render/schedule/builder.h"
 #include "../src/render/world/upload.h"
 

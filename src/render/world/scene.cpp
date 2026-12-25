@@ -2,10 +2,10 @@
 #include <psycles/render/lenses/table.h>
 #include <psycles/render/schedule/renderer.h>
 #include "geometry_upload.h"
-#include "light_links.h"
+#include "lights/links.h"
 #include "images_upload.h"
 #include "instances_upload.h"
-#include "lights_upload.h"
+#include "lights/upload.h"
 #include "upload_internal.h"
 
 #include "../shaders/context/shader_identity.h"

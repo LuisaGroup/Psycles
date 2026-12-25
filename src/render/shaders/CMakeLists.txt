@@ -81,10 +81,10 @@ psycles_engine_component(shader_services
     context/background.cpp
     context/curve.cpp
     context/emission.cpp
+    context/environment.cpp
     context/geometry_services.cpp
     context/image_services.cpp
     context/kernel_globals.cpp
-    context/light.cpp
     context/object.cpp
     context/shader_data.cpp
     context/shadow.cpp)

@@ -6,7 +6,6 @@ psycles_device_component(geometry
 psycles_engine_component(world
     accel.cpp
     ambient_occlusion.cpp
-    analytic_light.cpp
     bindings.cpp
     bsdf_tables.cpp
     thin_film_table_5_2_1.cpp
@@ -22,10 +21,12 @@ psycles_engine_component(world
     images_upload.cpp
     indexed_quads.cpp
     instances_upload.cpp
-    light_sampling.cpp
-    light_tree.cpp
-    lights_upload.cpp
-    mesh_light.cpp
+    lights/analytic.cpp
+    lights/environment.cpp
+    lights/mesh.cpp
+    lights/sampling.cpp
+    lights/tree_upload.cpp
+    lights/upload.cpp
     scene.cpp
     shader_scene.cpp
     subsurface.cpp

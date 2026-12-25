@@ -49,7 +49,7 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
 | `integrators/sppm` | Private | SPPM plugin, supported paths and per-sample photon and camera ordering |
 | `integrators/transport/photon` | Private | Photon emission, persistent photon maps and gathers |
-| `integrators/transport/ris` | Private | Reservoir sampling, ReSTIR path records, shifts, replay and reuse |
+| `integrators/transport/ris` | Private | Reservoir sampling, tiled NEE proposals, ReSTIR path records, shifts, replay and reuse |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
 | `shaders/nodes` | Reusable node functions | Evaluate graph operations |
 | `shaders/closures` | Closure parameters, tags and storage | Allocate closures and prepare surface and phase parameters, interface optics and energy compensation |
@@ -60,7 +60,9 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/bssrdf` | Beam diffusion | Subsurface walks, intersections and path state |
 | `integrators/transport/phase` | Phase distributions and mixtures | Read the phase prefix, merge equal entries and evaluate, sample and compute PDFs |
 | `integrators/transport/volume` | Medium coefficients, stack and traversal | Path shader, homogeneous and heterogeneous segments, majorant traversal and transmittance |
-| `lights` | Sampling and light parameters | Equal-area environment maps, spherical geometry, emitters, distributions and light trees |
+| `world/lights` | Host light trees, emitter and background distributions | Build and upload lights, link masks, environment proposals and tree bounds |
+| `integrators/transport/lights` | Analytic, mesh and background proposals | Sample emitters, traverse the light tree and evaluate matching PDFs |
+| `integrators/transport/mis` | Private | Combine forward and next-event light proposals |
 | `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |
 | `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
 | `spectra`, `samplers` | Host plugin contracts | Sampled values, LUTs, wavelength sampling and conversion, or random sequences and addressing |

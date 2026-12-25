@@ -1,7 +1,7 @@
 #include "background_portal.h"
 
-#include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/render/lights/area_light_sampling.h>
+#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lights/area_sampling.h>
 
 #include <utility>
 

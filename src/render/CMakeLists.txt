@@ -1,6 +1,5 @@
 add_subdirectory(integrators)
 add_subdirectory(lenses)
-add_subdirectory(lights)
 add_subdirectory(samplers)
 add_subdirectory(schedule)
 add_subdirectory(sensors)

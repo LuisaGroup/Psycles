@@ -1,10 +1,10 @@
-#include <psycles/render/lights/analytic_light_intersection.h>
-#include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/render/lights/area_light_sampling.h>
-#include <psycles/render/lights/light.h>
+#include <psycles/render/integrators/transport/lights/analytic_intersection.h>
+#include <psycles/render/integrators/transport/lights/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lights/area_sampling.h>
+#include <psycles/render/integrators/transport/lights/limits.h>
 #include "luisa_light_parameter_constants.h"
-#include "../src/render/lights/cylinder_light_geometry.h"
-#include "../src/render/lights/cylinder_light.h"
+#include "../src/render/world/lights/cylinder.h"
+#include "../src/render/integrators/transport/lights/cylinder.h"
 
 #include <algorithm>
 #include <array>

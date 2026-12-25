@@ -28,14 +28,14 @@
 #include <psycles/compiler/svm/types.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/scene/scene.h>
-#include <psycles/render/lights/background_sampling.h>
+#include <psycles/render/integrators/transport/lights/background_sampling.h>
 #include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/nodes/gabor.h>
 #include <psycles/platform/device_feature_dsl.h>
 #include <psycles/platform/device_features.h>
-#include <psycles/render/lights/background_distribution.h>
+#include <psycles/render/world/lights/background_distribution.h>
 
-#include "../src/render/lights/environment.h"
+#include "../src/render/world/lights/environment.h"
 #include "../src/render/world/compiled_scene.h"
 #include "../src/render/schedule/queues/warp_append_task_queue.h"
 
