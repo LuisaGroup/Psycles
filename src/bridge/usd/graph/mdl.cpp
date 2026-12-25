@@ -1,5 +1,6 @@
 #include "context.h"
 
+#include <psycles/compiler/graph/surfaces/layers.h>
 #include <psycles/compiler/graph/surfaces/normal.h>
 
 namespace psycles::adapter::usd::graph::detail {
@@ -147,19 +148,12 @@ void BuildContext::bind_omni_surface_normal(const Node &node, OutputRef uv, Node
     return dot;
 }
 
-void BuildContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, float constant,
-                     float threshold) {
-    if (alpha) {
-        if (threshold != 0.f) {
-            const auto below = ops.math("below_threshold", "LESS_THAN", *alpha,
-                                          0.f, std::nullopt, threshold);
-            alpha = ops.math("cutout", "SUBTRACT", std::nullopt, 1.f, below, 0.f);
-        }
-        static_cast<void>(graph.connect(*alpha, pbr, "Alpha"));
-    } else {
-        const auto a = threshold == 0.f ? constant : float(constant >= threshold);
-        static_cast<void>(graph.set_input(pbr, "Alpha", SocketValue::floating(a)));
+void BuildContext::bind_mdl_cutout(NodeId pbr, ScalarSocket opacity, float threshold) {
+    // MDL disables thresholding at exactly zero, including for linked opacity.
+    if (threshold != 0.f) {
+        opacity = compiler::surfaces::threshold_coverage(ops, opacity, threshold);
     }
+    ops.bind_scalar(pbr, "Alpha", opacity);
 }
 
 [[nodiscard]] std::optional<OutputRef> BuildContext::lower_omni_pbr(const Node &node) {
@@ -336,7 +330,7 @@ void BuildContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, f
         }
         const float fallback = use_texture ? 0.f :
             resolved_constant_float(node, {"opacity_constant"}).value_or(1.f);
-        bind_mdl_cutout(pbr, alpha, fallback,
+        bind_mdl_cutout(pbr, {fallback, alpha},
                         resolved_constant_float(node, {"opacity_threshold"}).value_or(0.f));
     }
 
@@ -364,7 +358,7 @@ void BuildContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, f
                 node, "cutout_opacity_texture", ImageColorSpace::data, uv_vec)) {
             alpha = mdl_mono(node, *tex, "cutout_opacity_mono_source", 0);
         }
-        bind_mdl_cutout(pbr, alpha, cutout,
+        bind_mdl_cutout(pbr, {cutout, alpha},
                         resolved_constant_float(node, {"opacity_threshold"}).value_or(0.f));
     }
 
@@ -554,7 +548,7 @@ void BuildContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, f
     }
     if (mdl_switch(node, "enable_opacity")) {
         const auto opacity = scalar("geometry_opacity", 1.f);
-        bind_mdl_cutout(pbr, opacity.link, opacity.value,
+        bind_mdl_cutout(pbr, opacity,
                         constant_float_or(node, {"geometry_opacity_threshold"}, 0.f));
     }
     bind_omni_surface_normal(node, uv, pbr);

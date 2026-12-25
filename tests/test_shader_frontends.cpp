@@ -88,6 +88,45 @@ void check_world_branch(const psycles::scene::ShaderGraph &dual,
     expect(mix->inputs.at("Factor").source.value().socket == "IsCameraRay", "camera selection");
 }
 
+void check_threshold_coverage() {
+    using namespace psycles::compiler;
+    using namespace psycles::scene;
+    MaterialDesc material;
+    material.name = "Cutout";
+    auto &g = material.shader;
+    graph::ValueBuilder ops{g};
+    const float cutoff = .3f;
+    const float below = std::nextafter(cutoff, 0.f);
+    expect(surfaces::threshold_coverage(ops, {below}, cutoff).is(0.f) &&
+               surfaces::threshold_coverage(ops, {cutoff}, cutoff).is(1.f) &&
+               surfaces::threshold_coverage(ops, {1.f}, cutoff).is(1.f) && g.nodes().empty(),
+           "literal cutout must include equality without inserting nodes");
+
+    const auto base = g.add_node(node_type::principled_bsdf);
+    const auto input = g.add_node(node_type::constant_float);
+    expect(g.set_input(input, "Value", SocketValue::floating(cutoff)), "cutout input");
+    const OutputRef value{input, "Value"};
+    const auto deferred = surfaces::threshold_coverage(
+        g, "Mask", cutoff, [&](NodeId id, std::string_view socket) {
+            ops.bind_scalar(id, socket, {0.f, value});
+        });
+    const auto resolved = surfaces::threshold_coverage(ops, {0.f, value}, cutoff);
+    expect(resolved.link.has_value(), "cutout must preserve a link over its literal fallback");
+    for (const auto &ref : {deferred, *resolved.link}) {
+        const auto &keep = *g.find(ref.node);
+        const auto &less = *g.find(keep.inputs.at("B").source.value().node);
+        expect(keep.properties.at("Operation") == SocketValue::string("SUBTRACT") &&
+                   keep.inputs.at("A").value == SocketValue::floating(1.f) &&
+                   less.properties.at("Operation") == SocketValue::string("LESS_THAN") &&
+                   less.inputs.at("A").source == value &&
+                   less.inputs.at("B").value == SocketValue::floating(cutoff),
+               "cutout must keep the complement of the below-threshold region");
+    }
+    ops.bind_scalar(base, "Alpha", resolved);
+    g.set_root(ShaderDomain::surface, OutputRef{base, "Closure"});
+    compile_to_svm(material);
+}
+
 void check_translucent_layer() {
     using namespace psycles::compiler;
     using namespace psycles::scene;
@@ -218,6 +257,7 @@ int main() {
     using psycles::Vec2f;
     using psycles::Vec3f;
 
+    check_threshold_coverage();
     check_translucent_layer();
     check_layered_dielectric();
 

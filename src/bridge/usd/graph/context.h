@@ -728,8 +728,7 @@ public:
     [[nodiscard]] OutputRef mdl_mono(const Node &node, NodeId image,
                                      std::string_view parameter, int default_mode);
 
-    void bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, float constant,
-                         float threshold);
+    void bind_mdl_cutout(NodeId pbr, ScalarSocket opacity, float threshold);
 
     [[nodiscard]] std::optional<OutputRef> lower_omni_pbr(const Node &node);
 

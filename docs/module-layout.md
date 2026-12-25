@@ -58,7 +58,7 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/surface` | Surface interaction, ray and transport conventions | Resolve primitive [bindings](../src/render/integrators/transport/surface/geometry/binding.h), shade the hit and sample the weighted BSDF mixture |
 | `integrators/transport/surface/lobes` | Scattering models | Evaluate and sample each lobe with its matching directional PDFs |
 | `integrators/transport/subsurface` | Beam diffusion | Subsurface walks, intersections and path state |
-| `integrators/transport/phase` | Phase distributions and mixtures | Read the phase prefix, merge equal entries and evaluate, sample and compute PDFs |
+| `integrators/transport/phase` | Phase distributions and mixtures | Share direction sampling and PDFs between subsurface walks and volume scattering. Merge equal phases for volume mixtures |
 | `integrators/transport/volume` | Medium coefficients, stack and traversal | Path shader, homogeneous and heterogeneous segments, majorant traversal and transmittance |
 | `world/lights` | Light parameters, environment coordinates, emitter distributions and light trees | Build and upload lights, link masks, environment proposals and tree bounds |
 | `integrators/transport/lighting` | Analytic, mesh and background proposals | Sample emitters, traverse the light tree and evaluate matching PDFs |
@@ -84,6 +84,13 @@ format-specific sockets, units and image references. Link it with
 The [bridge registry](../include/psycles/bridge/registry.h) creates a fresh set
 of direct and USD builders for each caller. Link `Psycles::bridge_registry`
 only for discovery. A compiler-only target links neither adapter.
+
+Use the [surface layer helpers](../include/psycles/compiler/graph/surfaces/layers.h)
+for tints, diffuse transmission and coverage masks. Resolve input links on
+demand so the owning node keeps its ID while the adapter visits upstream
+textures. The adapter chooses when a cutout is active and how to scale a
+transmission factor. The compiler keeps opacity equal to the threshold
+inside the mask and wires the shared normal into the translucent branch.
 
 For an interface above a diffuse or translucent substrate, pass literal or
 linked gains to [layered_dielectric](../include/psycles/compiler/graph/surfaces/layered_dielectric.h).

@@ -13,6 +13,15 @@ namespace psycles::compiler::surfaces {
 // can grow while an adapter binds a socket, so retain node IDs by value.
 using BindInput = std::function<void(scene::NodeId, std::string_view)>;
 
+// A value on the threshold is covered. A deferred input can add nodes while
+// the comparison is being bound. Resolved scalar inputs can fold immediately.
+[[nodiscard]] scene::OutputRef threshold_coverage(
+    scene::ShaderGraph &graph, std::string_view label, float threshold,
+    const BindInput &bind_opacity);
+
+[[nodiscard]] graph::ScalarSocket threshold_coverage(
+    graph::ValueBuilder &ops, graph::ScalarSocket opacity, float threshold);
+
 [[nodiscard]] graph::Signal tint_from_white(
     graph::ValueBuilder &ops, std::string_view label,
     graph::ScalarSocket amount, const BindInput &bind_color);

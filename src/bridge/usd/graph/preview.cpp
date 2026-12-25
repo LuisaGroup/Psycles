@@ -1,5 +1,6 @@
 #include "context.h"
 
+#include <psycles/compiler/graph/surfaces/layers.h>
 #include <psycles/compiler/graph/surfaces/normal.h>
 
 namespace psycles::adapter::usd::graph::detail {
@@ -97,24 +98,11 @@ namespace psycles::adapter::usd::graph::detail {
     // refraction. Only presence and positive thresholds remove coverage.
     const float op_thresh = constant_float_or(node, {"opacityThreshold"}, 0.0f);
     if (op_thresh > 0.0f) {
-        const auto cmp =
-            graph.add_node(node_type::math, node.name + "_opthresh");
-        static_cast<void>(graph.set_property(
-            cmp, "Operation", SocketValue::string("LESS_THAN")));
-        static_cast<void>(
-            graph.set_property(cmp, "Clamp", SocketValue::boolean(false)));
-        bind_float_input(node, {"opacity"}, cmp, "A", 1.0f);
-        static_cast<void>(graph.set_input(
-            cmp, "B", SocketValue::floating(op_thresh)));
-        // Equality is inside the cutout. Compare directly, including at
-        // exact floating-point texture values, without an epsilon.
-        const auto keep =
-            graph.add_node(node_type::math, node.name + "_coverage");
-        static_cast<void>(graph.set_property(
-            keep, "Operation", SocketValue::string("SUBTRACT")));
-        static_cast<void>(graph.set_input(keep, "A", SocketValue::floating(1.0f)));
-        static_cast<void>(graph.connect(OutputRef{cmp, "Value"}, keep, "B"));
-        static_cast<void>(graph.connect(OutputRef{keep, "Value"}, pbr, "Alpha"));
+        const auto coverage = compiler::surfaces::threshold_coverage(
+            graph, node.name, op_thresh, [&](NodeId id, std::string_view socket) {
+                bind_float_input(node, {"opacity"}, id, socket, 1.f);
+            });
+        static_cast<void>(graph.connect(coverage, pbr, "Alpha"));
     } else {
         const auto *mode = resolve_direct_material_input(find_input(node, "opacityMode"));
         const auto *opacity = find_input(node, "opacity");

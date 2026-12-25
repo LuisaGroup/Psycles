@@ -11,6 +11,48 @@
 
 namespace psycles::compiler::surfaces {
 
+namespace {
+
+scene::OutputRef coverage_mask(
+    scene::ShaderGraph &g, std::string comparison, std::string coverage,
+    float threshold, const BindInput &bind_opacity) {
+    using scene::SocketValue;
+    const auto below = g.add_node(node_type::math, std::move(comparison));
+    static_cast<void>(g.set_property(below, "Operation", SocketValue::string("LESS_THAN")));
+    static_cast<void>(g.set_property(below, "Clamp", SocketValue::boolean(false)));
+    bind_opacity(below, "A");
+    static_cast<void>(g.set_input(below, "B", SocketValue::floating(threshold)));
+
+    // Use the complement of < to include equality without an epsilon.
+    const auto keep = g.add_node(node_type::math, std::move(coverage));
+    static_cast<void>(g.set_property(keep, "Operation", SocketValue::string("SUBTRACT")));
+    static_cast<void>(g.set_input(keep, "A", SocketValue::floating(1.f)));
+    static_cast<void>(g.connect({below, "Value"}, keep, "B"));
+    return {keep, "Value"};
+}
+
+} // namespace
+
+scene::OutputRef threshold_coverage(
+    scene::ShaderGraph &graph, std::string_view label, float threshold,
+    const BindInput &bind_opacity) {
+    return coverage_mask(graph, std::string{label} + "_opthresh",
+                         std::string{label} + "_coverage", threshold, bind_opacity);
+}
+
+graph::ScalarSocket threshold_coverage(
+    graph::ValueBuilder &ops, graph::ScalarSocket opacity, float threshold) {
+    if (!opacity.link) { return {float(opacity.value >= threshold)}; }
+    auto comparison = ops.unique_name("below_threshold");
+    auto mask = coverage_mask(ops.graph, std::move(comparison), ops.unique_name("cutout"),
+                              threshold, [&](scene::NodeId id, std::string_view socket) {
+                                  ops.bind_scalar(id, socket, opacity);
+                              });
+    // ValueBuilder math nodes record their default clamp setting explicitly.
+    static_cast<void>(ops.graph.set_property(mask.node, "Clamp", scene::SocketValue::boolean(false)));
+    return {0.f, std::move(mask)};
+}
+
 graph::Signal tint_from_white(graph::ValueBuilder &ops, std::string_view label,
                               graph::ScalarSocket amount, const BindInput &bind_color) {
     constexpr Vec3f white{1.f, 1.f, 1.f};
