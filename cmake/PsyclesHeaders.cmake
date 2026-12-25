@@ -26,6 +26,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/graph/shader_program.h
     include/psycles/compiler/graph/signal.h
     include/psycles/compiler/graph/surface_builder.h
+    include/psycles/compiler/graph/surfaces/dielectric.h
     include/psycles/compiler/graph/surfaces/diffuse.h
     include/psycles/compiler/graph/surfaces/interfaces.h
     include/psycles/compiler/graph/surfaces/layers.h
@@ -33,6 +34,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/graph/surfaces/principled.h
     include/psycles/compiler/graph/values.h
     include/psycles/compiler/graph/volume_builder.h
+    include/psycles/compiler/graph/volumes/interior.h
     include/psycles/compiler/osl/binding.h
     include/psycles/compiler/svm/attribute_request.h
     include/psycles/compiler/svm/bytecode.h

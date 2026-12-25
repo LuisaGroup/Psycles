@@ -101,6 +101,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/shader_program.cpp
     src/compiler/graph/signal.cpp
     src/compiler/graph/surface_builder.cpp
+    src/compiler/graph/surfaces/dielectric.cpp
     src/compiler/graph/surfaces/diffuse.cpp
     src/compiler/graph/surfaces/interfaces.cpp
     src/compiler/graph/surfaces/layers.cpp
@@ -109,6 +110,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/texture_builder.cpp
     src/compiler/graph/values.cpp
     src/compiler/graph/volume_builder.cpp
+    src/compiler/graph/volumes/interior.cpp
     third_party/sky_hosek/sky_hosek.cpp
     third_party/sky_nishita/sky_single_scattering.cpp
     third_party/sky_nishita/sky_multiple_scattering.cpp)

@@ -750,18 +750,6 @@ public:
 
     [[nodiscard]] std::optional<OutputRef> lower_omni_project_environment(const Node &node);
 
-    // Estimate the substrate's normal-incidence albedo for OpenPBR coat
-    // darkening. Keep this multiplier separate from the surface colors,
-    // the coat's own tint, opacity and emission.
-    void bind_open_pbr_base_attenuation(
-        const Node &node, NodeId pbr, ScalarSocket amount,
-        ScalarSocket internal_ratio, ScalarSocket specular_weight, ScalarSocket diffuse_fraction,
-        ScalarSocket metal, ScalarSocket opaque_fraction);
-
-    // MaterialX 1.39.3 NG_open_pbr_surface_surfaceshader. A coated
-    // substrate sees the coat as the exterior medium. Use the same IOR
-    // for transmitted and reflected rays, and leave the Cycles IOR-level
-    // multiplier neutral to avoid scaling normal reflectance twice.
     void bind_open_pbr_dielectric(const Node &node, NodeId pbr);
 
     // Return true if the tint is accounted for inside the object. A

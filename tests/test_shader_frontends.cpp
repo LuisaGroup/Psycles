@@ -14,6 +14,7 @@
 #include <psycles/bridge/usd/graph/builder.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <iostream>
 #include <memory>
@@ -320,6 +321,32 @@ int main() {
         expect(res.material->dispersion_abbe == 25.0f,
                "OpenPBR dispersion Abbe number lost");
         compile_to_svm(*res.material);
+
+        opbr.inputs["coat_weight"].value = 1.f;
+        opbr.inputs["coat_ior"].value = 1.5f;
+        opbr.inputs["transmission_depth"].value = 50.f;
+        const auto medium = usd_builder.build(net);
+        expect(medium.ok(), "absorbing glass failed");
+        const auto &shader = medium.material->shader;
+        const auto &surface = shader.nodes().front();
+        expect(!surface.inputs.contains("CoatBaseAttenuation"),
+               "clear transmission evaluated the diffuse substrate");
+        const auto tint = surface.inputs.at("TransmissionTint").value.value();
+        expect(tint == SocketValue::color({1.f, 1.f, 1.f}), "interior tint was applied twice");
+        const auto *inside = shader.find(shader.root(ShaderDomain::volume).value().node);
+        const auto absorption = std::get<Vec3f>(
+            inside->inputs.at("AbsorptionCoefficients").value.value().value);
+        expect(std::abs(absorption.x + 2.f * std::log(.96f)) < 1e-6f && absorption.z == 0.f,
+               "reference depth must map centimetres to inverse metres exactly once");
+        compile_to_svm(*medium.material);
+
+        opbr.inputs["transmission_weight"].value = 0.f;
+        opbr.inputs["base_color"].value = Vec3f{.2f, .3f, .7f};
+        const auto coated = usd_builder.build(net);
+        expect(coated.ok() && !coated.material->shader.root(ShaderDomain::volume) &&
+                   coated.material->shader.nodes().front().inputs.at("CoatBaseAttenuation").source,
+               "opaque coating did not request substrate attenuation");
+        compile_to_svm(*coated.material);
     }
 
     // 6. usd_graph::MaterialBuilder: MaterialX OSL custom shader routing (Graph validation)
