@@ -21,6 +21,7 @@ psycles_engine_component(world
     displacement_plan.cpp
     generated_coordinates.cpp
     geometry.cpp
+    geometry/curve_access.cpp
     geometry_upload.cpp
     image_decode.cpp
     images_upload.cpp

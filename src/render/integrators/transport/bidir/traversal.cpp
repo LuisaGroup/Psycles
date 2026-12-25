@@ -1,9 +1,9 @@
 #include "traversal.h"
 #include "../shift/visibility.h"
 
+#include "../../../world/geometry/curve_access.h"
 #include "../../../world/geometry/curve_intersection.h"
 #include "../../../world/geometry/curve_ribbon_component.h"
-#include "../surface/geometry/curve_primitive.h"
 
 namespace psycles::render::detail::bidir {
 namespace {

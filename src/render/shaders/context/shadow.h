@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../integrators/transport/traversal/shadow_intersection.h"
+#include "../../world/scene_data.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 
 #include <psycles/render/shaders/context/shader.h>
@@ -36,6 +36,15 @@ struct ShadowShaderData {
     const Var<ShadowIntersectionCall> &intersection, Expr<float> ray_dP,
     Expr<float> ray_dD, const Var<ShadowShaderContextCall> &context,
     const Var<RenderKernelParameters> &parameters) noexcept;
+
+using EvaluateShadowSurfaceCallable =
+    Callable<ShadowSurfaceEvaluationCall(
+        luisa::compute::Ray,
+        ShadowIntersectionCall,
+        float,
+        float,
+        ShadowShaderContextCall,
+        RenderKernelParameters)>;
 
 [[nodiscard]] EvaluateShadowSurfaceCallable
 make_shadow_surface_callable(

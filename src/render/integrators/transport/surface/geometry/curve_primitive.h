@@ -62,17 +62,6 @@ public:
        Expr<std::uint32_t> segment_id) const noexcept = 0;
 };
 
-[[nodiscard]] std::optional<CurveNormalKeys> load_curve_normals(
-    const std::shared_ptr<SceneData> &scene,
-    Expr<std::uint32_t> bindless_base, Expr<std::uint32_t> tag,
-    const Var<CurveSegmentGpu> &segment) noexcept;
-
-[[nodiscard]] CurveControlPoints load_curve_control_points(
-    const std::shared_ptr<SceneData> &scene,
-    Expr<std::uint32_t> bindless_base,
-    Expr<std::uint32_t> source_object_index, Expr<std::uint32_t> tag,
-    const Var<CurveSegmentGpu> &segment) noexcept;
-
 [[nodiscard]] std::shared_ptr<const CurvePrimitiveComponent>
 make_curve_primitive_component();
 

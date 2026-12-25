@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../shaders/context/shadow.h"
 #include "../../../world/scene_data.h"
 
 #include <variant>
@@ -87,15 +88,6 @@ public:
         Expr<luisa::uint> light_primitive, Expr<luisa::uint2> previous_triangle, Expr<luisa::uint> remaining,
         const ShadowCacheWait &wait_geometry) const noexcept;
 };
-
-using EvaluateShadowSurfaceCallable =
-    Callable<ShadowSurfaceEvaluationCall(
-        luisa::compute::Ray,
-        ShadowIntersectionCall,
-        float,
-        float,
-        ShadowShaderContextCall,
-        RenderKernelParameters)>;
 
 [[nodiscard]] UInt2 shadow_continuation_triangle(
     const Var<ShadowIntersectionCall> &hit) noexcept;
