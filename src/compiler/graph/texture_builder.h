@@ -1,12 +1,12 @@
 #pragma once
 
-#include <psycles/compiler/graph/builders/emitters.h>
+#include <psycles/compiler/graph/emitter_builder.h>
 #include <psycles/scene/shader_graph.h>
 
 #include <string>
 #include <string_view>
 
-namespace psycles::compiler::builders {
+namespace psycles::compiler::textures {
 
 [[nodiscard]] scene::OutputRef uv_coordinates(
     scene::ShaderGraph &graph, std::string_view uv_map_name);
@@ -19,4 +19,4 @@ namespace psycles::compiler::builders {
     scene::ShaderGraph &graph, const BackgroundMaterialParams &params,
     const std::string &prefix);
 
-} // namespace psycles::compiler::builders
+} // namespace psycles::compiler::textures

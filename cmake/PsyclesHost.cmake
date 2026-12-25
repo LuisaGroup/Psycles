@@ -92,12 +92,11 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/value_nodes.cpp
     src/compiler/svm/nodes/vector_nodes.cpp
     src/compiler/svm/nodes/volume_nodes.cpp
-    src/compiler/graph/nishita.cpp
-    src/compiler/graph/emission_sampling.cpp
-    src/compiler/graph/builders/emitters.cpp
-    src/compiler/graph/builders/surfaces.cpp
-    src/compiler/graph/builders/textures.cpp
-    src/compiler/graph/builders/volumes.cpp
+    src/compiler/svm/nishita.cpp
+    src/compiler/graph/emitter_builder.cpp
+    src/compiler/graph/surface_builder.cpp
+    src/compiler/graph/texture_builder.cpp
+    src/compiler/graph/volume_builder.cpp
     src/compiler/graph/shader_frontend.cpp
     src/compiler/graph/shader_program.cpp
     src/compiler/graph/usd_material_values.cpp

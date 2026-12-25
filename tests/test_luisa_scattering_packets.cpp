@@ -11,7 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include "../src/render/world/bsdf_tables.h"
-#include <psycles/compiler/graph/scattering_options.h>
+#include <psycles/compiler/svm/scattering_options.h>
 #include <psycles/render/surfaces/layered.h>
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"

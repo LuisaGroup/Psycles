@@ -1,6 +1,6 @@
 #include <psycles/compiler/svm/scene.h>
 
-#include <psycles/compiler/graph/emission_sampling.h>
+#include <psycles/compiler/graph/emitter_builder.h>
 #include <psycles/compiler/graph/hash.h>
 
 #include <algorithm>

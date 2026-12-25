@@ -1,4 +1,4 @@
-#include <psycles/compiler/graph/nishita.h>
+#include <psycles/compiler/svm/nishita.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/render/shaders/context/shader.h>
 

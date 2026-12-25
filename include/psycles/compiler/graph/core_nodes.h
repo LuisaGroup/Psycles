@@ -5,6 +5,9 @@
 namespace psycles::compiler {
 
 namespace node_type {
+// Matrix is a column-major affine RGB transform, not a display/view LUT.
+inline constexpr auto ocio_matrix = "psycles.color.ocio_matrix";
+inline constexpr auto source_illuminant = "psycles.color.source_illuminant";
 inline constexpr auto constant_float = "psycles.constant.float";
 inline constexpr auto constant_color = "psycles.constant.color";
 inline constexpr auto geometry = "psycles.geometry";

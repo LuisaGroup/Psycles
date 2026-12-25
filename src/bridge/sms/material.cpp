@@ -1,7 +1,7 @@
 #include "import.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/builders/direct.h>
+#include <psycles/compiler/graph/emitter_builder.h>
 
 #include <algorithm>
 #include <numbers>
@@ -707,7 +707,7 @@ void Import::build_materials() {
             }
         }
         const auto world = MaterialId{materials.size() + 1u};
-        const compiler::DirectMaterialBuilder builder;
+        const compiler::EmitterBuilder builder;
         compiler::BackgroundMaterialParams dark;
         dark.name = light.name;
         dark.strength = 0.f;

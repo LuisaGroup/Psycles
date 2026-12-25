@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "graph.h"
-#include <psycles/compiler/graph/ocio_node.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
 

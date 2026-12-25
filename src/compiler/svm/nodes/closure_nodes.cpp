@@ -10,7 +10,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/hair.h>
-#include <psycles/compiler/graph/scattering_options.h>
+#include <psycles/compiler/svm/scattering_options.h>
 
 #include <algorithm>
 #include <cmath>

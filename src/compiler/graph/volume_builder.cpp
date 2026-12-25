@@ -1,4 +1,4 @@
-#include <psycles/compiler/graph/builders/direct.h>
+#include <psycles/compiler/graph/volume_builder.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <utility>
@@ -10,7 +10,7 @@ using scene::ShaderDomain;
 using scene::ShaderGraph;
 using scene::SocketValue;
 
-scene::MaterialDesc DirectMaterialBuilder::build_principled_volume(
+scene::MaterialDesc VolumeBuilder::build_principled_volume(
     const PrincipledVolumeParams &params) const {
     ShaderGraph graph;
     const auto vol =

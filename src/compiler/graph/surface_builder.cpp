@@ -1,5 +1,5 @@
-#include <psycles/compiler/graph/builders/direct.h>
-#include "textures.h"
+#include <psycles/compiler/graph/surface_builder.h>
+#include "texture_builder.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <algorithm>
@@ -13,7 +13,7 @@ using scene::ShaderDomain;
 using scene::ShaderGraph;
 using scene::SocketValue;
 
-scene::MaterialDesc DirectMaterialBuilder::build_pbr(
+scene::MaterialDesc SurfaceBuilder::build_pbr(
     const PbrMaterialParams &params) const {
     ShaderGraph graph;
     const auto pbr = graph.add_node(node_type::principled_bsdf, "PrincipledBSDF");
@@ -84,17 +84,17 @@ scene::MaterialDesc DirectMaterialBuilder::build_pbr(
         params.metallic_image || params.normal_image || params.emissive_image;
     std::optional<OutputRef> uv_out;
     if (has_images) {
-        uv_out = builders::uv_coordinates(graph, params.uv_map_name);
+        uv_out = textures::uv_coordinates(graph, params.uv_map_name);
     }
 
     if (params.base_color_image) {
-        const auto col = builders::image_color(
+        const auto col = textures::image_color(
             graph, "BaseColorTex", *params.base_color_image, *uv_out,
             params.base_color_is_srgb);
         static_cast<void>(graph.connect(col, pbr, "BaseColor"));
     }
     if (params.roughness_image) {
-        const auto col = builders::image_color(
+        const auto col = textures::image_color(
             graph, "RoughnessTex", *params.roughness_image, *uv_out, false);
         const auto sep = graph.add_node(node_type::separate_color, "RoughnessSep");
         static_cast<void>(graph.connect(col, sep, "Color"));
@@ -102,7 +102,7 @@ scene::MaterialDesc DirectMaterialBuilder::build_pbr(
             OutputRef{.node = sep, .socket = "R"}, pbr, "Roughness"));
     }
     if (params.metallic_image) {
-        const auto col = builders::image_color(
+        const auto col = textures::image_color(
             graph, "MetallicTex", *params.metallic_image, *uv_out, false);
         const auto sep = graph.add_node(node_type::separate_color, "MetallicSep");
         static_cast<void>(graph.connect(col, sep, "Color"));
@@ -110,7 +110,7 @@ scene::MaterialDesc DirectMaterialBuilder::build_pbr(
             OutputRef{.node = sep, .socket = "R"}, pbr, "Metallic"));
     }
     if (params.normal_image) {
-        const auto col = builders::image_color(
+        const auto col = textures::image_color(
             graph, "NormalTex", *params.normal_image, *uv_out, false);
         const auto nmap = graph.add_node(node_type::normal_map, "NormalMap");
         static_cast<void>(graph.set_input(
@@ -120,7 +120,7 @@ scene::MaterialDesc DirectMaterialBuilder::build_pbr(
             OutputRef{.node = nmap, .socket = "Normal"}, pbr, "Normal"));
     }
     if (params.emissive_image) {
-        const auto col = builders::image_color(
+        const auto col = textures::image_color(
             graph, "EmissiveTex", *params.emissive_image, *uv_out,
             params.emissive_is_srgb);
         static_cast<void>(graph.connect(col, pbr, "EmissionColor"));
@@ -134,7 +134,7 @@ scene::MaterialDesc DirectMaterialBuilder::build_pbr(
         .dispersion_abbe = std::max(params.dispersion_abbe, 0.0f)};
 }
 
-scene::MaterialDesc DirectMaterialBuilder::build_diffuse(
+scene::MaterialDesc SurfaceBuilder::build_diffuse(
     const DiffuseMaterialParams &params) const {
     ShaderGraph graph;
     const auto diff = graph.add_node(node_type::diffuse_bsdf, "DiffuseBSDF");
@@ -149,7 +149,7 @@ scene::MaterialDesc DirectMaterialBuilder::build_diffuse(
         .shader = std::move(graph)};
 }
 
-scene::MaterialDesc DirectMaterialBuilder::build_dispersive_glass(
+scene::MaterialDesc SurfaceBuilder::build_dispersive_glass(
     const DispersiveGlassParams &params) const {
     ShaderGraph graph;
     const auto glass = graph.add_node(node_type::glass_bsdf, "DispersiveGlass");
@@ -176,7 +176,7 @@ scene::MaterialDesc DirectMaterialBuilder::build_dispersive_glass(
         .dispersion_abbe = std::max(params.abbe_number, 0.0f)};
 }
 
-scene::MaterialDesc DirectMaterialBuilder::build_conductor(
+scene::MaterialDesc SurfaceBuilder::build_conductor(
     const ConductorMaterialParams &params) const {
     ShaderGraph graph;
     const auto metal = graph.add_node(node_type::metallic_bsdf, "ConductorBSDF");
@@ -215,7 +215,7 @@ scene::MaterialDesc DirectMaterialBuilder::build_conductor(
         .shader = std::move(graph)};
 }
 
-scene::MaterialDesc DirectMaterialBuilder::build_thin_film(
+scene::MaterialDesc SurfaceBuilder::build_thin_film(
     const ThinFilmMaterialParams &params) const {
     if (params.metallic_substrate) {
         return build_conductor(ConductorMaterialParams{
@@ -248,7 +248,7 @@ scene::MaterialDesc DirectMaterialBuilder::build_thin_film(
         .dispersion_abbe = params.dispersion_abbe});
 }
 
-scene::MaterialDesc DirectMaterialBuilder::build_random_walk_sss(
+scene::MaterialDesc SurfaceBuilder::build_random_walk_sss(
     const RandomWalkSssParams &params) const {
     if (params.principled) {
         return build_pbr(PbrMaterialParams{

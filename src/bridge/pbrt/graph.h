@@ -2,7 +2,6 @@
 
 #include "import.h"
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/ocio_node.h>
 
 namespace psycles::adapter::pbrt::detail {
 

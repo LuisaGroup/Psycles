@@ -2,7 +2,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/svm/scene.h>
-#include <psycles/compiler/graph/builders/direct.h>
+#include <psycles/compiler/graph/direct_builder.h>
 #include <psycles/compiler/graph/shader_frontend.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/compiler/graph/usd_material_frontend.h>
@@ -119,7 +119,7 @@ int main() {
         .transmissive = true,
         .film_thickness_nm = 520.0f,
         .film_ior = 1.38f});
-    const auto vol = dmb.build_principled_volume({
+    const auto vol = VolumeBuilder{}.build_principled_volume({
         .name = "FogVolume",
         .density = 0.75f});
     const auto sss = dmb.build_random_walk_sss({
@@ -130,8 +130,8 @@ int main() {
         .environment_image = ImageId{4u},
         .environment_rotation_rad = {1.5707963f, 0.0f, 0.0f}});
 
-    const auto diffuse = dmb.build_diffuse({});
-    const auto emissive = dmb.build_emissive({});
+    const auto diffuse = SurfaceBuilder{}.build_diffuse({});
+    const auto emissive = EmitterBuilder{}.build_emissive({});
     for (const auto &mat : {pbr, disp, cond, film, sss, diffuse, emissive}) {
         expect(validate_material_graph(mat).ok(), "validate failed: " + mat.name);
         compile_to_svm(mat);

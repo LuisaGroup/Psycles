@@ -1,7 +1,8 @@
 #include "internal.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/builders/direct.h>
+#include <psycles/compiler/graph/surface_builder.h>
+#include <psycles/compiler/graph/volume_builder.h>
 #include <psycles/core/parallel.h>
 #include <psycles/platform/device_execution.h>
 
@@ -527,10 +528,10 @@ uint64_t psycles_core_scene_builder_add_pbr_material(
     float emission_b,
     float emission_strength) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::DirectMaterialBuilder dmb;
+    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        dmb.build_pbr({
+        builder.build_pbr({
             .name = name != nullptr ? name : "PbrMaterial",
             .base_color = {r, g, b},
             .metallic = metallic,
@@ -552,10 +553,10 @@ uint64_t psycles_core_scene_builder_add_dispersive_glass_material(
     float ior,
     float abbe_number) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::DirectMaterialBuilder dmb;
+    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        dmb.build_dispersive_glass({
+        builder.build_dispersive_glass({
             .name = name != nullptr ? name : "DispersiveGlass",
             .color = {r, g, b},
             .roughness = roughness,
@@ -574,10 +575,10 @@ uint64_t psycles_core_scene_builder_add_conductor_material(
     float edge_b,
     float roughness) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::DirectMaterialBuilder dmb;
+    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        dmb.build_conductor({
+        builder.build_conductor({
             .name = name != nullptr ? name : "Conductor",
             .use_physical_nk = false,
             .base_color = {base_r, base_g, base_b},
@@ -597,10 +598,10 @@ uint64_t psycles_core_scene_builder_add_thin_film_material(
     float film_ior,
     uint8_t metallic_substrate) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::DirectMaterialBuilder dmb;
+    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        dmb.build_thin_film({
+        builder.build_thin_film({
             .name = name != nullptr ? name : "ThinFilm",
             .metallic_substrate = metallic_substrate != 0u,
             .base_color = {r, g, b},
@@ -622,10 +623,10 @@ uint64_t psycles_core_scene_builder_add_principled_volume_material(
     float absorption_g,
     float absorption_b) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::DirectMaterialBuilder dmb;
+    const psycles::compiler::VolumeBuilder builder;
     return commit_builder_material(
         builder,
-        dmb.build_principled_volume({
+        builder.build_principled_volume({
             .name = name != nullptr ? name : "PrincipledVolume",
             .color = {r, g, b},
             .density = density,
@@ -646,10 +647,10 @@ uint64_t psycles_core_scene_builder_add_random_walk_sss_material(
     float ior,
     float roughness) {
     if (builder == nullptr) return 0u;
-    const psycles::compiler::DirectMaterialBuilder dmb;
+    const psycles::compiler::SurfaceBuilder builder;
     return commit_builder_material(
         builder,
-        dmb.build_random_walk_sss({
+        builder.build_random_walk_sss({
             .name = name != nullptr ? name : "RandomWalkSSS",
             .color = {r, g, b},
             .scale = scale,

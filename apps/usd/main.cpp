@@ -3,7 +3,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/sensors/projection.h>
-#include <psycles/compiler/graph/builders/direct.h>
+#include <psycles/compiler/graph/direct_builder.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/scene/compound_lens.h>

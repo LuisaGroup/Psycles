@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/core/math.h>
+#include <psycles/scene/scene.h>
 
 #include <string>
 
@@ -20,6 +20,12 @@ struct PrincipledVolumeParams {
     std::string density_attribute{"density"};
     std::string color_attribute{};
     std::string temperature_attribute{"temperature"};
+};
+
+class VolumeBuilder {
+public:
+    [[nodiscard]] scene::MaterialDesc build_principled_volume(
+        const PrincipledVolumeParams &params) const;
 };
 
 } // namespace psycles::compiler

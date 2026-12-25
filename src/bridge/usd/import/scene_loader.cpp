@@ -3,7 +3,7 @@
 #include "basis_curves.h"
 #include "camera_optics.h"
 
-#include <psycles/compiler/graph/builders/direct.h>
+#include <psycles/compiler/graph/direct_builder.h>
 #include <psycles/compiler/graph/usd_material_frontend.h>
 #include <psycles/io/image.h>
 

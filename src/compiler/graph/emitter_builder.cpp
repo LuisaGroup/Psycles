@@ -1,7 +1,9 @@
-#include <psycles/compiler/graph/builders/direct.h>
-#include "textures.h"
+#include <psycles/compiler/graph/emitter_builder.h>
+#include "texture_builder.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 
@@ -20,7 +22,7 @@ OutputRef background(ShaderGraph &graph, const BackgroundMaterialParams &params,
     static_cast<void>(graph.set_input(bg, "Color", SocketValue::color(params.color)));
     static_cast<void>(graph.set_input(bg, "Strength", SocketValue::floating(params.strength)));
     if (params.environment_image) {
-        const auto source = builders::environment_color(graph, params, prefix);
+        const auto source = textures::environment_color(graph, params, prefix);
         static_cast<void>(graph.connect(source, bg, "Color"));
     }
     return {.node = bg, .socket = "Closure"};
@@ -28,7 +30,7 @@ OutputRef background(ShaderGraph &graph, const BackgroundMaterialParams &params,
 
 } // namespace
 
-scene::MaterialDesc DirectMaterialBuilder::build_emissive(
+scene::MaterialDesc EmitterBuilder::build_emissive(
     const EmissiveMaterialParams &params) const {
     ShaderGraph graph;
     const auto em = graph.add_node(node_type::emission, "Emission");
@@ -43,14 +45,14 @@ scene::MaterialDesc DirectMaterialBuilder::build_emissive(
         .shader = std::move(graph)};
 }
 
-scene::MaterialDesc DirectMaterialBuilder::build_background(
+scene::MaterialDesc EmitterBuilder::build_background(
     const BackgroundMaterialParams &params) const {
     ShaderGraph graph;
     graph.set_root(ShaderDomain::surface, background(graph, params, ""));
     return scene::MaterialDesc{.name = params.name, .shader = std::move(graph)};
 }
 
-scene::MaterialDesc DirectMaterialBuilder::build_dual_background(
+scene::MaterialDesc EmitterBuilder::build_dual_background(
     const BackgroundMaterialParams &env_params,
     const BackgroundMaterialParams &cam_params) const {
     ShaderGraph graph;
@@ -68,6 +70,27 @@ scene::MaterialDesc DirectMaterialBuilder::build_dual_background(
     return scene::MaterialDesc{
         .name = env_params.name.empty() ? "DualWorld" : env_params.name,
         .shader = std::move(graph)};
+}
+
+scene::EmissionSampling resolve_emission_sampling(
+    scene::EmissionSampling authored,
+    Vec3f emission_estimate,
+    bool from_auto_conversion) noexcept {
+    using scene::EmissionSampling;
+    if (emission_estimate == Vec3f{}) {
+        return EmissionSampling::none;
+    }
+    if (authored != EmissionSampling::automatic) {
+        return authored;
+    }
+    const auto scale = from_auto_conversion ? 0.1f : 1.0f;
+    const auto importance = std::max({
+        std::abs(emission_estimate.x * scale),
+        std::abs(emission_estimate.y * scale),
+        std::abs(emission_estimate.z * scale)});
+    return importance > 0.5f
+               ? EmissionSampling::front_back
+               : EmissionSampling::none;
 }
 
 } // namespace psycles::compiler

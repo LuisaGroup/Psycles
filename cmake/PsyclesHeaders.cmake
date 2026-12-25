@@ -15,18 +15,14 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/bridge/usd/import/space.h
     include/psycles/bridge/usd/import/usda_parser.h
     include/psycles/compiler/graph/core_nodes.h
-    include/psycles/compiler/graph/builders/direct.h
-    include/psycles/compiler/graph/builders/emitters.h
-    include/psycles/compiler/graph/builders/surfaces.h
-    include/psycles/compiler/graph/builders/volumes.h
-    include/psycles/compiler/graph/emission_sampling.h
+    include/psycles/compiler/graph/direct_builder.h
+    include/psycles/compiler/graph/emitter_builder.h
     include/psycles/compiler/graph/hash.h
-    include/psycles/compiler/graph/nishita.h
-    include/psycles/compiler/graph/ocio_node.h
-    include/psycles/compiler/graph/scattering_options.h
     include/psycles/compiler/graph/shader_frontend.h
     include/psycles/compiler/graph/shader_program.h
+    include/psycles/compiler/graph/surface_builder.h
     include/psycles/compiler/graph/usd_material_frontend.h
+    include/psycles/compiler/graph/volume_builder.h
     include/psycles/compiler/osl/binding.h
     include/psycles/compiler/svm/attribute_request.h
     include/psycles/compiler/svm/bytecode.h
@@ -35,10 +31,12 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/svm/geometry_scene.h
     include/psycles/compiler/svm/hair.h
     include/psycles/compiler/svm/ir.h
+    include/psycles/compiler/svm/nishita.h
     include/psycles/compiler/svm/node_types.h
     include/psycles/compiler/svm/node_types_template.h
     include/psycles/compiler/svm/noise_usage.h
     include/psycles/compiler/svm/object_scene.h
+    include/psycles/compiler/svm/scattering_options.h
     include/psycles/compiler/svm/scene.h
     include/psycles/compiler/svm/types.h
     include/psycles/compiler/svm/volume_emission.h

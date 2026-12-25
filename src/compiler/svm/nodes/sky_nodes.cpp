@@ -8,7 +8,7 @@
 #include "mapping_nodes.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/nishita.h>
+#include <psycles/compiler/svm/nishita.h>
 
 #include <sky_hosek.h>
 

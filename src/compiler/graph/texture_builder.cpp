@@ -1,8 +1,8 @@
-#include "textures.h"
+#include "texture_builder.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 
-namespace psycles::compiler::builders {
+namespace psycles::compiler::textures {
 
 using scene::OutputRef;
 using scene::ShaderGraph;
@@ -102,4 +102,4 @@ OutputRef environment_color(
     return {.node = env, .socket = "Color"};
 }
 
-} // namespace psycles::compiler::builders
+} // namespace psycles::compiler::textures
