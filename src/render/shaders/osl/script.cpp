@@ -1013,7 +1013,7 @@ void eval_one_osl_script(const compiler::osl::ScriptBinding &script, Stack &stac
   }
 
   luisa::optional<Var<compiler::osl::ClosureList>> closures;
-  if (script.has_closure_output) {
+  if (script.closure_output) {
     closures.emplace();
     closures->count = 0u;
     arg_exprs.push_back(closures->expression());
@@ -1064,7 +1064,7 @@ void eval_one_osl_script(const compiler::osl::ScriptBinding &script, Stack &stac
     }
   }
 
-  if (script.has_closure_output && shader_type == SHADER_TYPE_SURFACE &&
+  if (script.closure_output && shader_type == SHADER_TYPE_SURFACE &&
       closures && compiled.emitted_closure_mask != 0ull &&
       compiled.max_emitted_closures != 0u) {
     $if(mix_weight != 0.0f) {
@@ -1096,7 +1096,7 @@ void node_osl_script(Cursor &cursor, Stack &stack,
 
   auto run_script = [&](const compiler::osl::ScriptBinding &script) noexcept {
     const Float mix_weight =
-        script.has_closure_output
+        script.closure_output
             ? stack_load_float_default(stack, mix_weight_offset, 1.0f)
             : Float{1.0f};
     eval_one_osl_script(script, stack, kernel_globals, transform_state,

@@ -167,6 +167,10 @@ struct GraphNode {
   [[nodiscard]] virtual TextureMapping *texture_mapping() noexcept;
   [[nodiscard]] virtual const TextureMapping *texture_mapping() const noexcept;
   [[nodiscard]] virtual std::uint32_t get_feature() const noexcept;
+  // A generic closure socket can feed more than one shader entry.
+  [[nodiscard]] virtual std::uint32_t closure_features(ShaderType) const noexcept {
+    return get_feature();
+  }
   [[nodiscard]] virtual ClosureType get_closure_type() const noexcept {
     return CLOSURE_NONE_ID;
   }

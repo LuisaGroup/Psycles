@@ -1,9 +1,11 @@
 #pragma once
 
 #include <psycles/compiler/svm/node_types.h>
+#include <psycles/compiler/svm/types.h>
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,7 +48,9 @@ struct AttrBinding {
 struct ScriptBinding {
   std::string script_name;
   std::string oso_bytecode;
-  bool has_closure_output{};
+  // Numeric-only scripts leave this empty. A shared graph can bind the
+  // same script separately for surface and volume evaluation.
+  std::optional<svm::ShaderType> closure_output;
   bool outputs_have_derivatives{};
   std::vector<ParamBinding> params;
   std::vector<AttrBinding> attributes;

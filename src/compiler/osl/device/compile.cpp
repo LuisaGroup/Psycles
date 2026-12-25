@@ -155,7 +155,7 @@ script_cache_key(const ScriptBinding &script) noexcept {
   std::ostringstream os;
   os << script.script_name.size() << ':' << script.script_name << '|'
      << script.oso_bytecode.size() << ':' << script.oso_bytecode << '|'
-     << (script.has_closure_output ? '1' : '0')
+     << (script.closure_output ? 1u + static_cast<unsigned>(*script.closure_output) : 0u)
      << (script.outputs_have_derivatives ? '1' : '0') << '|'
      << script.params.size() << ';';
   for (const auto &p : script.params) {
@@ -528,7 +528,7 @@ public:
       }
       _dyn_outputs.push_back(cpa);
     }
-    if (script.has_closure_output) {
+    if (script.closure_output) {
       _arg_closures =
           fn->create_reference_argument(Type::of<ClosureList>());
     }
@@ -1775,7 +1775,7 @@ protected:
       }
     }
   }
-  if (script.has_closure_output) {
+  if (script.closure_output) {
     for (const auto &sym : shader->symbols()) {
       if (sym->tag() == lc_osl::Symbol::Tag::SYM_OUTPUT_PARAM &&
           sym->is_root() && sym->type() != nullptr &&

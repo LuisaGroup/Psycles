@@ -74,7 +74,7 @@ end
     graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{emit, "Closure"});
     const auto compiled = compile(graph);
     const auto &scripts = compiled.table.osl_scripts;
-    require(scripts.size() == 1u && !scripts[0].has_closure_output &&
+    require(scripts.size() == 1u && !scripts[0].closure_output &&
             scripts[0].script_name == script.name && scripts[0].oso_bytecode == script.bytecode,
             "numeric script binding changed");
     const auto &params = scripts[0].params;
@@ -109,7 +109,9 @@ end
     graph.set_root(domain, scene::OutputRef{node, "Result"});
     const auto compiled = compile(graph);
     const auto &scripts = compiled.table.osl_scripts;
-    require(scripts.size() == 1u && scripts.front().has_closure_output,
+    require(scripts.size() == 1u && scripts.front().closure_output ==
+                (domain == scene::ShaderDomain::surface ? compiler::svm::SHADER_TYPE_SURFACE
+                                                        : compiler::svm::SHADER_TYPE_VOLUME),
             "missing closure binding");
     const auto other = domain == scene::ShaderDomain::surface
                          ? scene::ShaderDomain::volume : scene::ShaderDomain::surface;
@@ -124,8 +126,16 @@ end
     } else {
         // Generic Shader sockets can carry emission on either material root.
         require(rerouted.ok(), "emission lost its legal volume destination");
-        require(compile(graph).table.osl_scripts.size() == 1u,
+        const auto volume = compile(graph);
+        require(volume.table.osl_scripts.size() == 1u &&
+                    volume.table.osl_scripts[0].closure_output == compiler::svm::SHADER_TYPE_VOLUME,
                 "generic emission vanished during volume optimization");
+        graph.set_root(domain, scene::OutputRef{node, "Result"});
+        const auto shared = compile(graph);
+        const auto &entries = shared.table.osl_scripts;
+        require(entries.size() == 2u && entries[0].closure_output != entries[1].closure_output &&
+                    entries[0].closure_output && entries[1].closure_output,
+                "shared emission needs separate bindings for each entry");
     }
 }
 

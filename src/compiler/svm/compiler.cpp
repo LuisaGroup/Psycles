@@ -1277,10 +1277,11 @@ private:
 
   [[nodiscard]] bool generate_closure_node(GraphNode *node,
                                            CompilerState *state) {
-    const auto feature = node->get_feature();
+    const auto feature = node->closure_features(_current_type);
     if ((state->node_feature_mask & feature) != feature) {
       return true;
     }
+    _metadata.kernel_features |= feature;
     const auto film_bearing_closure =
         node->type == node_type::principled_bsdf ||
         node->type == node_type::glass_bsdf ||

@@ -419,7 +419,7 @@ public:
   [[nodiscard]] std::uint32_t get_feature() const noexcept override {
     std::uint32_t features = 0u;
     if (boolean_property(this, "HasClosureOutput")) {
-      features |= kernel_feature_node_bsdf | kernel_feature_node_emission;
+      features |= kernel_feature_node_emission;
     }
     const auto oso = string_property(this, "Bytecode");
     if (oso && !oso->empty()) {
@@ -429,6 +429,11 @@ public:
       }
     }
     return features;
+  }
+
+  [[nodiscard]] std::uint32_t closure_features(ShaderType entry) const noexcept override {
+    return get_feature() | (entry == SHADER_TYPE_VOLUME ? kernel_feature_node_volume
+                                                       : kernel_feature_node_bsdf);
   }
 
   void attributes(const GraphAttributeContext &context,
@@ -462,7 +467,9 @@ public:
     binding.script_name =
         std::string{string_property(this, "ScriptName").value_or("osl_script")};
     binding.oso_bytecode = std::string{*oso};
-    binding.has_closure_output = has_closure_output;
+    if (has_closure_output) {
+      binding.closure_output = compiler.output_type();
+    }
     binding.outputs_have_derivatives =
         (compiler.output_type() != SHADER_TYPE_VOLUME) &&
         outputs_have_derivatives();
