@@ -5,6 +5,7 @@
 #include "../../schedule/memory/buffer_plan.h"
 #include "../../schedule/queues/subpath.h"
 #include "../../schedule/sample_waves.h"
+#include "../../schedule/subpath_policy.h"
 
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/memory/render_memory.h>
@@ -20,24 +21,32 @@ struct Shape {
   scheduler::SampleWaves waves;
   std::uint32_t depth;
   bool scalar;
+  bool staged;
   bool subsurface;
   bool l1;
 
   [[nodiscard]] static Shape for_render(const RenderMemoryRequest &r) noexcept {
+    const bool cpu = platform::execution_policy(r.device).is_scalar_cpu();
     return {{r.pixels, r.samples ? r.samples : lane_limit, lane_limit},
             std::clamp(r.max_bounces, 1u, kGdptMaxDepth),
-            platform::execution_policy(r.device).is_scalar_cpu(),
+            cpu, !cpu && scheduler::uses_staged_subpath(r.scheduler),
             r.has_subsurface, r.integrator.gdpt_reconstruct_mode == kGdptReconL1};
   }
 
   [[nodiscard]] std::uint32_t stride() const noexcept { return depth + 1u; }
   [[nodiscard]] std::uint32_t base() const noexcept { return waves.capacity(); }
   [[nodiscard]] std::uint32_t shifts() const noexcept { return base() * kGdptNeighborCount; }
+  [[nodiscard]] static constexpr std::uint32_t base_slots(bool sss) noexcept {
+    return sss ? 2u : 1u;
+  }
+  [[nodiscard]] static constexpr std::uint32_t shift_slots(bool sss) noexcept {
+    return sss ? 3u : 2u;
+  }
   [[nodiscard]] std::uint32_t base_shadows() const noexcept {
-    return base() * (subsurface ? 2u : 1u);
+    return base() * base_slots(subsurface);
   }
   [[nodiscard]] std::uint32_t gradient_shadows() const noexcept {
-    return shifts() * (subsurface ? 3u : 2u);
+    return shifts() * shift_slots(subsurface);
   }
 };
 
@@ -91,23 +100,27 @@ private:
     const std::size_t base = shape.base();
     const auto records = base * shape.stride();
     const auto shifts = shape.shifts();
-    request(s.counters, 5u);
     request(s.base_recs, records);
     request(s.base_nee_replay_rgb, records * 3u);
     request(s.base_sss_nee_rgb, shape.subsurface ? records * 3u : 3u);
-    request(s.base_walks, base);
     request(s.rc_recs, base);
     request(s.base_rc_nee_vis, base);
     request(s.rc_L_deeper, base * 3u);
     request(s.rc_base_C_deeper, base * 3u);
-    request(s.shift_walks, shifts);
-    scheduler::visit_subpath_queues(s.closest, shifts, request);
     request(s.base_shadows, shape.base_shadows());
     request(s.grad_shadows, shape.gradient_shadows());
     request(s.rc_vis_items, shifts);
-    request(s.rc_vis_passed, shifts);
-    request(s.base_sss_items, shape.subsurface ? base : 1u);
     request(s.shift_sss_items, shape.subsurface ? shifts : 1u);
+    // Base and shift launches never overlap. Staged walks share the
+    // larger subsurface scratch and keep their successor in the frame.
+    if (!shape.staged) {
+      request(s.counters, 5u);
+      request(s.base_walks, base);
+      request(s.shift_walks, shifts);
+      scheduler::visit_subpath_queues(s.closest, shifts, request);
+      request(s.rc_vis_passed, shifts);
+      request(s.base_sss_items, shape.subsurface ? base : 1u);
+    }
   }
 };
 

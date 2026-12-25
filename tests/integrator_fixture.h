@@ -26,12 +26,13 @@ namespace psycles::test_support {
     std::uint32_t spp,
     std::uint32_t max_bounces,
     std::vector<float> &out_pixels,
-    std::uint32_t batch_size = 0u) {
+    std::uint32_t batch_size = 0u,
+    std::uint32_t frame_capacity = 4096u) {
   render::Engine renderer{
       luisa::compute::Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
-       .wavefront_frame_capacity = 4096u}};
+       .wavefront_frame_capacity = frame_capacity}};
   scene::RenderSettings settings{.full_extent = {width, height},
                              .seed = 42u,
                              .pixel_filter = scene::PixelFilter::box,

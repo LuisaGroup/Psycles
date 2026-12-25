@@ -2,6 +2,7 @@
 
 #include "../memory/subpath_frames.h"
 #include "../stage_policy.h"
+#include "../subpath_policy.h"
 #include "../transitions.h"
 #include "../wavefront_config.h"
 #include "frame_io.h"
@@ -17,11 +18,6 @@
 #include <utility>
 
 namespace psycles::render::detail::scheduler {
-
-// Keep memory admission and recording on the same scheduler selection.
-[[nodiscard]] constexpr bool uses_staged_subpath(PathScheduler scheduler) noexcept {
-  return scheduler == PathScheduler::wavefront_staged;
-}
 
 // A logical lane runs the same recorder in both modes. The caller decides
 // phase boundaries and retains all payload buffers until this stream drains.

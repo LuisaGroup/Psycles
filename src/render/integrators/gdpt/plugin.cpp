@@ -9,6 +9,7 @@
 #include "base.h"
 #include "shift.h"
 #include "queued.h"
+#include "program.h"
 #include "types.h"
 
 #include "reconnection.h"
@@ -27,8 +28,6 @@ namespace {
 
 using namespace bidir;
 using namespace gdpt;
-using luisa::compute::isinf;
-using luisa::compute::isnan;
 
 class GdptRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
@@ -42,7 +41,26 @@ public:
         _scheduler{exec_cfg.scheduler},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
-        _light_meta{build_bidir_light_meta(*config.scene)} {}
+        _light_meta{build_bidir_light_meta(*config.scene)} {
+    prepare_resident_subpath(config, exec_cfg);
+    const bool scalar = platform::execution_policy(_scene->device).is_scalar_cpu();
+    const bool staged = !scalar && scheduler::uses_staged_subpath(_scheduler);
+    const bool has_sss = _scene->subsurface_accel.has_value();
+    _tracer.initialize(_scene, _enable_cache, (scalar || staged)
+        ? BidirWavefrontTracer::Tasks::clear_only : BidirWavefrontTracer::Tasks::all);
+    _poisson.initialize(_scene->device, _enable_cache);
+    // Depth and record stride are dispatch arguments in all three modes.
+    if (scalar) {
+      const ShaderOption opt{.enable_cache = _enable_cache};
+      _cpu_mega_k = gdpt_compile_cpu_megakernel(
+          _scene, _camera_projection, _light_meta, has_sss, opt);
+    } else if (staged) {
+      _program.emplace();
+      gdpt::compile_walks(*_program, exec_cfg, _scene, _camera_projection, _light_meta, has_sss);
+    } else {
+      compile_queued(has_sss);
+    }
+  }
 
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
@@ -68,8 +86,6 @@ public:
         _scene->device, _int_cfg, pixel_count, _scheduler,
         total_samples, dispatch.parameters.max_bounces, has_sss});
     auto &b = _buffers;
-    _tracer.initialize(_scene, _enable_cache);
-    _poisson.initialize(_scene->device, _enable_cache);
     const bool grew = b.reserve(_scene->device, shape);
     if (is_first_batch || grew || _accum_samples == 0u) {
       _tracer.clear_f32(stream, b.primal, pixel_count * 3u);
@@ -79,17 +95,12 @@ public:
     }
 
     if (shape.scalar) {
-      if (!_cpu_mega_k) {
-        const ShaderOption opt{.enable_cache = _enable_cache};
-        _cpu_mega_k = gdpt_compile_cpu_megakernel(
-            _scene, _camera_projection, _light_meta, has_sss, opt);
-      }
       stream << (*_cpu_mega_k)(b.primal, b.gx, b.gy, dispatch.parameters, cam_params,
                                pixel_count, dispatch.sample_first, total_samples,
                                shape.depth, tau_r, d_min)
                     .dispatch(pixel_count);
     } else {
-      render_queued(stream, dispatch, shape, cam_params, tau_r, d_min);
+      render_waves(stream, dispatch, shape, cam_params, tau_r, d_min);
     }
 
     // Reconstruction consumes every base and offset. It cannot run until
@@ -101,7 +112,7 @@ public:
   }
 
 private:
-  void render_queued(Stream &stream, const PathKernelDispatch &dispatch,
+  void render_waves(Stream &stream, const PathKernelDispatch &dispatch,
                      const gdpt::Shape &shape, const BidirCameraParams &cam_params,
                      float tau_r, float d_min) {
     const auto &waves = shape.waves;
@@ -114,11 +125,6 @@ private:
     const auto rc_vis_cap = alloc_shift;
     const bool has_sss = shape.subsurface;
     auto &b = _buffers;
-    ensure_kernels(max_depth, stride_d, has_sss);
-    const scheduler::ImmediateWavefront traversal{
-        stream, _tracer, b.closest.active_a, b.closest.active_b,
-        b.closest.trace_rays, b.closest.trace_hits, b.counters};
-
     waves.record(dispatch.sample_first, [&](scheduler::SampleWaves::Wave wave) {
         const auto [sample_first, p_off, p_cnt, num_base] = wave;
         const std::uint32_t num_shift = num_base * kGdptNeighborCount;
@@ -134,6 +140,23 @@ private:
         _tracer.clear_f32(stream, b.rc_L_deeper, num_base * 3u);
         _tracer.clear_f32(stream, b.rc_base_C_deeper, num_base * 3u);
 
+        if (_program) {
+          const auto launch = [&](std::uint32_t count, std::uint32_t shifted) {
+            _program->dispatch(stream, count, b.primal, b.gx, b.gy, b.base_recs,
+                               b.base_nee_replay_rgb, b.base_sss_nee_rgb, b.rc_recs,
+                               b.base_rc_nee_vis, b.rc_L_deeper, b.rc_base_C_deeper,
+                               b.base_shadows, b.grad_shadows, b.rc_vis_items, b.shift_sss_items,
+                               dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
+                               num_base, max_depth, tau_r, d_min, shifted);
+          };
+          launch(num_base, 0u);
+          launch(num_shift, 1u);
+          return;
+        }
+
+        const scheduler::ImmediateWavefront traversal{
+            stream, _tracer, b.closest.active_a, b.closest.active_b,
+            b.closest.trace_rays, b.closest.trace_hits, b.counters};
         // Phase 1: Base path wavefront
         _tracer.clear_u32(stream, b.counters, 5u);
         stream << (*_base_init_k)(b.base_walks, b.base_recs, b.rc_recs,
@@ -217,12 +240,7 @@ private:
     });
   }
 
-  void ensure_kernels(std::uint32_t max_depth, std::uint32_t stride_d, bool has_sss) {
-    if (_rc_eval_xk_k && _compiled_stride_d == stride_d && (!has_sss || _shift_sss_k)) {
-      return;
-    }
-    _compiled_stride_d = stride_d;
-    (void)max_depth;
+  void compile_queued(bool has_sss) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
@@ -512,7 +530,7 @@ private:
   GdptPoissonSolver _poisson;
 
   std::uint32_t _accum_samples{0u};
-  std::uint32_t _compiled_stride_d{0u};
+  std::optional<gdpt::WalkProgram> _program;
 
   gdpt::Buffers _buffers;
 
@@ -586,10 +604,27 @@ private:
   std::optional<GdptCpuMegaShader> _cpu_mega_k;
 };
 
+class GdptPlugin final : public RunnerPlugin<GdptRunner>, public BoundedWavefrontProvider {
+public:
+  [[nodiscard]] bool uses_wavefront_frames(const RenderMemoryRequest &request) const noexcept override {
+    return gdpt::Shape::for_render(request).staged;
+  }
+
+  [[nodiscard]] std::uint32_t wavefront_lane_limit(
+      const scene::IntegratorConfig &) const noexcept override {
+    return gdpt::Shape::lane_limit * kGdptNeighborCount;
+  }
+
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return gdpt::Buffers::cold_plan(request);
+  }
+};
+
 } // namespace
 
 std::shared_ptr<const IntegratorPlugin> make_gdpt_integrator_plugin() noexcept {
-  return std::make_shared<QueuedRunnerPlugin<GdptRunner, gdpt::Buffers>>();
+  return std::make_shared<GdptPlugin>();
 }
 
 } // namespace psycles::render::detail

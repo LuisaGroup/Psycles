@@ -371,6 +371,63 @@ void write_signed_grad_ppm(const std::string &path,
   return count > 0u ? std::sqrt(sum_sq / static_cast<double>(count * 3u)) : 0.0;
 }
 
+[[nodiscard]] c::SceneSnapshot make_subsurface_box() {
+  auto scene = make_empty_cornell_box();
+  scene.materials.emplace(
+      c::MaterialId{11u},
+      c::MaterialDesc{.name = "JadeSSS",
+                      .shader = principled_sss_graph(
+                          {0.25f, 0.75f, 0.50f}, 1.0f, 0.15f, {0.35f, 1.0f, 0.55f}, 0.6f, 0.05f),
+                      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+  const std::uint32_t gid = 30u;
+  scene.geometries.emplace(
+      c::GeometryId{gid},
+      make_smooth_sphere({0.0f, 0.50f, -0.1f}, 0.45f, 18u, 28u, c::MaterialId{11u}));
+  scene.instances.emplace(
+      c::InstanceId{gid},
+      c::InstanceDesc{.geometry = c::GeometryId{gid},
+                      .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 6u}});
+  return scene;
+}
+
+// Use the original explicit wavefront on device and the scalar walk on
+// CPU. A result with the right average but the wrong neighbor still fails.
+[[nodiscard]] bool check_subpaths(Device &device, b::Engine &compiler) {
+  constexpr std::uint32_t w = 17u, h = 11u, spp = 9u;
+  for (const bool subsurface : {false, true}) {
+    const auto scene = subsurface ? make_subsurface_box() : make_cornell_box(true);
+    const auto compiled = compiler.compile_scene(scene);
+    if (!compiled.ok()) { return false; }
+    // Primal, both signed gradients and both reconstruction modes.
+    for (const auto mode : {2u, 3u, 4u, 0u, 1u}) {
+      const c::IntegratorConfig cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = mode,
+                                    .gdpt_reconstruct_iters = 24u};
+      std::vector<float> reference, staged;
+      if (!render_with(kTestScheduler, device, *compiled.scene, cfg, w, h, spp, 5u, reference) ||
+          !render_with(b::PathScheduler::wavefront_staged, device, *compiled.scene,
+                       cfg, w, h, spp, 5u, staged, 4u, 64u)) {
+        return false;
+      }
+      float maximum = 0.0f;
+      double energy = 0.0;
+      for (std::size_t i = 0; i < reference.size(); ++i) {
+        if (i % 4u != 3u) { energy += std::abs(reference[i]); }
+        const float error = std::abs(reference[i] - staged[i]);
+        maximum = std::max(maximum, error);
+        if (error > 2.e-5f * std::max(1.0f, std::abs(reference[i]))) {
+          std::cerr << "GDPT mode=" << mode << " sss=" << subsurface << " component=" << i
+                    << " expected=" << reference[i] << " staged=" << staged[i] << '\n';
+          return false;
+        }
+      }
+      if (!(energy > 0.0)) { return false; }
+      std::cout << "GDPT mode=" << mode << " sss=" << subsurface
+                << " maximum absolute difference=" << maximum << '\n';
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -415,6 +472,10 @@ int main(int argc, char **argv) {
   b::Engine compiler_backend{
       Device{device.impl_shared()},
       {.next_event_estimation = true, .scheduler = b::PathScheduler::megakernel}};
+
+  if (argc > 2 && std::string{argv[2]} == "--subpaths") {
+    return check_subpaths(device, compiler_backend) ? 0 : 50;
+  }
 
   // Test 2: Diffuse Cornell box unbiasedness + variance reduction (L2 & L1 vs primal-only)
   {
@@ -697,22 +758,7 @@ int main(int argc, char **argv) {
 
   // Test 7: BSSRDF random walk (JadeMat equivalent)
   {
-    auto scene = make_empty_cornell_box();
-    scene.materials.emplace(
-        c::MaterialId{11u},
-        c::MaterialDesc{.name = "JadeSSS",
-                        .shader = principled_sss_graph(
-                            {0.25f, 0.75f, 0.50f}, 1.0f, 0.15f, {0.35f, 1.0f, 0.55f}, 0.6f, 0.05f),
-                        .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
-    const std::uint32_t gid = 30u;
-    scene.geometries.emplace(
-        c::GeometryId{gid},
-        make_smooth_sphere({0.0f, 0.50f, -0.1f}, 0.45f, 18u, 28u, c::MaterialId{11u}));
-    scene.instances.emplace(
-        c::InstanceId{gid},
-        c::InstanceDesc{.geometry = c::GeometryId{gid},
-                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 6u}});
-
+    const auto scene = make_subsurface_box();
     const auto compiled = compiler_backend.compile_scene(scene);
     if (!compiled.ok()) {
       for (const auto &d : compiled.diagnostics) {

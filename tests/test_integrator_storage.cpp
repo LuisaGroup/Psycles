@@ -57,7 +57,15 @@ void check_gdpt(Device &device) {
   const auto first = gdpt::Shape::for_render(a);
   const auto cold = impl::plan_integrator_memory(a);
   constexpr std::uint64_t rgb_bytes = 13u * 3u * sizeof(float);
-  require(!impl::uses_wavefront_frames(a), "GDPT charged for shared frames");
+  require(first.staged == !first.scalar && impl::uses_wavefront_frames(a) == first.staged,
+          "Only staged GDPT owns shared frames");
+  require(impl::planned_wavefront_frames(a, 1u << 20u) ==
+              (first.staged ? gdpt::Shape::lane_limit * gdpt::kGdptNeighborCount : 0u) &&
+              impl::planned_wavefront_frames(a, 37u) == (first.staged ? 37u : 0u),
+          "GDPT exceeded either physical capacity or its largest logical launch");
+  auto queued_request = a;
+  queued_request.scheduler = PathScheduler::wavefront;
+  require(!impl::uses_wavefront_frames(queued_request), "GDPT charged reference queues for Coro frames");
   require(first.base() == 26u && first.shifts() == 104u && first.stride() == 5u &&
               first.base_shadows() == 26u && first.gradient_shadows() == 208u, "GDPT lane counts");
   require(!cold.current && cold.peak() == cold.retained && cold.additional >= 7u * rgb_bytes,
@@ -72,8 +80,17 @@ void check_gdpt(Device &device) {
             "scalar GDPT reserved GPU queues");
   } else {
     require(storage.base_recs.size() == 130u && storage.base_sss_nee_rgb.size() == 3u &&
-                storage.closest.trace_hits.size() == first.shifts() &&
-                storage.grad_shadows.size() == first.gradient_shadows(), "GDPT queue sizes");
+                storage.grad_shadows.size() == first.gradient_shadows() &&
+                !storage.counters && !storage.closest.trace_hits && !storage.closest.active_a &&
+                !storage.base_walks && !storage.shift_walks && !storage.rc_vis_passed,
+            "staged GDPT reserved redundant walk or intersection buffers");
+    gdpt::Buffers reference;
+    const auto queued = gdpt::Shape::for_render(queued_request);
+    const auto budget = impl::plan_integrator_memory(queued_request);
+    require(!queued.staged && budget.peak() > cold.peak() && reference.reserve(device, queued) &&
+                reference.closest.trace_hits.size() == first.shifts() &&
+                reference.shift_walks.size() == first.shifts() &&
+                reference.plan(queued).current == budget.peak(), "GDPT reference queue sizes");
   }
 
   cfg.gdpt_reconstruct_mode = gdpt::kGdptReconL1;
@@ -88,7 +105,7 @@ void check_gdpt(Device &device) {
               grow.retained == impl::plan_integrator_memory(b).peak(), "GDPT growth budget");
   require(storage.reserve(device, large), "GDPT growth");
   require(storage.reconstruction.wp.size() == 17u &&
-              (large.scalar || (storage.base_sss_items.size() == 68u &&
+              (large.scalar || (!storage.base_sss_items &&
                                 storage.shift_sss_items.size() == 272u &&
                                 storage.base_sss_nee_rgb.size() == 68u * 7u * 3u)),
           "GDPT L1 and subsurface storage");

@@ -25,14 +25,15 @@ template<typename Start, typename Intersect, typename Shade>
 void record_subpath_walk(PathCoroutineCutPolicy cuts,
                          luisa::compute::UInt first_depth,
                          luisa::compute::UInt end_depth,
-                         Start &&start, Intersect &&intersect, Shade &&shade) noexcept {
+                         Start &&start, Intersect &&intersect, Shade &&shade,
+                         const char *queue = path_transition::intersect_closest) noexcept {
   using namespace luisa::compute;
   Bool active = false;
   const auto emit = [&]() noexcept { active = true; };
   start(emit);
   UInt depth = first_depth;
   $while(active & (depth < end_depth)) {
-    const auto hit = record_intersection(cuts, path_transition::intersect_closest, intersect);
+    const auto hit = record_intersection(cuts, queue, intersect);
     active = false;
     shade(depth, hit, emit);
     depth += 1u;

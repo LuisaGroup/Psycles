@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include "base.h"
+#include "shift.h"
+#include "buffers.h"
+#include "../../schedule/coro/subpath_program.h"
+#include "../../schedule/coro/subpath_walk.h"
+#include "../../schedule/coro/lane_tasks.h"
+
+namespace psycles::render::detail::gdpt {
+
+// Both phases use one physical frame pool. The base launch publishes the
+// replay records consumed by four independent neighbor lanes in the next
+// launch. These records must survive frame reuse and queue compaction.
+using WalkProgram = scheduler::SubpathProgram<
+    Buffer<float>, Buffer<float>, Buffer<float>,
+    Buffer<GdptBaseBounceRecGpu>, Buffer<float>, Buffer<float>,
+    Buffer<GdptReconnectRecGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
+    Buffer<GdptBaseShadowItemGpu>, Buffer<GdptGradShadowItemGpu>,
+    Buffer<GdptRcVisItemGpu>, Buffer<GdptSssWalkItemGpu>,
+    RenderKernelParameters, bidir::BidirCameraParams,
+    luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint, float, float, luisa::uint>;
+
+inline void compile_walks(
+    WalkProgram &program, const PathKernelExecutorConfig &execution,
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
+    const bidir::BidirLightMeta &light_meta, bool has_sss) {
+  using namespace path_transition;
+  program.compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
+    return [scene, proj, light_meta, has_sss, cuts](
+               BufferFloat primal, BufferFloat gx, BufferFloat gy,
+               BufferVar<GdptBaseBounceRecGpu> recs,
+               BufferFloat nee, BufferFloat sss_nee,
+               BufferVar<GdptReconnectRecGpu> rc, BufferUInt rc_vis,
+               BufferFloat deeper, BufferFloat base_deeper,
+               BufferVar<GdptBaseShadowItemGpu> base_shadows,
+               BufferVar<GdptGradShadowItemGpu> gradient_shadows,
+               BufferVar<GdptRcVisItemGpu> connections,
+               BufferVar<GdptSssWalkItemGpu> scatter,
+               Var<RenderKernelParameters> params, Var<bidir::BidirCameraParams> cam,
+               UInt p_off, UInt p_cnt, UInt sample_first, UInt num_base,
+               UInt max_d, Float tau_r, Float d_min, UInt shifted) noexcept {
+      const UInt lane = dispatch_id().x;
+      const UInt stride = max_d + 1u;
+      $if(shifted == 0u) {
+        $if(lane >= num_base) { $return(); };
+        Var<GdptBaseWalkGpu> walk{};
+        scheduler::record_subpath_walk(
+            cuts, 0u, stride,
+            [&](const auto &emit) {
+              start_base(params, cam, p_off, p_cnt, sample_first, recs, rc, lane, stride,
+                         [&](const auto &start) { walk = start; emit(); });
+            },
+            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, 0u)); },
+            [&](UInt depth, const auto &hit, const auto &emit) {
+              scheduler::LaneTasks shadows{base_shadows, lane, num_base, Shape::base_slots(has_sss)};
+              const auto shadow = [&](const auto &item) { shadows.append(item); };
+              Bool pending = false;
+              step_base(scene, proj, light_meta, params, recs, rc, deeper, base_deeper,
+                        primal, walk, hit, lane, depth, stride, max_d, tau_r, d_min, has_sss,
+                        [&](const auto &) { emit(); }, shadow,
+                        [&](const auto &item) { scatter.write(lane, item); pending = true; });
+
+              // Never suspend with a material closure pool live. The optional
+              // exit may add a second shadow for this same bounce.
+              if (has_sss) {
+                $if(pending) {
+                  maybe_suspend(cuts, gdpt_base_subsurface);
+                  scatter_base(scene, proj, light_meta, params, scatter.read(lane),
+                               [&](const auto &next) { walk = next; emit(); }, shadow);
+                };
+              }
+              shadows.drain(cuts, gdpt_base_shadow, [&](const auto &task) {
+                resolve_base_shadow(scene, task, primal, nee, sss_nee, rc_vis, deeper, base_deeper, stride);
+              });
+            }, gdpt_base_closest);
+      }
+      $else {
+        const UInt num_shift = num_base * kGdptNeighborCount;
+        $if(lane >= num_shift) { $return(); };
+        Var<GdptShiftWalkGpu> walk{};
+        scheduler::record_subpath_walk(
+            cuts, 0u, stride,
+            [&](const auto &emit) {
+              start_shift(params, cam, p_off, p_cnt, sample_first, lane, num_base,
+                          [&](const auto &start) { walk = start; emit(); });
+            },
+            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, 0u)); },
+            [&](UInt depth, const auto &hit, const auto &emit) {
+              scheduler::LaneTasks shadows{gradient_shadows, lane, num_shift, Shape::shift_slots(has_sss)};
+              const auto shadow = [&](const auto &item) { shadows.append(item); };
+              const auto advance = [&](const auto &next) { walk = next; emit(); };
+              Bool pending = false;
+              Bool reconnect = false;
+              step_shift(scene, proj, light_meta, params, recs, nee, sss_nee, rc, rc_vis,
+                         base_deeper, gx, gy, walk, hit, lane, depth, stride, max_d,
+                         tau_r, d_min, has_sss, advance, shadow,
+                         [&](const auto &item) { scatter.write(lane, item); pending = true; },
+                         [&](const auto &item) { connections.write(lane, item); reconnect = true; });
+              if (has_sss) {
+                $if(pending) {
+                  maybe_suspend(cuts, gdpt_shift_subsurface);
+                  scatter_shift(scene, proj, light_meta, params, recs, nee, sss_nee, rc, rc_vis,
+                                base_deeper, gx, gy, scatter.read(lane), stride, advance, shadow);
+                };
+              }
+              shadows.drain(cuts, gdpt_shift_shadow, [&](const auto &task) {
+                resolve_shift_shadow(scene, task, gx, gy);
+              });
+              $if(reconnect) {
+                maybe_suspend(cuts, gdpt_reconnect_visibility);
+                Bool visible = false;
+                check_reconnection(scene, connections.read(lane), rc, rc_vis, base_deeper,
+                                   gx, gy, [&] { visible = true; });
+                $if(visible) {
+                  maybe_suspend(cuts, gdpt_reconnect_surface);
+                  evaluate_reconnection(scene, proj, params, connections.read(lane), rc,
+                                        rc_vis, deeper, base_deeper, gx, gy, tau_r);
+                };
+              };
+            }, gdpt_shift_closest);
+      };
+    };
+  }, "gdpt_subpaths", execution, {gdpt_base_closest, gdpt_shift_closest});
+}
+
+} // namespace psycles::render::detail::gdpt

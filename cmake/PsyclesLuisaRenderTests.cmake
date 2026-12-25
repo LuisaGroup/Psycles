@@ -307,6 +307,9 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_gdpt_${_backend})
+        add_test(NAME psycles.gdpt_subpaths_${_backend}
+            COMMAND psycles_luisa_gdpt_tests ${_backend} --subpaths)
+        set_tests_properties(psycles.gdpt_subpaths_${_backend} PROPERTIES TIMEOUT 900)
         add_test(NAME psycles.gdpt_samples_${_backend}
             COMMAND psycles_luisa_gdpt_tests ${_backend} --independent-samples)
         set_tests_properties(psycles.gdpt_samples_${_backend} PROPERTIES TIMEOUT 300)
