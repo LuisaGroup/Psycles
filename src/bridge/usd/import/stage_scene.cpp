@@ -1,4 +1,5 @@
 #include "stage_access.h"
+#include <psycles/io/lens_prescription.h>
 
 #ifdef PSYCLES_HAS_OPENUSD
 
@@ -169,7 +170,7 @@ void apply_usd_lux_color_temperature(
     const float width = gate_width * mm, height = gate_height * mm;
     const float distance = focus * space.meters_per_unit;
     try {
-        auto lens = std::make_shared<scene::CompoundLens>(io::load_pbrt_lens(
+        auto lens = std::make_shared<scene::CompoundLens>(io::load_lens_prescription(
             io::image_path_from_utf8(asset.GetResolvedPath()), std::hypot(width, height), distance, diameter,
             std::span<const float>{abbe.cdata(), abbe.size()}));
         if (!lens->valid()) { return error("invalid calibrated prescription"); }
@@ -178,7 +179,7 @@ void apply_usd_lux_color_temperature(
         camera.horizontal_field_of_view = 2.f * std::atan(.5f * width / focal);
         camera.field_of_view = 2.f * std::atan(.5f * height / focal);
         camera.focal_distance = distance;
-        camera.aperture_radius = lens->surfaces.back().opening;
+        camera.aperture_radius = lens->aperture_extent();
         camera.model.kind = scene::CameraModelKind::compound_lens;
         camera.model.compound_lens = std::move(lens);
     } catch (const std::runtime_error &e) {
@@ -261,6 +262,9 @@ void apply_usd_lux_color_temperature(
             const auto &x = a.model.compound_lens;
             const auto &y = b.model.compound_lens;
             if (x == y) { return true; }
+            if (x && y && (x->program || y->program)) {
+                return x->program && y->program && *x->program == *y->program;
+            }
             // Pupil proposals are deterministic functions of this calibrated geometry.
             return x && y && x->film_diagonal == y->film_diagonal &&
                 x->effective_focal_length == y->effective_focal_length && x->dispersion == y->dispersion &&

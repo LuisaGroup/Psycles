@@ -1,0 +1,5 @@
+psycles-optics 1 physical
+# fit ignored.pfit
+proposal missing-plane.pfit# resolved against the lens directory
+sphere 0 -44 23 air -
+stop 7 17

@@ -171,7 +171,7 @@ void Import::build_camera() {
         cam.sensor_fit = CameraSensorFit::vertical;
         cam.field_of_view = 2.f*std::atan(.5f*h/lens->effective_focal_length);
         cam.horizontal_field_of_view = 2.f*std::atan(.5f*h*aspect/lens->effective_focal_length);
-        cam.aperture_radius = lens->surfaces.back().opening;
+        cam.aperture_radius = lens->aperture_extent();
         cam.near_clip = 1.e-6f;
         cam.far_clip = 1.e20f;
         check(p,"Camera realistic");

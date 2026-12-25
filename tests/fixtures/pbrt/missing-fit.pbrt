@@ -1,0 +1,3 @@
+Camera "realistic" "string lensfile" ["../optics/missing-fit.lensx"]
+WorldBegin
+LightSource "infinite" "rgb L" [1 1 1]

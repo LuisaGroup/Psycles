@@ -6,6 +6,7 @@
 #include "../common/memory_telemetry.h"
 #include <psycles/io/post_process.h>
 #include <psycles/render/sensors/response.h>
+#include <psycles/scene/compound_lens.h>
 #include <psycles/render/schedule/renderer.h>
 #include "../common/batch_film.h"
 #ifdef PSYCLES_WITH_OPENIMAGEIO
@@ -520,6 +521,16 @@ void render_scene(const char *program,Options &o,const PbrtFilmSettings &f,
         settings.passes.push_back({.kind=PassKind::albedo,.name="Albedo",.channels=3u});
     }
     const auto &camera=scene.cameras.at(*scene.active_camera);
+    if (const auto &lens = camera.model.compound_lens; lens && lens->program) {
+        if (lens->needs_wavelength() && o.spectrum == "rgb") {
+            throw std::runtime_error("a wavelength-dependent lens requires --spectrum xyz3 or hero4");
+        }
+        const auto &key = lens->program->key;
+        std::cout << "PBRT optical prescription layout=" << key.version
+                  << " surfaces=" << key.shapes.size() << " modes=" << key.modes.size()
+                  << " pupil_guide=" << key.guided
+                  << " packet_attenuation=" << key.packet_attenuation << '\n';
+    }
     if (camera.motion.empty()) {
         m.pbrt_camera_to_world=camera.transform;
         for (unsigned i=8;i<11;++i) { m.pbrt_camera_to_world->elements[i]*=-1.f; }
