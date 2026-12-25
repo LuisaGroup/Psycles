@@ -158,10 +158,11 @@ also checks private headers, public ownership and application include paths.
    bounce offset with zero hash across pixels. The projective bidirectional sensor
    has no pupil model.
    Perspective supports projection in both directions. Orthographic currently
-   generates rays only. A future optical instance must declare reverse support,
-   consume the wavelength selected by the spectrum instance and return sensor
-   weights and rejection consistently. Do not silently substitute perspective
-   for an exact lens or polynomial fit.
+   generates rays only. The [optical lens bench](../tools/optics/README.md)
+   covers the exact compound, Zernike and fitted projections. Their immutable
+   lens bindings specialize the same primary and refill recordings. Coefficients
+   stay in the calibration table. A projective-only runner cannot provide the
+   corresponding path PDF and rejects these lenses.
 
 ## Material reloads and cache lifetime
 

@@ -2,7 +2,10 @@
 
 #include <array>
 #include <cmath>
+#include <memory>
 #include <vector>
+
+#include <psycles/scene/optical_program.h>
 
 namespace psycles::scene {
 
@@ -28,7 +31,24 @@ struct CompoundLens {
     // sides handles cemented glass/glass interfaces without assuming air.
     std::vector<std::array<float,2>> dispersion;
 
+    // A calibrated extension replaces the legacy four-word-per-surface table.
+    std::shared_ptr<const optics::Program> program;
+    [[nodiscard]] bool needs_wavelength() const noexcept {
+        return program ? program->key.wavelength : !dispersion.empty();
+    }
+    [[nodiscard]] float aperture_extent() const noexcept {
+        if (!program) { return surfaces.empty() ? 0.f : surfaces.back().opening; }
+        if (program->words.size() < optics::abi::header_size) { return 0.f; }
+        const float extent = program->words[optics::abi::aperture_extent];
+        return std::isfinite(extent) && extent > 0.f ? .001f * extent : 0.f;
+    }
     [[nodiscard]] bool valid() const noexcept {
+        if (program) {
+            return program->valid_layout() &&
+                   surfaces.empty() && dispersion.empty() && aperture_extent()>0 &&
+                   std::isfinite(film_diagonal) && film_diagonal>0 &&
+                   std::isfinite(effective_focal_length) && effective_focal_length>0;
+        }
         if (!dispersion.empty() && dispersion.size()!=surfaces.size()) { return false; }
         for (auto pair:dispersion) {
             for (float k:pair) {

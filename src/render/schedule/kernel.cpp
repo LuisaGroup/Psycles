@@ -41,6 +41,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -132,6 +133,22 @@ void DeviceSession::clear_film_buffers(std::size_t count) {
     _stream << synchronize();
 }
 
+void DeviceSession::validate_camera_support(const SessionKernelSignature &signature) const {
+    if (_integrator && _integrator->capabilities().requires_projective_sensor &&
+        !signature.camera.optics.ideal_projection) {
+        throw std::invalid_argument(
+            "Integrator '" + std::string{_integrator->name()} + "' uses a projective sensor. Lens '" +
+            std::string{signature.camera.lens->name()} + "' requires a matching camera path and PDF.");
+    }
+    if (signature.camera.optics.spectral_transmission && !_spectrum->has_wavelength_state()) {
+        throw std::invalid_argument("Spectral lens transmission requires a wavelength-sampling spectrum.");
+    }
+    if (signature.camera.optics.geometric_dispersion &&
+        (!_spectrum->has_wavelength_state() || !_spectrum->supports_dispersion())) {
+        throw std::invalid_argument("A dispersive lens requires a wavelength-sampling spectrum.");
+    }
+}
+
 void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) {
     const auto lens = _camera.model.effective_kind() == scene::CameraModelKind::compound_lens
                           ? _camera.model.compound_lens : nullptr;
@@ -145,15 +162,26 @@ void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) 
         const auto generated_filter_table = sensors::make_pixel_filter_table(
             settings.pixel_filter, settings.filter_width, settings.filter_sigma);
         luisa::vector<float> filter_table;
-        filter_table.reserve(generated_filter_table.size());
+        filter_table.reserve(generated_filter_table.size() +
+                             (lens ? lenses::calibration_words(*lens) : 0u));
         for (const auto value : generated_filter_table) {
             filter_table.emplace_back(value);
         }
         if (lens) { lenses::append_calibration(*lens, filter_table); }
-        _allocated_lens = lens;
-        _pixel_filter_table =
-            _scene->device.create_buffer<float>(filter_table.size());
+        const bool calibration_change = lens || _allocated_lens;
+        if (!calibration_change || !_pixel_filter_table || _pixel_filter_table.size() != filter_table.size()) {
+            // A large calibration need not coexist with its replacement.
+            if (calibration_change && _pixel_filter_table) {
+                _stream << synchronize();
+                _pixel_filter_table = Buffer<float>{};
+            }
+            _pixel_filter_table = _scene->device.create_buffer<float>(filter_table.size());
+        }
         _stream << _pixel_filter_table.copy_from(luisa::span{filter_table});
+        // VT preflight can read this table from a different stream. Publish
+        // the binding only when its new contents are visible there as well.
+        if (calibration_change) { _stream << synchronize(); }
+        _allocated_lens = lens;
         _allocated_filter = settings.pixel_filter;
         _allocated_filter_width = settings.filter_width;
         _allocated_filter_sigma = settings.filter_sigma;
@@ -384,7 +412,8 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto camera_transform = core::device::pack(_camera.transform);
     const auto camera_projection = _camera.projection;
     const auto camera = bind_camera(_camera,
-        settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian);
+        settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian,
+        settings.full_extent.width, settings.full_extent.height);
     const auto &calibration = _camera.model.classic_3de;
     const auto camera_setup = sensors::make_projection(
         _camera, settings.full_extent.width, settings.full_extent.height);
@@ -882,13 +911,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
         _spectrum = _scene->spectrum_cache->get_or_create(
             signature.spectrum, &_stream);
     }
-    if (signature.camera.optics.spectral_transmission && !_spectrum->has_wavelength_state()) {
-        throw std::invalid_argument("Spectral lens transmission requires a wavelength-sampling spectrum.");
-    }
-    if (signature.camera.optics.geometric_dispersion &&
-        (!_spectrum->has_wavelength_state() || !_spectrum->supports_dispersion())) {
-        throw std::invalid_argument("A dispersive lens requires a wavelength-sampling spectrum.");
-    }
+    validate_camera_support(signature);
     if (_spectrum->is_spectral() && _scene->shader_runtime &&
         !_scene->shader_runtime->compilation.illuminants.empty()) {
         _scene->spectrum_cache->ensure_illuminants(

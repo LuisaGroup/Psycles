@@ -660,6 +660,7 @@ if(PSYCLES_BUILD_APPS)
 endif()
 
 include(cmake/PsyclesCoreTests.cmake)
+include(cmake/PsyclesOptics.cmake)
 if(PSYCLES_BUILD_TESTS)
     include(cmake/PsyclesHeaders.cmake)
 endif()

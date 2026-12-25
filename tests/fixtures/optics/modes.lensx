@@ -1,0 +1,9 @@
+psycles-optics 1 wavefront
+thin 50 20 24
+blades 7 0
+pose 0 0 0 3
+wavelength 550
+mode 4 0 0 0 180 0 0 0
+mode 2 0 0 0 0 220 0 -20
+mode 3 1 1 1 120 0 0 0
+mode 3 -1 1 -1 120 0 0 0

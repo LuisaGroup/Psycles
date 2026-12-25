@@ -1,4 +1,5 @@
 #include "import.h"
+#include <psycles/io/lens_prescription.h>
 
 #include <charconv>
 #include <fstream>
@@ -231,7 +232,13 @@ struct Reader {
             if (v.type == "texture") { job.texture_refs.insert(v.text()); }
             if (v.type == "string" && (key == "filename" || key == "lensfile" ||
                                        key == "normalmap" || key == "mapname") && target != "film") {
-                if (!v.text().empty()) { job.depend(job.resolve(v.text())); }
+                if (!v.text().empty()) {
+                    const auto file = job.resolve(v.text());
+                    job.depend(file);
+                    if (key == "lensfile" && fs::is_regular_file(file)) {
+                        for (const auto &data : io::lens_dependencies(file)) { job.depend(data); }
+                    }
+                }
             }
             if (v.type == "string" && key == "aperture" && fs::path(v.text()).has_extension()) {
                 job.depend(job.resolve(v.text()));

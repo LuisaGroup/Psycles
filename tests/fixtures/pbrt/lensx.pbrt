@@ -1,0 +1,13 @@
+Film "rgb" "integer xresolution" 80 "integer yresolution" 60
+    "float diagonal" 43.27 "bool savefp16" false
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 128
+Integrator "path" "integer maxdepth" 3
+Camera "realistic" "string lensfile" ["../optics/doublet.lensx"]
+    "float focusdistance" 2 "float aperturediameter" 12
+WorldBegin
+LightSource "infinite" "rgb L" [1 1 1]
+Material "diffuse" "rgb reflectance" [0 0 0]
+Shape "trianglemesh"
+    "point3 P" [0 0 2   0 .4 2   .4 .4 2   .4 0 2]
+    "integer indices" [0 1 2  0 2 3]

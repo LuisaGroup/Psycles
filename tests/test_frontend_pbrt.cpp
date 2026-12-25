@@ -32,6 +32,27 @@ void expect_success(const PbrtLoadResult &r) {
     }
 }
 
+void extended_lens(const fs::path &dir) {
+    PbrtSceneSession session;
+    const auto valid = session.load_pbrt_file(dir / "lensx.pbrt");
+    expect_success(valid);
+    const auto &camera = session.snapshot().cameras.begin()->second;
+    const auto &lens = camera.model.compound_lens;
+    expect(valid.dependencies.size() == 2 && lens && lens->valid() && lens->program &&
+               lens->program->key.shapes.size() == 4 && lens->needs_wavelength() &&
+               lens->program->key.coated && lens->program->key.absorption,
+           "spectral prescription through the realistic camera");
+    expect(std::abs(camera.aperture_radius - .006f) < 1.e-7f &&
+               std::abs(lens->film_diagonal - .04327f) < 1.e-7f && camera.focal_distance == 2.f,
+           "lensx film and focus units and aperture diameter");
+    const auto missing = session.load_pbrt_file(dir / "missing-fit.pbrt", {.parse_only = true});
+    const auto fit = dir.parent_path() / "optics" / "missing-plane.pfit";
+    expect(missing.parsed && !missing.ok && !missing.assets_ok &&
+               missing.dependencies.size() == 3 && missing.missing.size() == 1 &&
+               missing.missing.front() == fit.generic_string(),
+           "parse-only dependency closure must include the relative pupil map");
+}
+
 void compound_lens(const fs::path &path) {
     namespace lens=psycles::render::lenses;
     using Ops=lens::ScalarOps<float>;
@@ -1088,6 +1109,7 @@ int main(int argc,char **argv) try {
     expect(argc==2,"usage: psycles_frontend_pbrt_tests <entry.pbrt>");
     nested(fs::absolute(argv[1]));
     compound_lens(fs::absolute(argv[1]).parent_path().parent_path()/"realistic.pbrt");
+    extended_lens(fs::absolute(argv[1]).parent_path().parent_path());
     geometry();
     shading_orientation();
     split_blocks();

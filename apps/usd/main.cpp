@@ -593,17 +593,34 @@ int main(int argc, char **argv) {
         const auto &model = authored.cameras.at(*authored.active_camera).model;
         if (model.kind == CameraModelKind::compound_lens && model.compound_lens) {
             const auto &lens = *model.compound_lens;
-            if (!lens.dispersion.empty() && args.spectral_mode == SpectralMode::none) {
-                std::cerr << "A dispersive camera requires --spectral-mode hero4 or xyz3.\n";
+            if (lens.needs_wavelength() && args.spectral_mode == SpectralMode::none) {
+                std::cerr << "A wavelength-dependent camera requires --spectral-mode hero4 or xyz3.\n";
                 return EXIT_FAILURE;
             }
             std::cout << "PSYCLES_CAMERA_MODEL compound_lens"
-                      << " surfaces=" << lens.surfaces.size()
+                      << " surfaces=" << (lens.program ? lens.program->key.shapes.size() : lens.surfaces.size())
                       << " film_diagonal_mm=" << lens.film_diagonal * 1000.f
                       << " effective_focal_mm=" << lens.effective_focal_length * 1000.f
-                      << " rear_gap_mm=" << lens.surfaces.front().vertex_z * 1000.f
-                      << " dispersion=" << (lens.dispersion.empty() ? "off" : "abbe_hero")
+                      << " rear_gap_mm=" << (lens.program ? lens.program->words[psycles::scene::optics::abi::rear]
+                                                         : lens.surfaces.front().vertex_z * 1000.f)
+                      << " dispersion=" << (!lens.needs_wavelength() ? "off" :
+                                              !lens.program ? "abbe_hero" :
+                                              lens.program->key.packet_attenuation ? "packet_attenuation" :
+                                                                                     "spectral_hero")
                       << " focus_m=" << authored.cameras.at(*authored.active_camera).focal_distance;
+            if (lens.program) {
+                const auto &key = lens.program->key;
+                std::cout << " optics_layout=" << key.version
+                          << " optics=" << (key.model == psycles::scene::optics::Model::physical ? "physical" :
+                                             key.model == psycles::scene::optics::Model::fitted ? "fitted" : "wavefront")
+                          << " modes=" << key.modes.size()
+                          << " unrolled=" << key.unrolled
+                          << " pupil_guide=" << key.guided
+                          << " coating=" << key.coated
+                          << " absorption=" << key.absorption
+                          << " optical_paths=" << lens.program->words[psycles::scene::optics::abi::path_count]
+                          << " optical_words=" << lens.program->words.size();
+            }
             for (const auto &s : lens.surfaces) {
                 if (s.radius == 0.f) { std::cout << " stop_mm=" << s.opening * 2000.f; }
             }

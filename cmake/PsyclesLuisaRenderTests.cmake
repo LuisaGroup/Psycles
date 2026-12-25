@@ -346,6 +346,14 @@ foreach(_backend IN LISTS _psycles_backends)
 endforeach()
 
 psycles_add_luisa_backend_test(
+    TARGET psycles_optical_camera_tests
+    SOURCE tests/test_optical_camera.cpp
+    TEST_STEM optical_camera
+    LIBRARIES Psycles::engine)
+target_compile_definitions(psycles_optical_camera_tests PRIVATE
+    PSYCLES_OPTICAL_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/optics")
+
+psycles_add_luisa_backend_test(
     TARGET psycles_bidir_sensor_tests
     SOURCE tests/test_bidir_sensor.cpp
     TEST_STEM bidir_sensor

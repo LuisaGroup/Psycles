@@ -179,8 +179,8 @@ importer, then test a packaged extension against the native engine.
    The default path must allocate no NRC buffers.
 6. Sensor and lens selection happens on the host. A projected sample carries
    ray, differentials and optional weight. Count blocked pupils as black.
-   For exact optics and a future Zernike approximation, declare reciprocal
-   capabilities explicitly and reuse the same aperture and wavelength draws.
+   The [physical and wavefront models](../tools/optics/README.md) reuse the
+   same aperture and wavelength draws and require lens-aware camera paths.
 
 ## Order and evidence
 

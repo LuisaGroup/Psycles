@@ -20,6 +20,9 @@ struct CameraDimensionSample {
     luisa::compute::UInt rng_hash;
     luisa::compute::Float2 filter_sample;
     luisa::compute::Float3 lens_time_sample;
+    // Host-only. A centered preflight query requests geometry at the
+    // reference wavelength, without sampling an internal reflection path.
+    bool geometry_probe{};
 };
 
 struct SensorJitter {

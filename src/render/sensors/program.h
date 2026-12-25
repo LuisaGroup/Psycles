@@ -20,6 +20,7 @@ struct CameraProgram {
     [[nodiscard]] bool operator==(const CameraProgram &) const noexcept = default;
 };
 
-[[nodiscard]] CameraProgram bind_camera(const scene::CameraDesc &camera, bool piecewise);
+[[nodiscard]] CameraProgram bind_camera(const scene::CameraDesc &camera, bool piecewise,
+                                        std::uint32_t full_width = 0, std::uint32_t full_height = 0);
 
 } // namespace psycles::render::detail

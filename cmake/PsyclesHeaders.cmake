@@ -52,6 +52,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/io/image.h
     include/psycles/io/image_path.h
     include/psycles/io/lens_prescription.h
+    include/psycles/io/optical_prescription.h
     include/psycles/io/linear_light.h
     include/psycles/io/post_process.h
     include/psycles/io/progressive_pixel_probe.h
@@ -60,6 +61,13 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/integrators/transport/trace_schema.h
     include/psycles/render/lenses/calibration.h
     include/psycles/render/lenses/compound.h
+    include/psycles/render/lenses/compile.h
+    include/psycles/render/lenses/fit.h
+    include/psycles/render/lenses/paths.h
+    include/psycles/render/lenses/prescription.h
+    include/psycles/render/lenses/trace.h
+    include/psycles/render/lenses/transfer.h
+    include/psycles/render/lenses/zernike.h
     include/psycles/render/lenses/table.h
     include/psycles/render/lights/background_distribution.h
     include/psycles/render/lights/distribution.h
@@ -94,6 +102,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/scene/compound_lens.h
     include/psycles/scene/integrator.h
     include/psycles/scene/lens.h
+    include/psycles/scene/optical_program.h
     include/psycles/scene/measured_brdf.h
     include/psycles/scene/optical_table.h
     include/psycles/scene/pointiness.h

@@ -8,16 +8,17 @@
 
 namespace psycles::render::detail {
 
-CameraProgram bind_camera(const scene::CameraDesc &camera, bool piecewise) {
+CameraProgram bind_camera(const scene::CameraDesc &camera, bool piecewise,
+                          std::uint32_t full_width, std::uint32_t full_height) {
     auto sensor = SensorRegistry::instance().find(camera.sensor_plugin);
     if (!sensor) {
         throw std::invalid_argument{"Unknown sensor plugin '" + camera.sensor_plugin + "'."};
     }
     auto lens = LensRegistry::instance().resolve(camera);
-    const auto optics = lens->support(camera);
+    auto optics = lens->bind(camera, full_width, full_height);
     return {.sensor = std::move(sensor),
             .lens = std::move(lens),
-            .optics = optics,
+            .optics = std::move(optics),
             .projection = camera.projection,
             .piecewise_filter = piecewise,
             .depth_of_field = camera.projection != CameraProjection::panorama &&
@@ -30,7 +31,9 @@ CameraDimensionSample sample_camera_dimensions(
     const CameraProgram &camera, const SamplerInstance *sampler,
     const Var<RenderKernelParameters> &p,
     const UInt &full_x, const UInt &full_y, const UInt &sample_index) noexcept {
-    return camera.sensor->sample({full_x, full_y, p.full_height, p.seed, sample_index}, sampler);
+    auto sample = camera.sensor->sample({full_x, full_y, p.full_height, p.seed, sample_index}, sampler);
+    sample.geometry_probe = sampler == nullptr;
+    return sample;
 }
 
 CameraRaySample construct_camera_ray(
@@ -54,7 +57,7 @@ CameraRaySample construct_camera_ray(
         {filter_table, sensors::pixel_filter_table_size}, parameters,
         raster, sample.lens_time_sample,
         camera.projection, camera.depth_of_field, camera.aperture_blades, camera.aperture_rotation,
-        sample.rng_hash, sample_index, wavelengths_nm});
+        sample.rng_hash, sample_index, wavelengths_nm, camera.optics.binding.get(), sample.geometry_probe});
 }
 
 void apply_camera_transmission(SampledSpectrum &throughput,

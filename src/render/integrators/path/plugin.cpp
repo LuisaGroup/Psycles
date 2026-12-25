@@ -9,6 +9,12 @@ public:
   using CameraPathInstance::CameraPathInstance;
   static constexpr std::string_view key{"path"};
 
+  [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
+    auto stages = CameraPathInstance::capabilities();
+    stages.requires_projective_sensor = _config.caches_path();
+    return stages;
+  }
+
   [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>
   create_custom_runner(const PathKernelConfig &path,
                        const PathKernelExecutorConfig &execution) const override {

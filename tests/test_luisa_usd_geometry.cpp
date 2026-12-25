@@ -7,6 +7,9 @@ void test_usd_compound_lens(const std::filesystem::path &dir) {
     // Spherical biconvex singlet. File dimensions are mm, independent of USD stage units.
     const auto path = dir / "optical_camera.usda";
     {
+        std::ofstream modes(dir / "shift.lensx");
+        modes << "psycles-optics 1 wavefront\nthin 50 20 24\npose 0 0 0 3\n"
+                 "wavelength 550\nmode 2 0 0 0 0 220 0 -20\n";
         std::ofstream dat(dir / "test_lens.dat");
         dat << "50 5 1.5 22   -50 2 1 22 # two surfaces\n0 0\n0 18\n";
         std::ofstream out(path);
@@ -15,7 +18,7 @@ void test_usd_compound_lens(const std::filesystem::path &dir) {
     metersPerUnit = 1
     upAxis = "Y"
     startTimeCode = -5
-    endTimeCode = 3
+    endTimeCode = 6
 )
 def Camera "Eye" {
     float horizontalAperture = 0.24
@@ -24,14 +27,16 @@ def Camera "Eye" {
     float focusDistance = 0.887
     float fStop = 2
     custom float[] psycles:lens:abbeNumbers.timeSamples = {
-        -5: [60,0,8], -4: [60,10,0], -3: [45], -2: [-45,0,0], -1: [50,0,0], 0: [0,0,0]
+        -5: [60,0,8], -4: [60,10,0], -3: [45], -2: [-45,0,0], -1: [50,0,0], 0: [0,0,0],
+        4: [], 5: [], 6: [50]
     }
     custom asset psycles:lens:file.timeSamples = {
         0: @./test_lens.dat@,
-        3: @./missing_lens.dat@
+        3: @./missing_lens.dat@,
+        4: @./shift.lensx@
     }
     custom float psycles:lens:stopDiameterMm.timeSamples = {
-        0: 8, 1: 12, 2: 0, 3: 8
+        0: 8, 1: 12, 2: 0, 3: 8, 4: 10, 5: 14, 6: 14
     }
 }
 def Mesh "Card" {
@@ -111,8 +116,21 @@ def Mesh "Card" {
     const size_t slope = prefix + optical::surface_base + 4u*optics.surfaces.size();
     expect(table.size()==slope+6u && table[slope+3u]==table[slope+4u] && table[slope+3u]>0.f,
            "pupil table must preserve the film-to-scene interface order");
+    expect(session.advance_frame(4.).committed, "switch from a legacy singlet to wavefront optics");
+    const auto &extended = session.snapshot().cameras.at(eye);
+    const auto wave = extended.model.compound_lens;
+    expect(wave && wave->valid() && wave->program && wave->program->key.posed &&
+               wave->needs_wavelength() && wave->program->key.modes.size() == 1 &&
+               std::abs(extended.aperture_radius - .005f) < 1.e-7f,
+           "an authored optical program must retain its pose, wavelength and aperture");
+    const auto extended_revision = session.snapshot().revision;
+    expect(session.advance_frame(4.).committed && session.snapshot().revision == extended_revision,
+           "identical calibration data must reuse the camera");
+    expect(session.advance_frame(5.).committed && session.snapshot().revision > extended_revision &&
+               std::abs(session.snapshot().cameras.at(eye).aperture_radius - .007f) < 1.e-7f,
+           "a changed prescription parameter must invalidate the camera");
     const auto good_revision = session.snapshot().revision;
-    for (double frame : {2., 3., -2., -3., -4., -5.}) {
+    for (double frame : {2., 3., -2., -3., -4., -5., 6.}) {
         const auto change = session.advance_frame(frame);
         expect(!change.committed && !change.diagnostics.empty() &&
                    session.snapshot().revision == good_revision,
