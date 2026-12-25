@@ -5,8 +5,8 @@ namespace {
 void check_conversion_identity() {
   using namespace psycles::compiler::svm;
   const auto make = [](GraphSocketType target) {
-    auto node = make_graph_node(cycles_synthetic_float3_autoconvert);
-    node->type = cycles_synthetic_float3_autoconvert;
+    auto node = make_graph_node(synthetic_float3_autoconvert);
+    node->type = synthetic_float3_autoconvert;
     node->inputs.push_back({.name = "value_float", .type = GraphSocketType::floating});
     node->outputs.push_back({.name = "value", .type = target});
     return node;

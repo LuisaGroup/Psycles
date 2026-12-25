@@ -10,11 +10,11 @@ namespace psycles::compiler::svm {
 
 class ConstantFolder {
 public:
-  CyclesGraph *const graph;
+  LoweredGraph *const graph;
   GraphNode *const node;
   GraphOutput *const output;
 
-  ConstantFolder(CyclesGraph *graph, GraphNode *node,
+  ConstantFolder(LoweredGraph *graph, GraphNode *node,
                  GraphOutput *output) noexcept;
 
   [[nodiscard]] bool all_inputs_constant() const noexcept;

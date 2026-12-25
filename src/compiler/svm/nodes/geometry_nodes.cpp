@@ -250,7 +250,7 @@ public:
 
   void constant_fold(const ConstantFolder &folder) override {
     // Cycles BumpNode::constant_fold bypasses an unconnected Height to the
-    // Normal input. CyclesGraph::default_inputs has already materialized the
+    // Normal input. LoweredGraph::default_inputs has already materialized the
     // LINK_NORMAL Geometry node before clean(), so every reachable projected
     // graph has a linked Normal at this point.
     auto *height = input("Height");

@@ -1859,7 +1859,7 @@ make_closure_graph_node(std::string_view type) {
   return nullptr;
 }
 
-std::uint32_t CyclesGraph::get_num_closures() const noexcept {
+std::uint32_t LoweredGraph::get_num_closures() const noexcept {
   // Cycles 5.2.1 ShaderGraph::get_num_closures. Count finalized graph nodes,
   // not SVM instructions, mix occurrences, or only the Surface output tree.
   auto count = std::uint32_t{};
@@ -1915,7 +1915,7 @@ std::uint32_t GraphNode::get_surface_closure_slots() const noexcept {
   return 1u;
 }
 
-std::uint32_t CyclesGraph::get_num_surface_closures() const noexcept {
+std::uint32_t LoweredGraph::get_num_surface_closures() const noexcept {
   auto count = std::uint32_t{};
   for (const auto &node : _nodes) {
     count += node->get_surface_closure_slots();

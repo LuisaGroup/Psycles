@@ -359,7 +359,7 @@ void test_attribute_bump_streams_match_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "volume Attribute graph did not validate");
-  const auto projected = CyclesGraph::project(*shader.program);
+  const auto projected = LoweredGraph::project(*shader.program);
   require(projected.valid(), projected.diagnostic().c_str());
   for (const auto &node : projected.nodes()) {
     if (node->type != node_type::attribute) {

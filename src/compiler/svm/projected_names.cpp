@@ -107,7 +107,7 @@ projected_binary_math_operation(std::string_view type) noexcept {
     return input == "FromMin" ? "From Min" : input == "FromMax" ? "From Max"
          : input == "ToMin" ? "To Min" : input == "ToMax" ? "To Max" : input;
   }
-  if (node == cycles_synthetic_vector_map_range) {
+  if (node == synthetic_vector_map_range) {
     return input == "FromMinVector" ? "From_Min_FLOAT3"
          : input == "FromMaxVector" ? "From_Max_FLOAT3"
          : input == "ToMinVector" ? "To_Min_FLOAT3"

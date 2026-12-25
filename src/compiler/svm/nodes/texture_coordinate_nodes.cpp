@@ -369,7 +369,7 @@ make_texture_coordinate_graph_node(std::string_view type) {
     return std::make_unique<EnvironmentPortalNode>();
   }
   if (type == node_type::texture_coordinate ||
-      type == cycles_synthetic_texture_coordinate) {
+      type == synthetic_texture_coordinate) {
     return std::make_unique<TextureCoordinateNode>();
   }
   if (type == node_type::uv_map) {

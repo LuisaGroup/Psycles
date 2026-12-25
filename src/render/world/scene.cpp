@@ -837,21 +837,21 @@ scene::SceneCompilation Engine::compile_scene(
 }
 
 std::string compiled_scene_fatal_error(const scene::CompiledScene &scene) {
-    const auto *luisa_scene = dynamic_cast<const DeviceScene *>(&scene);
-    if (luisa_scene != nullptr && luisa_scene->data() &&
-        luisa_scene->data()->virtual_texture_cache &&
-        luisa_scene->data()->virtual_texture_cache->has_fatal_error()) {
-        return luisa_scene->data()->virtual_texture_cache->fatal_error_message();
+    const auto *device_scene = dynamic_cast<const DeviceScene *>(&scene);
+    if (device_scene != nullptr && device_scene->data() &&
+        device_scene->data()->virtual_texture_cache &&
+        device_scene->data()->virtual_texture_cache->has_fatal_error()) {
+        return device_scene->data()->virtual_texture_cache->fatal_error_message();
     }
     return {};
 }
 
 std::optional<std::string> compiled_scene_ooc_partition_stats_json(
     const scene::CompiledScene &scene) {
-    const auto *luisa_scene = dynamic_cast<const DeviceScene *>(&scene);
-    if (luisa_scene != nullptr && luisa_scene->data() &&
-        luisa_scene->data()->ooc_instance_partition_cache) {
-        return luisa_scene->data()->ooc_instance_partition_cache->stats_json();
+    const auto *device_scene = dynamic_cast<const DeviceScene *>(&scene);
+    if (device_scene != nullptr && device_scene->data() &&
+        device_scene->data()->ooc_instance_partition_cache) {
+        return device_scene->data()->ooc_instance_partition_cache->stats_json();
     }
     return std::nullopt;
 }

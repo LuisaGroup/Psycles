@@ -364,7 +364,7 @@ void test_bump_refinement_stream() {
 
 void test_bump_refinement_features() {
   const auto program = make_wireframe_bump_program();
-  const auto projected = CyclesGraph::project(*program);
+  const auto projected = LoweredGraph::project(*program);
   require(projected.valid(), projected.diagnostic().c_str());
 
   std::array<std::uint32_t, 4u> states{};

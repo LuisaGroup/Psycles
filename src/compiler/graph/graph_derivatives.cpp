@@ -182,7 +182,7 @@ collect_reachable_nodes(std::initializer_list<const GraphOutput *> roots) {
 }
 
 [[nodiscard]] std::unordered_set<const GraphNode *>
-collect_non_volume_nodes(const CyclesGraph &graph) {
+collect_non_volume_nodes(const LoweredGraph &graph) {
   auto reachable = collect_reachable_nodes({
       graph.root(GraphDomain::surface),
       graph.root(GraphDomain::bump),
@@ -203,7 +203,7 @@ bool GraphNode::outputs_have_derivatives() const noexcept {
   return need_derivatives && !is_image_derivative_sink(this);
 }
 
-void CyclesGraph::propagate_derivatives(bool enable_texture_derivatives) {
+void LoweredGraph::propagate_derivatives(bool enable_texture_derivatives) {
   if (!enable_texture_derivatives || _nodes.empty()) {
     return;
   }

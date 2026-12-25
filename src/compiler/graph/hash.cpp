@@ -7,7 +7,7 @@
 
 namespace psycles::compiler {
 
-std::uint32_t cycles_murmur_hash3(std::string_view value) noexcept {
+std::uint32_t murmur_hash3(std::string_view value) noexcept {
   constexpr auto c1 = std::uint32_t{0xcc9e2d51u};
   constexpr auto c2 = std::uint32_t{0x1b873593u};
   auto h1 = std::uint32_t{};
@@ -55,7 +55,7 @@ std::uint32_t cycles_murmur_hash3(std::string_view value) noexcept {
   return h1;
 }
 
-float cycles_hash_to_float(std::uint32_t hash) noexcept {
+float cryptomatte_id_to_float(std::uint32_t hash) noexcept {
   const auto mantissa = hash & ((1u << 23u) - 1u);
   auto exponent = (hash >> 23u) & ((1u << 8u) - 1u);
   exponent = std::clamp(exponent, 1u, 254u) << 23u;
@@ -63,8 +63,8 @@ float cycles_hash_to_float(std::uint32_t hash) noexcept {
   return std::bit_cast<float>(sign | exponent | mantissa);
 }
 
-float cycles_cryptomatte_hash(std::string_view value) noexcept {
-  return cycles_hash_to_float(cycles_murmur_hash3(value));
+float cryptomatte_hash(std::string_view value) noexcept {
+  return cryptomatte_id_to_float(murmur_hash3(value));
 }
 
 } // namespace psycles::compiler

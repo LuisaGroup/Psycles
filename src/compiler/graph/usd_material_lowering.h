@@ -110,7 +110,7 @@ struct TypedOutput {
     return nullptr;
 }
 
-[[nodiscard]] inline std::string usd_wrap_to_cycles_extension(
+[[nodiscard]] inline std::string usd_wrap_to_texture_extension(
     std::string_view wrap) noexcept {
     const auto lower = to_lower(wrap);
     if (lower == "clamp" || lower == "extend") return "EXTEND";
@@ -664,7 +664,7 @@ public:
             if (const auto *wrap_in =
                     find_any_input(node, {"wrapS", "wrapT", "uaddressmode", "vaddressmode"});
                 wrap_in != nullptr && wrap_in->value) {
-                ext_str = usd_wrap_to_cycles_extension(
+                ext_str = usd_wrap_to_texture_extension(
                     value_as_string(*wrap_in->value).value_or("repeat"));
             }
 

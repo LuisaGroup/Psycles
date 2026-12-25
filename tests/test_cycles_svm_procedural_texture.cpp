@@ -423,7 +423,7 @@ void test_schema_and_point_projection() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "point-projection fixture failed validation");
-  const auto projected = CyclesGraph::project(*shader.program);
+  const auto projected = LoweredGraph::project(*shader.program);
   const auto node = std::find_if(
       projected.nodes().begin(), projected.nodes().end(), [](const auto &item) {
         return item->type == node_type::checker_texture;

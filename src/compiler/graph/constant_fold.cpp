@@ -162,7 +162,7 @@ void set_constant(GraphInput *input, std::int32_t value) {
 
 } // namespace
 
-ConstantFolder::ConstantFolder(CyclesGraph *graph_value, GraphNode *node_value,
+ConstantFolder::ConstantFolder(LoweredGraph *graph_value, GraphNode *node_value,
                                GraphOutput *output_value) noexcept
     : graph{graph_value}, node{node_value}, output{output_value} {}
 

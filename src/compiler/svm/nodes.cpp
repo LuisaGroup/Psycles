@@ -957,7 +957,7 @@ public:
 
 class MathNode final : public GraphNode {
 public:
-  void expand(CyclesGraph &graph) override {
+  void expand(LoweredGraph &graph) override {
     auto *result = output("Value");
     if (!boolean_property(this, "Clamp").value_or(false) ||
         result == nullptr || result->links.empty()) {
@@ -1669,7 +1669,7 @@ public:
 
 } // namespace
 
-void GraphNode::expand(CyclesGraph &) {}
+void GraphNode::expand(LoweredGraph &) {}
 
 void GraphNode::attributes(const GraphAttributeContext &context,
                            AttributeRequestSet &requests) const {
@@ -1760,7 +1760,7 @@ std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
   if (type == "cycles.synthetic.output") {
     return std::make_unique<OutputNode>();
   }
-  if (type == cycles_synthetic_mix_closure_weight) {
+  if (type == synthetic_mix_closure_weight) {
     return std::make_unique<MixClosureWeightNode>();
   }
   if (type == node_type::displacement) {
@@ -1772,7 +1772,7 @@ std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
   if (auto node = make_convert_graph_node(type)) {
     return node;
   }
-  if (type == cycles_synthetic_math || type == node_type::math) {
+  if (type == synthetic_math || type == node_type::math) {
     return std::make_unique<MathNode>();
   }
   if (type == node_type::invert_color) {

@@ -47,7 +47,7 @@ void inline_blender_socket_value(const ConstantFolder &folder) {
   }
 }
 
-void finish_blender_socket_values(CyclesGraph &graph) noexcept {
+void finish_blender_socket_values(LoweredGraph &graph) noexcept {
   // All links now have native Cycles types. Source-only metadata must not
   // enter deduplication, bump clones, node compilation or the interpreter.
   for (const auto &node : graph.nodes()) {
