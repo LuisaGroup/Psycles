@@ -58,6 +58,11 @@ bool detail::valid_transport_settings(
         LUISA_WARNING("Unknown integrator plugin '{}'.", config.plugin_name);
         return false;
     }
+    if (settings.integrator.sppm.enabled !=
+        (dynamic_cast<const PhotonProvider *>(plugin.get()) != nullptr)) {
+        LUISA_WARNING("Integrator '{}' cannot run the requested photon estimate.", plugin->name());
+        return false;
+    }
     if (!SamplerRegistry::instance().find(settings.integrator.sampler)) {
         LUISA_WARNING("Unknown sampler plugin '{}'.", settings.integrator.sampler.plugin_name);
         return false;
@@ -100,7 +105,9 @@ Engine::Engine(
 std::unique_ptr<scene::RenderSession>
 Engine::create_session(
     const scene::CompiledScene &scene,
-    const RenderSettings &settings) {
+    const RenderSettings &request_settings) {
+    const auto selection = IntegratorRegistry::instance().resolve(request_settings);
+    const auto &settings = selection ? *selection : request_settings;
     [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     const auto &compiled =
         static_cast<const DeviceScene &>(scene);

@@ -178,7 +178,7 @@ struct PathIntegratorSettings {
     SpectrumConfig spectrum{};
     SamplerConfig sampler{};
     IntegratorConfig integrator_config{};
-    // Empty disables manifold solving. SPPM owns a separate photon pass.
+    // Empty disables manifold solving. A photon integrator supplies its own map.
     std::string caustics_solver{"mnee"};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};

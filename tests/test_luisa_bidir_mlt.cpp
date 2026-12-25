@@ -698,14 +698,14 @@ int main(int argc, char **argv) {
   // Test 1: Registry contains all 9 integrators
   const auto names = b::IntegratorRegistry::instance().registered_names();
   for (const std::string_view expected :
-       {"path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao",
+       {"path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao", "sppm",
         "bdpt", "pssmlt", "mmlt", "veach_mlt"}) {
     if (std::find(names.begin(), names.end(), expected) == names.end()) {
       std::cerr << "Missing registered integrator: " << expected << "\n";
       return 2;
     }
   }
-  std::cout << "[PASS] Test 1: Registry has all 9 integrators\n";
+  std::cout << "[PASS] Test 1: Expected camera and bidirectional integrators registered\n";
 
   const bool is_cpu = (backend == "fallback");
   const std::uint32_t W = is_cpu ? 24u : 48u;

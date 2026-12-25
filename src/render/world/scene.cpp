@@ -108,7 +108,9 @@ CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
     const EngineConfig &options,
     const scene::SceneSnapshot &snapshot,
-    const scene::RenderSettings &initial_render) {
+    const scene::RenderSettings &request_settings) {
+    const auto selection = IntegratorRegistry::instance().resolve(request_settings);
+    const auto &initial_render = selection ? *selection : request_settings;
     CompiledSceneDataResult result;
     if (!device) {
         diagnose(result.diagnostics, "Luisa device is invalid.");

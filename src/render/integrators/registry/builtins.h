@@ -6,6 +6,7 @@ namespace psycles::render::detail {
 
 // Explicit references keep built-ins reachable in static archives.
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_path_integrator_plugin() noexcept;
+[[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_sppm_integrator_plugin() noexcept;
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_direct_lighting_integrator_plugin() noexcept;
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_debug_albedo_integrator_plugin() noexcept;
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_debug_normal_integrator_plugin() noexcept;

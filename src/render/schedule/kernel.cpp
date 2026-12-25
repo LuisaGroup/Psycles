@@ -778,7 +778,7 @@ void DeviceSession::initialize_executor(
     }
 
     const auto pso_t0 = std::chrono::steady_clock::now();
-    _sppm.reset();
+    _photon_map.reset();
     _custom_integrator_runner.reset();
     _render_executor = PathKernelExecutor{};
     _stream << synchronize();
@@ -789,9 +789,12 @@ void DeviceSession::initialize_executor(
     }
     if (!_custom_integrator_runner) {
         if (signature.sppm.enabled) {
-            _sppm = make_caustic_photon_map(kernel_config, executor_config, signature.sppm_pass,
-                                   signature.sppm_volume_pass);
-            kernel_config.photon_map = _sppm;
+            const auto plugin = IntegratorRegistry::instance().find(signature.integrator_config);
+            const auto *provider = dynamic_cast<const PhotonProvider *>(plugin.get());
+            LUISA_ASSERT(provider, "Missing photon provider for '{}'.", signature.integrator_config.plugin_name);
+            _photon_map = provider->create_map(kernel_config, executor_config, signature.sppm_pass,
+                                         signature.sppm_volume_pass);
+            kernel_config.photon_map = _photon_map;
         }
         _render_executor = build_path_kernel_executor(
             _scene->device, kernel_config, executor_config);
@@ -943,7 +946,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
                 scheduler::staged_subpath_capacity(_scene->device, _options.scheduler,
                                                    signature.wavefront_frame_capacity));
             upcoming_sppm_bytes = photon::replacement_growth(
-                request, _sppm ? _sppm->storage_bytes() : 0u);
+                request, _photon_map ? _photon_map->storage_bytes() : 0u);
         }
         const RenderMemoryRequest memory_request{
             _scene->device, signature.integrator_config, static_cast<std::uint32_t>(count),
@@ -1012,7 +1015,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
                 trimmed_blas_bytes = _scene->ooc_accel_cache->trim_to_target_bytes(
                     target_resident, _stream,
                     /*allow_disable_full_residency=*/
-                    (_executor_build_count == 0u && !_sppm));
+                    (_executor_build_count == 0u && !_photon_map));
                 if (trimmed_blas_bytes > 0ull) {
                     if (ooc_stats.gpu_budget_bytes == 0ull ||
                         ooc_stats.gpu_budget_bytes >=
@@ -1078,7 +1081,9 @@ void DeviceSession::initialize(const RenderSettings &settings,
 
 bool DeviceSession::update_camera(
     const CameraDesc &camera,
-    const RenderSettings &settings) {
+    const RenderSettings &request_settings) {
+    const auto selection = IntegratorRegistry::instance().resolve(request_settings);
+    const auto &settings = selection ? *selection : request_settings;
     [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     if (!valid_transport_settings(*_scene, settings)) { return false; }
     _camera = camera;
@@ -1109,7 +1114,7 @@ bool DeviceSession::update_camera(
     const bool same_extent = saved_window.width == _window.width &&
                              saved_window.height == _window.height;
     if (_executor_build_count > 0u &&
-        same_extent && !_sppm &&
+        same_extent && !_photon_map &&
         _kernel_signature.valid &&
         signature == _kernel_signature &&
         _built_structural_generation == target_generation &&

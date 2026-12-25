@@ -152,6 +152,7 @@ struct CliArgs {
     psycles::compiler::OpenPbrThinScattering open_pbr_thin_scattering{
         psycles::compiler::OpenPbrThinScattering::multi};
     std::string caustics_solver{"mnee"};
+    bool caustics_method_explicit{};
     IntegratorConfig integrator_config{};
     SppmConfig sppm{};
     std::uint32_t nee_ris_candidates{0u};

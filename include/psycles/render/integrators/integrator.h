@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,7 @@ class Stream;
 namespace psycles::render {
 
 namespace detail {
+class PhotonMap;
 struct PathKernelConfig;
 struct PathKernelDispatch;
 struct PathKernelExecutorConfig;
@@ -117,6 +119,16 @@ public:
   create(const scene::IntegratorConfig &config) const = 0;
 };
 
+// Optional host role. The camera executor still owns its normal Coro queues
+// and residency handlers when an estimator also requests a photon domain.
+class PhotonProvider {
+public:
+  virtual ~PhotonProvider() noexcept = default;
+  [[nodiscard]] virtual std::shared_ptr<detail::PhotonMap> create_map(
+      const detail::PathKernelConfig &path, const detail::PathKernelExecutorConfig &options,
+      bool record_surface, bool record_volume) const = 0;
+};
+
 class IntegratorRegistry final : public core::PluginRegistry<IntegratorPlugin> {
   IntegratorRegistry() noexcept;
 
@@ -126,6 +138,10 @@ public:
 
   [[nodiscard]] static IntegratorRegistry &instance() noexcept;
 
+  // Return a replacement only when an input selection needs normalization.
+  // Use the same interpretation before memory planning and session setup.
+  [[nodiscard]] std::optional<scene::RenderSettings> resolve(
+      const scene::RenderSettings &request) const;
   using core::PluginRegistry<IntegratorPlugin>::find;
   [[nodiscard]] std::shared_ptr<const IntegratorPlugin>
   find(const scene::IntegratorConfig &config) const noexcept {

@@ -88,7 +88,7 @@ void print_usage(const char *argv0) {
         << "  --photon-only-lights <csv>   Exact analytic light names or USD paths, excluded from ordinary lighting\n"
         << "  --dump-material <substr> --save-light-aovs\n"
         << "  --out-exr <path> --out-png <path> --out-aces-png <path> --out-ppm <path>\n"
-        << "  --integrator <name>       Select the integrator (default path)\n"
+        << "  --integrator <name>       Select the integrator (default path, sppm for photon caustics)\n"
         << "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
         << "  --depth-pass                   Include camera Z in the linear EXR\n"
         << "  --save-aovs-dir <dir>\n";
@@ -667,6 +667,7 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             if (v->empty()) return false;
+            args.caustics_method_explicit = true;
             args.sppm.enabled = *v == "sppm";
             args.caustics_solver = args.sppm.enabled || *v == "none" ? "" : std::string{*v};
         } else if (a == "--integrator") {
@@ -940,13 +941,24 @@ void print_usage(const char *argv0) {
     }
     if (args.devices.backend.empty()) args.devices.backend = "vk";
     if (args.devices.list_devices) return true;
+    if (args.integrator_config.plugin_name == "sppm") {
+        if (args.caustics_method_explicit && !args.caustics_solver.empty()) {
+            std::cerr << "SPPM cannot be combined with a manifold solver\n";
+            return false;
+        }
+        args.caustics_solver.clear();
+        args.sppm.enabled = true;
+    } else if (args.sppm.enabled && args.integrator_config.plugin_name != "path") {
+        std::cerr << "Photon caustics require the path or sppm integrator\n";
+        return false;
+    }
     if (args.sppm.volume &&
         (!args.sppm.enabled || !args.include_volumes)) {
-        std::cerr << "Volume caustics require --caustics-method sppm and --include-volumes\n";
+        std::cerr << "Volume caustics require SPPM and --include-volumes\n";
         return false;
     }
     if (args.sppm_pass && !args.sppm.enabled) {
-        std::cerr << "--sppm-pass requires --caustics-method sppm\n";
+        std::cerr << "--sppm-pass requires --integrator sppm or --caustics-method sppm\n";
         return false;
     }
     if (args.spp == 0u || (args.checkpoint && (!args.progress_spp || args.out_exr.empty()))) {

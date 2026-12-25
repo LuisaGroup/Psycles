@@ -36,8 +36,4 @@ public:
                         bool reset_film) = 0;
 };
 
-[[nodiscard]] std::shared_ptr<PhotonMap> make_caustic_photon_map(
-    const PathKernelConfig &path, const PathKernelExecutorConfig &options,
-    bool record_pass, bool record_volume);
-
 } // namespace psycles::render::detail

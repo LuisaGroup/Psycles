@@ -324,7 +324,7 @@ public:
                                                    std::string_view backend) {
   auto &reg = b::IntegratorRegistry::instance();
   for (const std::string_view expected :
-       {"path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao",
+       {"path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao", "sppm",
         "bdpt", "pssmlt", "mmlt", "veach_mlt", "gdpt", "restir_pt", "nrc"}) {
     const auto plugin = reg.find(expected);
     if (!plugin || plugin->name() != expected) {
@@ -340,7 +340,10 @@ public:
       std::cerr << "Wrong instance or borrowed configuration for '" << expected << "'\n";
       return false;
     }
-    const bool path = expected == "path";
+    const bool path = expected == "path" || expected == "sppm";
+    if ((dynamic_cast<const b::PhotonProvider *>(plugin.get()) != nullptr) != (expected == "sppm")) {
+      return false;
+    }
     const auto caps = instance->capabilities();
     if (caps.uses_cycles_stage_partition != path || caps.supports_volume_guiding != path ||
         caps.supports_surface_sorting != path || caps.supports_caustics_queue != path ||
@@ -353,6 +356,33 @@ public:
   if (!standard || standard->name() != "path" || !standard->support().tiled_film ||
       !standard->support().surface_cache || reg.find("cycles_path")) {
     std::cerr << "Default path plugin identity or capabilities are ambiguous\n";
+    return false;
+  }
+  c::RenderSettings ordinary;
+  if (reg.resolve(ordinary)) { return false; }
+  auto compatibility = ordinary;
+  compatibility.integrator.caustics_solver.clear();
+  compatibility.integrator.sppm.enabled = true;
+  compatibility.integrator.sppm.volume = true;
+  compatibility.integrator.sppm.photons_per_iteration = 32771u;
+  auto explicit_request = compatibility;
+  explicit_request.integrator.sppm.enabled = false;
+  explicit_request.integrator.integrator_config.plugin_name = "sppm";
+  const auto legacy = reg.resolve(compatibility);
+  const auto selected = reg.resolve(explicit_request);
+  if (!legacy || !selected || reg.resolve(*legacy) || reg.resolve(*selected) ||
+      legacy->integrator.integrator_config.plugin_name != "sppm" ||
+      legacy->integrator.integrator_config != selected->integrator.integrator_config ||
+      legacy->integrator.sppm != selected->integrator.sppm ||
+      legacy->integrator.sppm != compatibility.integrator.sppm ||
+      !legacy->integrator.caustics_solver.empty() || !selected->integrator.caustics_solver.empty()) {
+    std::cerr << "SPPM registry resolution lost the requested photon settings\n";
+    return false;
+  }
+  ordinary.integrator.integrator_config.plugin_name = "sppm";
+  const auto direct = reg.resolve(ordinary);
+  if (!direct || !direct->integrator.sppm.enabled ||
+      !direct->integrator.caustics_solver.empty() || ordinary.integrator.sppm.enabled) {
     return false;
   }
   reg.register_plugin(std::make_shared<CustomConstantIntegratorPlugin>());

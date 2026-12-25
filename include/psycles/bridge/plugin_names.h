@@ -25,7 +25,7 @@ namespace psycles::adapter {
     if (value != builtin_key) {
         constexpr std::string_view names[]{
             "path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao",
-            "bdpt", "pssmlt", "mmlt", "veach_mlt", "gdpt", "restir_pt", "nrc"};
+            "sppm", "bdpt", "pssmlt", "mmlt", "veach_mlt", "gdpt", "restir_pt", "nrc"};
         for (const auto name : names) {
             if (builtin_key == name) return name;
         }

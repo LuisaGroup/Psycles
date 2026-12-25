@@ -506,7 +506,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
       const bool caustic =
           pass->kind == PassKind::sppm_caustic || volume_caustic;
       const auto *caustic_film =
-          caustic && _sppm ? _sppm->radiance(volume_caustic) : nullptr;
+          caustic && _photon_map ? _photon_map->radiance(volume_caustic) : nullptr;
       if (caustic && !caustic_film) {
         output.end(true);
         return false;
@@ -713,7 +713,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
     const auto channels = pass_channels(pass);
     const bool volume_caustic = pass.kind == PassKind::sppm_volume_caustic;
     const bool caustic = pass.kind == PassKind::sppm_caustic || volume_caustic;
-    const auto *caustic_film = caustic && _sppm ? _sppm->radiance(volume_caustic) : nullptr;
+    const auto *caustic_film = caustic && _photon_map ? _photon_map->radiance(volume_caustic) : nullptr;
     if (caustic && !caustic_film) {
       output.end(true);
       return false;
@@ -848,7 +848,9 @@ DeviceSession::DeviceSession(
   initialize(settings);
 }
 
-void DeviceSession::reset(const RenderSettings &settings) {
+void DeviceSession::reset(const RenderSettings &request_settings) {
+  const auto selection = IntegratorRegistry::instance().resolve(request_settings);
+  const auto &settings = selection ? *selection : request_settings;
   if (!valid_transport_settings(*_scene, settings)) {
     _cancelled.store(true);
     return;
@@ -1131,7 +1133,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
       LUISA_WARNING("Invalid film sample response");
       return false;
     }
-    if (_sppm) {
+    if (_photon_map) {
       // A progressive photon estimate has a different measure. Applying a
       // sample response to it requires an explicit joint film estimator.
       LUISA_WARNING("Per-camera-sample response cannot resolve a progressive photon estimate");
@@ -1233,8 +1235,8 @@ bool DeviceSession::render_samples(const SampleRange &samples,
       _custom_integrator_runner->render(
           _stream, dispatch,
           _rendered_samples == 0u && batch.first == sample_begin);
-    } else if (_sppm) {
-      _sppm->render(_render_executor, _stream, dispatch,
+    } else if (_photon_map) {
+      _photon_map->render(_render_executor, _stream, dispatch,
                     _rendered_samples == 0u && batch.first == sample_begin);
     } else {
       _render_executor.dispatch(_stream, dispatch);
@@ -1305,7 +1307,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
           const auto rem = samples.total - _rendered_samples;
           // A later window can still need RIS. Keep the probe executor alive
           // throughout a tiled frame instead of rebuilding it at every reset.
-          if (!_scene->film_grid.tiled() && !_sppm && rem >= 64u &&
+          if (!_scene->film_grid.tiled() && !_photon_map && rem >= 64u &&
               static_cast<std::uint64_t>(rem) * total_pixels >=
                   2'000'000'000ull) {
             auto lean_sig = _kernel_signature;

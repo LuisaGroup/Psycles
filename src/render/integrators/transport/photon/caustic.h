@@ -12,7 +12,7 @@
 
 namespace psycles::render::detail {
 
-class CausticPhotonMap final : public PhotonMap {
+class CausticPhotonMap : public PhotonMap {
     using Counter = photon::Buffers::Counter;
     using enum photon::Buffers::Counter;
     using GuidingDomainBuffers = photon::Buffers::GuidingDomainBuffers;
@@ -77,8 +77,10 @@ public:
     void gather(DirectLightingContext &lighting) const noexcept override;
     void gather_volume(PathSampleContext &sample, Float3 position,
                        const VolumePhaseSet &phases) const noexcept override;
-    void render(const PathKernelExecutor &executor, Stream &stream,
-                const PathKernelDispatch &dispatch, bool reset_film) override;
+protected:
+    struct Replays { std::uint32_t surface, volume; };
+    [[nodiscard]] Replays build(Stream &stream, const PathKernelDispatch &camera, bool reset_film);
+    void report(Stream &stream, const PathKernelDispatch &camera, Replays replays);
 };
 
 } // namespace psycles::render::detail

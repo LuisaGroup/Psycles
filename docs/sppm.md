@@ -7,6 +7,14 @@ as the sand below the water. Volume gathering can also run without a
 surface receiver. Select constant distant or area lights and keep their
 composed intensity and exposure fixed when comparing methods.
 
+Select `--integrator sppm` to run the progressive estimator. It records
+the shared camera transport and replaces selected caustic paths with
+the photon estimate. It requires marked casters and sources. It does
+not replace arbitrary diffuse indirect lighting. The older
+`--caustics-method sppm` selection on a path request resolves to the
+same estimator before memory planning. A separate manifold solver or
+a different integrator cannot consume those photons.
+
 ## Reproduce the test scene
 
 Run the standalone test from the repository root. It needs NumPy,
@@ -27,7 +35,7 @@ build/bin/psycles_render_usd_scene \
     --material-purpose full --backend vk --scheduler wavefront-staged \
     --width 128 --height 64 --spp 64 --seed 1 --max-bounces 8 \
     --no-reflective-caustics --no-refractive-caustics \
-    --caustics-method sppm --caustics-casters Interface \
+    --integrator sppm --caustics-casters Interface \
     --caustics-receivers Bed --caustics-lights Sun \
     --sppm-photons 65539 --sppm-radius 0.08 --sppm-stats --sppm-pass \
     --out-exr scratch/caustics/rect.exr

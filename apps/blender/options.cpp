@@ -634,7 +634,7 @@ int Command::parse(int argc, char **argv) {
             if (arg == "--integrator") {
                 if (i + 1 >= argc) {
                     std::cerr << "error: --integrator requires a value "
-                                 "(path|direct_lighting|debug_albedo|debug_normal|debug_ao|bdpt|pssmlt|mmlt|veach_mlt|gdpt|restir_pt|nrc|<custom>)\n";
+                                 "(path|direct_lighting|debug_albedo|debug_normal|debug_ao|sppm|bdpt|pssmlt|mmlt|veach_mlt|gdpt|restir_pt|nrc|<custom>)\n";
                     return EXIT_FAILURE;
                 }
                 model = argv[++i];

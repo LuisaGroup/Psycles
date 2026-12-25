@@ -274,7 +274,7 @@ Optional plugin & spectral CLI flags (may be appended after positional arguments
 
 - **Spectrum:** `--spectrum=srgb|xyz3|hero_4|hero_8|one|<custom>` (and legacy `--spectral` / `--no-spectral` / `--spectral-mode=none|hero4|xyz3`)
 - **Sampler:** `--sampler=tabulated_sobol|sobol_burley|pmj02bn|independent|<custom>`
-- **Integrator:** `--integrator=path|direct_lighting|debug_albedo|debug_normal|debug_ao|bdpt|pssmlt|mmlt|veach_mlt|gdpt|restir_pt|nrc|<custom>`, `--ao-samples=<n>`
+- **Integrator:** `--integrator=path|direct_lighting|debug_albedo|debug_normal|debug_ao|sppm|bdpt|pssmlt|mmlt|veach_mlt|gdpt|restir_pt|nrc|<custom>`, `--ao-samples=<n>`
 - **Caustics:** `--caustics=none|mnee|sms`, `--sms-unbiased` / `--sms-biased`, `--sms-max-trials=<n>`
 
 Note that `psycles_render_blender_scene` aggregates `integration_seconds`, `pass_output_seconds`, and `render_call_seconds` across progressive chunks when `host_progressive_chunk_samples > 0`. When running `vk`, `psycles_render_blender_scene` enforces `LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1` unless already set in the environment. On multi-GPU AMD systems (APU iGPU + discrete Radeon GPU), set `HIP_VISIBLE_DEVICES=1` before running `hip`.

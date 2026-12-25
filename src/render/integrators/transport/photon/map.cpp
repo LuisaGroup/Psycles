@@ -18,57 +18,6 @@ namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
-std::shared_ptr<PhotonMap> make_caustic_photon_map(
-    const PathKernelConfig &path, const PathKernelExecutorConfig &options,
-    bool record_pass, bool record_volume) {
-    const bool volume = path.sppm.volume;
-    if (!path.scene || !path.scene->has_caustics_casters ||
-        (!path.scene->has_caustics_receivers && !volume) ||
-        (!path.sppm.environment_only && !path.scene->has_caustics_lights &&
-         !path.scene->photon_only_light_count) ||
-        !path.scene->caustics_caster_triangles) {
-        throw std::invalid_argument(
-            "SPPM requires marked triangle casters, receivers or volume, and an enabled source");
-    }
-    if (path.sppm.environment_only) {
-        if (!path.background_sampling || !path.scene->environment_in_light_distribution ||
-            !path.scene->background_equal_area_frame || !path.next_event_estimation) {
-            throw std::invalid_argument(
-                "Environment SPPM requires NEE and a sampled, equal-area world map");
-        }
-        if (path.scene->has_caustics_lights || path.scene->photon_only_light_count ||
-            path.sppm.guiding || path.sppm.ris_candidates != 1u) {
-            throw std::invalid_argument(
-                "Environment SPPM requires exclusive world selection without analytic RIS or guiding");
-        }
-    }
-    if (record_volume && !volume) {
-        throw std::invalid_argument("The volume photon pass requires volume caustics");
-    }
-    if (volume && (!path.volume_state || !path.scene->volume_metadata.has_volumes())) {
-        throw std::invalid_argument("Volume caustics require an active medium and volume transport");
-    }
-    if (!path.sampler || path.path_trace_enabled) {
-        throw std::invalid_argument("SPPM requires a complete path render");
-    }
-    if (!path.next_event_estimation && path.scene->has_caustics_lights) {
-        throw std::invalid_argument("SPPM requires NEE for ordinary caustic emitters");
-    }
-    if (path.spectral_dimension() > 4u) {
-        throw std::invalid_argument("SPPM photon storage supports at most four spectral lanes");
-    }
-    const auto r = path.sppm.initial_radius;
-    if (!std::isfinite(r * r) || r * r <= 0.f || r <= 0.f ||
-        std::max(path.sppm.photons_per_iteration, options.render_pixel_count) > (1u << 30u)) {
-        throw std::invalid_argument("Invalid SPPM radius or photon domain");
-    }
-    const auto vr = path.sppm.volume_radius == 0.f ? r : path.sppm.volume_radius;
-    if (volume && (!(vr > 0.f) || !std::isfinite(vr * vr * vr) || vr * vr * vr == 0.f)) {
-        throw std::invalid_argument("Invalid SPPM volume radius");
-    }
-    return std::make_shared<CausticPhotonMap>(path, options, record_pass, record_volume);
-}
-
 CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
                                    const PathKernelExecutorConfig &options, bool record_pass,
                                    bool record_volume)
@@ -548,105 +497,105 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
     };
 }
 
-void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream,
-                              const PathKernelDispatch &dispatch, bool reset_film) {
+CausticPhotonMap::Replays CausticPhotonMap::build(
+    Stream &stream, const PathKernelDispatch &camera, bool reset_film) {
     _needs_clear |= reset_film;
     if (_needs_clear) { select_emitters(stream); }
-    auto camera = dispatch;
-    camera.samples = 1u;
-    for (std::uint32_t i = 0u; i < dispatch.samples; ++i) {
-        camera.sample_first = dispatch.sample_first + i;
-        const bool iter_reset = _needs_clear;
-        const auto clear_count = std::max({static_cast<unsigned>(counter_count),
-            _buffers.hash_mask + 1u, _buffers.photons, static_cast<unsigned>(_buffers.progress.size())});
-        stream << _clear(iter_reset ? 1u : 0u).dispatch(clear_count);
-        _needs_clear = false;
-        if (_init_prior && (!_prior_initialized || iter_reset)) {
-            const auto init_blocks = _buffers.block_count > 0u
-                ? _buffers.block_count
-                : ((_scene->caustics_caster_triangle_count + photon::kGuidingBlockTris - 1u) / photon::kGuidingBlockTris);
-            stream << (*_init_prior)(camera.parameters).dispatch(init_blocks * photon::kGuidingBlockTris);
-            _prior_initialized = true;
+    const bool iter_reset = _needs_clear;
+    const auto clear_count = std::max({static_cast<unsigned>(counter_count),
+        _buffers.hash_mask + 1u, _buffers.photons, static_cast<unsigned>(_buffers.progress.size())});
+    stream << _clear(iter_reset ? 1u : 0u).dispatch(clear_count);
+    _needs_clear = false;
+    if (_init_prior && (!_prior_initialized || iter_reset)) {
+        const auto init_blocks = _buffers.block_count > 0u
+            ? _buffers.block_count
+            : ((_scene->caustics_caster_triangle_count + photon::kGuidingBlockTris - 1u) / photon::kGuidingBlockTris);
+        stream << (*_init_prior)(camera.parameters).dispatch(init_blocks * photon::kGuidingBlockTris);
+        _prior_initialized = true;
+    }
+    if (_settings.guiding && _buffers.block_count > 0u) {
+        update_guiding_cdfs(stream, camera.parameters, iter_reset);
+    }
+    std::array<luisa::uint, counter_count> counters{};
+    // Each domain commits only once per photon. A missing volume-shadow
+    // page can never replay an already published surface record.
+    const auto emit = [&](unsigned domain) {
+        if (domain != 0u && _scene->has_caustics_receivers) {
+            stream << _clear_domain_scratch().dispatch(std::max(_buffers.hash_mask + 1u, _buffers.photons));
         }
-        if (_settings.guiding && _buffers.block_count > 0u) {
-            update_guiding_cdfs(stream, camera.parameters, iter_reset);
-        }
-        std::array<luisa::uint, counter_count> counters{};
-        // Each domain commits only once per photon. A missing volume-shadow
-        // page can never replay an already published surface record.
-        const auto emit = [&](unsigned domain) {
-            if (domain != 0u && _scene->has_caustics_receivers) {
-                stream << _clear_domain_scratch().dispatch(std::max(_buffers.hash_mask + 1u, _buffers.photons));
+        if (_staged) {
+            // The scheduler drains all miss queues before the CSR phase.
+            // Only the domain boundary needs host-visible diagnostics.
+            if (domain != 0u) { stream << _clear_retry().dispatch(1u); }
+            _staged->dispatch(stream, _buffers.photons, camera.parameters, camera.sample_first,
+                              _buffers.lights, _buffers.light_meta,
+                              static_cast<unsigned>(_light_indices.size()), domain, _ris_candidates);
+            stream << _buffers.counters.copy_to(counters.data()) << synchronize();
+            if (counters[unsupported]) {
+                throw std::runtime_error("SPPM encountered an unsupported caster closure");
             }
-            if (_staged) {
-                // The scheduler drains all miss queues before the CSR phase.
-                // Only the domain boundary needs host-visible diagnostics.
-                if (domain != 0u) { stream << _clear_retry().dispatch(1u); }
-                _staged->dispatch(stream, _buffers.photons, camera.parameters, camera.sample_first,
-                                  _buffers.lights, _buffers.light_meta,
-                                  static_cast<unsigned>(_light_indices.size()), domain, _ris_candidates);
-                stream << _buffers.counters.copy_to(counters.data()) << synchronize();
-                if (counters[unsupported]) {
-                    throw std::runtime_error("SPPM encountered an unsupported caster closure");
-                }
-                if (counters[retry] > max_replays) {
-                    throw std::runtime_error("SPPM could not make the required VT or geometry pages resident");
-                }
-                build_domain_csr(stream, domain);
-                return counters[retry];
-            }
-            auto *input = &_buffers.retry_a;
-            auto *output = &_buffers.retry_b;
-            std::uint32_t pending = _buffers.photons;
-            std::uint32_t rounds = 0u;
-            // A failed attempt publishes neither a photon nor an estimator
-            // weight. Replay the same random stream after the exact page arrives.
-            while (pending != 0u) {
-                if (rounds > 0u) {
-                    stream << _clear_retry().dispatch(1u);
-                }
-                stream << _emit(camera.parameters, camera.sample_first, _buffers.lights, _buffers.light_meta,
-                                static_cast<unsigned>(_light_indices.size()), *input, *output,
-                                rounds, pending, domain, _ris_candidates).dispatch(pending)
-                       << _buffers.counters.copy_to(counters.data()) << synchronize();
-                if (counters[unsupported]) {
-                    throw std::runtime_error("SPPM encountered an unsupported caster closure");
-                }
-                pending = counters[retry];
-                if (!pending) { break; }
-                if (++rounds > max_replays) {
-                    throw std::runtime_error("SPPM could not make the required VT or geometry pages resident");
-                }
-                if (_scene->virtual_texture_cache) { _scene->virtual_texture_cache->service_aux_misses(stream); }
-                if (_scene->ooc_accel_cache) { _scene->ooc_accel_cache->service_aux_misses(stream); }
-                if (_scene->ooc_instance_partition_cache) {
-                    _scene->ooc_instance_partition_cache->service_aux_misses(stream);
-                }
-                std::swap(input, output);
+            if (counters[retry] > max_replays) {
+                throw std::runtime_error("SPPM could not make the required VT or geometry pages resident");
             }
             build_domain_csr(stream, domain);
-            return rounds;
-        };
-        const auto rounds = _scene->has_caustics_receivers ? emit(0u) : 0u;
-        const auto volume_rounds = _settings.volume ? emit(1u) : 0u;
-        executor.dispatch(stream, camera);
-        if (_settings.statistics) {
-            stream << _buffers.counters.copy_to(counters.data()) << synchronize();
-            LUISA_INFO("SPPM iteration={} emitted={} through={} receiver_hits={} photons={} "
-                       "visible_points={} nonempty={} merged={} replays={}",
-                       camera.sample_first, _scene->has_caustics_receivers ? _buffers.photons : 0u, counters[refracted],
-                       counters[found_receiver], counters[deposited], counters[visible],
-                       counters[gathers], counters[merged], rounds);
-            LUISA_INFO("SPPM paths iteration={} reflection_paths={} multiple_interfaces={} volume_multiple={}",
-                       camera.sample_first, counters[reflected], counters[multi], counters[volume_multi]);
-            if (_settings.volume) {
-                LUISA_INFO("SPPM volume iteration={} emitted={} through={} in_medium={} photons={} "
-                           "attenuated={} visible_points={} nonempty={} merged={} replays={}",
-                           camera.sample_first, _buffers.photons, counters[volume_through],
-                           counters[volume_points], counters[volume_stored], counters[volume_attenuated],
-                           counters[volume_visible], counters[volume_gathers],
-                           counters[volume_merged], volume_rounds);
+            return counters[retry];
+        }
+        auto *input = &_buffers.retry_a;
+        auto *output = &_buffers.retry_b;
+        std::uint32_t pending = _buffers.photons;
+        std::uint32_t rounds = 0u;
+        // A failed attempt publishes neither a photon nor an estimator
+        // weight. Replay the same random stream after the exact page arrives.
+        while (pending != 0u) {
+            if (rounds > 0u) {
+                stream << _clear_retry().dispatch(1u);
             }
+            stream << _emit(camera.parameters, camera.sample_first, _buffers.lights, _buffers.light_meta,
+                            static_cast<unsigned>(_light_indices.size()), *input, *output,
+                            rounds, pending, domain, _ris_candidates).dispatch(pending)
+                   << _buffers.counters.copy_to(counters.data()) << synchronize();
+            if (counters[unsupported]) {
+                throw std::runtime_error("SPPM encountered an unsupported caster closure");
+            }
+            pending = counters[retry];
+            if (!pending) { break; }
+            if (++rounds > max_replays) {
+                throw std::runtime_error("SPPM could not make the required VT or geometry pages resident");
+            }
+            if (_scene->virtual_texture_cache) { _scene->virtual_texture_cache->service_aux_misses(stream); }
+            if (_scene->ooc_accel_cache) { _scene->ooc_accel_cache->service_aux_misses(stream); }
+            if (_scene->ooc_instance_partition_cache) {
+                _scene->ooc_instance_partition_cache->service_aux_misses(stream);
+            }
+            std::swap(input, output);
+        }
+        build_domain_csr(stream, domain);
+        return rounds;
+    };
+    const auto rounds = _scene->has_caustics_receivers ? emit(0u) : 0u;
+    const auto volume_rounds = _settings.volume ? emit(1u) : 0u;
+    return {rounds, volume_rounds};
+}
+
+void CausticPhotonMap::report(Stream &stream, const PathKernelDispatch &camera, Replays replays) {
+    const auto [rounds, volume_rounds] = replays;
+    if (_settings.statistics) {
+        std::array<luisa::uint, counter_count> counters{};
+        stream << _buffers.counters.copy_to(counters.data()) << synchronize();
+        LUISA_INFO("SPPM iteration={} emitted={} through={} receiver_hits={} photons={} "
+                   "visible_points={} nonempty={} merged={} replays={}",
+                   camera.sample_first, _scene->has_caustics_receivers ? _buffers.photons : 0u, counters[refracted],
+                   counters[found_receiver], counters[deposited], counters[visible],
+                   counters[gathers], counters[merged], rounds);
+        LUISA_INFO("SPPM paths iteration={} reflection_paths={} multiple_interfaces={} volume_multiple={}",
+                   camera.sample_first, counters[reflected], counters[multi], counters[volume_multi]);
+        if (_settings.volume) {
+            LUISA_INFO("SPPM volume iteration={} emitted={} through={} in_medium={} photons={} "
+                       "attenuated={} visible_points={} nonempty={} merged={} replays={}",
+                       camera.sample_first, _buffers.photons, counters[volume_through],
+                       counters[volume_points], counters[volume_stored], counters[volume_attenuated],
+                       counters[volume_visible], counters[volume_gathers],
+                       counters[volume_merged], volume_rounds);
         }
     }
 }

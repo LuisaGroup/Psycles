@@ -117,7 +117,7 @@ through the scene or compiler targets. The two configurations in
 | Estimators | `render/integrators` selects plugins and estimator phases |
 | Transport | `render/integrators/transport` owns bidirectional tasks, surface, volume, direct and caustic transport |
 | Neural cache | `render/integrators/transport/nrc` owns model, training, inference and delayed resolve |
-| SPPM | `render/integrators/transport/photon` owns the photon map and passes |
+| SPPM | `integrators/sppm` orders iterations, `integrators/transport/photon` owns the maps and gathers |
 
 Paths starting with `render/` are relative to `src/`. Each category declares
 its source files explicitly. See `cmake/PsyclesRenderTargets.cmake` for the
