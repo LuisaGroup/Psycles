@@ -1,4 +1,5 @@
 #pragma once
+#include <psycles/compiler/graph/closures.h>
 
 #include "import.h"
 #include <psycles/compiler/graph/core_nodes.h>
@@ -45,16 +46,6 @@ struct Graph : compiler::graph::ValueBuilder {
     }
     Signal light_color(ImageId image, Signal sample) {
         return light_color(job.light_space(image),sample);
-    }
-    OutputRef add(OutputRef a, OutputRef b) {
-        const auto id=graph.add_node(nt::add_closure);
-        input(id,"A",a); input(id,"B",b);
-        return {id,"Closure"};
-    }
-    OutputRef mix(OutputRef a, OutputRef b, Signal amount) {
-        const auto id=graph.add_node(nt::mix_closure);
-        input(id,"A",a); input(id,"B",b); input(id,"Factor",amount);
-        return {id,"Closure"};
     }
 };
 

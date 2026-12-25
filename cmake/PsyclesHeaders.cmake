@@ -16,6 +16,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/bridge/usd/import/scene_loader.h
     include/psycles/bridge/usd/import/space.h
     include/psycles/bridge/usd/import/usda_parser.h
+    include/psycles/compiler/graph/closures.h
     include/psycles/compiler/graph/core_nodes.h
     include/psycles/compiler/graph/direct_builder.h
     include/psycles/compiler/graph/emitter_builder.h
@@ -27,6 +28,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/graph/surface_builder.h
     include/psycles/compiler/graph/surfaces/diffuse.h
     include/psycles/compiler/graph/surfaces/interfaces.h
+    include/psycles/compiler/graph/surfaces/layers.h
     include/psycles/compiler/graph/surfaces/normal.h
     include/psycles/compiler/graph/surfaces/principled.h
     include/psycles/compiler/graph/values.h

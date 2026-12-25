@@ -1,4 +1,5 @@
 #include "graph_lowering_component.h"
+#include <psycles/compiler/graph/closures.h>
 
 #include <algorithm>
 #include <cmath>
@@ -825,50 +826,17 @@ public:
         }
         if (type == "MIX_SHADER" ||
             type == "ADD_SHADER") {
-            const auto volume =
-                requested == SocketType::volume_closure;
-            const auto id = context.graph().add_node(
-                type == "MIX_SHADER"
-                    ? volume
-                          ? compiler::node_type::mix_volume
-                          : compiler::node_type::mix_closure
-                    : volume
-                          ? compiler::node_type::add_volume
-                          : compiler::node_type::add_closure,
-                node_name);
-            if (type == "MIX_SHADER") {
-                static_cast<void>(context.bind(
-                    id,
-                    "Factor",
-                    node,
-                    "Fac",
-                    SocketType::floating));
+            const auto kind = requested == SocketType::volume_closure
+                                  ? SocketType::volume_closure : SocketType::closure;
+            const auto mix = type == "MIX_SHADER";
+            const auto pair = mix ? compiler::graph::make_mix(context.graph(), kind, node_name)
+                                  : compiler::graph::make_add(context.graph(), kind, node_name);
+            if (mix) {
+                static_cast<void>(context.bind(pair.ref.node, "Factor", node, "Fac", SocketType::floating));
             }
-            static_cast<void>(context.bind(
-                id,
-                "A",
-                node,
-                "Shader",
-                volume
-                    ? SocketType::volume_closure
-                    : SocketType::closure));
-            static_cast<void>(context.bind(
-                id,
-                "B",
-                node,
-                "Shader_001",
-                volume
-                    ? SocketType::volume_closure
-                    : SocketType::closure));
-            return finish({
-                .ref = {
-                    .node = id,
-                    .socket =
-                        volume ? "Volume" : "Closure"},
-                .type =
-                    volume
-                        ? SocketType::volume_closure
-                        : SocketType::closure});
+            static_cast<void>(context.bind(pair.ref.node, "A", node, "Shader", pair.type));
+            static_cast<void>(context.bind(pair.ref.node, "B", node, "Shader_001", pair.type));
+            return finish({.ref = pair.ref, .type = pair.type});
         }
         return std::nullopt;
     }

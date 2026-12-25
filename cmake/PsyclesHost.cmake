@@ -95,6 +95,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/vector_nodes.cpp
     src/compiler/svm/nodes/volume_nodes.cpp
     src/compiler/svm/nishita.cpp
+    src/compiler/graph/closures.cpp
     src/compiler/graph/emitter_builder.cpp
     src/compiler/graph/shader_frontend.cpp
     src/compiler/graph/shader_program.cpp
@@ -102,6 +103,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/surface_builder.cpp
     src/compiler/graph/surfaces/diffuse.cpp
     src/compiler/graph/surfaces/interfaces.cpp
+    src/compiler/graph/surfaces/layers.cpp
     src/compiler/graph/surfaces/normal.cpp
     src/compiler/graph/surfaces/principled.cpp
     src/compiler/graph/texture_builder.cpp

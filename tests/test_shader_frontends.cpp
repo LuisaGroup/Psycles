@@ -1,11 +1,13 @@
 #include <psycles/bridge/blender/cycles/shader_frontend.h>
 #include <psycles/bridge/registry.h>
+#include <psycles/compiler/graph/closures.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/compiler/graph/direct_builder.h>
 #include <psycles/compiler/graph/surfaces/diffuse.h>
 #include <psycles/compiler/graph/surfaces/interfaces.h>
+#include <psycles/compiler/graph/surfaces/layers.h>
 #include <psycles/compiler/graph/surfaces/principled.h>
 #include <psycles/compiler/graph/shader_frontend.h>
 #include <psycles/compiler/graph/shader_program.h>
@@ -169,6 +171,48 @@ int main() {
                    graph.set_input(mix, "Factor", SocketValue::floating(0.3f)), "material mix failed");
         graph.set_root(ShaderDomain::surface, OutputRef{mix, "Closure"});
         compile_to_svm(layered);
+    }
+    {
+        auto stack = vol;
+        auto &shader = stack.shader;
+        graph::ValueBuilder ops{shader};
+        const auto bottom = surfaces::diffuse(shader, {});
+        const auto top = surfaces::glass(shader, {});
+        const auto surface = surfaces::residual_layers(ops, {{bottom, .25f}, {top, .5f}});
+        shader.set_root(ShaderDomain::surface, surface);
+        const auto *upper = shader.find(surface.node);
+        expect(upper && upper->type == node_type::mix_closure &&
+                   upper->inputs.at("B").source == top &&
+                   upper->inputs.at("Factor").value == SocketValue::floating(.5f),
+               "top coverage or branch order changed");
+        const auto *lower = shader.find(upper->inputs.at("A").source.value().node);
+        expect(lower && lower->inputs.at("B").source == bottom &&
+                   shader.find(lower->inputs.at("A").source.value().node)->type ==
+                       node_type::transparent_bsdf,
+               "uncovered area must stay transparent");
+        const auto *factor = shader.find(lower->inputs.at("Factor").source.value().node);
+        expect(factor && factor->properties.at("Operation") == SocketValue::string("DIVIDE"),
+               "lower weight must be relative to remaining coverage");
+
+        const auto medium = shader.root(ShaderDomain::volume).value();
+        const auto absorber = shader.add_node(node_type::volume_absorption);
+        const auto sum = graph::make_add(shader, SocketType::volume_closure, "Medium sum");
+        const auto mix = graph::make_mix(shader, SocketType::volume_closure, "Medium blend");
+        expect(sum.ref.socket == "Volume" && mix.ref.socket == "Volume" &&
+                   sum.type == SocketType::volume_closure && mix.type == sum.type &&
+                   shader.connect(medium, sum.ref.node, "A") &&
+                   shader.connect({absorber, "Volume"}, sum.ref.node, "B") &&
+                   shader.connect(sum.ref, mix.ref.node, "A") &&
+                   shader.connect(medium, mix.ref.node, "B") &&
+                   shader.set_input(mix.ref.node, "Factor", SocketValue::floating(.4f)),
+               "medium composition chose a surface socket");
+        shader.set_root(ShaderDomain::volume, mix.ref);
+        compile_to_svm(stack);
+        bool rejected = false;
+        try {
+            static_cast<void>(graph::make_add(shader, SocketType::floating, "Invalid"));
+        } catch (const std::invalid_argument &) { rejected = true; }
+        expect(rejected, "numeric socket accepted as a closure");
     }
     const auto mirrored = dmb.build_thin_film({.metallic_substrate = true,
                                                .transmissive = true, .dispersion_abbe = 40.0f});

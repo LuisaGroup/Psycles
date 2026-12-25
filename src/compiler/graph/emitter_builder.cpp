@@ -1,4 +1,5 @@
 #include <psycles/compiler/graph/emitter_builder.h>
+#include <psycles/compiler/graph/closures.h>
 #include "texture_builder.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
@@ -59,14 +60,9 @@ scene::MaterialDesc EmitterBuilder::build_dual_background(
     const OutputRef env_closure = background(graph, env_params, "Env_");
     const OutputRef cam_closure = background(graph, cam_params, "Cam_");
     const auto lp = graph.add_node(node_type::light_path, "DualWorldLightPath");
-    const auto mix = graph.add_node(node_type::mix_closure, "DualWorldMix");
-    static_cast<void>(graph.connect(
-        OutputRef{.node = lp, .socket = "IsCameraRay"}, mix, "Factor"));
-    static_cast<void>(graph.connect(env_closure, mix, "A"));
-    static_cast<void>(graph.connect(cam_closure, mix, "B"));
-
-    graph.set_root(ShaderDomain::surface,
-                   OutputRef{.node = mix, .socket = "Closure"});
+    const auto mix = graph::mix(graph, env_closure, cam_closure,
+                                 {lp, "IsCameraRay"}, "DualWorldMix");
+    graph.set_root(ShaderDomain::surface, mix);
     return scene::MaterialDesc{
         .name = env_params.name.empty() ? "DualWorld" : env_params.name,
         .shader = std::move(graph)};

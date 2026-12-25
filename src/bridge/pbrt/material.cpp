@@ -387,7 +387,7 @@ class MaterialBuilder final : public Textures {
                     }
                 }
                 const auto a=surface(m[0]),b=surface(m[1]);
-                return mix(a,b,choose(m,scalar(p,"amount",.5f)));
+                return compiler::graph::mix(graph, a, b, choose(m,scalar(p,"amount",.5f)));
             }
             if (boundary_type(e.type)) { return simple(nt::transparent_bsdf,gray(1)); }
             if (e.type=="diffuse") {
@@ -531,9 +531,9 @@ public:
         if (boundary) { volume(exterior ? b.outside:b.inside); }
         if (!boundary || !boundary_type(e.type) || b.emitter || !b.alpha.empty() || b.opacity<1.f) {
             auto s=surface(b.material);
-            if (b.emitter) { s=add(s,emission(job.emitters.at(b.emitter))); }
+            if (b.emitter) { s=compiler::graph::add(graph, s, emission(job.emitters.at(b.emitter))); }
             if (!sampled_only_emission && (b.opacity<1.f || !b.alpha.empty())) {
-                s=mix(simple(nt::transparent_bsdf,gray(1)),s,b.alpha.empty() ? Signal(b.opacity):lookup(b.alpha,false));
+                s=compiler::graph::mix(graph, simple(nt::transparent_bsdf,gray(1)),s,b.alpha.empty() ? Signal(b.opacity):lookup(b.alpha,false));
             }
             graph.set_root(ShaderDomain::surface,s);
         }

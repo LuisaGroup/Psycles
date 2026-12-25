@@ -1,4 +1,6 @@
 #include "import.h"
+#include <psycles/compiler/graph/surfaces/layers.h>
+#include <psycles/compiler/graph/closures.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/emitter_builder.h>
@@ -383,11 +385,8 @@ struct Translator {
         const auto glass = principled(n, name + ".transmission", 0.f, interface_color(n));
         if (glass_weight.is(1.f)) { return glass; }
         const auto opaque = principled(n, name, opaque_metal);
-        const auto id = shader.add_node(nt::mix_closure);
-        set(id, "A", opaque);
-        set(id, "B", glass);
-        set(id, "Factor", glass_weight);
-        return {Type::closure, id, "Closure"};
+        return {Type::closure, compiler::graph::mix(
+            shader, opaque.output(), glass.output(), glass_weight)};
     }
 
     Value principled(const Node &n, const std::string &name, Value metal,
@@ -468,21 +467,15 @@ struct Translator {
             job.warn("fiber diffuse angular distribution uses Lambertian", material);
             const auto base = shader.add_node(nt::diffuse_bsdf);
             set(base, "Color", read(n, "diffuse_color", gray(1)));
-            const auto mix = shader.add_node(nt::mix_closure);
-            set(mix, "A", result);
-            set(mix, "B", {Type::closure, base, "Closure"});
-            set(mix, "Factor", diffuse);
-            result = {Type::closure, mix, "Closure"};
+            result = {Type::closure, compiler::graph::mix(
+                shader, result.output(), {base, "Closure"}, diffuse)};
         }
         const auto opacity = read(n, "opacity", gray(1));
         if (!opacity.is(1.f)) {
             const auto transparent = shader.add_node(nt::transparent_bsdf);
             set(transparent, "Color", gray(1));
-            const auto mix = shader.add_node(nt::mix_closure);
-            set(mix, "A", {Type::closure, transparent, "Closure"});
-            set(mix, "B", result);
-            set(mix, "Factor", cast(opacity, Type::floating));
-            result = {Type::closure, mix, "Closure"};
+            result = {Type::closure, compiler::graph::mix(
+                shader, {transparent, "Closure"}, result.output(), cast(opacity, Type::floating))};
         }
         return result;
     }
@@ -490,7 +483,7 @@ struct Translator {
     Value layers(const Node &n) {
         const auto mode = param(n, "mode", 0);
         if (mode != 0) { job.warn("non-residual surface mixture unsupported", material); }
-        std::vector<std::pair<Value, Value>> layers;
+        std::vector<compiler::surfaces::Layer> layers;
         for (unsigned i = 0; i < 8; ++i) {
             const auto index = std::to_string(i);
             const auto link = n.inputs.find("layer_" + index);
@@ -502,40 +495,10 @@ struct Translator {
                 job.warn("non-BSDF layer excluded from surface selection", material);
                 continue;
             }
-            layers.emplace_back(layer, read(n, "weight_" + index, 1.f));
+            layers.push_back({layer.output(), read(n, "weight_" + index, 1.f)});
         }
         if (layers.empty()) { job.r.fail("surface mix without active inputs " + material); }
-        // A high layer consumes its absolute weight first. Express each lower
-        // layer as a fraction of the remaining coverage for Cycles Mix Closure.
-        Value remaining{1.f};
-        for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
-            auto &weight = it->second;
-            if (weight.is(1.f)) { break; }
-            if (weight.is(0.f)) { continue; }
-            if (remaining.is(1.f)) {
-                remaining = math("MAXIMUM", 0.f, math("SUBTRACT", 1.f, weight));
-            } else {
-                auto absolute = math("MAXIMUM", 0.f, weight);
-                weight = math("DIVIDE", absolute, remaining);
-                remaining = math("MAXIMUM", 0.f, math("SUBTRACT", remaining, absolute));
-            }
-        }
-        std::optional<Value> current;
-        for (auto &[layer, weight] : layers) {
-            if (weight.is(1.f)) { current = layer; continue; }
-            if (!current) {
-                const auto transparent = shader.add_node(nt::transparent_bsdf);
-                set(transparent, "Color", gray(1));
-                current = Value{Type::closure, transparent, "Closure"};
-            }
-            if (weight.is(0.f)) { continue; }
-            const auto id = shader.add_node(nt::mix_closure);
-            set(id, "A", *current);
-            set(id, "B", layer);
-            set(id, "Factor", weight);
-            current = Value{Type::closure, id, "Closure"};
-        }
-        return *current;
+        return {Type::closure, compiler::surfaces::residual_layers(ops, std::move(layers))};
     }
 
     Value evaluate(const Node &n, const std::string &name) {

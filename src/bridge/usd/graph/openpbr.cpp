@@ -1,4 +1,5 @@
 #include "context.h"
+#include <psycles/compiler/graph/closures.h>
 
 namespace psycles::adapter::usd::graph::detail {
 
@@ -225,12 +226,12 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
         if (graph.root(ShaderDomain::volume) || dispersion_abbe > 0.f) {
             add_error("MaterialX surface mixes cannot assign branch-local media or dispersion", node.name);
         } else if (bg && fg) {
-            const auto mix = graph.add_node(node_type::mix_closure, node.name);
+            const auto mix = compiler::graph::make_mix(graph, SocketType::closure, node.name).ref;
             // MaterialX mix=0 selects the background. Cycles factor=0
             // selects input A. A connected mask is a data texture.
-            bind_float_input(node, {"mix"}, mix, "Factor", 0.f);
-            if (graph.connect(*bg, mix, "A") && graph.connect(*fg, mix, "B")) {
-                result = OutputRef{.node = mix, .socket = "Closure"};
+            bind_float_input(node, {"mix"}, mix.node, "Factor", 0.f);
+            if (graph.connect(*bg, mix.node, "A") && graph.connect(*fg, mix.node, "B")) {
+                result = mix;
             } else {
                 add_error("Cannot connect MaterialX surface mix", node.name);
             }

@@ -418,6 +418,17 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertFalse(any(path.is_relative_to(private) and
                                  not path.is_relative_to(private / "transport") for path in closure))
 
+    def test_graph_composition_is_compiler_owned(self):
+        # DCC adapters map names and bind source sockets. They must not
+        # reimplement the choice of surface versus volume mix/add nodes.
+        raw_pair = re.compile(r"\badd_node\s*\(\s*(?:[\w:]+::)?(?:mix|add)_(?:closure|volume)\b")
+        for path, body in self.files.items():
+            if path.is_relative_to(SOURCE / "bridge"):
+                self.assertNotRegex(body, raw_pair, relative(path))
+                for dep in self.graph[path]:
+                    self.assertFalse(dep.is_relative_to(SOURCE / "compiler"),
+                                     (relative(path), relative(dep)))
+
     def test_scattering_contracts(self):
         """Keep storage writes and graph decoding out of scattering modules."""
         violations = []

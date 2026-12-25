@@ -1,4 +1,5 @@
 #include "context.h"
+#include <psycles/compiler/graph/closures.h>
 
 namespace psycles::adapter::usd::graph::detail {
 
@@ -480,8 +481,8 @@ void BuildContext::bind_scalar_tinted_color(
             static_cast<void>(
                 graph.connect(*normal_ref, trans, "Normal"));
         }
-        const auto mix = graph.add_node(
-            node_type::mix_closure, ops.unique_name(node.name + "_dtmix"));
+        const auto mix = compiler::graph::make_mix(
+            graph, SocketType::closure, ops.unique_name(node.name + "_dtmix")).ref.node;
         if (dt_const) {
             static_cast<void>(graph.set_input(
                 mix, "Factor",
@@ -753,10 +754,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
             result = out;
             return;
         }
-        const auto sum = graph.add_node(node_type::add_closure, ops.unique_name(node.name + "_sum"));
-        static_cast<void>(graph.connect(*result, sum, "A"));
-        static_cast<void>(graph.connect(out, sum, "B"));
-        result = OutputRef{.node = sum, .socket = "Closure"};
+        result = compiler::graph::add(graph, *result, out, ops.unique_name(node.name + "_sum"));
     };
 
     // Use one dielectric interface. Specular reflection preserves full F;
@@ -846,14 +844,8 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
         const auto tr = graph.add_node(
             node_type::transparent_bsdf, ops.unique_name(node.name + "_thin_tr"));
         bind_pxr_lobe(node, "refractionColor", "refractionGain", tr, "Color", white, 0.0f);
-        const auto sh_mix = graph.add_node(
-            node_type::mix_closure, ops.unique_name(node.name + "_thin_sh_mix"));
-        static_cast<void>(graph.connect(
-            OutputRef{.node = lp, .socket = "IsShadowRay"}, sh_mix, "Factor"));
-        static_cast<void>(graph.connect(surf_out, sh_mix, "A"));
-        static_cast<void>(graph.connect(
-            OutputRef{.node = tr, .socket = "Closure"}, sh_mix, "B"));
-        surf_out = OutputRef{.node = sh_mix, .socket = "Closure"};
+        surf_out = compiler::graph::mix(graph, surf_out, {tr, "Closure"}, {lp, "IsShadowRay"},
+                                         ops.unique_name(node.name + "_thin_sh_mix"));
     }
     return surf_out;
 }

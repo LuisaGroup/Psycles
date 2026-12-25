@@ -140,7 +140,7 @@ void Import::build_lights() {
             if (background || e.params.get("portal")) {
                 scene.world_equal_area_frame.reset();
             }
-            background=background ? graph.add(*background,ref) : ref;
+            background=background ? compiler::graph::add(world.shader, *background, ref) : ref;
         } else {
             const auto &m=e.transform.start;
             LightDesc light;
