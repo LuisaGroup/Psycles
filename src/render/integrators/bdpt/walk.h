@@ -132,6 +132,10 @@ struct Walk {
       const Float u_l = rng.next_float();
       const Float2 u_p = rng.next_float2();
       const Float2 u_d = rng.next_float2();
+      // The independent s == 1 sample continues this stream even if
+      // the chosen emission point is dark and no light ray is traced.
+      ws.rng_state = rng.state;
+      ws.rng_inc = rng.inc;
       start_emitter(scene, light_meta, params, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
         vertices.write(lane, v0);
         counts.write(lane, 1u);
@@ -146,8 +150,6 @@ struct Walk {
           ws.skip_inst = kInvalidId;
           ws.skip_prim = kInvalidId;
           ws.history = v0.scattered_history;
-          ws.rng_state = rng.state;
-          ws.rng_inc = rng.inc;
           emit();
         };
       });

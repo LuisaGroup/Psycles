@@ -173,26 +173,34 @@ def run(args):
     args.renderer = args.renderer.resolve(strict=True)
     out = (args.out or Path(tempfile.mkdtemp(prefix="psycles-bidir-"))).resolve()
     print(out, flush=True)
+    failures = []
     for fixture in ("visible-uv", "visible-constant", "indirect-constant", "indirect-tex",
                     "indirect-half", "blocked", "translucent", "two-layers"):
         usd = make_scene(out / fixture, fixture)
         for kind in ("path", "bdpt", "pssmlt", "mmlt"):
             label = f"{fixture} {kind}"
-            if fixture == "blocked":
-                image = render(args, usd, kind, 42, 96)
-                np.testing.assert_allclose(image, 0., rtol=0, atol=1.e-7, err_msg=label)
-            elif fixture.startswith("visible"):
-                # Sample the two interiors, far from the bilinear texture seam.
-                image = render(args, usd, kind, 42, 96)
-                check(image[6:26, 6:23].mean((0, 1)), BLUE, label + " left")
-                check(image[6:26, 41:58].mean((0, 1)),
-                      RED if fixture == "visible-uv" else BLUE, label + " right")
-            else:
-                samples = [render(args, usd, kind, seed, 192) for seed in (42, 137)]
-                # Symmetry about x=0 divides the receiver integral equally.
-                # Each separate 50% visibility layer multiplies throughput once.
-                scale = {"indirect-half": .5, "translucent": .5, "two-layers": .25}.get(fixture, 1.)
-                check(np.mean(samples, axis=(0, 1, 2)), reflected_rgb() * scale, label)
+            try:
+                if fixture == "blocked":
+                    image = render(args, usd, kind, 42, 96)
+                    np.testing.assert_allclose(image, 0., rtol=0, atol=1.e-7, err_msg=label)
+                elif fixture.startswith("visible"):
+                    # Sample the two interiors, far from the bilinear texture seam.
+                    image = render(args, usd, kind, 42, 96)
+                    check(image[6:26, 6:23].mean((0, 1)), BLUE, label + " left")
+                    check(image[6:26, 41:58].mean((0, 1)),
+                          RED if fixture == "visible-uv" else BLUE, label + " right")
+                else:
+                    samples = [render(args, usd, kind, seed, 192) for seed in (42, 137)]
+                    # Symmetry about x=0 divides the receiver integral equally.
+                    # Each separate 50% visibility layer multiplies throughput once.
+                    scale = {"indirect-half": .5, "translucent": .5, "two-layers": .25}.get(fixture, 1.)
+                    check(np.mean(samples, axis=(0, 1, 2)), reflected_rgb() * scale, label)
+            except AssertionError as error:
+                failures.append((label, error))
+                print(label, error, flush=True)
+    if failures:
+        labels = ", ".join(label for label, _ in failures)
+        raise AssertionError(f"Failed emission checks for {labels}") from failures[0][1]
 
 
 if __name__ == "__main__":
