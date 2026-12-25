@@ -68,57 +68,72 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   batch.flush(); // end of init primary+vis batch
   if (commands.profile) timings.primary_visibility += commands.stamp() - t_pr1;
 
-  // The primary shader wrote B. Indirect candidates resume there and
-  // trace_closest clears the opposite counter in the same dispatch.
-  const scheduler::WavefrontRange indirect{
-      .first_depth = 2u, .end_depth = max_depth + 2u, .completed = 1u};
-  scheduler::record_wavefront_steps(b.closest.active_a, b.closest.active_b, indirect,
-                                     [&](std::uint32_t d, auto queues) {
-    auto [in_act, out_act, in_off, out_off] = queues;
-    const double td0 = commands.profile ? commands.stamp() : 0.0;
-    batch.push((*aux.trace_closest_gs_k)(
-                   b.closest.trace_rays, b.closest.trace_hits, b.counters, in_off, out_off, pixel_count)
-                   .dispatch(init_gs));
-    const double td1 = commands.profile ? commands.stamp() : 0.0;
-    if (commands.profile) timings.indirect_trace += td1 - td0;
-
-    // Smooth visibility updates the live GI reservoir. Resolve it before
-    // the next bounce. Delayed DI and deep visibility can wait until drain.
-    const bool run_smooth_vis = d <= max_depth;
-    if (run_smooth_vis) {
-      batch.flush(); // Order the counter clear after prior dispatches.
-      clear_counts(commands.stream, b.counters.view(2u, 1u), 1u);
-    }
-
-    batch.push((*shading.indirect)(b.init_walks, in_act, b.closest.trace_hits,
-                                   b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-                                   b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
-                                   b.primary.fb, b.current.m_pair, b.direct_emit, b.di_em_fw, b.di_em_geom,
-                                   b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-                                   b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
-                                   out_act, b.closest.trace_rays,
-                                   b.init_deep_rays, b.init_deep_payloads,
-                                   b.init_smooth_rays, b.init_smooth_payloads,
-                                   b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
-                                   b.counters,
-                                   in_off, out_off, pixel_count, deep_cap, di_cap,
-                                   parameters, d, max_depth, pass_id, tau_r, d_min)
-                   .dispatch(init_gs));
-    const double td2 = commands.profile ? commands.stamp() : 0.0;
-    if (commands.profile) timings.indirect_shade += td2 - td1;
-
-    if (run_smooth_vis) {
-      batch.push((*aux.init_deep_vis_k)(b.init_smooth_rays, b.init_smooth_payloads,
-                                        b.counters, 2u, pixel_count,
-                                        b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-                                        b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
+  if (shading.program) {
+    const double start = commands.profile ? commands.stamp() : 0.0;
+    shading.program->dispatch(
+        commands.stream, pixel_count, b.init_walks, b.closest.active_b, b.closest.trace_rays,
+        b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
+        b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+        b.primary.fb, b.current.m_pair, b.direct_emit, b.di_em_fw, b.di_em_geom,
+        b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
+        b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
+        b.init_deep_rays, b.init_deep_payloads,
+        b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
+        b.counters, pixel_count, deep_cap, di_cap, parameters, max_depth, pass_id, tau_r, d_min);
+    if (commands.profile) { timings.walk += commands.stamp() - start; }
+  } else {
+    // The primary shader wrote B. Indirect candidates resume there and
+    // trace_closest clears the opposite counter in the same dispatch.
+    const scheduler::WavefrontRange indirect{
+        .first_depth = 2u, .end_depth = max_depth + 2u, .completed = 1u};
+    scheduler::record_wavefront_steps(b.closest.active_a, b.closest.active_b, indirect,
+                                       [&](std::uint32_t d, auto queues) {
+      auto [in_act, out_act, in_off, out_off] = queues;
+      const double td0 = commands.profile ? commands.stamp() : 0.0;
+      batch.push((*aux.trace_closest_gs_k)(
+                     b.closest.trace_rays, b.closest.trace_hits, b.counters, in_off, out_off, pixel_count)
                      .dispatch(init_gs));
-      batch.flush(); // one submit per indirect bounce
-      if (commands.profile) timings.indirect_visibility += commands.stamp() - td2;
-    } else {
-      batch.flush();
-    }
-  });
+      const double td1 = commands.profile ? commands.stamp() : 0.0;
+      if (commands.profile) timings.indirect_trace += td1 - td0;
+
+      // Smooth visibility updates the live GI reservoir. Resolve it before
+      // the next bounce. Delayed DI and deep visibility can wait until drain.
+      const bool run_smooth_vis = d <= max_depth;
+      if (run_smooth_vis) {
+        batch.flush(); // Order the counter clear after prior dispatches.
+        clear_counts(commands.stream, b.counters.view(2u, 1u), 1u);
+      }
+
+      batch.push((*shading.indirect)(b.init_walks, in_act, b.closest.trace_hits,
+                                     b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
+                                     b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+                                     b.primary.fb, b.current.m_pair, b.direct_emit, b.di_em_fw, b.di_em_geom,
+                                     b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
+                                     b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
+                                     out_act, b.closest.trace_rays,
+                                     b.init_deep_rays, b.init_deep_payloads,
+                                     b.init_smooth_rays, b.init_smooth_payloads,
+                                     b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
+                                     b.counters,
+                                     in_off, out_off, pixel_count, deep_cap, di_cap,
+                                     parameters, d, max_depth, pass_id, tau_r, d_min)
+                     .dispatch(init_gs));
+      const double td2 = commands.profile ? commands.stamp() : 0.0;
+      if (commands.profile) timings.indirect_shade += td2 - td1;
+
+      if (run_smooth_vis) {
+        batch.push((*aux.init_deep_vis_k)(b.init_smooth_rays, b.init_smooth_payloads,
+                                          b.counters, 2u, pixel_count,
+                                          b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
+                                          b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
+                       .dispatch(init_gs));
+        batch.flush(); // one submit per indirect bounce
+        if (commands.profile) timings.indirect_visibility += commands.stamp() - td2;
+      } else {
+        batch.flush();
+      }
+    });
+  }
 
   // Drain reconnected and delayed direct visibility after all bounces.
   const double tvd0 = commands.profile ? commands.stamp() : 0.0;

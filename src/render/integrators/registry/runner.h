@@ -3,8 +3,6 @@
 #include "plugin.h"
 #include "../../schedule/executor.h"
 
-#include <psycles/render/schedule/memory/render_memory.h>
-
 #include <luisa/core/logging.h>
 
 namespace psycles::render::detail {
@@ -40,20 +38,5 @@ public:
 
 template<typename Runner>
 using RunnerPlugin = BuiltinPlugin<RunnerInstance<Runner>>;
-
-// Runners with their own queues have no shared Coro frames. They still
-// participate in the same cold and incremental allocation budget.
-template<typename Runner, typename Storage>
-class QueuedRunnerPlugin final : public RunnerPlugin<Runner>, public RenderMemoryProvider {
-public:
-  [[nodiscard]] bool uses_wavefront_frames(const RenderMemoryRequest &) const noexcept override {
-    return false;
-  }
-
-  [[nodiscard]] core::RenderMemoryPlan
-  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return Storage::cold_plan(request);
-  }
-};
 
 } // namespace psycles::render::detail

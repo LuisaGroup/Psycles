@@ -38,13 +38,13 @@ struct SampleCommands {
 
 struct CandidateTimings {
   double total{}, camera{}, primary_trace{}, primary_shade{}, primary_visibility{};
-  double indirect_trace{}, indirect_shade{}, indirect_visibility{}, finalize{};
+  double indirect_trace{}, indirect_shade{}, indirect_visibility{}, walk{}, finalize{};
 };
 
 // Borrows one render batch. Only the current reservoirs and per-path
 // scratch belong to this walk. History and film stay with the estimator.
 struct CandidateWalk {
-  const CandidateKernels &shading;
+  CandidateKernels &shading;
   const ris::RestirInitAuxKernels &aux;
   const scheduler::BufferClear<luisa::uint> &clear_counts;
   const RenderKernelParameters &parameters;

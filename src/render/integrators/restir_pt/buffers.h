@@ -2,6 +2,7 @@
 
 #include "../transport/ris/types.h"
 #include "../transport/bidir/wavefront.h"
+#include "../../schedule/coro/subpath_mode.h"
 #include "../../schedule/memory/buffer_plan.h"
 #include "../../schedule/queues/subpath.h"
 
@@ -21,16 +22,19 @@ struct Shape {
   std::uint32_t depth;
   std::uint32_t neighbors;
   bool temporal;
+  scheduler::SubpathMode mode;
 
   [[nodiscard]] static Shape for_render(const scene::IntegratorConfig &cfg,
-                                        std::uint32_t pixels, std::uint32_t max_depth) noexcept {
+                                        std::uint32_t pixels, std::uint32_t max_depth,
+                                        scheduler::SubpathMode mode) noexcept {
     return {pixels, std::clamp(max_depth, 1u, ris::kRestirMaxDepth),
             std::clamp(cfg.restir_spatial_neighbors, 1u, ris::kRestirMaxNeighbors),
-            cfg.restir_temporal_reuse};
+            cfg.restir_temporal_reuse, mode};
   }
 
   [[nodiscard]] static Shape for_render(const RenderMemoryRequest &r) noexcept {
-    return for_render(r.integrator, r.pixels, r.max_bounces);
+    return for_render(r.integrator, r.pixels, r.max_bounces,
+                      scheduler::select_subpath_mode(r.device, r.scheduler));
   }
 
   // Reuse always needs at least two candidate slots. A shift can issue two
@@ -173,8 +177,10 @@ private:
     request(sample.init_delayed_di_rays, direct);
     request(sample.init_delayed_di_fw_pl, direct);
     request(sample.init_delayed_di_geom_pl, direct);
-    request(sample.init_smooth_rays, n);
-    request(sample.init_smooth_payloads, n);
+    // Each scalar or staged path commits its own smooth visibility.
+    const auto queued = shape.mode == scheduler::SubpathMode::queued ? n : 0u;
+    request(sample.init_smooth_rays, queued);
+    request(sample.init_smooth_payloads, queued);
     request(s.nonlamb_queue, n);
     scheduler::visit_subpath_queues(sample.closest, shape.pixels, request);
     request(sample.trace_rays_b, n);

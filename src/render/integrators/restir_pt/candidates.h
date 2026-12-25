@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../schedule/coro/subpath_program.h"
+#include "../../schedule/executor.h"
 #include "../transport/bidir/wavefront.h"
 #include "../transport/ris/types.h"
 
@@ -17,7 +19,8 @@ using luisa::compute::Buffer;
 // reservoirs and never records these programs.
 struct CandidateKernels {
   void compile(const std::shared_ptr<SceneData> &scene, scene::CameraProjection projection,
-               bool is_cpu, bool has_non_lambertian, const luisa::compute::ShaderOption &opt);
+               bool is_cpu, bool has_non_lambertian,
+               const PathKernelExecutorConfig &execution);
 
   std::optional<luisa::compute::Shader1D<
       Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, Buffer<ris::RestirInitWalkGpu>,
@@ -43,6 +46,20 @@ struct CandidateKernels {
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
       RenderKernelParameters, std::uint32_t, std::uint32_t, std::uint32_t, float, float>>
       indirect;
+
+  std::optional<scheduler::SubpathProgram<
+      Buffer<ris::RestirInitWalkGpu>, Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
+      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
+      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
+      Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,
+      Buffer<luisa::float4>, Buffer<ris::RestirGiGeomGpu>, Buffer<float>, Buffer<luisa::uint>,
+      Buffer<ris::RestirRcMetaGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
+      Buffer<ris::RestirShadowRayGpu>, Buffer<ris::RestirDeepNeePayloadGpu>,
+      Buffer<ris::RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,
+      Buffer<luisa::uint>,
+      std::uint32_t, std::uint32_t, std::uint32_t,
+      RenderKernelParameters, std::uint32_t, std::uint32_t, float, float>>
+      program;
 };
 
 } // namespace psycles::render::detail::restir_pt

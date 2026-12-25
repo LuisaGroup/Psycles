@@ -118,6 +118,7 @@ public:
                  scene::IntegratorConfig int_cfg)
       : _scene{config.scene},
         _camera_projection{config.camera.projection},
+        _mode{scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler)},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)} {
     if (_scene->shader_runtime) {
@@ -133,7 +134,7 @@ public:
     const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
     _clear_counts.compile(_scene->device, _enable_cache);
     _clear_values.compile(_scene->device, _enable_cache);
-    compile_kernels(is_cpu);
+    compile_kernels(is_cpu, exec_cfg);
   }
 
   [[nodiscard]] core::RenderMemoryPlan
@@ -150,7 +151,7 @@ public:
     const std::uint32_t height = std::max(dispatch.height, 1u);
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const auto shape = restir_pt::Shape::for_render(
-        _int_cfg, pixel_count, dispatch.parameters.max_bounces);
+        _int_cfg, pixel_count, dispatch.parameters.max_bounces, _mode);
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
 
@@ -370,6 +371,7 @@ public:
                 << " tr1=" << timings.primary_trace * inv
                 << " pr1=" << timings.primary_shade * inv
                 << " vis1=" << timings.primary_visibility * inv
+                << " walk=" << timings.walk * inv
                 << " trd=" << timings.indirect_trace * inv
                 << " indd=" << timings.indirect_shade * inv
                 << " visd=" << timings.indirect_visibility * inv
@@ -384,7 +386,7 @@ public:
   }
 
 private:
-  void compile_kernels(bool is_cpu) {
+  void compile_kernels(bool is_cpu, const PathKernelExecutorConfig &execution) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
     ShaderOption opt{};
@@ -395,11 +397,12 @@ private:
                                  opt, _shift_kernels);
     restir_compile_reuse_kernels(scene, proj, is_cpu, _int_cfg.restir_temporal_reuse,
                                  _has_non_lambertian, opt, _reuse_kernels);
-    _candidates.compile(scene, proj, is_cpu, _has_non_lambertian, opt);
+    _candidates.compile(scene, proj, is_cpu, _has_non_lambertian, execution);
   }
 
   std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
+  scheduler::SubpathMode _mode;
   bool _enable_cache{true};
   scene::IntegratorConfig _int_cfg;
   restir_pt::CandidateKernels _candidates;
@@ -417,11 +420,23 @@ private:
   restir_pt::Buffers _buffers;
 };
 
+class RestirPtPlugin final : public RunnerPlugin<RestirPtRunner>, public RenderMemoryProvider {
+public:
+  [[nodiscard]] bool uses_wavefront_frames(const RenderMemoryRequest &request) const noexcept override {
+    return restir_pt::Shape::for_render(request).mode == scheduler::SubpathMode::staged;
+  }
+
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return restir_pt::Buffers::cold_plan(request);
+  }
+};
+
 } // namespace
 
 std::shared_ptr<const IntegratorPlugin>
 make_restir_pt_integrator_plugin() noexcept {
-  return std::make_shared<QueuedRunnerPlugin<RestirPtRunner, restir_pt::Buffers>>();
+  return std::make_shared<RestirPtPlugin>();
 }
 
 } // namespace psycles::render::detail

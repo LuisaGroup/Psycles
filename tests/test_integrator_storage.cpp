@@ -149,7 +149,14 @@ void check_restir(Device &device) {
   constexpr auto staged = PathScheduler::wavefront_staged;
   const RenderMemoryRequest a{device, cfg, 13u, staged, 1u, 2u, false, 3u};
   const auto first = pt::Shape::for_render(a);
-  require(!impl::uses_wavefront_frames(a), "ReSTIR PT charged for shared frames");
+  const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
+  require(impl::uses_wavefront_frames(a) == !scalar, "ReSTIR PT staged frame reservation");
+  auto reference = a;
+  reference.scheduler = PathScheduler::wavefront;
+  auto serial = a;
+  serial.scheduler = PathScheduler::megakernel;
+  require(!impl::uses_wavefront_frames(reference) && !impl::uses_wavefront_frames(serial),
+          "ReSTIR PT allocated a frame arena for an explicit queue or scalar path");
   const auto cold = impl::plan_integrator_memory(a);
   require(!cold.current && cold.additional && cold.additional == cold.retained &&
               first.direct() == 26u && first.deep() == 52u &&
@@ -169,9 +176,26 @@ void check_restir(Device &device) {
               sample.closest.trace_rays.size() == 13u && sample.trace_rays_b.size() == 13u &&
               sample.counters.size() == 5u && sample.init_walks.size() == 13u &&
               sample.init_di_rays.size() == 26u && sample.init_delayed_di_rays.size() == 26u &&
-              sample.init_smooth_rays.size() == 13u && sample.init_deep_rays.size() == 52u &&
+              !sample.init_smooth_rays && !sample.init_smooth_payloads &&
+              sample.init_deep_rays.size() == 52u &&
               sample.init_deep_payloads.size() == 52u && storage.x2_svm_queue.size() == 52u,
           "ReSTIR PT cold plan disagrees with allocations");
+  constexpr auto smooth_bytes = sizeof(impl::ris::RestirShadowRayGpu) +
+                                sizeof(impl::ris::RestirDeepNeePayloadGpu);
+  pt::Buffers queued;
+  const auto explicit_shape = pt::Shape::for_render(reference);
+  const auto explicit_plan = impl::plan_integrator_memory(reference);
+  const auto queued_growth = queued.reserve(device, explicit_shape);
+  require(queued_growth.film && !queued_growth.history &&
+              explicit_plan.peak() == cold.peak() + a.pixels * smooth_bytes &&
+              queued.plan(explicit_shape).current == explicit_plan.peak() &&
+              queued.sample.init_smooth_rays.size() == a.pixels &&
+              queued.sample.init_smooth_payloads.size() == a.pixels &&
+              impl::plan_integrator_memory(serial).peak() == cold.peak(),
+          "ReSTIR PT explicit smooth visibility budget");
+  require(queued.plan(first).current == explicit_plan.peak() && !queued.plan(first).additional,
+          "ReSTIR PT lost retained queue storage");
+
 
   cfg.restir_temporal_reuse = true;
   const auto temporal = pt::Shape::for_render(a);
@@ -207,7 +231,7 @@ void check_restir(Device &device) {
   const auto shrink = storage.plan(first);
   require(shrink.current == grow.retained && !shrink.additional &&
               shrink.current == shrink.retained, "ReSTIR PT retained bytes on shrink");
-  const auto huge = pt::Shape::for_render(cfg, UINT32_MAX, 12u);
+  const auto huge = pt::Shape::for_render(cfg, UINT32_MAX, 12u, first.mode);
   require(!huge.addressable() && huge.visibility() > UINT32_MAX &&
               storage.plan(huge).peak() > UINT32_MAX, "ReSTIR PT queue index overflow");
   try {

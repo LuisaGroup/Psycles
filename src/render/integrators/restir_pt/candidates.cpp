@@ -1,6 +1,10 @@
 #include "candidates.h"
 #include "bounce.h"
 
+#include "../../schedule/coro/subpath_mode.h"
+#include "../../schedule/coro/subpath_walk.h"
+#include "../transport/ris/candidate.h"
+
 #include "../../samplers/pcg.h"
 #include "../../sensors/raster_layout.h"
 #include "../transport/lighting/tree.h"
@@ -20,7 +24,9 @@ using luisa::compute::isinf;
 using luisa::compute::isnan;
 
 void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
-                               bool is_cpu, bool has_non_lambertian, const ShaderOption &opt) {
+                               bool is_cpu, bool has_non_lambertian,
+                               const PathKernelExecutorConfig &execution) {
+  const ShaderOption opt{.enable_cache = execution.shader_option.enable_cache};
   const auto light_meta = build_bidir_light_meta(*scene);
   const bool use_lt =
       (scene->light_tree_node_count > 0u) &&
@@ -386,6 +392,99 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
     };
     k.function()->set_name("restir_pt_init_primary");
     primary = scene->device.compile(k, opt);
+  }
+
+  const auto mode = scheduler::select_subpath_mode(scene->device, execution.scheduler);
+  if (mode != scheduler::SubpathMode::queued) {
+    auto config = execution;
+    if (mode == scheduler::SubpathMode::scalar) { config.scheduler = PathScheduler::megakernel; }
+    program.emplace();
+    program->compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
+      return [scene, proj, light_meta, lt_callables, is_cpu, cuts, emit_di_nee_at_primary,
+              delayed_di = has_non_lambertian](
+                 BufferVar<RestirInitWalkGpu> walks,
+                 BufferUInt active_in,
+                 BufferVar<WfTraceRayGpu> first_rays,
+                 BufferFloat4 prim_ng_depth,
+                 BufferFloat4 prim_p_flags,
+                 BufferFloat4 prim_ns_scale,
+                 BufferFloat4 prim_alb,
+                 BufferFloat4 prim_beta,
+                 BufferFloat4 prim_wi_bu,
+                 BufferUInt4 prim_ip_bv,
+                 BufferUInt prim_fb,
+                 BufferFloat2 m_pair,
+                 BufferFloat direct_emit,
+                 BufferFloat4 di_em_fw,
+                 BufferVar<RestirDiGeomGpu> di_em_geom,
+                 BufferFloat4 gi_fw,
+                 BufferVar<RestirGiGeomGpu> gi_geom,
+                 BufferFloat gi_init_wsum,
+                 BufferUInt gi_init_rng,
+                 BufferVar<RestirRcMetaGpu> rc_meta,
+                 BufferUInt rc_meta_valid,
+                 BufferFloat rc_sum_F,
+                 BufferFloat rc_sum_Ltail,
+                 BufferVar<RestirShadowRayGpu> deep_nee_rays,
+                 BufferVar<RestirDeepNeePayloadGpu> deep_nee_payloads,
+                 BufferVar<RestirShadowRayGpu> delayed_di_rays,
+                 BufferFloat4 delayed_di_fw_pl,
+                 BufferVar<RestirDiGeomGpu> delayed_di_geom_pl,
+                 BufferUInt counters,
+                 UInt pixel_count,
+                 UInt deep_cap,
+                 UInt di_cap,
+                 Var<RenderKernelParameters> params,
+                 UInt max_depth,
+                 UInt pass_id,
+                 Float tau_r,
+                 Float d_min) noexcept {
+        // The primary stage compacts successful continuations into B. Lanes
+        // may be refilled in any order, but each one owns a unique pixel.
+        const UInt lane = dispatch_x();
+        $if(lane >= min(counters.read(1u), pixel_count)) { $return(); };
+        const UInt pix = active_in.read(lane);
+        auto ray = first_rays.read(lane);
+        const recording::IndirectBounce bounce{
+            prim_ng_depth, prim_p_flags, prim_ns_scale, prim_alb, prim_beta, prim_wi_bu, prim_ip_bv,
+            prim_fb, m_pair, direct_emit, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
+            rc_meta, rc_meta_valid, rc_sum_F, rc_sum_Ltail, deep_nee_rays, deep_nee_payloads,
+            delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl, counters, deep_cap, di_cap,
+            params, max_depth, pass_id, tau_r, d_min};
+        scheduler::record_subpath_walk(
+            cuts, 2u, max_depth + 2u,
+            [&](const auto &emit) noexcept { emit(); },
+            [&] { return trace_candidate(scene, ray, is_cpu); },
+            [&](UInt depth, const Var<WfTraceHitGpu> &hit, const auto &emit) noexcept {
+              Float4 value_meta = make_float4(0.0f);
+              UInt flags = 0u;
+              scheduler::record_shadow_step<RestirShadowRayGpu>(
+                  cuts,
+                  [&](const auto &shadow) noexcept {
+                    auto ws = walks.read(pix);
+                    bounce.shade(
+                        scene, proj, light_meta, lt_callables, delayed_di, emit_di_nee_at_primary,
+                        pix, depth, hit, ws,
+                        [&](const auto &sr, const auto &pl) noexcept {
+                          value_meta = make_float4(pl.F0_pdf.xyz(), pl.wo_seed.w);
+                          flags = as<luisa::uint>(pl.L_tail_mode.w) >> 4u;
+                          shadow(sr);
+                        },
+                        [&](const auto &next, const auto &tr) noexcept {
+                          walks.write(pix, next);
+                          ray = tr;
+                          emit();
+                        });
+                  },
+                  [&](const auto &sr) noexcept { return candidate_visible(scene, sr); },
+                  [&](const auto &) noexcept {
+                    commit_smooth(pix, value_meta.xyz(), flags, as<luisa::uint>(value_meta.w),
+                                  gi_fw, gi_geom, gi_init_wsum, gi_init_rng);
+                  });
+            });
+      };
+    }, "restir_candidates", config);
+    return;
   }
 
   // Queue reference for indirect bounces, including the primary specular chain.
