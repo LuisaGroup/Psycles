@@ -599,12 +599,9 @@ void read_placement_chunks(
             result.color_management.use_curve_mapping);
         auto *shader_transforms =
             member(color_management, "shader_transforms");
-        const auto parsed_luma = float3(
+        scene.shader_color_space.luma_weights = float3(
             member(shader_transforms, "blender_luma"),
             scene.shader_color_space.luma_weights);
-        scene.shader_color_space.luma_weights = parsed_luma;
-        scene.shader_color_space.blender_compat =
-            scene::BlenderColorSpaceCompatMeta{.luma_weights = parsed_luma};
         auto *xyz_to_rgb =
             member(shader_transforms, "xyz_to_rgb");
         auto *rec709_to_rgb =

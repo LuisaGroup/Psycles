@@ -715,10 +715,6 @@ enum class WorldSampling : std::uint8_t {
     manual
 };
 
-struct BlenderColorSpaceCompatMeta {
-    Vec3f luma_weights{0.2126f, 0.7152f, 0.0722f};
-};
-
 // Working-space colorimetry transforms (scene-linear RGB <-> CIE XYZ / Rec.709).
 // DCC frontends convert authored color spaces here; Shader nodes such as Blackbody
 // and Wavelength consume the canonical transforms directly.
@@ -730,12 +726,6 @@ struct ShaderColorSpace {
     Vec3f rec709_to_g{0.0f, 1.0f, 0.0f};
     Vec3f rec709_to_b{0.0f, 0.0f, 1.0f};
     Vec3f luma_weights{0.2126f, 0.7152f, 0.0722f};
-    // Optional Blender OCIO primitive conversion luma override.
-    std::optional<BlenderColorSpaceCompatMeta> blender_compat;
-
-    [[nodiscard]] constexpr Vec3f effective_luma_weights() const noexcept {
-        return blender_compat ? blender_compat->luma_weights : luma_weights;
-    }
 };
 
 enum class CoordinateHandedness : std::uint8_t {

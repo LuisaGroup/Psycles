@@ -596,12 +596,7 @@ namespace psycles::adapter::usd::stage_detail {
         }
         sig_append_u8(sig, 1u);
         sig_append_str(sig, node->type);
-        if (node->blender_compat) {
-            sig_append_u8(sig, 1u);
-            sig_append_u8(sig, static_cast<std::uint8_t>(node->blender_compat->origin));
-        } else {
-            sig_append_u8(sig, 0u);
-        }
+        sig_append_u8(sig, static_cast<std::uint8_t>(node->origin));
 
         const auto prop_count = static_cast<std::uint32_t>(node->properties.size());
         sig_append_pod(sig, prop_count);

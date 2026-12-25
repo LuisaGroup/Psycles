@@ -64,6 +64,7 @@ add_library(psycles_compiler
     src/compiler/graph/core_nodes.cpp
     src/compiler/graph/hash.cpp
     src/compiler/graph/ies.cpp
+    src/compiler/graph/value_origin.cpp
     src/compiler/svm/nodes/attribute_nodes.cpp
     src/compiler/svm/attribute_request.cpp
     src/compiler/svm/bytecode.cpp
@@ -71,7 +72,6 @@ add_library(psycles_compiler
     src/compiler/svm/closure_options.cpp
     src/compiler/svm/nodes/closure_nodes.cpp
     src/compiler/svm/nodes/convert_nodes.cpp
-    src/compiler/svm/blender_values.cpp
     src/compiler/graph/constant_fold.cpp
     src/compiler/graph/fold_color.cpp
     src/compiler/svm/compiler.cpp

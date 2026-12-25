@@ -637,8 +637,7 @@ private:
 
         const auto converted =
             _graph.add_node(node_type, "Implicit Conversion");
-        _graph.find(converted)->blender_compat = scene::BlenderNodeCompatMeta{
-            .origin = scene::BlenderNodeCompatMeta::Origin::implicit_conversion};
+        _graph.find(converted)->origin = scene::ValueOrigin::implicit_conversion;
         static_cast<void>(_graph.connect(
             source.ref, converted, input));
         return {
@@ -888,8 +887,7 @@ private:
                 compiler::node_type::constant_float,
                 std::move(label));
             if (input_value) {
-                _graph.find(id)->blender_compat = scene::BlenderNodeCompatMeta{
-                    .origin = scene::BlenderNodeCompatMeta::Origin::input_value};
+                _graph.find(id)->origin = scene::ValueOrigin::input_value;
             }
             static_cast<void>(_graph.set_input(
                 id,
@@ -904,8 +902,7 @@ private:
             compiler::node_type::constant_color,
             std::move(label));
         if (input_value) {
-            _graph.find(id)->blender_compat = scene::BlenderNodeCompatMeta{
-                .origin = scene::BlenderNodeCompatMeta::Origin::input_value};
+            _graph.find(id)->origin = scene::ValueOrigin::input_value;
         }
         static_cast<void>(_graph.set_input(
             id,

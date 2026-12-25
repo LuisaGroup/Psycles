@@ -5,7 +5,7 @@
 #include "graph.h"
 #include "osl/node.h"
 #include "../svm/projected_names.h"
-#include "../svm/blender_values.h"
+#include "value_origin.h"
 #include "constant_fold.h"
 #include "../svm/closure_inputs.h"
 #include "../svm/nodes/mapping_nodes.h"
@@ -73,7 +73,7 @@ void run_constant_fold_stage(LoweredGraph &graph, ConstantFoldStage stage) {
       }
       const ConstantFolder folder{&graph, node, &output_socket};
       if (stage == ConstantFoldStage::blender_inline) {
-        inline_blender_socket_value(folder);
+        inline_socket_value(folder);
       } else {
         node->constant_fold(folder);
       }
@@ -819,8 +819,8 @@ LoweredGraph LoweredGraph::project(
                                 std::move(inputs), std::move(outputs),
                                 special_type(target_type),
                                 std::move(properties));
-    if (!set_blender_value_origin(*node, scene::blender_node_origin_of(source))) {
-      graph.reject("Invalid Blender source value category: " + source.type);
+    if (!set_value_origin(*node, source.origin)) {
+      graph.reject("Invalid value origin for node: " + source.type);
       return graph;
     }
     nodes.emplace(source.id.value, node);
@@ -910,7 +910,7 @@ LoweredGraph LoweredGraph::project(
   if (!graph.valid()) {
     return graph;
   }
-  finish_blender_socket_values(graph);
+  finish_socket_values(graph);
   graph.collect_attribute_requests();
   graph.expand();
   graph.default_inputs();
@@ -949,8 +949,8 @@ void LoweredGraph::project_socket_types() {
     for (auto &input : node->inputs) {
       const auto type = projected_input_type(node->type, input.name, input.type);
       auto *source = input.link;
-      while (source != nullptr && source->blender_source != nullptr) {
-        source = source->blender_source;
+      while (source != nullptr && source->forwarded_value != nullptr) {
+        source = source->forwarded_value;
       }
       if (type == input.type && source == input.link &&
           (source == nullptr || source->type == type)) { continue; }

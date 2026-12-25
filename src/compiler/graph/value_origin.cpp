@@ -1,12 +1,12 @@
-#include "blender_values.h"
-#include "../graph/constant_fold.h"
+#include "value_origin.h"
+#include "constant_fold.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 
 namespace psycles::compiler::svm {
 
-bool set_blender_value_origin(GraphNode &node, scene::BlenderNodeCompatMeta::Origin origin) noexcept {
-  using Origin = scene::BlenderNodeCompatMeta::Origin;
+bool set_value_origin(GraphNode &node, scene::ValueOrigin origin) noexcept {
+  using Origin = scene::ValueOrigin;
   switch (origin) {
     case Origin::authored:
       break;
@@ -28,9 +28,9 @@ bool set_blender_value_origin(GraphNode &node, scene::BlenderNodeCompatMeta::Ori
   return true;
 }
 
-void inline_blender_socket_value(const ConstantFolder &folder) {
+void inline_socket_value(const ConstantFolder &folder) {
   auto *node = folder.node;
-  using Origin = scene::BlenderNodeCompatMeta::Origin;
+  using Origin = scene::ValueOrigin;
   if (node->origin == Origin::input_value) {
     node->constant_fold(folder);
   } else if (node->origin == Origin::implicit_conversion &&
@@ -40,19 +40,19 @@ void inline_blender_socket_value(const ConstantFolder &folder) {
     // Retain typed projection edges during primitive propagation: eagerly
     // rebuilding a Cycles Convert here would reintroduce the erased boundary.
     auto *source = node->inputs.front().link;
-    while (source->blender_source != nullptr) { source = source->blender_source; }
-    folder.output->blender_source = source;
+    while (source->forwarded_value != nullptr) { source = source->forwarded_value; }
+    folder.output->forwarded_value = source;
   } else {
     node->inline_blender_constant_fold(folder);
   }
 }
 
-void finish_blender_socket_values(LoweredGraph &graph) noexcept {
+void finish_socket_values(LoweredGraph &graph) noexcept {
   // All links now have native Cycles types. Source-only metadata must not
   // enter deduplication, bump clones, node compilation or the interpreter.
   for (const auto &node : graph.nodes()) {
-    node->origin = scene::BlenderNodeCompatMeta::Origin::authored;
-    for (auto &output : node->outputs) { output.blender_source = nullptr; }
+    node->origin = scene::ValueOrigin::authored;
+    for (auto &output : node->outputs) { output.forwarded_value = nullptr; }
   }
 }
 

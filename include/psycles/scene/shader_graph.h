@@ -155,16 +155,13 @@ struct InputBinding {
     std::optional<SocketValue> value;
 };
 
-// Optional Blender-frontend node origin metadata, isolated from canonical
-// ShaderNode semantics so USD, MaterialX, and standalone graph builders never
-// depend on Blender implicit-conversion or primitive-value folding rules.
-struct BlenderNodeCompatMeta {
-    enum class Origin : std::uint8_t {
-        authored = 0u,
-        implicit_conversion = 1u,
-        input_value = 2u
-    };
-    Origin origin{Origin::authored};
+// Value provenance controls which graph simplifications are legal. An
+// implicit conversion may forward a linked input across a group boundary.
+// An explicitly authored conversion must retain its socket semantics.
+enum class ValueOrigin : std::uint8_t {
+    authored,
+    implicit_conversion,
+    input_value
 };
 
 struct ShaderNode {
@@ -173,14 +170,8 @@ struct ShaderNode {
     std::string label;
     std::map<std::string, InputBinding, std::less<>> inputs;
     std::map<std::string, SocketValue, std::less<>> properties;
-    std::optional<BlenderNodeCompatMeta> blender_compat;
+    ValueOrigin origin{ValueOrigin::authored};
 };
-
-[[nodiscard]] inline BlenderNodeCompatMeta::Origin blender_node_origin_of(
-    const ShaderNode &node) noexcept {
-    return node.blender_compat ? node.blender_compat->origin
-                               : BlenderNodeCompatMeta::Origin::authored;
-}
 
 enum class ShaderDomain : std::uint8_t {
     surface,
