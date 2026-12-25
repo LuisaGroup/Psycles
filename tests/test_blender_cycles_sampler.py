@@ -17,11 +17,11 @@ def main():
     scene = bpy.context.scene
     with tempfile.TemporaryDirectory(prefix="psycles-cycles-sampler-") as directory:
         for script in (
-            "render_cycles_golden.py",
-            "render_cycles_path_trace.py",
-            "create_cycles_area_light_surface_oracle.py",
+            TOOLS / "render_cycles_golden.py",
+            TOOLS / "render_cycles_path_trace.py",
+            Path(__file__).parent / "reference/cycles/scenes/create_cycles_area_light_surface_oracle.py",
         ):
-            module = runpy.run_path(str(TOOLS / script), run_name="sampler_test")
+            module = runpy.run_path(str(script), run_name="sampler_test")
             scene.cycles.sampling_pattern = "AUTOMATIC"
             scene.cycles.scrambling_distance = 0.25
             scene.cycles.auto_scrambling_distance = True

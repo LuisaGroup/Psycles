@@ -3,7 +3,7 @@
 #include <cstdint>
 
 // Generated from the device-side sizeof/offsetof values emitted by
-// tools/cycles_svm_closure_pool_oracle.hip against Cycles 5.2.1 on HIP.
+// tests/reference/cycles/kernels/cycles_svm_closure_pool_oracle.hip against Cycles 5.2.1 on HIP.
 // Keep the byte offsets, including pointer-field positions, independent of
 // host float3 padding. Pointer values are projected as indices into this pool.
 #define PSYCLES_CYCLES_CLOSURE_LAYOUT_FIELDS(X)                                \

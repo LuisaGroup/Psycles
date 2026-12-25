@@ -16,7 +16,7 @@
   },
   "fixture_sha256": {
     "tests/cycles_ray_portal_fixture.h": "87231f87d276f0bf75874d95a689f159016357e67e32e8fd62f0660028605164",
-    "tools/cycles_ray_portal_oracle.hip": "93ee53f03cf9842addb284f24b34c89cd9239524e133083e2441526768c7282d",
+    "tests/reference/cycles/kernels/cycles_ray_portal_oracle.hip": "93ee53f03cf9842addb284f24b34c89cd9239524e133083e2441526768c7282d",
     "tests/data/cycles_ray_portal_state.txt": "fb8c63e63ec0ef48bf2ea42474efa875d7ee64c6700e7745e8fb98b9d191623a"
   },
   "original_sha256": {

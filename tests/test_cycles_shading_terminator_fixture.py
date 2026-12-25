@@ -47,7 +47,7 @@ class ShadingTerminatorFixtureTests(unittest.TestCase):
         self.assertEqual((p["compile_exit"], p["capture_exit"]), (0, 0))
         self.assertEqual(set(p["fixture_sha256"]), {
             "tests/cycles_shading_terminator_fixture.h",
-            "tools/cycles_shading_terminator_oracle.hip",
+            "tests/reference/cycles/kernels/cycles_shading_terminator_oracle.hip",
             "tests/data/cycles_shading_terminator.txt",
         })
         for flag in ["-parallel-jobs=32", "--offload-arch=gfx1201", "-O3", "-ffast-math"]:

@@ -69,7 +69,7 @@
   ],
   "fixture_sha256": {
     "tests/cycles_shading_terminator_fixture.h": "c4742828aca993a37ea9d7ca52baecb80432d80be3f06c62186f3d095461d4e7",
-    "tools/cycles_shading_terminator_oracle.hip": "3959d8a8aa735cae86a9cd6a13c4faa63af82e6d43d506458a2643fbc989c9e0",
+    "tests/reference/cycles/kernels/cycles_shading_terminator_oracle.hip": "3959d8a8aa735cae86a9cd6a13c4faa63af82e6d43d506458a2643fbc989c9e0",
     "tests/data/cycles_shading_terminator.txt": "9cc3114111410a034277d2da56894f84a7e2cc0ba4dfeaf6735d1ca144a39647"
   },
   "original_sha256": {

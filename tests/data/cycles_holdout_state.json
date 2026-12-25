@@ -83,7 +83,7 @@
   ],
   "fixture_sha256": {
     "tests/cycles_holdout_state_fixture.h": "0d4e5d72c9cbcce3d058eff5dc6856c29b63c8424b1cde1ceb9fec1184f4db10",
-    "tools/cycles_holdout_oracle.hip": "d047068a6bc9c97591de6297647c211d72987643c78c68f6a9ea8c4220f3396d",
+    "tests/reference/cycles/kernels/cycles_holdout_oracle.hip": "d047068a6bc9c97591de6297647c211d72987643c78c68f6a9ea8c4220f3396d",
     "tests/data/cycles_holdout_state.txt": "3283370f3df4e1c07261e001f80f3b5b0dcf042fd6179307d86da8f60b3becd1"
   },
   "original_sha256": {

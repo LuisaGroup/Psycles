@@ -10,8 +10,8 @@ import bpy
 
 def main() -> None:
     exporter = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
-    create_probe = runpy.run_path(str(exporter.with_name(
-        "create_cycles_missing_image_probe.py")))["main"]
+    create_probe = runpy.run_path(str(Path(__file__).parent /
+        "reference/cycles/scenes/create_cycles_missing_image_probe.py"))["main"]
     export_images = runpy.run_path(str(exporter))["_export_images"]
     with tempfile.TemporaryDirectory(prefix="psycles-missing-image-") as temporary:
         directory = Path(temporary)
