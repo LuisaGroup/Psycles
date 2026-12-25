@@ -2,7 +2,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/svm/scene.h>
-#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/compiler/graph/builders/direct.h>
 #include <psycles/compiler/graph/shader_frontend.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/compiler/graph/usd_material_frontend.h>

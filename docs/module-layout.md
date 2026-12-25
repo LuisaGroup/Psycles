@@ -61,6 +61,20 @@ directory shared by both trees unless the public column says otherwise.
 | `spectra`, `samplers` | Host plugin contracts | Sampled values, LUTs, wavelength sampling and conversion, or random sequences and addressing |
 | `sensors/film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
 
+## Building a shader graph
+
+Start with [the typed builder](../include/psycles/compiler/graph/builders/direct.h)
+for a material described by parameters. Its surface, volume and emission
+methods create ordinary scene graphs. Shared texture helpers own UV mapping,
+color spaces and environment coordinates. A dual world builds two background
+branches and selects the camera branch using the light path node.
+
+An adapter with a complete graph can submit it directly. Keep source-specific
+names, socket coercion and unit conversions in the adapter. The Blender importer
+normalizes node trees and the Cycles adapter reads normalized closure trees.
+Both produce the same graph representation as the typed builder. Validation,
+optimization and lowering to an executable shader belong to the compiler.
+
 ## Shading and scattering
 
 * SVM and OSL share the host-side recording operations in

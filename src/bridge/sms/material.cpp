@@ -1,7 +1,7 @@
 #include "import.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/compiler/graph/builders/direct.h>
 
 #include <algorithm>
 #include <numbers>

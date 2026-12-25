@@ -1,6 +1,5 @@
 #pragma once
 
-#include <psycles/compiler/graph/shader_frontend.h>
 #include <psycles/scene/scene.h>
 
 #include <optional>
@@ -95,22 +94,6 @@ struct ThinFilmMaterialParams {
     float dispersion_abbe{0.0f};
 };
 
-struct PrincipledVolumeParams {
-    std::string name{"PrincipledVolume"};
-    Vec3f color{0.7f, 0.7f, 0.7f};
-    float density{1.0f};
-    float anisotropy{0.0f};
-    Vec3f absorption_color{0.0f, 0.0f, 0.0f};
-    float emission_strength{0.0f};
-    Vec3f emission_color{1.0f, 1.0f, 1.0f};
-    float blackbody_intensity{0.0f};
-    Vec3f blackbody_tint{1.0f, 1.0f, 1.0f};
-    float temperature{1000.0f};
-    std::string density_attribute{"density"};
-    std::string color_attribute{};
-    std::string temperature_attribute{"temperature"};
-};
-
 struct RandomWalkSssParams {
     std::string name{"RandomWalkSSS"};
     Vec3f color{0.85f, 0.55f, 0.45f};
@@ -122,62 +105,4 @@ struct RandomWalkSssParams {
     bool principled{false};
 };
 
-struct EmissiveMaterialParams {
-    std::string name{"Emission"};
-    Vec3f color{1.0f, 1.0f, 1.0f};
-    float strength{1.0f};
-};
-
-struct BackgroundMaterialParams {
-    std::string name{"World"};
-    Vec3f color{0.05f, 0.05f, 0.05f};
-    float strength{1.0f};
-    std::optional<scene::ImageId> environment_image;
-    bool environment_is_srgb{false};
-    Vec3f environment_rotation_rad{0.0f, 0.0f, 0.0f};
-};
-
-class DirectMaterialBuilder final : public ShaderGraphFrontend {
-public:
-    [[nodiscard]] std::string_view frontend_name() const noexcept override {
-        return "direct";
-    }
-
-    [[nodiscard]] std::string_view
-    frontend_description() const noexcept override {
-        return "Direct typed C++/Python material builders targeting canonical ShaderGraph";
-    }
-
-    [[nodiscard]] scene::MaterialDesc build_pbr(
-        const PbrMaterialParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_diffuse(
-        const DiffuseMaterialParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_dispersive_glass(
-        const DispersiveGlassParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_conductor(
-        const ConductorMaterialParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_thin_film(
-        const ThinFilmMaterialParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_principled_volume(
-        const PrincipledVolumeParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_random_walk_sss(
-        const RandomWalkSssParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_emissive(
-        const EmissiveMaterialParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_background(
-        const BackgroundMaterialParams &params) const;
-
-    [[nodiscard]] scene::MaterialDesc build_dual_background(
-        const BackgroundMaterialParams &env_params,
-        const BackgroundMaterialParams &cam_params) const;
-};
-
-}// namespace psycles::compiler
+} // namespace psycles::compiler

@@ -1,7 +1,7 @@
 #include "internal.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/compiler/graph/builders/direct.h>
 #include <psycles/core/parallel.h>
 #include <psycles/platform/device_execution.h>
 

@@ -15,7 +15,10 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/bridge/usd/import/space.h
     include/psycles/bridge/usd/import/usda_parser.h
     include/psycles/compiler/graph/core_nodes.h
-    include/psycles/compiler/graph/direct_material_builder.h
+    include/psycles/compiler/graph/builders/direct.h
+    include/psycles/compiler/graph/builders/emission.h
+    include/psycles/compiler/graph/builders/surfaces.h
+    include/psycles/compiler/graph/builders/volumes.h
     include/psycles/compiler/graph/emission_sampling.h
     include/psycles/compiler/graph/hash.h
     include/psycles/compiler/graph/nishita.h
