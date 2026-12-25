@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include "../src/compiler/svm/compiler_internal.h"
 #include "../src/compiler/graph/graph.h"
@@ -103,7 +102,7 @@ void require_words(std::span<const std::uint32_t> actual,
     }
     std::exit(EXIT_FAILURE);
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }
@@ -149,7 +148,7 @@ make_wireframe_bump_program() {
 
 [[nodiscard]] ShaderImage compile_wireframe_bump() {
   const auto program = make_wireframe_bump_program();
-  auto image = compile_shader(*program);
+  auto image = ShaderBatchCompiler{}.compile(*program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }
@@ -198,7 +197,7 @@ compile_geometry_bump(const char *geometry_output) {
     }
     std::exit(EXIT_FAILURE);
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }
@@ -246,7 +245,7 @@ compile_geometry_bump(const char *geometry_output) {
     }
     std::exit(EXIT_FAILURE);
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }
@@ -279,7 +278,7 @@ compile_geometry_bump(const char *geometry_output) {
     }
     std::exit(EXIT_FAILURE);
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }

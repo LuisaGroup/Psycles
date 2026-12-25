@@ -409,16 +409,13 @@ compile_shader_table(std::span<const ShaderTableCompileUnit> shaders) {
     return result;
   }
 
-  AttributeIDMap attribute_ids;
-  ImageIDMap image_ids;
-  IESIDMap ies_ids;
+  ShaderBatchCompiler batch;
   std::vector<std::optional<ShaderImage>> occupied(
       static_cast<std::size_t>(maximum_index) + 1u);
   std::vector<std::optional<KernelShader>> occupied_kernel(
       occupied.size());
   for (const auto &unit : shaders) {
-    auto image = compile_shader(*unit.shader, attribute_ids, image_ids, ies_ids,
-                                unit.context);
+    auto image = batch.compile(*unit.shader, unit.context);
     if (!image.valid) {
       result.table =
           reject("Cycles SVM shader " + std::to_string(unit.shader_index) +
@@ -484,7 +481,7 @@ compile_shader_table(std::span<const ShaderTableCompileUnit> shaders) {
     ordered_ids.reserve(shader.attribute_requests.size());
     for (const auto &request : shader.attribute_requests) {
       ordered_ids.emplace_back(
-          resolve_attribute_request(request, attribute_ids));
+          resolve_attribute_request(request, batch.attributes));
     }
     auto &ids = result.shader_attribute_ids_used.emplace_back(ordered_ids);
     std::ranges::sort(ids);
@@ -494,10 +491,10 @@ compile_shader_table(std::span<const ShaderTableCompileUnit> shaders) {
       std::min(result.max_surface_closures, result.max_closures);
   result.table = link_shader_table(local);
   if (result.table.valid) {
-    result.named_attributes = attribute_ids.bindings();
-    result.images = image_ids.bindings();
-    result.illuminants = image_ids.illuminants();
-    result.ies = ies_ids.packed_data();
+    result.named_attributes = batch.attributes.bindings();
+    result.images = batch.images.bindings();
+    result.illuminants = batch.images.illuminants();
+    result.ies = batch.ies.packed_data();
   } else {
     result.kernel_shaders.clear();
     result.shader_metadata.clear();

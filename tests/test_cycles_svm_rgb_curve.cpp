@@ -115,10 +115,8 @@ table_string(const std::vector<packed_float4> &table) {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "RGB Curves graph failed frontend validation");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  return compile_shader(*shader.program, attributes, images,
-                        ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  return batch.compile(*shader.program, {});
 }
 
 void test_cycles_reference_constant_fold() {

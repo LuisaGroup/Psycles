@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <array>
 #include <cstdint>
@@ -48,7 +47,7 @@ void require_words(std::span<const std::uint32_t> actual,
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "raw Hair graph did not validate");
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }

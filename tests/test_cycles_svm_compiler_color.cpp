@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <algorithm>
 #include <array>
@@ -118,7 +117,7 @@ void test_dynamic_color_pipeline_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "dynamic color pipeline graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from Cycles 5.2.1 `SVM Color Pipeline Probe`. The global shader-5
@@ -197,7 +196,7 @@ void test_color_constant_fold_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "constant color pipeline graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from Cycles 5.2.1 `SVM Color Constant Fold Probe`. All four value
@@ -286,7 +285,7 @@ void test_dynamic_combsep_color_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "dynamic Combine/Separate Color graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from Cycles 5.2.1 `SVM Combine Separate Color Probe`. Shader 5's
@@ -376,7 +375,7 @@ void test_combsep_color_constant_fold_matches_cycles_5_2_1() {
   const auto shader = frontend.compile(graph);
   require(shader.ok(),
           "constant Combine/Separate Color graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from Cycles 5.2.1 `SVM Combine Separate Color Fold Probe`.
@@ -467,7 +466,7 @@ void test_dynamic_legacy_mix_matches_cycles_5_2_1() {
     const ShaderCompiler frontend{make_core_node_registry()};
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "dynamic legacy Mix graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     if (use_clamp) {
       require_words(image.words, clamped_add_oracle,
@@ -543,7 +542,7 @@ void test_legacy_mix_constant_modes_match_cycles_5_2_1() {
     const ShaderCompiler frontend{make_core_node_registry()};
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "constant legacy Mix mode did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     const std::array expected{
         0x00000001u, 0x00000004u, 0x0000000bu, 0x0000000cu,
@@ -630,7 +629,7 @@ void test_legacy_mix_constant_fold_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "constant legacy Mix graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   // Frozen from `mix_rgb_legacy_modes` with Value/Color nodes linked into all
   // MixRGB inputs. That forces this fold to occur in Cycles' SVM graph rather

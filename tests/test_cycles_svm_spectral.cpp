@@ -43,11 +43,9 @@ void require(bool condition, std::string_view message) {
     }
   }
   require(shader.ok(), "spectral graph failed frontend validation");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  auto image = compile_shader(
-      *shader.program, attributes, images,
-      ShaderCompileContext{.background = false, .color_space = color_space});
+  ShaderBatchCompiler batch;
+  auto image = batch.compile(
+      *shader.program, {.color_space = color_space});
   require(image.valid, image.diagnostic);
   return image;
 }

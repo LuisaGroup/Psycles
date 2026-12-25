@@ -78,11 +78,9 @@ int main() {
         const auto normalized = frontend.compile(material->second.shader);
         for (const auto &diagnostic : normalized.diagnostics) { std::cerr << diagnostic.message << '\n'; }
         require(normalized.ok(), "Holdout volume normalization failed");
-        AttributeIDMap attributes;
-        ImageIDMap images;
-        const auto image = compile_shader(*normalized.program, attributes, images,
-            ShaderCompileContext{.background = false,
-                                 .displacement_method = material->second.displacement_method});
+        ShaderBatchCompiler batch;
+        const auto image = batch.compile(
+            *normalized.program, {.displacement_method = material->second.displacement_method});
         require(image.valid, image.diagnostic);
         auto mismatches = std::size_t{image.words.size() != expected.size()};
         for (auto i = std::size_t{}; i < std::min(image.words.size(), expected.size()); ++i) {

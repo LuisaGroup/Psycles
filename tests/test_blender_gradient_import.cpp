@@ -239,10 +239,8 @@ void test_gradient_color_import() {
   ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(), "Gradient Color graph did not validate");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Complete shader-local stream from the external Cycles 5.2.1 Color cell
@@ -276,10 +274,8 @@ void test_mapping_fold_does_not_fold_gradient() {
   ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(material->second.shader);
   require(shader.ok(), "mapped Gradient graph did not validate");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // External Cycles 5.2.1 gradient_mapping_constant_fold oracle. Mapping is

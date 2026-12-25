@@ -2,7 +2,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 #include <psycles/compiler/graph/shader_program.h>
 
 #include <array>
@@ -149,7 +148,7 @@ void test_wireframe_import(bool use_pixel_size) {
   const auto shader = frontend.compile(material->shader);
   expect(shader.ok(), "imported Wireframe graph did not validate");
   const auto image =
-      psycles::compiler::svm::compile_shader(*shader.program);
+      psycles::compiler::svm::ShaderBatchCompiler{}.compile(*shader.program, {});
   expect(image.valid, "imported Wireframe graph did not compile to SVM");
 
   static constexpr std::array world{

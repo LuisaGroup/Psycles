@@ -119,10 +119,8 @@ make_dynamic_graph(bool color, bool sampled = true,
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "RGB Ramp graph failed frontend validation");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  return compile_shader(*shader.program, attributes, images,
-                        ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  return batch.compile(*shader.program, {});
 }
 
 struct ExternalCase {

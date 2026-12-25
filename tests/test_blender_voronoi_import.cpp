@@ -159,10 +159,8 @@ void test_multi_output_voronoi_is_shared() {
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(), "Voronoi multi-output graph did not validate");
 
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid && image.node_types_used[NODE_TEX_VORONOI],
           "Voronoi multi-output graph did not compile to Cycles SVM");
 

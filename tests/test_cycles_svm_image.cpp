@@ -53,8 +53,7 @@ void require_words(std::span<const std::uint32_t> actual,
 }
 
 [[nodiscard]] ShaderImage compile_graph(ShaderGraph &graph,
-                                        AttributeIDMap &attribute_ids,
-                                        ImageIDMap &image_ids) {
+                                        ShaderBatchCompiler &batch) {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   if (!shader.ok()) {
@@ -63,9 +62,7 @@ void require_words(std::span<const std::uint32_t> actual,
     }
     std::exit(EXIT_FAILURE);
   }
-  const auto image = compile_shader(
-      *shader.program, attribute_ids, image_ids,
-      ShaderCompileContext{.background = false});
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }
@@ -174,8 +171,7 @@ void test_sampling_handles_and_streams_match_cycles_5_2_1() {
       ExtensionCase{"MIRROR", ImageExtension::mirror,
                     {0xbe90e560u, 0x3f98b439u, 0x3ebd70a4u}}};
 
-  AttributeIDMap attribute_ids;
-  ImageIDMap image_ids;
+  ShaderBatchCompiler batch;
   auto logical_id = std::uint32_t{};
   for (const auto &interpolation : interpolations) {
     for (const auto &extension : extensions) {
@@ -183,7 +179,7 @@ void test_sampling_handles_and_streams_match_cycles_5_2_1() {
           {f32(extension.coordinate[0]), f32(extension.coordinate[1]),
            f32(extension.coordinate[2])},
           41u, interpolation.name, extension.name, "FLAT", 0.0f);
-      const auto image = compile_graph(graph, attribute_ids, image_ids);
+      const auto image = compile_graph(graph, batch);
       const std::array<std::uint32_t, 35u> expected{
           0x00000001u, 0x00000004u, 0x00000021u, 0x00000022u,
           0x00000013u, 0x00000000u, extension.coordinate[0],
@@ -203,7 +199,7 @@ void test_sampling_handles_and_streams_match_cycles_5_2_1() {
     }
   }
 
-  const auto bindings = image_ids.bindings();
+  const auto bindings = batch.images.bindings();
   require(bindings.size() == interpolations.size() * extensions.size(),
           "Image handle table did not preserve the sampler cross-product");
   auto index = std::size_t{};
@@ -223,9 +219,9 @@ void test_sampling_handles_and_streams_match_cycles_5_2_1() {
        f32(extensions[0].coordinate[2])},
       41u, "Closest", "REPEAT", "FLAT", 0.0f);
   const auto duplicate_image =
-      compile_graph(duplicate, attribute_ids, image_ids);
+      compile_graph(duplicate, batch);
   require(duplicate_image.words[10u] == 0u &&
-              image_ids.bindings().size() == bindings.size(),
+              batch.images.bindings().size() == bindings.size(),
           "equal Cycles ImageParams did not reuse one image handle");
 }
 
@@ -246,15 +242,14 @@ void test_projection_payloads_match_cycles_5_2_1() {
       Case{"BOX", {0x3ebd70a4u, 0x3f51eb85u, 0x3e0f5c29u},
            0x3f0ccccdu, 0x0000001eu}};
 
-  AttributeIDMap attribute_ids;
-  ImageIDMap image_ids;
+  ShaderBatchCompiler batch;
   for (const auto &item : cases) {
     auto graph = make_image_graph(
         {f32(item.coordinate[0]), f32(item.coordinate[1]),
          f32(item.coordinate[2])},
         52u, "Linear", "REPEAT", item.projection,
         item.projection == "BOX" ? f32(item.projection_or_blend) : 0.0f);
-    const auto image = compile_graph(graph, attribute_ids, image_ids);
+    const auto image = compile_graph(graph, batch);
     const std::array<std::uint32_t, 35u> expected{
         0x00000001u, 0x00000004u, 0x00000021u, 0x00000022u,
         0x00000013u, 0x00000000u, item.coordinate[0], item.coordinate[1],
@@ -272,7 +267,7 @@ void test_projection_payloads_match_cycles_5_2_1() {
                                       : NODE_TEX_IMAGE],
             "Image projection selected the wrong Cycles opcode");
   }
-  require(image_ids.bindings().size() == 1u,
+  require(batch.images.bindings().size() == 1u,
           "projection incorrectly participated in image handle identity");
 }
 
@@ -297,8 +292,7 @@ void test_environment_handles_and_payloads_match_cycles_5_2_1() {
       ProjectionCase{"MIRROR_BALL",
                      {0xbedc28f6u, 0x3e947ae1u, 0x3f547ae1u}, 1u}};
 
-  AttributeIDMap attribute_ids;
-  ImageIDMap image_ids;
+  ShaderBatchCompiler batch;
   for (const auto &projection : projections) {
     auto logical_id = std::uint32_t{};
     for (const auto &interpolation : interpolations) {
@@ -306,7 +300,7 @@ void test_environment_handles_and_payloads_match_cycles_5_2_1() {
           {f32(projection.direction[0]), f32(projection.direction[1]),
            f32(projection.direction[2])},
           73u, interpolation.name, projection.name);
-      const auto image = compile_graph(graph, attribute_ids, image_ids);
+      const auto image = compile_graph(graph, batch);
       const std::array<std::uint32_t, 23u> expected{
           0x00000001u, 0x00000004u, 0x00000015u, 0x00000016u,
           0x00000013u, 0x00000000u, projection.direction[0],
@@ -322,7 +316,7 @@ void test_environment_handles_and_payloads_match_cycles_5_2_1() {
       ++logical_id;
     }
   }
-  const auto bindings = image_ids.bindings();
+  const auto bindings = batch.images.bindings();
   require(bindings.size() == interpolations.size(),
           "Environment projection incorrectly changed image handle identity");
   for (auto index = std::size_t{}; index < bindings.size(); ++index) {
@@ -372,9 +366,8 @@ void test_srgb_alpha_and_default_uv_match_cycles_5_2_1() {
   graph.set_root(ShaderDomain::surface,
                  OutputRef{.node = emission, .socket = "Closure"});
 
-  AttributeIDMap attribute_ids;
-  ImageIDMap image_ids;
-  const auto compiled = compile_graph(graph, attribute_ids, image_ids);
+  ShaderBatchCompiler batch;
+  const auto compiled = compile_graph(graph, batch);
   static constexpr std::array<std::uint32_t, 34u> expected{
       0x00000001u, 0x00000004u, 0x00000020u, 0x00000021u,
       0x00000015u, 0x00000005u, 0x00000000u, 0x00000000u,

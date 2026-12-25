@@ -79,12 +79,10 @@ void check_imported_words(std::string_view stem, unsigned expected_count,
     require(material != imported.scene->materials.end(), "missing source shader");
     const auto shader = compiler.compile(material->second.shader);
     require(shader.ok(), "invalid normalized graph");
-    AttributeIDMap attributes;
-    ImageIDMap images;
-    const auto image = compile_shader(
-        *shader.program, attributes, images,
-        ShaderCompileContext{.displacement_method = material->second.displacement_method,
-                             .color_space = imported.scene->shader_color_space});
+    ShaderBatchCompiler batch;
+    const auto image = batch.compile(
+        *shader.program, {.displacement_method = material->second.displacement_method,
+         .color_space = imported.scene->shader_color_space});
     require(image.valid, image.diagnostic);
     auto comparable = image.words;
     // Only the three typed NODE_CLOSURE_SET_WEIGHT float literals in constant

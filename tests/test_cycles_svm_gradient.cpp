@@ -136,10 +136,8 @@ make_gradient_graph(std::string_view type, bool color,
     }
     std::exit(EXIT_FAILURE);
   }
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  return compile_shader(*shader.program, attributes, images,
-                        ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  return batch.compile(*shader.program, {});
 }
 
 void test_external_opcode_streams_match_cycles_5_2_1() {

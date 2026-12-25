@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <array>
 #include <cstdint>
@@ -210,7 +209,7 @@ static constexpr std::array<std::array<std::uint32_t, 33u>, 12u>
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "Vector Rotate graph did not validate");
-  return compile_shader(*shader.program);
+  return ShaderBatchCompiler{}.compile(*shader.program, {});
 }
 
 void test_vector_rotate_matrix() {

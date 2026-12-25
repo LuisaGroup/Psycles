@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <algorithm>
 #include <array>
@@ -72,7 +71,7 @@ void test_diffuse_surface_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "raw Diffuse graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from `Diffuse Probe` in a Cycles 5.2.1 SVM dump. Cycles' global
@@ -118,7 +117,7 @@ void test_glass_surface_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "raw Glass graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from shader `Glass Transport 00` in the Cycles 5.2.1 diagnostic
@@ -247,7 +246,7 @@ void test_glossy_surfaces_match_cycles_5_2_1() {
       }
     }
     require(shader.ok(), "raw Glossy graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     require_words(image.words, item.expected,
                   "Psycles Glossy SVM differs from the Cycles word oracle");
@@ -308,7 +307,7 @@ void test_refraction_surfaces_match_cycles_5_2_1() {
       }
     }
     require(shader.ok(), "raw Refraction graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     require_words(
         image.words, item.expected,
@@ -464,7 +463,7 @@ void test_metallic_surfaces_match_cycles_5_2_1() {
       }
     }
     require(shader.ok(), "raw Metallic graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     require_words(image.words, item.expected,
                   "Psycles Metallic SVM differs from the Cycles word oracle");
@@ -539,7 +538,7 @@ void test_principled_surfaces_match_cycles_5_2_1() {
                    OutputRef{.node = principled, .socket = "Closure"});
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "default Principled graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     require_words(image.words, defaults_expected,
                   "Psycles default Principled SVM differs from Cycles");
@@ -661,7 +660,7 @@ void test_principled_surfaces_match_cycles_5_2_1() {
                    OutputRef{.node = principled, .socket = "Closure"});
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "all-live Principled graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     require_words(image.words, item.expected,
                   "Psycles Principled SVM differs from the Cycles word oracle");
@@ -705,7 +704,7 @@ void test_constant_mix_closure_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "constant Mix Shader graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from Cycles 5.2.1 shader `Transparent Probe`. The global stream
@@ -761,7 +760,7 @@ void test_linked_mix_closure_jumps_match_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "linked Mix Shader graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from the Cycles 5.2.1 `Dynamic Mix Probe` added beside this test.
@@ -811,7 +810,7 @@ void test_dynamic_math_and_dedup_match_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "dynamic Math/dedup graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from Cycles 5.2.1 `SVM Math Dedup Probe`. The two separately
@@ -861,7 +860,7 @@ void test_vector_to_scalar_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "raw Vector-to-Scalar graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from the `vector_to_scalar` Cycles 5.2.1 probe, dump SHA-256
@@ -914,7 +913,7 @@ void test_color_to_scalar_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "raw Color-to-Scalar graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from the `color_to_scalar` Cycles 5.2.1 probe, dump SHA-256
@@ -962,7 +961,7 @@ void test_math_output_clamp_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "raw clamped Math graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from the `math_clamp_svm_oracle` Cycles 5.2.1 probe, dump SHA-256
@@ -1049,7 +1048,7 @@ void test_scatter_volume_phases_match_cycles_5_2_1() {
     const ShaderCompiler frontend{make_core_node_registry()};
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "raw Scatter Volume graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
 
     // Frozen from all five shaders in the Cycles 5.2.1 `volume_scatter_svm`
@@ -1150,7 +1149,7 @@ void test_subsurface_methods_match_cycles_5_2_1() {
     const ShaderCompiler frontend{make_core_node_registry()};
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "raw BSSRDF graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
 
     // Frozen from the Cycles 5.2.1 `random_walk_transport` dump
@@ -1231,7 +1230,7 @@ void test_standalone_sheen_matches_cycles_5_2_1() {
     const ShaderCompiler frontend{registry};
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "raw standalone Sheen graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     require_words(image.words, item.words,
                   "Psycles standalone Sheen differs from Cycles");
@@ -1306,7 +1305,7 @@ void test_standalone_toon_matches_cycles_5_2_1() {
     const ShaderCompiler frontend{registry};
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "raw standalone Toon graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     require_words(image.words, item.words,
                   "Psycles standalone Toon differs from Cycles");
@@ -1339,7 +1338,7 @@ void test_constant_math_fold_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "constant Math graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from Cycles 5.2.1 `SVM Math Constant Fold Probe`. NODE_MATH is
@@ -1387,7 +1386,7 @@ void test_zero_mix_closure_fold_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "zero-factor Mix graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen from Cycles 5.2.1 `SVM Mix Closure Fold Probe`. The Mix and its
@@ -1437,7 +1436,7 @@ void test_principled_surface_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "raw Principled graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Frozen word-for-word from the Blender/Cycles 5.2.1 `Principled Probe`
@@ -1491,7 +1490,7 @@ void test_principled_linked_ior_fresnel_usage() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "linked IOR graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   const auto &usage = image.metadata.surface_closure_usage;
   require(usage.has_fresnel(ClosureUsage::fresnel_dielectric),
@@ -1515,7 +1514,7 @@ void test_folded_principled_coat_normal() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "constant coat normal graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   constexpr auto flag = ClosureUsage::principled_coat_normal;
   require(image.metadata.surface_closure_usage.has_principled(flag),
@@ -1571,7 +1570,7 @@ void test_thin_film_metadata_binding_proof() {
     const ShaderCompiler frontend{make_core_node_registry()};
     const auto shader = frontend.compile(graph);
     require(shader.ok(), "thin-film metadata graph did not validate");
-    const auto image = compile_shader(*shader.program);
+    const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
     require(image.valid, image.diagnostic.c_str());
     return image.metadata.may_have_thin_film;
   };
@@ -1601,7 +1600,7 @@ void test_thin_film_metadata_binding_proof() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto diffuse_shader = frontend.compile(diffuse_graph);
   require(diffuse_shader.ok(), "film-free metadata graph did not validate");
-  const auto diffuse_image = compile_shader(*diffuse_shader.program);
+  const auto diffuse_image = ShaderBatchCompiler{}.compile(*diffuse_shader.program, {});
   require(diffuse_image.valid && !diffuse_image.metadata.may_have_thin_film,
           "film-free closure retained an unknown thin-film capability");
   ShaderImage unknown;

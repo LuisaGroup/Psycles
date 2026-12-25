@@ -220,13 +220,9 @@ void test_vector_displacement_word_images() {
     }
     require(shader.ok(), "Vector Displacement graph did not normalize");
 
-    AttributeIDMap attributes;
-    ImageIDMap images;
-    const auto image = compile_shader(
-        *shader.program, attributes, images,
-        ShaderCompileContext{
-            .background = false,
-            .displacement_method = material->displacement_method});
+    ShaderBatchCompiler batch;
+    const auto image = batch.compile(
+        *shader.program, {.displacement_method = material->displacement_method});
     require(image.valid, image.diagnostic);
 
     // Local extraction of shaders 5--7 from the Cycles 5.2.1 diagnostic
@@ -285,13 +281,9 @@ void test_both_vector_displacement_word_image() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(), "BOTH Vector Displacement graph did not normalize");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(
-      *shader.program, attributes, images,
-      ShaderCompileContext{
-          .background = false,
-          .displacement_method = DisplacementMethod::both});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(
+      *shader.program, {.displacement_method = DisplacementMethod::both});
   require(image.valid, image.diagnostic);
 
   // Exact local extraction of shader 5 from the Cycles 5.2.1 diagnostic
@@ -356,12 +348,9 @@ void test_nested_both_vector_displacement_word_image() {
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(),
           "nested BOTH Vector Displacement graph did not normalize");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(
-      *shader.program, attributes, images,
-      ShaderCompileContext{.background = false,
-                           .displacement_method = DisplacementMethod::both});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(
+      *shader.program, {.displacement_method = DisplacementMethod::both});
   require(image.valid, image.diagnostic);
 
   // Exact local extraction of shader 5 from the Cycles 5.2.1 diagnostic

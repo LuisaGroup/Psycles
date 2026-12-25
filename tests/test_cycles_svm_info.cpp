@@ -191,10 +191,8 @@ void require(bool condition, std::string_view message) {
     }
   }
   require(shader.ok(), "Info graph failed frontend validation");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  auto image = compile_shader(*shader.program, attributes, images,
-                              ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic);
   return image;
 }

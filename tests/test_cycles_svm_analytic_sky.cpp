@@ -48,10 +48,8 @@ void run(const char *scene, const char *words) {
   const ShaderCompiler compiler{make_core_node_registry()};
   const auto shader = compiler.compile(material.shader);
   require(shader.ok(), "external world graph is invalid");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = true});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {.background = true});
   require(image.valid, image.diagnostic);
   std::ifstream oracle{words};
   unsigned count{};
@@ -72,7 +70,7 @@ void run(const char *scene, const char *words) {
       throw std::runtime_error{"analytic sky stream differs from Cycles 5.2.1"};
     }
   }
-  require(image.peak_stack_usage == 6u && images.bindings().empty() &&
+  require(image.peak_stack_usage == 6u && batch.images.bindings().empty() &&
               image.node_types_used[NODE_GEOMETRY] &&
               image.node_types_used[NODE_TEX_SKY] &&
               image.node_types_used[NODE_CLOSURE_BACKGROUND],

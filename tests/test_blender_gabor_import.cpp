@@ -148,10 +148,8 @@ void test_multi_output_gabor_is_shared() {
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(), "Gabor multi-output graph did not validate");
 
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid && image.node_types_used[NODE_TEX_GABOR],
           "Gabor multi-output graph did not compile to Cycles SVM");
 
@@ -202,11 +200,9 @@ void test_exported_gabor_bundle(const std::filesystem::path &directory) {
 
     const auto shader = frontend.compile(material.shader);
     require(shader.ok(), "exported Gabor material did not validate");
-    AttributeIDMap attributes;
-    ImageIDMap images;
+    ShaderBatchCompiler batch;
     const auto image =
-        compile_shader(*shader.program, attributes, images,
-                       ShaderCompileContext{.background = false});
+        batch.compile(*shader.program, {});
     require(image.valid && image.node_types_used[NODE_VECTOR_MATH] &&
                 image.node_types_used[NODE_TEX_GABOR],
             "exported Gabor material lost its Cycles SVM topology");

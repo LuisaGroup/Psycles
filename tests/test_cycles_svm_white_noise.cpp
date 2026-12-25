@@ -106,10 +106,8 @@ void require_words(std::span<const std::uint32_t> actual,
     }
     std::exit(EXIT_FAILURE);
   }
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  return compile_shader(*shader.program, attributes, images,
-                        ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  return batch.compile(*shader.program, {});
 }
 
 void test_external_streams_match_cycles_5_2_1() {

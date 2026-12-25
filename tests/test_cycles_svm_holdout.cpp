@@ -70,10 +70,9 @@ int main() {
       const auto normalized = frontend.compile(material->shader);
       for (const auto &d : normalized.diagnostics) { std::cerr << d.message << '\n'; }
       f::require(normalized.ok(), "holdout graph normalization failed");
-      AttributeIDMap attributes;
-      ImageIDMap images;
-      const auto image = compile_shader(*normalized.program, attributes, images,
-          ShaderCompileContext{.background = false, .displacement_method = material->displacement_method});
+      ShaderBatchCompiler batch;
+      const auto image = batch.compile(
+          *normalized.program, {.displacement_method = material->displacement_method});
       f::require(image.valid, image.diagnostic);
       std::ifstream oracle{f::fixture(name, "-words.txt")};
       std::size_t count{};

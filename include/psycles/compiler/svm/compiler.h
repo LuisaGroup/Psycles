@@ -290,28 +290,18 @@ public:
   [[nodiscard]] std::size_t slot_count() const;
 };
 
-// Compile all Cycles routines for one material into its local word stream:
-// four-word ShaderJump, optional bump routine, surface, volume, displacement.
-// Unsupported Cycles node families reject the image; they never select the
-// previous Psycles execution plan.
-[[nodiscard]] ShaderImage compile_shader(const ShaderProgram &shader,
-                                         AttributeIDMap &attribute_ids,
-                                         ImageIDMap &image_ids,
-                                         IESIDMap &ies_ids,
-                                         ShaderCompileContext context);
+// Use one compiler for every material in a shader table. IDs referenced by
+// the bytecode must resolve against the same bindings across all entries.
+class ShaderBatchCompiler final {
+public:
+  AttributeIDMap attributes;
+  ImageIDMap images;
+  IESIDMap ies;
 
-// Compatibility boundary for node families that do not need to inspect the
-// scene-wide IES table. Production scene compilation must retain one IESIDMap
-// across every material, just as it retains ImageIDMap.
-[[nodiscard]] ShaderImage compile_shader(const ShaderProgram &shader,
-                                         AttributeIDMap &attribute_ids,
-                                         ImageIDMap &image_ids,
-                                         ShaderCompileContext context);
-
-// Compatibility boundary for node families that do not reference images.
-// Production scene compilation must pass one ImageIDMap for the whole scene.
-[[nodiscard]] ShaderImage compile_shader(const ShaderProgram &shader,
-                                         AttributeIDMap &attribute_ids,
-                                         ShaderCompileContext context);
+  // Compile one local word stream. Background and displacement settings
+  // belong to the current graph, independent of the lifetime of its IDs.
+  [[nodiscard]] ShaderImage compile(const ShaderProgram &shader,
+                                    ShaderCompileContext context);
+};
 
 } // namespace psycles::compiler::svm

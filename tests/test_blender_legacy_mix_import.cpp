@@ -2,7 +2,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 #include <psycles/compiler/graph/shader_program.h>
 
 #include <bit>
@@ -296,7 +295,7 @@ void test_blender_legacy_mix_import() {
   const auto shader = frontend.compile(material->shader);
   expect(shader.ok(), "imported legacy MixRGB graph did not validate");
   const auto image =
-      psycles::compiler::svm::compile_shader(*shader.program);
+      psycles::compiler::svm::ShaderBatchCompiler{}.compile(*shader.program, {});
   expect(image.valid, "imported legacy MixRGB graph did not compile to SVM");
   expect(image.words.size() == 13u,
          "folded legacy MixRGB SVM word count differs from Cycles");
@@ -374,7 +373,7 @@ void test_blender_legacy_mix_import() {
   const auto modern_shader = frontend.compile(modern_material->shader);
   expect(modern_shader.ok(), "imported modern Mix graph did not validate");
   const auto modern_image =
-      psycles::compiler::svm::compile_shader(*modern_shader.program);
+      psycles::compiler::svm::ShaderBatchCompiler{}.compile(*modern_shader.program, {});
   expect(modern_image.valid,
          "imported modern Mix graph did not compile to Cycles SVM");
   static constexpr std::array cycles_5_2_1_oracle{

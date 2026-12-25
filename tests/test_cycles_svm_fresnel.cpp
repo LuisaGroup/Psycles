@@ -106,10 +106,8 @@ compile_frontend(ShaderGraph &graph) {
 
 [[nodiscard]] ShaderImage compile_graph(ShaderGraph &graph) {
   const auto program = compile_frontend(graph);
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*program, {});
   require(image.valid, image.diagnostic);
   return image;
 }

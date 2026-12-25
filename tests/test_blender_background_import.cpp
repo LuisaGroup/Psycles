@@ -3,7 +3,6 @@
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/graph/shader_program.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <array>
 #include <chrono>
@@ -133,7 +132,7 @@ void test_background_import_matches_cycles_5_2_1() {
   const auto shader = frontend.compile(world->shader);
   require(shader.ok(), "imported Background graph did not validate");
   const auto image =
-      psycles::compiler::svm::compile_shader(*shader.program);
+      psycles::compiler::svm::ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, "imported Background graph did not compile to SVM");
   static constexpr std::array expected{
       0x00000001u, 0x00000004u, 0x0000000bu, 0x0000000cu,

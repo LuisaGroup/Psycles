@@ -184,16 +184,13 @@ find_node(const psycles::scene::MaterialDesc &material,
 [[nodiscard]] psycles::compiler::svm::ShaderImage
 compile_material(
     const psycles::scene::MaterialDesc &material,
-    psycles::compiler::svm::AttributeIDMap &attribute_ids) {
+    psycles::compiler::svm::ShaderBatchCompiler &batch) {
   const psycles::compiler::ShaderCompiler frontend{
       psycles::compiler::make_core_node_registry()};
   const auto shader = frontend.compile(material.shader);
   expect(shader.ok(), "imported attribute graph did not validate");
   const auto image =
-      psycles::compiler::svm::compile_shader(*shader.program,
-          attribute_ids,
-          psycles::compiler::svm::ShaderCompileContext{
-              .background = false});
+      batch.compile(*shader.program, {.background = false});
   expect(image.valid, image.diagnostic.c_str());
   return image;
 }
@@ -235,10 +232,10 @@ void test_attribute_import() {
       0x00000023u, 0x00000000u, 0x00000000u, 0x00000007u, 0x7fc00000u,
       0x00000000u, 0x00000000u, 0x3f800000u, 0x00000003u, 0x000000ffu,
       0x00000000u, 0x00000000u, 0x00000000u};
-  psycles::compiler::svm::AttributeIDMap attribute_ids;
-  const auto vertex_image = compile_material(vertex_material, attribute_ids);
+  psycles::compiler::svm::ShaderBatchCompiler batch;
+  const auto vertex_image = compile_material(vertex_material, batch);
   const auto attribute_image =
-      compile_material(attribute_material, attribute_ids);
+      compile_material(attribute_material, batch);
   expect(vertex_image.words ==
              std::vector<std::uint32_t>(vertex_oracle.begin(),
                                         vertex_oracle.end()),
@@ -342,8 +339,8 @@ void check_export(int argc, char **argv) {
       throw std::invalid_argument{"unknown Blender export check: " + std::string{option}};
     }
   }
-  psycles::compiler::svm::AttributeIDMap ids;
-  const auto image = compile_material(find_material(*imported.scene, argv[2]), ids);
+  psycles::compiler::svm::ShaderBatchCompiler batch;
+  const auto image = compile_material(find_material(*imported.scene, argv[2]), batch);
   expect(!image.words.empty(), "empty material bytecode after Blender export");
 }
 

@@ -323,9 +323,7 @@ private:
   };
 
   LoweredGraph _graph;
-  AttributeIDMap &_attribute_ids;
-  ImageIDMap &_image_ids;
-  IESIDMap &_ies_ids;
+  ShaderBatchCompiler &_batch;
   BytecodeBuilder _stream;
   Stack _stack;
   AttributeRequestSet _attribute_requests;
@@ -623,7 +621,7 @@ private:
   }
 
   [[nodiscard]] std::uint32_t attribute(std::string_view name) override {
-    return static_cast<std::uint32_t>(_attribute_ids.get_attribute_id(name));
+    return static_cast<std::uint32_t>(_batch.attributes.get_attribute_id(name));
   }
 
   [[nodiscard]] std::uint32_t
@@ -636,13 +634,13 @@ private:
   attribute_standard(std::string_view name) override;
 
   [[nodiscard]] std::uint8_t illuminant_slot(io::LinearLightSpace space) override {
-    return _image_ids.illuminant_slot(space);
+    return _batch.images.illuminant_slot(space);
   }
   [[nodiscard]] std::int32_t image(
       std::uint64_t resource_id,
       ImageInterpolation interpolation,
       ImageExtension extension) override {
-    return _image_ids.get_image_id(
+    return _batch.images.get_image_id(
         {.resource_id = resource_id,
          .interpolation = interpolation,
          .extension = extension,
@@ -651,7 +649,7 @@ private:
 
   [[nodiscard]] std::int32_t
   image(NishitaImageBinding nishita) override {
-    return _image_ids.get_image_id(
+    return _batch.images.get_image_id(
         {.resource_id = 0u,
          .interpolation = ImageInterpolation::linear,
          .extension = ImageExtension::extend,
@@ -659,7 +657,7 @@ private:
   }
 
   [[nodiscard]] std::uint32_t ies(std::string_view content) override {
-    return _ies_ids.get_ies_slot(content);
+    return _batch.ies.get_ies_slot(content);
   }
 
   [[nodiscard]] std::uint32_t add_osl_script(compiler::osl::ScriptBinding binding) override {
@@ -1581,14 +1579,11 @@ private:
   }
 
 public:
-  Compiler(const ShaderProgram &shader, AttributeIDMap &attribute_ids,
-           ImageIDMap &image_ids, IESIDMap &ies_ids,
+  Compiler(const ShaderProgram &shader, ShaderBatchCompiler &batch,
            ShaderCompileContext context)
       : _graph{LoweredGraph::project(shader, context.color_space,
                                     context.enable_texture_derivatives)},
-        _attribute_ids{attribute_ids},
-        _image_ids{image_ids},
-        _ies_ids{ies_ids},
+        _batch{batch},
         _background{context.background},
         _use_bump_eval_state{
             context.displacement_method == scene::DisplacementMethod::both} {
@@ -1790,28 +1785,9 @@ std::vector<ImageBinding> ImageIDMap::bindings() const {
   return _bindings;
 }
 
-ShaderImage compile_shader(const ShaderProgram &shader,
-                           AttributeIDMap &attribute_ids,
-                           ImageIDMap &image_ids,
-                           IESIDMap &ies_ids,
-                           ShaderCompileContext context) {
-  return Compiler{shader, attribute_ids, image_ids, ies_ids, context}.compile();
-}
-
-ShaderImage compile_shader(const ShaderProgram &shader,
-                           AttributeIDMap &attribute_ids,
-                           ImageIDMap &image_ids,
-                           ShaderCompileContext context) {
-  IESIDMap ies_ids;
-  return compile_shader(shader, attribute_ids, image_ids, ies_ids, context);
-}
-
-ShaderImage compile_shader(const ShaderProgram &shader,
-                           AttributeIDMap &attribute_ids,
-                           ShaderCompileContext context) {
-  ImageIDMap image_ids;
-  IESIDMap ies_ids;
-  return compile_shader(shader, attribute_ids, image_ids, ies_ids, context);
+ShaderImage ShaderBatchCompiler::compile(const ShaderProgram &shader,
+                                         ShaderCompileContext context) {
+  return Compiler{shader, *this, context}.compile();
 }
 
 } // namespace psycles::compiler::svm

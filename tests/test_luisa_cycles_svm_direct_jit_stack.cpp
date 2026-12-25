@@ -288,8 +288,7 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
                                                              0.85f, 0.40f,
                                                              0.60f};
 
-  AttributeIDMap attributes;
-  ImageIDMap image_ids;
+  ShaderBatchCompiler batch;
   const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
   std::vector<ShaderImage> images(shader_count);
   std::uint32_t union_features = 0u;
@@ -357,8 +356,7 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
       }
       return false;
     }
-    images[idx] = compile_shader(*compiled_ir.program, attributes, image_ids,
-                                 ShaderCompileContext{.background = false});
+    images[idx] = batch.compile(*compiled_ir.program, {});
     if (!images[idx].valid ||
         !images[idx].node_types_used[NODE_TEX_IMAGE] ||
         !images[idx].node_types_used[NODE_MATH] ||
@@ -673,8 +671,7 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
       {0.60f, 0.78f, 0.95f},
   }};
 
-  AttributeIDMap attributes;
-  ImageIDMap image_ids;
+  ShaderBatchCompiler batch;
   const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
   std::vector<ShaderImage> images(shader_count);
   std::uint32_t union_features = 0u;
@@ -709,8 +706,7 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
                 << idx << '\n';
       return false;
     }
-    images[idx] = compile_shader(*compiled_ir.program, attributes, image_ids,
-                                 ShaderCompileContext{.background = false});
+    images[idx] = batch.compile(*compiled_ir.program, {});
     if (!images[idx].valid || !images[idx].node_types_used[NODE_CLOSURE_BSDF]) {
       std::cerr << "microfacet_dedup: compile_shader failed for " << idx
                 << '\n';
@@ -868,8 +864,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
       {0.20f, 0.70f, 0.35f},
   }};
 
-  AttributeIDMap attributes;
-  ImageIDMap image_ids;
+  ShaderBatchCompiler batch;
   const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
   std::vector<ShaderImage> images(shader_count);
   std::uint32_t union_features = shaders::kernel_feature_subsurface;
@@ -911,8 +906,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
                 << idx << '\n';
       return false;
     }
-    images[idx] = compile_shader(*compiled_ir.program, attributes, image_ids,
-                                 ShaderCompileContext{.background = false});
+    images[idx] = batch.compile(*compiled_ir.program, {});
     if (!images[idx].valid) {
       std::cerr << "thin_wall_compact: compile_shader failed\n";
       return false;

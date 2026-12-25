@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <array>
 #include <cstdint>
@@ -108,7 +107,7 @@ static constexpr auto cases = transform_cases();
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "Vector Transform graph did not validate");
-  return compile_shader(*shader.program);
+  return ShaderBatchCompiler{}.compile(*shader.program, {});
 }
 
 [[nodiscard]] constexpr std::array<std::uint32_t, 22u>

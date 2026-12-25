@@ -123,12 +123,9 @@ void test_bump_state_word_image() {
   }
   require(shader.ok(), "Both Displacement graph did not normalize");
 
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(
-      *shader.program, attributes, images,
-      ShaderCompileContext{.background = false,
-                           .displacement_method = material->displacement_method});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(
+      *shader.program, {.displacement_method = material->displacement_method});
   require(image.valid, image.diagnostic);
 
   // Local extraction of global shader 8 from the Cycles oracle: its jump is

@@ -169,10 +169,8 @@ void test_light_path_import() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(), "imported Light Path graph did not validate");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic);
   const auto records = light_path_records(image);
   static constexpr std::array expected{NODE_LP_camera, NODE_LP_ray_length,

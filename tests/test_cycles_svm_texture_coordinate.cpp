@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <array>
 #include <bit>
@@ -117,7 +116,7 @@ void require_transform_words(std::span<const std::uint32_t> actual,
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "Texture Coordinate graph did not validate");
-  return compile_shader(*shader.program);
+  return ShaderBatchCompiler{}.compile(*shader.program, {});
 }
 
 [[nodiscard]] constexpr float f32(std::uint32_t bits) noexcept {
@@ -231,10 +230,8 @@ void test_volume_generated_matches_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "volume Texture Coordinate graph did not validate");
-  AttributeIDMap attribute_ids;
-  const auto image = compile_shader(
-      *shader.program, attribute_ids,
-      ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   static constexpr std::array<std::uint32_t, 17u> expected{
       0x00000001u, 0x00000004u, 0x00000005u, 0x00000010u,
@@ -281,10 +278,8 @@ void test_background_modes_match_cycles_5_2_1() {
     const auto shader = frontend.compile(graph);
     require(shader.ok(),
             "background Texture Coordinate graph did not validate");
-    AttributeIDMap attribute_ids;
-    const auto image = compile_shader(
-        *shader.program, attribute_ids,
-        ShaderCompileContext{.background = true});
+    ShaderBatchCompiler batch;
+    const auto image = batch.compile(*shader.program, {.background = true});
     require(image.valid, image.diagnostic.c_str());
     const std::array<std::uint32_t, 17u> expected{
         0x00000001u, 0x00000004u, 0x0000000fu, 0x00000010u,
@@ -337,7 +332,7 @@ void test_background_modes_match_cycles_5_2_1() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "bump Texture Coordinate graph did not validate");
-  return compile_shader(*shader.program);
+  return ShaderBatchCompiler{}.compile(*shader.program, {});
 }
 
 void test_bump_derivative_modes_match_cycles_5_2_1() {

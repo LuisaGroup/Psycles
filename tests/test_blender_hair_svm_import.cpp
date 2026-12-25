@@ -179,10 +179,8 @@ void test_hair_svm_import() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(), "imported Hair graph did not validate");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic);
 
   static constexpr std::array<std::uint32_t, 23u> expected{
@@ -259,10 +257,8 @@ void test_principled_hair_svm_import() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(), "Principled Hair graph did not validate");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic);
   require((image.metadata.kernel_features & kernel_feature_node_principled_hair) != 0u,
           "Principled Hair omitted kernel_feature_node_principled_hair");

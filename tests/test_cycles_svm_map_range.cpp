@@ -73,9 +73,9 @@ void run(const char *scene, const char *words, unsigned count) {
                 "unavailable socket replaced the Cycles prototype default");
       }
     }
-    AttributeIDMap attributes;
+    ShaderBatchCompiler batch;
     const auto image =
-        compile_shader(*shader.program, attributes, ShaderCompileContext{});
+        batch.compile(*shader.program, {});
     require(image.valid, image.diagnostic);
     if (image.words != oracle.words) {
       std::cerr << oracle.name << ": actual=" << image.words.size()

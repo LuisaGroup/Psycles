@@ -87,10 +87,8 @@ inline compiler::svm::ShaderImage compile(unsigned index) {
     require(shader.ok(), diagnostic.message);
   }
   require(shader.ok(), "shared-closure graph did not normalize");
-  psycles::compiler::svm::AttributeIDMap attributes;
-  psycles::compiler::svm::ImageIDMap images;
-  auto result = psycles::compiler::svm::compile_shader(*shader.program, attributes, images,
-                                           {.background = false});
+  psycles::compiler::svm::ShaderBatchCompiler batch;
+  auto result = batch.compile(*shader.program, {});
   require(result.valid, result.diagnostic);
   return result;
 }

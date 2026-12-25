@@ -256,10 +256,8 @@ void test_curve_family_import() {
     }
   }
   require(shader.ok(), "imported curve-family graph did not validate");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(*shader.program, attributes, images,
-                                    ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic);
 
   const auto vector_opcode = std::find(image.words.begin(), image.words.end(),

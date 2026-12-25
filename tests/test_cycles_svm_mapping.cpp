@@ -127,11 +127,8 @@ struct LegacyMappingCase {
     }
     std::exit(EXIT_FAILURE);
   }
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto result = compile_shader(
-      *shader.program, attributes, images,
-      ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto result = batch.compile(*shader.program, {});
   require(result.valid, result.diagnostic.c_str());
   return result;
 }
@@ -322,11 +319,8 @@ void test_legacy_mapping_projection_rejects_non_texture_consumer() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "frontend rejected malformed projection fixture");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto result = compile_shader(
-      *shader.program, attributes, images,
-      ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto result = batch.compile(*shader.program, {});
   require(!result.valid,
           "legacy TextureMapping projected into a non-TextureNode");
 }

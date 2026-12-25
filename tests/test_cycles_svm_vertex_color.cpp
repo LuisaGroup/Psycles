@@ -53,7 +53,7 @@ void require_words(std::span<const std::uint32_t> actual,
 
 [[nodiscard]] ShaderImage compile_vertex_color(
     std::string_view layer_name, std::string_view output_name,
-    AttributeIDMap &attribute_ids) {
+    ShaderBatchCompiler &batch) {
   ShaderGraph graph;
   const auto vertex_color =
       graph.add_node(node_type::vertex_color, "Vertex Color");
@@ -80,16 +80,14 @@ void require_words(std::span<const std::uint32_t> actual,
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "Vertex Color graph did not validate");
-  const auto image = compile_shader(
-      *shader.program, attribute_ids,
-      ShaderCompileContext{.background = false});
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }
 
 [[nodiscard]] ShaderImage compile_attribute(
     std::string_view attribute_name, std::string_view output_name,
-    AttributeIDMap &attribute_ids) {
+    ShaderBatchCompiler &batch) {
   ShaderGraph graph;
   const auto attribute = graph.add_node(node_type::attribute, "Attribute");
   require(graph.set_property(
@@ -118,15 +116,13 @@ void require_words(std::span<const std::uint32_t> actual,
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "Attribute graph did not validate");
-  const auto image = compile_shader(
-      *shader.program, attribute_ids,
-      ShaderCompileContext{.background = false});
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }
 
 [[nodiscard]] ShaderImage compile_attribute_bump(
-    bool use_vertex_color, AttributeIDMap &attribute_ids) {
+    bool use_vertex_color, ShaderBatchCompiler &batch) {
   ShaderGraph graph;
   const auto attribute = graph.add_node(
       use_vertex_color ? node_type::vertex_color : node_type::attribute,
@@ -163,20 +159,18 @@ void require_words(std::span<const std::uint32_t> actual,
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "Attribute Bump graph did not validate");
-  const auto image = compile_shader(
-      *shader.program, attribute_ids,
-      ShaderCompileContext{.background = false});
+  const auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
   return image;
 }
 
 void test_scene_wide_attribute_ids_match_cycles_5_2_1() {
-  AttributeIDMap attribute_ids;
-  require(attribute_ids.get_attribute_id("ProbeColor") == ATTR_STD_NUM,
+  ShaderBatchCompiler batch;
+  require(batch.attributes.get_attribute_id("ProbeColor") == ATTR_STD_NUM,
           "first named attribute did not receive ATTR_STD_NUM");
-  require(attribute_ids.get_attribute_id("ProbeColor") == ATTR_STD_NUM,
+  require(batch.attributes.get_attribute_id("ProbeColor") == ATTR_STD_NUM,
           "repeated named attribute did not reuse its Cycles ID");
-  require(attribute_ids.get_attribute_id("ProbeColorSecond") ==
+  require(batch.attributes.get_attribute_id("ProbeColorSecond") ==
               ATTR_STD_NUM + 1u,
           "second named attribute did not receive the next Cycles ID");
   require(AttributeIDMap::get_attribute_id(ATTR_STD_VERTEX_COLOR) ==
@@ -185,14 +179,14 @@ void test_scene_wide_attribute_ids_match_cycles_5_2_1() {
 }
 
 void test_vertex_color_streams_match_cycles_5_2_1() {
-  AttributeIDMap attribute_ids;
+  ShaderBatchCompiler batch;
   const auto named_color =
-      compile_vertex_color("ProbeColor", "Color", attribute_ids);
+      compile_vertex_color("ProbeColor", "Color", batch);
   const auto named_alpha =
-      compile_vertex_color("ProbeColor", "Alpha", attribute_ids);
+      compile_vertex_color("ProbeColor", "Alpha", batch);
   const auto named_second =
-      compile_vertex_color("ProbeColorSecond", "Color", attribute_ids);
-  const auto default_color = compile_vertex_color("", "Color", attribute_ids);
+      compile_vertex_color("ProbeColorSecond", "Color", batch);
+  const auto default_color = compile_vertex_color("", "Color", batch);
 
   // Frozen from shaders 5--8 of the Cycles 5.2.1 `svm_vertex_color`
   // diagnostic dump. Only the global jump-table relocation is normalized.
@@ -238,18 +232,18 @@ void test_vertex_color_streams_match_cycles_5_2_1() {
 }
 
 void test_attribute_streams_match_cycles_5_2_1() {
-  AttributeIDMap attribute_ids;
+  ShaderBatchCompiler batch;
   static_cast<void>(
-      compile_vertex_color("ProbeColor", "Color", attribute_ids));
+      compile_vertex_color("ProbeColor", "Color", batch));
   static_cast<void>(
-      compile_vertex_color("ProbeColorSecond", "Color", attribute_ids));
+      compile_vertex_color("ProbeColorSecond", "Color", batch));
   const auto named_color =
-      compile_attribute("ProbeColor", "Color", attribute_ids);
+      compile_attribute("ProbeColor", "Color", batch);
   const auto named_alpha =
-      compile_attribute("ProbeColorSecond", "Alpha", attribute_ids);
+      compile_attribute("ProbeColorSecond", "Alpha", batch);
   const auto standard_fac =
-      compile_attribute("pointiness", "Fac", attribute_ids);
-  const auto empty_color = compile_attribute("", "Color", attribute_ids);
+      compile_attribute("pointiness", "Fac", batch);
+  const auto empty_color = compile_attribute("", "Color", batch);
 
   // Frozen from shaders 9--11 of the same Cycles 5.2.1 dump.
   static constexpr std::array<std::uint32_t, 18u> expected_named_color{
@@ -294,9 +288,9 @@ void test_attribute_streams_match_cycles_5_2_1() {
 }
 
 void test_attribute_bump_streams_match_cycles_5_2_1() {
-  AttributeIDMap attribute_ids;
-  const auto vertex_color = compile_attribute_bump(true, attribute_ids);
-  const auto attribute = compile_attribute_bump(false, attribute_ids);
+  ShaderBatchCompiler batch;
+  const auto vertex_color = compile_attribute_bump(true, batch);
+  const auto attribute = compile_attribute_bump(false, batch);
 
   // Frozen from shaders 15 and 16 of the Cycles 5.2.1
   // `svm_vertex_color` diagnostic dump. VertexColorNode intentionally leaves

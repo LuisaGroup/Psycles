@@ -38,10 +38,10 @@ compile_frontend(const ShaderGraph &graph) {
 }
 
 [[nodiscard]] ShaderImage compile_svm(const ShaderGraph &graph,
-                                      AttributeIDMap &attribute_ids,
+                                      ShaderBatchCompiler &batch,
                                       ShaderCompileContext context = {}) {
   const auto program = compile_frontend(graph);
-  auto image = compile_shader(*program, attribute_ids, context);
+  auto image = batch.compile(*program, context);
   require(image.valid, image.diagnostic);
   return image;
 }
@@ -184,8 +184,8 @@ void test_pre_finalize_base_requests() {
   static_cast<void>(graph.add_node(node_type::image_texture, "Dead Image"));
   add_surface_anchor(graph);
 
-  AttributeIDMap ids;
-  const auto image = compile_svm(graph, ids);
+  ShaderBatchCompiler batch;
+  const auto image = compile_svm(graph, batch);
   constexpr std::array standards{ATTR_STD_UV, ATTR_STD_GENERATED};
   require_requests(image, standards, {},
                    "base ShaderNode attribute transfer differs from Cycles");
@@ -203,8 +203,8 @@ compile_anisotropic_dead_node(std::string_view node_type_name,
       graph.set_input(node, "Anisotropy", SocketValue::floating(anisotropy)),
       "failed to configure anisotropic request probe");
   add_surface_anchor(graph);
-  AttributeIDMap ids;
-  return compile_svm(graph, ids);
+  ShaderBatchCompiler batch;
+  return compile_svm(graph, batch);
 }
 
 void test_closure_requests() {
@@ -222,8 +222,8 @@ void test_closure_requests() {
   static_cast<void>(
       graph.add_node(node_type::principled_bsdf, "Dead Principled"));
   add_surface_anchor(graph);
-  AttributeIDMap ids;
-  require_requests(compile_svm(graph, ids), generated, {},
+  ShaderBatchCompiler batch;
+  require_requests(compile_svm(graph, batch), generated, {},
                    "Principled lost Cycles' default tangent dependency");
 }
 
@@ -252,8 +252,8 @@ void test_closure_requests() {
 void test_hidden_names_do_not_renumber_svm() {
   const auto graph = normal_map_graph();
   const auto program = compile_frontend(graph);
-  AttributeIDMap ids;
-  const auto image = compile_shader(*program, ids, {});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*program, {});
   require(image.valid, image.diagnostic);
   constexpr std::array standards{ATTR_STD_NORMAL_UNDISPLACED};
   constexpr std::array names{
@@ -264,7 +264,7 @@ void test_hidden_names_do_not_renumber_svm() {
   require_requests(image, standards, names,
                    "Normal Map symbolic requests differ from Cycles");
 
-  const auto bytecode_names = ids.bindings();
+  const auto bytecode_names = batch.attributes.bindings();
   require(bytecode_names.size() == 2u &&
               bytecode_names[0u].first == "MappedUV.undisplaced_tangent" &&
               bytecode_names[0u].second == ATTR_STD_NUM &&
@@ -310,8 +310,8 @@ void test_derived_named_attribute_request() {
           "failed to connect derived Attribute request probe");
   graph.set_root(ShaderDomain::surface,
                  OutputRef{.node = emission, .socket = "Closure"});
-  AttributeIDMap ids;
-  const auto image = compile_svm(graph, ids);
+  ShaderBatchCompiler batch;
+  const auto image = compile_svm(graph, batch);
   constexpr std::array names{
       std::string_view{"MappedUV"},
       std::string_view{"MappedUV.undisplaced_tangent"},
@@ -336,8 +336,8 @@ void test_derived_named_attribute_request() {
       "failed to connect Texture Coordinate request probe");
   graph.set_root(ShaderDomain::surface,
                  OutputRef{.node = emission, .socket = "Closure"});
-  AttributeIDMap ids;
-  return compile_svm(graph, ids);
+  ShaderBatchCompiler batch;
+  return compile_svm(graph, batch);
 }
 
 void test_coordinate_requests() {
@@ -364,9 +364,9 @@ void test_coordinate_requests() {
           "failed to connect UV Map request probe");
   graph.set_root(ShaderDomain::surface,
                  OutputRef{.node = emission, .socket = "Closure"});
-  AttributeIDMap ids;
+  ShaderBatchCompiler batch;
   constexpr std::array names{std::string_view{"DetailUV"}};
-  require_requests(compile_svm(graph, ids), {}, names,
+  require_requests(compile_svm(graph, batch), {}, names,
                    "named UV Map request differs from Cycles");
 }
 
@@ -387,8 +387,8 @@ void test_coordinate_requests() {
   }
   graph.set_root(ShaderDomain::surface,
                  OutputRef{.node = emission, .socket = "Closure"});
-  AttributeIDMap ids;
-  return compile_svm(graph, ids);
+  ShaderBatchCompiler batch;
+  return compile_svm(graph, batch);
 }
 
 void test_geometry_requests() {
@@ -414,9 +414,9 @@ void test_vertex_color_standardization() {
           "failed to connect Vertex Color request probe");
   graph.set_root(ShaderDomain::surface,
                  OutputRef{.node = emission, .socket = "Closure"});
-  AttributeIDMap ids;
+  ShaderBatchCompiler batch;
   constexpr std::array uv{ATTR_STD_UV};
-  require_requests(compile_svm(graph, ids), uv, {},
+  require_requests(compile_svm(graph, batch), uv, {},
                    "Vertex Color add_standard semantics differ from Cycles");
 }
 
@@ -429,10 +429,10 @@ void test_volume_requests() {
       graph.add_node(node_type::volume_absorption, "Volume Anchor");
   graph.set_root(ShaderDomain::volume,
                  OutputRef{.node = volume, .socket = "Volume"});
-  AttributeIDMap ids;
+  ShaderBatchCompiler batch;
   constexpr std::array standards{ATTR_STD_GENERATED_TRANSFORM,
                                  ATTR_STD_VOLUME_DENSITY};
-  require_requests(compile_svm(graph, ids), standards, {},
+  require_requests(compile_svm(graph, batch), standards, {},
                    "volume attribute requests differ from Cycles");
 }
 
@@ -446,9 +446,9 @@ void test_displacement_both_requests() {
   graph.set_root(ShaderDomain::displacement,
                  OutputRef{.node = to_vector, .socket = "Vector"});
 
-  AttributeIDMap ids;
+  ShaderBatchCompiler batch;
   const auto image = compile_svm(
-      graph, ids,
+      graph, batch,
       ShaderCompileContext{.background = false,
                            .displacement_method = DisplacementMethod::both});
   constexpr std::array standards{ATTR_STD_POSITION_UNDISPLACED,

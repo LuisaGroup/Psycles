@@ -35,10 +35,8 @@ void require(bool condition, std::string_view message) {
     }
     std::exit(EXIT_FAILURE);
   }
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  return compile_shader(*shader.program, attributes, images,
-                        ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  return batch.compile(*shader.program, {});
 }
 
 [[nodiscard]] NodeId add_generated_coordinates(ShaderGraph &graph,

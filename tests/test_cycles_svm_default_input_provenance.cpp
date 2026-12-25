@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <array>
 #include <cstdint>
@@ -84,7 +83,7 @@ void test_folded_authored_links_precede_default_inputs() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(graph);
   require(shader.ok(), "linked Metallic graph did not validate");
-  const auto image = compile_shader(*shader.program);
+  const auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   require(image.valid, image.diagnostic.c_str());
 
   // Complete shader-local image from the unmodified Cycles 5.2.1 linked

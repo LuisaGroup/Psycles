@@ -164,10 +164,8 @@ void require(bool condition, std::string_view message) {
 }
 
 [[nodiscard]] ShaderImage compile_svm(const ShaderProgram &program) {
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  auto image = compile_shader(program, attributes, images,
-                              ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  auto image = batch.compile(program, {});
   require(image.valid && image.node_types_used[NODE_LIGHT_FALLOFF],
           "Light Falloff SVM compilation failed");
   return image;

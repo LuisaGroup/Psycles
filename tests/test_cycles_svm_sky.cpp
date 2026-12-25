@@ -81,8 +81,7 @@ struct NishitaParameters {
 };
 
 [[nodiscard]] ShaderImage compile_nishita(
-    const NishitaParameters &parameters, AttributeIDMap &attribute_ids,
-    ImageIDMap &image_ids) {
+    const NishitaParameters &parameters, ShaderBatchCompiler &batch) {
   ShaderGraph graph;
   const auto coordinates =
       graph.add_node(node_type::texture_coordinate, "Generated Coordinates");
@@ -128,18 +127,15 @@ struct NishitaParameters {
     }
     std::exit(EXIT_FAILURE);
   }
-  const auto image = compile_shader(
-      *shader.program, attribute_ids, image_ids,
-      ShaderCompileContext{.background = true});
+  const auto image = batch.compile(*shader.program, {.background = true});
   require(image.valid, image.diagnostic);
   return image;
 }
 
 void test_stream_matches_cycles_5_2_1() {
-  AttributeIDMap attribute_ids;
-  ImageIDMap image_ids;
+  ShaderBatchCompiler batch;
   const auto image =
-      compile_nishita(NishitaParameters{}, attribute_ids, image_ids);
+      compile_nishita(NishitaParameters{}, batch);
 
   // Cycles 5.2.1 external oracle `nishita_diffuse_transport`, shader 3.
   // Only the global jump-table relocation is normalized to this local image.
@@ -165,7 +161,7 @@ void test_stream_matches_cycles_5_2_1() {
     std::exit(EXIT_FAILURE);
   }
 
-  const auto bindings = image_ids.bindings();
+  const auto bindings = batch.images.bindings();
   require(bindings.size() == 1u && bindings[0u].nishita.has_value(),
           "Nishita did not create exactly one generated image handle");
   const auto expected_binding = NishitaImageBinding::encode(
@@ -177,28 +173,27 @@ void test_stream_matches_cycles_5_2_1() {
 }
 
 void test_generated_image_identity_matches_cycles() {
-  AttributeIDMap attribute_ids;
-  ImageIDMap image_ids;
+  ShaderBatchCompiler batch;
   NishitaParameters parameters;
-  static_cast<void>(compile_nishita(parameters, attribute_ids, image_ids));
+  static_cast<void>(compile_nishita(parameters, batch));
 
   // These fields are evaluated by sky.h but are not SkyLoader inputs.
   parameters.rotation = 0.31f;
   parameters.size = 0.05f;
   parameters.intensity = 2.0f;
   parameters.sun_disc = false;
-  static_cast<void>(compile_nishita(parameters, attribute_ids, image_ids));
-  require(image_ids.bindings().size() == 1u,
+  static_cast<void>(compile_nishita(parameters, batch));
+  require(batch.images.bindings().size() == 1u,
           "device-only sun fields incorrectly split the generated LUT");
 
   parameters.ozone = 0.75f;
-  static_cast<void>(compile_nishita(parameters, attribute_ids, image_ids));
-  require(image_ids.bindings().size() == 2u,
+  static_cast<void>(compile_nishita(parameters, batch));
+  require(batch.images.bindings().size() == 2u,
           "SkyLoader ozone input did not split generated image identity");
 
   parameters.sky_type = "MULTIPLE_SCATTERING";
-  static_cast<void>(compile_nishita(parameters, attribute_ids, image_ids));
-  require(image_ids.bindings().size() == 3u,
+  static_cast<void>(compile_nishita(parameters, batch));
+  require(batch.images.bindings().size() == 3u,
           "single and multiple scattering incorrectly shared one LUT");
 }
 

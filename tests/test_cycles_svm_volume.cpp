@@ -85,9 +85,9 @@ void run(std::string_view stem, unsigned expected_count) {
     require(material->second.name == name, "external shader name changed");
     const auto shader = compiler.compile(material->second.shader);
     require(shader.ok(), "volume source graph failed validation");
-    AttributeIDMap attributes;
+    ShaderBatchCompiler batch;
     const auto image =
-        compile_shader(*shader.program, attributes, ShaderCompileContext{});
+        batch.compile(*shader.program, {});
     if (!image.valid) {
       throw std::runtime_error{name + ": " + image.diagnostic};
     }

@@ -59,10 +59,8 @@ void require(bool condition, std::string_view message) {
     }
   }
   require(shader.ok(), "Camera Data graph failed frontend validation");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  return compile_shader(*shader.program, attributes, images,
-                        ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  return batch.compile(*shader.program, {});
 }
 
 [[nodiscard]] std::uint32_t camera_payload(const ShaderImage &image) {

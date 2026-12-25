@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 
 #include <array>
 #include <cstdint>
@@ -49,7 +48,7 @@ void require_words(std::span<const std::uint32_t> actual,
     }
     std::exit(1);
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     std::cerr << image.diagnostic << '\n';
     std::exit(1);

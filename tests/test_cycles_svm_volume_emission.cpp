@@ -54,8 +54,8 @@ void run() {
   const ShaderCompiler compiler{make_core_node_registry()};
   auto shader = compiler.compile(material.shader);
   require(shader.ok(), "volume source validation failed");
-  AttributeIDMap attributes;
-  auto image = compile_shader(*shader.program, attributes, ShaderCompileContext{});
+  ShaderBatchCompiler batch;
+  auto image = batch.compile(*shader.program, {});
   require(image.valid, image.diagnostic);
 
   // Exact external Cycles 5.2.1 shader tail; only the global jump-table

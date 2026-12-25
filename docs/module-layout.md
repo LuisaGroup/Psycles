@@ -70,6 +70,13 @@ directory shared by both trees unless the public column says otherwise.
 
 ## Building a shader graph
 
+Compile all materials for one scene with `svm::compile_shader_table`. The
+[batch compiler](../include/psycles/compiler/svm/compiler.h) owns the attribute,
+image and IES identifiers referenced by every local program in that table.
+When inspecting individual programs, reuse one `svm::ShaderBatchCompiler`
+per table and pass the appropriate `ShaderCompileContext` for each graph.
+Separate scenes have separate identifiers.
+
 Use a single domain builder directly or start with [the typed builder](../include/psycles/compiler/graph/direct_builder.h)
 for a material described by parameters. The [surfaces](../src/compiler/graph/surface_builder.cpp),
 [volumes](../src/compiler/graph/volume_builder.cpp) and

@@ -208,10 +208,8 @@ void connect_normal_to_emission(ShaderGraph &graph, NodeId normal,
 }
 
 [[nodiscard]] ShaderImage compile_svm(const ShaderProgram &program) {
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  auto image = compile_shader(program, attributes, images,
-                              ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  auto image = batch.compile(program, {});
   require(image.valid, "Normal-family SVM compilation failed");
   return image;
 }
@@ -314,11 +312,8 @@ void test_normal_map_and_tangent_external_payloads() {
 void test_named_attribute_encoding() {
   const auto named_normal = compile_frontend(make_tangent_graph(
       "UV_MAP", "X", "DetailUV"));
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto image = compile_shader(
-      *named_normal.program, attributes, images,
-      ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*named_normal.program, {});
   const auto record = node_record<5u>(image, NODE_TANGENT);
   require(image.valid && record[3u] == static_cast<std::uint32_t>(ATTR_STD_NUM),
           "named Tangent did not use Cycles scene-wide attribute interning");

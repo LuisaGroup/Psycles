@@ -1,7 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "cycles_svm_test_compile.h"
 #include "cycles_svm_test_ast_shape.h"
 #include <psycles/render/shaders/context/shader.h>
 
@@ -338,7 +337,7 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic Math graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -375,7 +374,7 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic Mix graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -432,7 +431,7 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic color graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -504,7 +503,7 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
     throw std::runtime_error{
         "dynamic Combine/Separate Color graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -547,7 +546,7 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
     throw std::runtime_error{
         "dynamic Separate/Combine XYZ graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -593,7 +592,7 @@ compile_dynamic_vector_rotate(const VectorRotateCase &item) {
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic Vector Rotate graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -634,7 +633,7 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic Vector Transform graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -676,7 +675,7 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic legacy Mix graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -722,7 +721,7 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic modern MixColor graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -793,7 +792,7 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic modern typed Mix graph did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }
@@ -867,7 +866,7 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   if (!shader.ok()) {
     throw std::runtime_error{"dynamic modern Mix chain did not validate"};
   }
-  auto image = compile_shader(*shader.program);
+  auto image = ShaderBatchCompiler{}.compile(*shader.program, {});
   if (!image.valid) {
     throw std::runtime_error{image.diagnostic};
   }

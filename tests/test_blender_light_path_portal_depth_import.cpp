@@ -140,11 +140,8 @@ void test_blender_light_path_portal_depth_import() {
   expect(portal_count == 1u && transmission_count == 0u,
          "Blender Portal Depth was aliased to Transmission Depth");
 
-  psycles::compiler::svm::AttributeIDMap attributes;
-  psycles::compiler::svm::ImageIDMap images;
-  const auto svm = psycles::compiler::svm::compile_shader(
-      *shader.program, attributes, images,
-      psycles::compiler::svm::ShaderCompileContext{.background = false});
+  psycles::compiler::svm::ShaderBatchCompiler batch;
+  const auto svm = batch.compile(*shader.program, {});
   expect(svm.valid,
          "Light Path Portal Depth graph did not compile to Cycles SVM");
   auto svm_portal_count = 0u;

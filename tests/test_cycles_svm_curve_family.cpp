@@ -177,10 +177,8 @@ make_float_graph(const std::vector<float> &table, float factor, float value,
     }
   }
   require(shader.ok(), "curve-family graph failed frontend validation");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  return compile_shader(*shader.program, attributes, images,
-                        ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  return batch.compile(*shader.program, {});
 }
 
 [[nodiscard]] std::array<float, 3u> closure_weight(const ShaderImage &image) {

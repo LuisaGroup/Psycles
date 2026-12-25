@@ -72,8 +72,7 @@ void chart(const fs::path &directory, const std::string &chart_name) {
     check(result.ok && result.assets_ok && result.built,"could not load "+chart_name);
     const auto &scene=session.snapshot();
     const ShaderCompiler frontend{make_core_node_registry()};
-    AttributeIDMap attributes;
-    ImageIDMap images;
+    ShaderBatchCompiler batch;
     std::set<std::string> models;
     std::set<std::uint64_t> handles;
     bool stochastic=false, explicit_axis=false, parametric_axis=false, anisotropic=false;
@@ -88,8 +87,7 @@ void chart(const fs::path &directory, const std::string &chart_name) {
             for (const auto &s:shader.diagnostics) { std::cerr<<s.message<<" ("<<s.socket<<")\n"; }
             throw std::runtime_error("material graph validation failed in "+chart_name);
         }
-        const auto image=compile_shader(*shader.program,attributes,images,
-                                        ShaderCompileContext{.background=false});
+        const auto image=batch.compile(*shader.program, {.background=false});
         check(image.valid,chart_name+" SVM compile failed: "+image.diagnostic);
         const auto &meta=image.metadata;
         for (const auto &node:material.shader.nodes()) {
@@ -409,8 +407,7 @@ void declarations(const fs::path &input,const fs::path &output={}) {
         check(job.result.missing.empty(),"missing material dependency");
         const auto t2=std::chrono::steady_clock::now();
         const ShaderCompiler frontend{make_core_node_registry()};
-        AttributeIDMap attributes;
-        ImageIDMap images;
+        ShaderBatchCompiler batch;
         std::map<std::string,unsigned> nodes;
         unsigned captured=0;
         for (const auto &[binding,id]:job.bindings) {
@@ -422,8 +419,7 @@ void declarations(const fs::path &input,const fs::path &output={}) {
                 for (const auto &d:shader.diagnostics) { std::cerr<<d.message<<" ("<<d.socket<<")\n"; }
                 throw std::runtime_error("invalid shader for "+mat.name);
             }
-            const auto image=compile_shader(*shader.program,attributes,images,
-                                            ShaderCompileContext{.background=false});
+            const auto image=batch.compile(*shader.program, {.background=false});
             check(image.valid,mat.name+" SVM compile failed: "+image.diagnostic);
             for (const auto &node:mat.shader.nodes()) {
                 check(node.type!=node_type::principled_bsdf,"unexpected Principled fallback");
@@ -466,9 +462,8 @@ void diffuse_frames() {
     const auto compile=[&](const ShaderGraph &graph) {
         const auto shader=frontend.compile(graph);
         check(shader.ok(),"diffuse graph validation");
-        AttributeIDMap attributes;
-        ImageIDMap images;
-        return compile_shader(*shader.program,attributes,images,ShaderCompileContext{.background=false});
+        ShaderBatchCompiler batch;
+        return batch.compile(*shader.program, {.background=false});
     };
     ShaderGraph graph;
     const auto a=graph.add_node(node_type::diffuse_bsdf);
@@ -542,9 +537,8 @@ Shape "sphere"
         for (const auto &[id,material]:session.snapshot().materials) {
             const auto result=compiler.compile(material.shader);
             check(result.ok(),"regularization graph failed");
-            AttributeIDMap attributes;
-            ImageIDMap images;
-            const auto image=compile_shader(*result.program,attributes,images,ShaderCompileContext{});
+            ShaderBatchCompiler batch;
+            const auto image=batch.compile(*result.program, {});
             check(image.valid,"regularization SVM failed");
             constexpr auto width=sizeof(SVMNodeScatteringBsdfData)/sizeof(std::uint32_t);
             constexpr auto h=sizeof(SVMNodeClosureBsdf)/sizeof(std::uint32_t);

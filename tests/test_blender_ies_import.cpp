@@ -196,13 +196,9 @@ void test_ies_import() {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(material->shader);
   require(shader.ok(), "imported IES graph did not validate");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  IESIDMap profiles;
-  const auto image = compile_shader(
-      *shader.program, attributes, images, profiles,
-      ShaderCompileContext{.background = false});
-  require(image.valid && profiles.slot_count() == 1u,
+  ShaderBatchCompiler batch;
+  const auto image = batch.compile(*shader.program, {});
+  require(image.valid && batch.ies.slot_count() == 1u,
           "imported IES graph did not compile to one profile slot");
 
   constexpr auto record = std::array<std::uint32_t, 4u>{

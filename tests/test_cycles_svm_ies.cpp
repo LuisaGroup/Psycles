@@ -355,12 +355,8 @@ void test_schema_and_external_records() {
                   nullptr,
           "NORMAL/VECTOR/POINT identity chain was not composed formally");
 
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  IESIDMap profiles;
-  auto immediate = compile_shader(
-      immediate_program, attributes, images, profiles,
-      ShaderCompileContext{.background = false});
+  ShaderBatchCompiler batch;
+  auto immediate = batch.compile(immediate_program, {});
   require(immediate.valid && immediate.node_types_used[NODE_IES] &&
               !immediate.node_types_used[NODE_CONVERT],
           "immediate IES graph did not compile");
@@ -369,15 +365,13 @@ void test_schema_and_external_records() {
       Record{0x0000004au, 0x3ecccccd, 0x00000000u, 0x00000003u},
       "immediate NODE_IES record");
 
-  auto stack = compile_shader(
-      make_program(type_c, true), attributes, images, profiles,
-      ShaderCompileContext{.background = false});
+  auto stack = batch.compile(make_program(type_c, true), {});
   require(stack.valid, "stack-backed IES graph did not compile");
   require_record(
       stack,
       Record{0x0000004au, 0x7fc00000u, 0x00000000u, 0x00000103u},
       "stack-backed NODE_IES record");
-  require(profiles.slot_count() == 1u,
+  require(batch.ies.slot_count() == 1u,
           "two shaders with identical IES bytes did not share a slot");
 }
 

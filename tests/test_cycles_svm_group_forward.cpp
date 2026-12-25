@@ -51,9 +51,8 @@ void check_literal_comparison_and_origin_hash() {
   const auto primitive = compiler.compile(graph);
   require(primitive.ok() && authored.program->analysis().structure_signature !=
           primitive.program->analysis().structure_signature, "source origin must enter structural hash");
-  AttributeIDMap attributes;
-  ImageIDMap images;
-  const auto original = compile_shader(*authored.program, attributes, images, ShaderCompileContext{});
+  ShaderBatchCompiler batch;
+  const auto original = batch.compile(*authored.program, {});
   require(original.valid && constant_diffuse_literals(original.words, original.words), "typed constant grammar");
   constexpr auto weight = 4 + 1 + sizeof(SVMNodeGeometry) / 4;
   for (std::size_t i = 0; i < original.words.size(); ++i) {
@@ -72,7 +71,7 @@ void check_literal_comparison_and_origin_hash() {
   graph.find(color)->blender_compat = scene::BlenderNodeCompatMeta{
       .origin = scene::BlenderNodeCompatMeta::Origin::implicit_conversion};
   const auto invalid = compiler.compile(graph);
-  require(invalid.ok() && !compile_shader(*invalid.program, attributes, images, ShaderCompileContext{}).valid,
+  require(invalid.ok() && !batch.compile(*invalid.program, {}).valid,
           "source metadata must not turn an arbitrary node into a forwarding conversion");
 }
 
