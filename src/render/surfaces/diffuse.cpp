@@ -69,8 +69,10 @@ shaders::OrenNayarParam oren_nayar_param(Expr<luisa::float3> color,
   const auto albedo = clamp(color, 0.0f, 1.0f);
   const auto energy_average = a * core::pi + ((core::two_pi - 5.6f) / 3.0f) * b;
   const auto one_minus_energy_average = 1.0f - energy_average;
+  // EON uses rho^2 in the full multi-scatter term. The mixture already
+  // applies one rho through the closure weight on both eval and sample.
   const auto multiple_scatter =
-      core::inverse_pi * (albedo * albedo) *
+      core::inverse_pi * albedo *
       (energy_average / one_minus_energy_average) /
       (make_float3(1.0f) - albedo * one_minus_energy_average);
   const auto view_energy = a * core::pi + b * oren_nayar_g(max(normal_view, 0.0f));

@@ -1,3 +1,4 @@
+#include "eon_reference.h"
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
@@ -175,20 +176,39 @@ inline constexpr std::uint32_t label_count = 6u;
   stream << shader(output, labels).dispatch(1u) << output.copy_to(actual.data())
          << labels.copy_to(actual_labels.data()) << synchronize();
 
-  constexpr std::array expected{
-      luisa::float4{0.765341878f, -0.286503345f, 0.576339781f, 0.244151756f},
+  // These low-level functions return values per unit closure weight.
+  // The actual mixture test checks the final, fully weighted BRDF.
+  const auto normal = luisa::normalize(luisa::float3{0.2f, -0.3f, 1.0f});
+  const auto wi = luisa::normalize(luisa::float3{0.35f, -0.15f, 0.925f});
+  const auto direct = luisa::normalize(luisa::float3{0.4f, 0.1f, 0.91f});
+  const luisa::float4 reflected{0.765341878f, -0.286503345f, 0.576339781f, 0.244151756f};
+  const luisa::float4 transmitted{-0.466513693f, 0.726881742f, -0.503991902f, 0.244151756f};
+  const auto per_weight = [&](luisa::float3 wo, float fourth) {
+    const psycles::test_support::eon::Model model{0.63};
+    const double mu_i = luisa::dot(normal, wi);
+    const double mu_o = luisa::dot(normal, wo);
+    // Rough transmission mirrors the incoming direction across the interface.
+    const double alignment = luisa::dot(wi, wo) -
+                             (mu_o < 0.0 ? 2.0 * mu_i * mu_o : 0.0);
+    const auto component = [&](double rho) {
+      return static_cast<float>(model.projected(rho, mu_i, std::abs(mu_o), alignment) / rho);
+    };
+    return luisa::float4{component(0.72), component(0.31), component(0.08), fourth};
+  };
+  const std::array expected{
+      reflected,
       luisa::float4{0.244151756f, 0.244151756f, 0.244151756f, 0.0f},
       luisa::float4{0.287736595f, 0.287736595f, 0.287736595f, 0.287736595f},
-      luisa::float4{-0.466513693f, 0.726881742f, -0.503991902f, 0.244151756f},
+      transmitted,
       luisa::float4{0.244151756f, 0.244151756f, 0.244151756f, 0.0f},
       luisa::float4{0.287736595f, 0.287736595f, 0.287736595f, 0.287736595f},
-      luisa::float4{0.765341878f, -0.286503345f, 0.576339781f, 0.244151756f},
-      luisa::float4{0.240954846f, 0.222976729f, 0.219377518f, 1.0f},
+      reflected,
+      per_weight(reflected.xyz(), 1.0f),
       luisa::float4{1.0f, 1.0f, 0.269455016f, 0.169756666f},
-      luisa::float4{0.285112411f, 0.261658818f, 0.256963402f, 0.287736595f},
-      luisa::float4{-0.466513693f, 0.726881742f, -0.503991902f, 0.244151756f},
-      luisa::float4{0.230091318f, 0.212113202f, 0.208513990f, 1.0f},
-      luisa::float4{0.259271771f, 0.235818163f, 0.231122762f, 0.287736595f},
+      per_weight(direct, 0.287736595f),
+      transmitted,
+      per_weight(transmitted.xyz(), 1.0f),
+      per_weight(-direct, 0.287736595f),
       luisa::float4{-0.349890679f, 0.149953157f, -0.924711108f, 1.0e6f},
       luisa::float4{1.0e6f, 1.0e6f, 1.0e6f, 0.0f},
       luisa::float4{0.0f},

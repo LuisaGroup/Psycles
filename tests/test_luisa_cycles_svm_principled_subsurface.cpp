@@ -1,3 +1,4 @@
+#include "eon_reference.h"
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/shaders/closures/bssrdf.h"
@@ -427,7 +428,8 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
       is_near(normal(4u, 1u), up) && is_near(normal(4u, 2u), down) &&
       is_near(oren(4u, 1u).xyz(), {0.4f, 0.2854496724f, 0.1141798690f}) &&
       is_near(oren(4u, 2u).xyz(), oren(4u, 1u).xyz()) &&
-      is_near(oren_ms(4u, 1u), {0.0750885648f, 0.0175998613f, 0.2409164660f}) &&
+      is_near(oren_ms(4u, 1u), psycles::test_support::eon::Model{0.4}.coefficient(
+          {0.43f, 0.21f, 0.76f}, 1.0)) &&
       is_near(oren_ms(4u, 2u), oren_ms(4u, 1u)) && state(4u, 0u) == 4u &&
       state(4u, 1u) == 4u &&
       state(4u, 2u) ==
