@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "microfacet_fresnel.h"
+#include <psycles/render/shaders/context/shader.h>
 #include <psycles/platform/vector_math.h>
 
 #include "thin_film_fresnel.h"

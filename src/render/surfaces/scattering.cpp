@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "scattering_closure.h"
+#include <psycles/render/shaders/context/shader.h>
 #include "scattering_ops.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/compiler/graph/scattering_options.h>

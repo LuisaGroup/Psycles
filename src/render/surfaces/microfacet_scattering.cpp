@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/core/constants.h>
+#include <psycles/render/shaders/context/shader.h>
 #include "microfacet_scattering.h"
 
 #include "microfacet_fresnel.h"

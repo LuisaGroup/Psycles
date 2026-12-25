@@ -7,7 +7,8 @@
 #include "../../../platform/expression.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/shaders/closures/pool.h>
+#include <psycles/compiler/svm/types.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -26,6 +27,12 @@ static constexpr auto chiang_tint_slot = layout::ChiangHairBSDF_sizeof;
 static_assert(chiang_tint_slot + sizeof(std::uint32_t) <= layout::ShaderClosure_sizeof);
 static constexpr auto closure_vec4s = layout::ShaderClosure_sizeof / 16u;
 static_assert(layout::ShaderClosure_sizeof % 16u == 0u);
+
+FresnelGeneralizedSchlick
+MicrofacetClosure::load_generalized_schlick() const noexcept {
+  if (storage != nullptr) { return storage->generalized_schlick(storage_index); }
+  return generalized_schlick;
+}
 
 ClosurePool::ClosurePool(std::size_t capacity) noexcept
     : ClosurePool{capacity, Options{}} {}

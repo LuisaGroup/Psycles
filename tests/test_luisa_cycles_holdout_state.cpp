@@ -1,4 +1,5 @@
 #include "cycles_holdout_state_fixture.h"
+#include <psycles/render/shaders/context/shader.h>
 #include "../src/render/shaders/closures/prepare.h"
 #include "../src/render/shaders/context/evaluation.h"
 #include "../src/render/surfaces/mixture.h"

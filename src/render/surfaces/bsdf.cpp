@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "bsdf.h"
+#include <psycles/render/shaders/context/shader.h>
 #include <psycles/platform/vector_math.h>
 
 #include <luisa/dsl/sugar.h>

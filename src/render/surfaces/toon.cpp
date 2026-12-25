@@ -13,7 +13,6 @@
 namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::svm;
 
 namespace {
 

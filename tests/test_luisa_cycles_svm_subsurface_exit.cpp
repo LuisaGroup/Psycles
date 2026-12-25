@@ -1,4 +1,5 @@
 #include "cycles_svm_subsurface_exit_fixture.h"
+#include <psycles/render/shaders/context/shader.h>
 #include "../src/render/shaders/closures/subsurface_exit.h"
 #include "../src/render/surfaces/mixture.h"
 #include "../src/render/shaders/closures/basic.h"

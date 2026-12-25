@@ -9,7 +9,6 @@
 namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::svm;
 
 BsdfEvaluation bsdf_ray_portal_eval(const RayPortalClosure &,
                                     Expr<luisa::float3>,

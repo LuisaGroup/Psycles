@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "mixture.h"
+#include <psycles/render/shaders/context/shader.h>
 
 #include <psycles/render/shaders/closures/closure.h>
 

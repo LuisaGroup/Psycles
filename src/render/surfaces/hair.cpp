@@ -14,7 +14,6 @@
 namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::svm;
 namespace fast_math = psycles::platform::fast_math;
 
 BsdfEvaluation bsdf_hair_reflection_eval(const HairClosure &closure,

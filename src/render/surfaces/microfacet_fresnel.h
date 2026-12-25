@@ -4,7 +4,12 @@
 
 #pragma once
 
-#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/shaders/closures/parameters.h>
+#include <psycles/render/spectra/value.h>
+
+namespace psycles::render::shaders {
+class KernelGlobals;
+} // namespace psycles::render::shaders
 
 namespace psycles::render::shaders::detail {
 

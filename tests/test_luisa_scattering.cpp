@@ -2,6 +2,7 @@
 // Exercise the production pool layout and BSDF dispatch, independently of
 // camera and lighting. Reference templates also have a pinned PBRT oracle.
 #include "../src/render/surfaces/bsdf.h"
+#include <psycles/render/shaders/context/shader.h>
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"
 #include <psycles/render/surfaces/fiber.h>

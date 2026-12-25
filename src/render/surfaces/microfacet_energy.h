@@ -4,7 +4,11 @@
 
 #pragma once
 
-#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/shaders/closures/parameters.h>
+
+namespace psycles::render::shaders {
+class KernelGlobals;
+} // namespace psycles::render::shaders
 
 namespace psycles::render::shaders::detail::microfacet_energy {
 

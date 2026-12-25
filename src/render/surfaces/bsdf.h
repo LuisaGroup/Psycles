@@ -7,10 +7,17 @@
 #include "dispatch.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/shaders/closures/parameters.h>
+#include <psycles/render/spectra/value.h>
 #include <psycles/render/surfaces/transport.h>
 
 #include <cstdint>
+#include <optional>
+
+namespace psycles::render::shaders {
+class KernelGlobals;
+struct ShaderData;
+} // namespace psycles::render::shaders
 
 namespace psycles::render::shaders::detail {
 

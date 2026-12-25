@@ -149,6 +149,8 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/sensors/filter_sampling.h
         include/psycles/render/sensors/sensor.h
         include/psycles/render/shaders/closures/closure.h
+        include/psycles/render/shaders/closures/parameters.h
+        include/psycles/render/shaders/closures/pool.h
         include/psycles/render/shaders/context/shader.h
         include/psycles/render/shaders/nodes/checker.h
         include/psycles/render/shaders/nodes/color_nodes.h

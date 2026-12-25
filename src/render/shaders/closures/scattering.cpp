@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/shaders/closures/pool.h>
+#include <psycles/compiler/svm/types.h>
 #include <psycles/render/shaders/closures/closure.h>
 
 namespace psycles::render::shaders {

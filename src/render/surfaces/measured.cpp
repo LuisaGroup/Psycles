@@ -1,4 +1,5 @@
 #include "measured_closure.h"
+#include <psycles/render/shaders/context/shader.h>
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/directions.h>
