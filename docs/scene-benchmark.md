@@ -33,7 +33,7 @@ python3 tools/run_scene_benchmark.py \
   --psycles-render build/bin/psycles_render_blender_scene \
   --blend /path/to/scene.blend \
   --output-dir /tmp/psycles-benchmark-out \
-  --cycles-hip-device-name "Radeon RX 9070 XT" \
+  --cycles-gpu-device-name "Radeon RX 9070 XT" \
   --compiler-tmp /tmp/psycles-compiler-tmp \
   --width 640 --height 480 --samples 64
 ```
@@ -58,7 +58,7 @@ python3 tools/run_scene_benchmark.py \
 
 - `--reuse-export`: reuses an existing exported bundle (`scene.json` + `geometry.bin`) for the same source `.blend`. Material node graphs, socket values, and scene geometry remain verbatim from Cycles.
 - `--resume`: continues an interrupted or partially failed benchmark directory after re-validating schema, hashes, command lines, logs, and complete pass inventories (`resume.reused_stages`). Any changed bundle invalidates resume reuse.
-- `--cycles-gpu-device` / `--cycles-gpu-device-name`: selects non-HIP Cycles GPU devices (`--cycles-hip-device-name` remains supported for HIP).
+- Select the Cycles backend with `--cycles-gpu-device` (default HIP) and match the device with `--cycles-gpu-device-name`.
 - `--psycles-backends`: ordered comma-separated list of Luisa backend names.
 
 ---

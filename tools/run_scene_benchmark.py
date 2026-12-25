@@ -208,21 +208,13 @@ def _arguments() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--cycles-hip-device-name",
-        default="",
-        help=(
-            "legacy alias for --cycles-gpu-device-name when the "
-            "GPU device is HIP"
-        ),
-    )
-    parser.add_argument(
         "--cycles-gpu-device",
         default="HIP",
         help="Cycles GPU compute backend, for example HIP or METAL",
     )
     parser.add_argument(
         "--cycles-gpu-device-name",
-        default="",
+        required=True,
         help="case-insensitive Cycles GPU device-name filter",
     )
     parser.add_argument(
@@ -391,19 +383,8 @@ def _arguments() -> argparse.Namespace:
     )
     if not result.cycles_gpu_device:
         parser.error("--cycles-gpu-device must not be empty")
-    if not result.cycles_gpu_device_name:
-        if (
-            result.cycles_gpu_device == "HIP"
-            and result.cycles_hip_device_name
-        ):
-            result.cycles_gpu_device_name = (
-                result.cycles_hip_device_name
-            )
-        else:
-            parser.error(
-                "--cycles-gpu-device-name is required "
-                "(or use --cycles-hip-device-name for HIP)"
-            )
+    if not result.cycles_gpu_device_name.strip():
+        parser.error("--cycles-gpu-device-name must not be empty")
     return result
 
 

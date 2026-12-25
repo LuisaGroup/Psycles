@@ -32,6 +32,21 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
             )
         cls.runner = _load_runner(pathlib.Path(sys.argv[1]))
 
+    def test_single_device_name_option_for_all_cycles_backends(self) -> None:
+        base = ["run", "--blender", "blender", "--blend", "scene.blend",
+                "--psycles-render", "psycles", "--output-dir", "out"]
+        for backend in ("HIP", "METAL"):
+            with patch.object(sys, "argv", base + ["--cycles-gpu-device", backend,
+                                                    "--cycles-gpu-device-name", "Device"]):
+                args = self.runner._arguments()
+                self.assertEqual(args.cycles_gpu_device, backend)
+                self.assertEqual(args.cycles_gpu_device_name, "Device")
+        with patch.object(sys, "argv", base + ["--cycles-gpu-device-name", "Device",
+                                               "--cycles-hip-device-name", "Old"]), \
+                patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+            self.runner._arguments()
+        self.assertEqual(error.exception.code, 2)
+
     def test_canonical_luisa_matrix_includes_fallback(self) -> None:
         self.assertEqual(
             self.runner._LUISA_BACKENDS,

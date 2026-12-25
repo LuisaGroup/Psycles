@@ -498,27 +498,30 @@ class Xform "CurveAsset"
         }
 
         {
-            std::string legacy = raw_json;
-            const auto schema = legacy.find("psycles.usd_reconcile.v2");
-            const auto chunks = legacy.find("\"curve_chunks_by_prim\"");
-            const auto next = legacy.find("\"point_instancers\"", chunks);
+            const auto schema = raw_json.find("psycles.usd_reconcile.v2");
+            const auto chunks = raw_json.find("\"curve_chunks_by_prim\"");
+            const auto next = raw_json.find("\"point_instancers\"", chunks);
             expect(schema != std::string::npos && chunks != std::string::npos && next != std::string::npos,
                    "Test H missing v2 curve fields");
-            legacy.replace(schema, std::string{"psycles.usd_reconcile.v2"}.size(), "psycles.usd_reconcile.v1");
-            legacy.erase(chunks, next - chunks);
-            const fs::path legacy_path = tmp_dir / "test_h_legacy_curves.json";
-            { std::ofstream ofs(legacy_path); ofs << legacy; }
-            std::string diag;
-            expect(verify_usd_reconciliation(h_usda, legacy_path, h_opts, &diag) &&
-                       diag.find("Per-attachment strand counts are unavailable") != std::string::npos,
-                   "Test H failed legacy shared-curve verification");
+            const fs::path invalid_path = tmp_dir / "test_h_invalid_curves.json";
+            auto reject = [&](const std::string &payload, const std::string &reason) {
+                { std::ofstream ofs(invalid_path); ofs << payload; }
+                std::string diag;
+                expect(!verify_usd_reconciliation(h_usda, invalid_path, h_opts, &diag) &&
+                           diag.find(reason) != std::string::npos,
+                       "Test H expected rejection for " + reason + ", got " + diag);
+            };
+            auto older = raw_json;
+            older.replace(schema, std::string{"psycles.usd_reconcile.v2"}.size(), "psycles.usd_reconcile.v1");
+            reject(older, "Expected psycles.usd_reconcile.v2");
+            reject(older.erase(chunks, next - chunks), "Expected psycles.usd_reconcile.v2");
+            reject(std::string{raw_json}.erase(chunks, next - chunks), "curve_chunks_by_prim");
             const std::string stored = "\"emitted_curves\": 2";
-            const auto field = legacy.find(stored);
+            const auto field = raw_json.find(stored);
             expect(field != std::string::npos, "Test H expected two stored strands");
-            legacy[field + stored.size() - 1] = '1';
-            { std::ofstream ofs(legacy_path); ofs << legacy; }
-            expect(!verify_usd_reconciliation(h_usda, legacy_path, h_opts, &diag),
-                   "Test H legacy manifest accepted fewer strands than the unique source has");
+            auto fewer = raw_json;
+            fewer[field + stored.size() - 1] = '1';
+            reject(fewer, "Stored curve strand mismatch");
         }
         {
             std::string missing_strands = raw_json;

@@ -336,15 +336,9 @@ struct OocInstancePartitionCache::Impl {
     out << ",\"rhi_modifications\":" << descriptors
         << ",\"instance_update_upload_bytes\":";
     if (instance_update_stride) {
-      const auto bytes = descriptors * instance_update_stride;
-      // Deprecated aliases for existing Vulkan profiling receipts. The
-      // native input stride comes from the device, never the RHI layout.
-      out << bytes << ",\"vk_instance_update_upload_bytes\":" << bytes
-          << ",\"vk_rhi_instance_update_upload_bytes\":" << bytes
-          << ",\"vk_direct_builds\":0,\"vk_direct_descriptors\":0"
-          << ",\"vk_direct_descriptor_upload_bytes\":0";
+      out << descriptors * instance_update_stride;
     } else {
-      out << "null,\"vk_instance_update_upload_bytes\":0";
+      out << "null";
     }
   }
 

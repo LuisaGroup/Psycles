@@ -831,10 +831,9 @@ bool verify_usd_reconciliation(
         return skip_val(skip_val);
     });
 
-    const bool legacy_curves = manifest.schema == "psycles.usd_reconcile.v1";
-    if (!parsed_ok || (!legacy_curves &&
-        (manifest.schema != "psycles.usd_reconcile.v2" || !manifest.has_curve_chunks))) {
-        return fail("Failed to parse reconcile manifest '" +
+    if (!parsed_ok || !manifest.has_curve_chunks ||
+        manifest.schema != "psycles.usd_reconcile.v2") {
+        return fail("Expected psycles.usd_reconcile.v2 with curve_chunks_by_prim in '" +
                     reconcile_json_path.string() + "'");
     }
 
@@ -990,8 +989,6 @@ bool verify_usd_reconciliation(
     ReconcileChecksum128 exp_volumes;
     std::uint64_t exp_non_pi_curve_strands = 0ull;
     std::map<std::string, std::uint64_t> exp_curve_strands_by_prim;
-    std::set<pxr::SdfPath> non_pi_curve_sources;
-    std::uint64_t min_stored_strands = 0ull;
     std::vector<pxr::UsdPrim> top_pis;
 
     auto range = pxr::UsdPrimRange::Stage(stage, pxr::UsdTraverseInstanceProxies());
@@ -1029,10 +1026,6 @@ bool verify_usd_reconciliation(
                     exp_non_pi_curves.add("curve", prim.GetPath().GetString());
                     exp_non_pi_curve_strands += kept;
                     exp_curve_strands_by_prim.emplace(prim.GetPath().GetString(), kept);
-                    // Native instance proxies share topology. Material binding can
-                    // require additional stored copies, so this is a lower bound.
-                    const auto source = prim.IsInstanceProxy() ? prim.GetPrimInPrototype() : prim;
-                    if (non_pi_curve_sources.insert(source.GetPath()).second) min_stored_strands += kept;
                 }
             }
             continue;
@@ -1105,9 +1098,7 @@ bool verify_usd_reconciliation(
                     const auto kept = count_valid_curve_strands(pxr::UsdGeomCurves(p));
                     if (kept != 0ull) {
                         has_curve = true;
-                        if (exp_curve_strands_by_prim.emplace(p.GetPath().GetString(), kept).second) {
-                            min_stored_strands += kept;
-                        }
+                        exp_curve_strands_by_prim.emplace(p.GetPath().GetString(), kept);
                     }
                 }
                 continue;
@@ -1312,40 +1303,27 @@ bool verify_usd_reconciliation(
         manifest.nested_pi_xor128 != exp_global_nested.xor_hex()) {
         return fail("Global nested PI mismatch");
     }
-    if (legacy_curves) {
-        if (manifest.emitted_curves < min_stored_strands) {
-            return fail("Stored curve strands below the distinct USD geometry minimum: expected at least " +
-                        std::to_string(min_stored_strands) + ", got " + std::to_string(manifest.emitted_curves));
+    for (const auto &[path, expected] : exp_curve_strands_by_prim) {
+        const auto it = manifest.curve_strands_by_prim.find(path);
+        const auto rendered = it == manifest.curve_strands_by_prim.end() ? 0ull : it->second;
+        if (rendered != expected) {
+            return fail("Curve strand mismatch at " + path + ": expected " +
+                        std::to_string(expected) + ", got " + std::to_string(rendered));
         }
-        if (diagnostic && manifest.opt_include_curves) {
-            *diagnostic = "Legacy v1 curve evidence: stored strands=" + std::to_string(manifest.emitted_curves) +
-                          ", distinct USD geometry minimum=" + std::to_string(min_stored_strands) +
-                          ", composed non-PI strand occurrences=" + std::to_string(exp_non_pi_curve_strands) +
-                          ". Per-attachment strand counts are unavailable in this schema.";
-        }
-    } else {
-        for (const auto &[path, expected] : exp_curve_strands_by_prim) {
-            const auto it = manifest.curve_strands_by_prim.find(path);
-            const auto rendered = it == manifest.curve_strands_by_prim.end() ? 0ull : it->second;
-            if (rendered != expected) {
-                return fail("Curve strand mismatch at " + path + ": expected " +
-                            std::to_string(expected) + ", got " + std::to_string(rendered));
-            }
-        }
-        if (manifest.curve_strands_by_prim.size() != exp_curve_strands_by_prim.size()) {
-            return fail("Manifest contains unexpected curve prims");
-        }
-        std::uint64_t stored = 0ull;
-        for (const auto &chunk : manifest.stored_curve_chunks) stored += chunk.second;
-        if (manifest.emitted_curves != stored) {
-            return fail("Stored curve strand mismatch: expected " + std::to_string(stored) +
-                        ", got " + std::to_string(manifest.emitted_curves));
-        }
-        if (diagnostic && manifest.opt_include_curves) {
-            *diagnostic = "Verified curve strands per prim: " + std::to_string(exp_curve_strands_by_prim.size()) +
-                          " paths, " + std::to_string(exp_non_pi_curve_strands) +
-                          " composed non-PI strand occurrences, " + std::to_string(stored) + " stored strands.";
-        }
+    }
+    if (manifest.curve_strands_by_prim.size() != exp_curve_strands_by_prim.size()) {
+        return fail("Manifest contains unexpected curve prims");
+    }
+    std::uint64_t stored = 0ull;
+    for (const auto &chunk : manifest.stored_curve_chunks) stored += chunk.second;
+    if (manifest.emitted_curves != stored) {
+        return fail("Stored curve strand mismatch: expected " + std::to_string(stored) +
+                    ", got " + std::to_string(manifest.emitted_curves));
+    }
+    if (diagnostic && manifest.opt_include_curves) {
+        *diagnostic = "Verified curve strands per prim: " + std::to_string(exp_curve_strands_by_prim.size()) +
+                      " paths, " + std::to_string(exp_non_pi_curve_strands) +
+                      " composed non-PI strand occurrences, " + std::to_string(stored) + " stored strands.";
     }
     return true;
 #endif
