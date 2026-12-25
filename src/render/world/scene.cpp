@@ -1,4 +1,5 @@
 #include <psycles/platform/cost_model.h>
+#include <psycles/render/lenses/table.h>
 #include <psycles/render/schedule/renderer.h>
 #include "geometry_upload.h"
 #include "light_links.h"
@@ -515,6 +516,7 @@ CompiledSceneDataResult compile_scene_data(
                                ? equal_area_cdf_memory(snapshot.world_sample_map_resolution)
                                : EnvironmentCdfMemory{},
         .pass_memory = pass_memory,
+        .calibration_bytes = lenses::calibration_bytes(data->camera.model),
     };
     data->vram_plan.initial_ledger = build_stage_lifetime_ledger(
         0ull, 0ull, 0ull, data->vram_plan.stage_c_inputs, data->vram_plan.stage_d_inputs);

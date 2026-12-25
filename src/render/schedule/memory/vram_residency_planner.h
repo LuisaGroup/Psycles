@@ -322,6 +322,8 @@ struct StageDLedgerInputs {
   std::uint64_t pending_vt_bytes{};
   // Persistent pass payloads, including reusable training and query scratch.
   core::RenderMemoryPlan pass_memory{};
+  // Calibration follows the pixel filter in the session's camera table.
+  std::uint64_t calibration_bytes{};
 };
 
 struct StageLifetimeLedger {
@@ -441,7 +443,8 @@ struct StageLifetimeLedger {
   l.stage_d_pass_bytes = stage_d.pass_memory.retained;
   l.stage_d_wavefront_steady_bytes = stage_d.wavefront.steady_bytes;
   l.stage_d_session_misc_bytes = saturating_add_u64(
-      saturating_add_u64(stage_d.resolved_staging_bytes, stage_d.session_misc_bytes),
+      saturating_add_u64(stage_d.resolved_staging_bytes,
+                         saturating_add_u64(stage_d.session_misc_bytes, stage_d.calibration_bytes)),
       saturating_add_u64(stage_d.environment_cdf.resident, stage_d.pending_vt_bytes));
   // Background baking completes before the wavefront executor is created.
   const auto retiring = saturating_sub_u64(stage_d.pass_memory.peak(),

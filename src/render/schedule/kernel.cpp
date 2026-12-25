@@ -144,15 +144,26 @@ void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) 
         const auto generated_filter_table = sensors::make_pixel_filter_table(
             settings.pixel_filter, settings.filter_width, settings.filter_sigma);
         luisa::vector<float> filter_table;
-        filter_table.reserve(generated_filter_table.size());
+        filter_table.reserve(generated_filter_table.size() +
+                             (lens ? lenses::calibration_words(*lens) : 0u));
         for (const auto value : generated_filter_table) {
             filter_table.emplace_back(value);
         }
         if (lens) { lenses::append_calibration(*lens, filter_table); }
-        _allocated_lens = lens;
-        _pixel_filter_table =
-            _scene->device.create_buffer<float>(filter_table.size());
+        const bool calibration_change = lens || _allocated_lens;
+        if (!calibration_change || !_pixel_filter_table || _pixel_filter_table.size() != filter_table.size()) {
+            // A large calibration need not coexist with its replacement.
+            if (calibration_change && _pixel_filter_table) {
+                _stream << synchronize();
+                _pixel_filter_table = Buffer<float>{};
+            }
+            _pixel_filter_table = _scene->device.create_buffer<float>(filter_table.size());
+        }
         _stream << _pixel_filter_table.copy_from(luisa::span{filter_table});
+        // VT preflight can read this table from a different stream. Publish
+        // the binding only when its new contents are visible there as well.
+        if (calibration_change) { _stream << synchronize(); }
+        _allocated_lens = lens;
         _allocated_filter = settings.pixel_filter;
         _allocated_filter_width = settings.filter_width;
         _allocated_filter_sigma = settings.filter_sigma;

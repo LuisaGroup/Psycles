@@ -1,4 +1,5 @@
 #include <psycles/platform/cost_model.h>
+#include <psycles/render/lenses/table.h>
 #include "compiled_scene.h"
 #include "upload_internal.h"
 #include "light_links.h"
@@ -327,6 +328,8 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
             return result;
         }
         _data->camera = cam_iter->second;
+        _data->vram_plan.stage_d_inputs.calibration_bytes =
+            lenses::calibration_bytes(_data->camera.model);
         _data->revision = snapshot.revision;
         result.updated = true;
         result.requires_session_reset = true;

@@ -561,6 +561,11 @@ void test_pass_budget() {
   static_assert(!bd::supports_geometry_replay(Scheduler::wavefront_staged, resident));
   constexpr std::uint64_t bytes = 27ull << 20u;
   const auto base = bd::build_stage_lifetime_ledger(0, 0, 0, {}, {});
+  const auto calibrated = bd::build_stage_lifetime_ledger(
+      0, 0, 0, {}, bd::StageDLedgerInputs{.calibration_bytes = bytes});
+  require(calibrated.stage_d_steady_bytes() == base.stage_d_steady_bytes() + bytes &&
+              calibrated.post_blas_peak_reserve_bytes() == base.post_blas_peak_reserve_bytes() + bytes,
+          "Reserve a calibration table once for both the render and VT preflight");
   const auto with_pass = bd::build_stage_lifetime_ledger(
       0, 0, 0, {}, bd::StageDLedgerInputs{.pass_memory = {.additional = bytes, .retained = bytes}});
   require(with_pass.stage_d_pass_bytes == bytes &&
