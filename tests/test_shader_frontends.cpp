@@ -1,11 +1,12 @@
 #include <psycles/bridge/blender/cycles/shader_frontend.h>
+#include <psycles/bridge/graph.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/compiler/graph/direct_builder.h>
 #include <psycles/compiler/graph/shader_frontend.h>
 #include <psycles/compiler/graph/shader_program.h>
-#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/bridge/usd/graph/builder.h>
 
 #include <array>
 #include <cstddef>
@@ -13,6 +14,8 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+
+namespace usd_graph = psycles::adapter::usd::graph;
 
 namespace {
 
@@ -84,15 +87,20 @@ int main() {
     using psycles::Vec2f;
     using psycles::Vec3f;
 
-    // 1. Default registry includes DirectMaterialBuilder and UsdMaterialFrontend,
+    // 1. Default registry includes DirectMaterialBuilder and usd_graph::MaterialBuilder,
     //    and accepts CyclesShaderFrontend registration without coupling contract/.
-    auto &reg = default_shader_frontend_registry();
+    auto reg = psycles::adapter::make_graph_registry();
     expect(reg.find("direct") != nullptr, "missing 'direct' frontend");
     expect(reg.find("usd") != nullptr, "missing 'usd' frontend");
 
     static_cast<void>(
         reg.register_frontend(std::make_shared<psycles::adapter::blender::CyclesShaderFrontend>()));
     expect(reg.find("cycles") != nullptr, "missing registered 'cycles' frontend");
+
+    expect(!psycles::adapter::make_graph_registry().find("cycles"),
+           "registration escaped its owning registry");
+    expect(!reg.register_frontend(std::make_shared<usd_graph::MaterialBuilder>()),
+           "duplicate USD registration accepted");
 
     // 2. DirectMaterialBuilder variants compile cleanly through core nodes & SVM.
     const DirectMaterialBuilder dmb;
@@ -191,37 +199,37 @@ int main() {
     expect(adapted.ok(), "CyclesShaderFrontend::adapt failed");
     compile_to_svm(*adapted.material);
 
-    // 4. UsdMaterialFrontend: UsdPreviewSurface with UsdUVTexture + UsdTransform2d
-    const UsdMaterialFrontend usd_fe;
+    // 4. usd_graph::MaterialBuilder: UsdPreviewSurface with UsdUVTexture + UsdTransform2d
+    const usd_graph::MaterialBuilder usd_builder;
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "UsdTextured";
         auto &pv = net.add_node("Primvar", "UsdPrimvarReader_float2");
         pv.inputs["varname"].value = std::string{"st"};
         auto &xform = net.add_node("Transform2d", "UsdTransform2d");
-        xform.inputs["in"].connection = UsdShaderConnection{"Primvar", "result"};
+        xform.inputs["in"].connection = usd_graph::Connection{"Primvar", "result"};
         xform.inputs["scale"].value = Vec2f{2.0f, 2.0f};
         xform.inputs["rotation"].value = 15.0f;
         auto &tex = net.add_node("DiffTex", "UsdUVTexture");
-        tex.inputs["file"].value = UsdShaderAsset{"textures/albedo.png"};
-        tex.inputs["st"].connection = UsdShaderConnection{"Transform2d", "result"};
+        tex.inputs["file"].value = usd_graph::Asset{"textures/albedo.png"};
+        tex.inputs["st"].connection = usd_graph::Connection{"Transform2d", "result"};
         auto &ps = net.add_node("PreviewSurface", "UsdPreviewSurface");
-        ps.inputs["diffuseColor"].connection = UsdShaderConnection{"DiffTex", "rgb"};
-        ps.inputs["roughness"].connection = UsdShaderConnection{"DiffTex", "r"};
-        ps.inputs["opacity"].connection = UsdShaderConnection{"DiffTex", "a"};
+        ps.inputs["diffuseColor"].connection = usd_graph::Connection{"DiffTex", "rgb"};
+        ps.inputs["roughness"].connection = usd_graph::Connection{"DiffTex", "r"};
+        ps.inputs["opacity"].connection = usd_graph::Connection{"DiffTex", "a"};
         ps.inputs["opacityThreshold"].value = 0.5f;
-        ps.inputs["normal"].connection = UsdShaderConnection{"DiffTex", "rgb"};
-        net.surface_output = UsdShaderConnection{"PreviewSurface", "surface"};
+        ps.inputs["normal"].connection = usd_graph::Connection{"DiffTex", "rgb"};
+        net.surface_output = usd_graph::Connection{"PreviewSurface", "surface"};
 
-        const auto res = usd_fe.lower(
+        const auto res = usd_builder.build(
             net, [](std::string_view, ImageColorSpace) { return ImageId{10u}; });
         expect(res.ok(), "UsdPreviewSurface lowering failed");
         compile_to_svm(*res.material);
     }
 
-    // 5. UsdMaterialFrontend: MaterialX OpenPBR with dispersion & thin film
+    // 5. usd_graph::MaterialBuilder: MaterialX OpenPBR with dispersion & thin film
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "MtlxOpenPbrGlass";
         auto &opbr = net.add_node("OpenPBR", "ND_open_pbr_surface_surfaceshader");
         opbr.inputs["transmission_weight"].value = 1.0f;
@@ -231,18 +239,18 @@ int main() {
         opbr.inputs["transmission_dispersion_abbe_number"].value = 25.0f;
         opbr.inputs["thin_film_weight"].value = 1.0f;
         opbr.inputs["thin_film_thickness"].value = 0.45f; // 450 nm
-        net.surface_output = UsdShaderConnection{"OpenPBR", "out"};
+        net.surface_output = usd_graph::Connection{"OpenPBR", "out"};
 
-        const auto res = usd_fe.lower(net);
+        const auto res = usd_builder.build(net);
         expect(res.ok(), "MaterialX OpenPBR lowering failed");
         expect(res.material->dispersion_abbe == 25.0f,
                "OpenPBR dispersion Abbe number lost");
         compile_to_svm(*res.material);
     }
 
-    // 6. UsdMaterialFrontend: MaterialX OSL custom shader routing (Graph validation)
+    // 6. usd_graph::MaterialBuilder: MaterialX OSL custom shader routing (Graph validation)
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "MtlxOsl";
         auto &osl = net.add_node("CustomOsl", "ND_osl_script");
         osl.inputs["ScriptName"].value = std::string{"custom_tint"};
@@ -251,10 +259,10 @@ int main() {
         osl.inputs["OutputTypes"].value = std::string{"OutColor=color"};
         osl.inputs["Tint"].value = Vec3f{0.9f, 0.3f, 0.2f};
         auto &ps = net.add_node("Surf", "UsdPreviewSurface");
-        ps.inputs["diffuseColor"].connection = UsdShaderConnection{"CustomOsl", "OutColor"};
-        net.surface_output = UsdShaderConnection{"Surf", "surface"};
+        ps.inputs["diffuseColor"].connection = usd_graph::Connection{"CustomOsl", "OutColor"};
+        net.surface_output = usd_graph::Connection{"Surf", "surface"};
 
-        const auto res = usd_fe.lower(net);
+        const auto res = usd_builder.build(net);
         expect(res.ok(), "MaterialX OSL routing validation failed");
     }
 

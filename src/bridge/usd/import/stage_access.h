@@ -8,7 +8,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/direct_builder.h>
-#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/bridge/usd/graph/builder.h>
 #include <psycles/scene/shader_graph.h>
 #include <psycles/core/parallel.h>
 
@@ -956,12 +956,12 @@ struct PartitionRecordTiming {
     const pxr::SdfAssetPath &asset, const pxr::UsdAttribute &attr,
     const UsdSample &sample, const std::filesystem::path &stage_dir);
 
-[[nodiscard]] std::optional<UsdShaderValue> vt_to_usd_shader_value(
+[[nodiscard]] std::optional<graph::Value> vt_to_usd_shader_value(
     const pxr::VtValue &val,
     const pxr::UsdAttribute &source, const UsdSample &sample,
     const std::filesystem::path &stage_dir);
 
-[[nodiscard]] std::string signature_of_value(const UsdShaderValue &val);
+[[nodiscard]] std::string signature_of_value(const graph::Value &val);
 
 struct LoadedEnvPreview {
     std::uint32_t width{};
@@ -1255,7 +1255,7 @@ void read_mesh_overrides(
     const UsdSample &sample,
     const pxr::UsdPrim &mesh_prim,
     const std::filesystem::path &stage_dir,
-    const UsdShaderNetwork &net,
+    const graph::Network &net,
     std::string &override_sig,
     UsdLoadProfile &profile,
     Apply &&apply) {
@@ -1275,7 +1275,7 @@ void read_mesh_overrides(
         if (auto sv = vt_to_usd_shader_value(val, pv.GetAttr(), sample, stage_dir)) {
             sig_parts.emplace_back(
                 base, std::to_string(sv->index()) + ":" + signature_of_value(*sv));
-            UsdShaderInput ov;
+            graph::Input ov;
             ov.value = std::move(sv);
             apply(base, std::move(ov));
         }
@@ -1295,7 +1295,7 @@ void read_mesh_overrides(
 struct ShaderAssets;
 
 [[nodiscard]] bool recover_empty_preview_inputs(
-    UsdShaderNetwork &net,
+    graph::Network &net,
     const pxr::UsdStageRefPtr &stage,
     const UsdSample &sample,
     std::vector<std::string> &diagnostics);
@@ -1308,7 +1308,7 @@ template<class Enqueue>
 void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
                          const UsdSample &sample,
                          const std::filesystem::path &stage_dir,
-                         UsdShaderNetwork &net,
+                         graph::Network &net,
                          const Enqueue &enqueue) {
     const auto root = mat.GetPrim();
     const auto graph = root.GetChild(pxr::TfToken{"NodeGraphs"});
@@ -1322,8 +1322,8 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
                 // A node-graph connection replaces the generated interface.
                 if (const auto it = node.inputs.find(key);
                     it != node.inputs.end() && it->second.connection) continue;
-                node.inputs[key] = UsdShaderInput{
-                    .value = {}, .connection = UsdShaderConnection{"__material__", key}};
+                node.inputs[key] = graph::Input{
+                    .value = {}, .connection = graph::Connection{"__material__", key}};
             }
         }
         if (!parent || !pxr::SdfPath::IsValidIdentifier(node.name)) continue;
@@ -1339,7 +1339,7 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
                 (existing->second.connection || (surface && existing->second.value))) {
                 continue;
             }
-            UsdShaderInput input;
+            graph::Input input;
             if (rewired) {
                 // The file-format plugin is absent. Connections to parsed
                 // XML nodes have paths but no USD Shader prim to traverse.
@@ -1351,10 +1351,10 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
                     const auto &socket = path.GetName();
                     if (owner.GetParentPath() == graph_path && socket.starts_with("outputs:") &&
                         net.find_node(owner.GetName())) {
-                        input.connection = UsdShaderConnection{owner.GetName(), socket.substr(8u)};
+                        input.connection = graph::Connection{owner.GetName(), socket.substr(8u)};
                     } else if (owner == root.GetPath() && socket.starts_with("inputs:") &&
                                net.material_inputs.contains(socket.substr(7u))) {
-                        input.connection = UsdShaderConnection{"__material__", socket.substr(7u)};
+                        input.connection = graph::Connection{"__material__", socket.substr(7u)};
                     } else {
                         pxr::UsdShadeConnectableAPI source;
                         pxr::TfToken output;
@@ -1377,7 +1377,7 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
             if (key == "file") {
                 const auto color_space = attr.GetColorSpace();
                 if (!color_space.IsEmpty()) {
-                    node.inputs["colorspace"] = UsdShaderInput{
+                    node.inputs["colorspace"] = graph::Input{
                         .value = color_space.GetString(), .connection = {}};
                 }
             }
@@ -1389,7 +1389,7 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
     const pxr::UsdShadeMaterial &mat,
     const pxr::UsdPrim *mesh_prim,
     const std::filesystem::path &stage_dir,
-    UsdShaderNetwork &net,
+    graph::Network &net,
     std::string &override_sig,
     std::set<std::string> &unknown_shaders,
     UsdLoadProfile &profile,
@@ -1397,7 +1397,7 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
     UsdMaterialPurpose material_purpose = UsdMaterialPurpose::all);
 
 [[nodiscard]] PtexDisplacementSpec extract_displacement_spec_from_network(
-    const UsdShaderNetwork &net,
+    const graph::Network &net,
     const std::filesystem::path &stage_dir);
 
 } // namespace psycles::adapter::usd::stage_detail

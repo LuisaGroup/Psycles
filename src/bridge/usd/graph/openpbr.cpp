@@ -1,9 +1,9 @@
-#include "usd_material_lowering.h"
+#include "context.h"
 
-namespace psycles::compiler::usd_lowering {
+namespace psycles::adapter::usd::graph::detail {
 
-void UsdLoweringContext::bind_open_pbr_base_attenuation(
-    const UsdShaderNode &node, NodeId pbr, ScalarSocket amount,
+void BuildContext::bind_open_pbr_base_attenuation(
+    const Node &node, NodeId pbr, ScalarSocket amount,
     ScalarSocket internal_ratio, ScalarSocket specular_weight, ScalarSocket diffuse_fraction,
     ScalarSocket metal, ScalarSocket opaque_fraction) {
     if (amount.is(0.f) || internal_ratio.is(0.f)) return;
@@ -64,7 +64,7 @@ void UsdLoweringContext::bind_open_pbr_base_attenuation(
                                     pbr, "CoatBaseAttenuation"));
 }
 
-void UsdLoweringContext::bind_open_pbr_dielectric(const UsdShaderNode &node, NodeId pbr) {
+void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
     using S = ScalarSocket;
     const auto op = [&](const char *name, S a, S b, float folded) -> S {
         if (!a.link && !b.link) return {folded};
@@ -146,7 +146,7 @@ void UsdLoweringContext::bind_open_pbr_dielectric(const UsdShaderNode &node, Nod
     bind_scalar(pbr, "Roughness", rough);
 }
 
-[[nodiscard]] bool UsdLoweringContext::bind_open_pbr_interior(const UsdShaderNode &node) {
+[[nodiscard]] bool BuildContext::bind_open_pbr_interior(const Node &node) {
     const float cm = resolved_constant_float(node, {"transmission_depth"}).value_or(0.f);
     if (!(cm > 0.f) || !std::isfinite(cm)) return false;
     const auto *thin = resolve_direct_material_input(
@@ -193,8 +193,8 @@ void UsdLoweringContext::bind_open_pbr_dielectric(const UsdShaderNode &node, Nod
     return true;
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_materialx_terminal(
-    const UsdShaderNode &node) {
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_materialx_terminal(
+    const Node &node) {
     if (const auto it = surface_cache.find(node.name); it != surface_cache.end()) {
         return it->second;
     }
@@ -204,10 +204,10 @@ void UsdLoweringContext::bind_open_pbr_dielectric(const UsdShaderNode &node, Nod
     }
     std::optional<OutputRef> result;
     const auto &id = node.shader_id;
-    if (UsdMaterialFrontend::is_open_pbr_surface(id) ||
-        UsdMaterialFrontend::is_standard_surface(id)) {
-        result = lower_materialx_surface(node, UsdMaterialFrontend::is_open_pbr_surface(id));
-    } else if (UsdMaterialFrontend::is_surface_mix(id)) {
+    if (MaterialBuilder::is_open_pbr_surface(id) ||
+        MaterialBuilder::is_standard_surface(id)) {
+        result = lower_materialx_surface(node, MaterialBuilder::is_open_pbr_surface(id));
+    } else if (MaterialBuilder::is_surface_mix(id)) {
         const auto child = [&](const char *socket) -> std::optional<OutputRef> {
             const auto *in = resolve_direct_material_input(find_input(node, socket));
             const auto *upstream = in && in->connection
@@ -243,8 +243,8 @@ void UsdLoweringContext::bind_open_pbr_dielectric(const UsdShaderNode &node, Nod
     return result;
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_materialx_surface(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_materialx_surface(
+    const Node &node,
     bool is_open_pbr) {
     const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
 
@@ -337,7 +337,7 @@ void UsdLoweringContext::bind_open_pbr_dielectric(const UsdShaderNode &node, Nod
     // MaterialX Tworld and Nworld are world directions. Only raw USD
     // vectors need the stage rotation. Normal-map and bump nodes have
     // already constructed their output in the renderer's shading frame.
-    const auto bind_direction = [&](const UsdShaderInput *in, const char *socket, SocketType type) {
+    const auto bind_direction = [&](const Input *in, const char *socket, SocketType type) {
         const auto *input = resolve_direct_material_input(in);
         if (!input) {
             return;
@@ -376,7 +376,7 @@ void UsdLoweringContext::bind_open_pbr_dielectric(const UsdShaderNode &node, Nod
     // MaterialX defaults both directions to Tworld (texcoord index 0).
     // Share the UV tangent and leave isotropic materials free of dependencies.
     std::optional<OutputRef> tworld;
-    const auto bind_tangent = [&](const UsdShaderInput *in, const char *socket,
+    const auto bind_tangent = [&](const Input *in, const char *socket,
                                   std::initializer_list<std::string_view> strengths) {
         const auto *direction = resolve_direct_material_input(in);
         if (direction && (direction->connection || direction->value)) {
@@ -536,4 +536,4 @@ void UsdLoweringContext::bind_open_pbr_dielectric(const UsdShaderNode &node, Nod
     return OutputRef{.node = pbr, .socket = "Closure"};
 }
 
-} // namespace psycles::compiler::usd_lowering
+} // namespace psycles::adapter::usd::graph::detail

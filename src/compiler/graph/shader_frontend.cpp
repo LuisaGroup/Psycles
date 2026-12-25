@@ -1,9 +1,7 @@
 #include <psycles/compiler/graph/shader_frontend.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/direct_builder.h>
 #include <psycles/compiler/graph/shader_program.h>
-#include <psycles/compiler/graph/usd_material_frontend.h>
 
 #include <algorithm>
 #include <utility>
@@ -26,6 +24,13 @@ ShaderFrontendResult validate_material_graph(scene::MaterialDesc material) {
     }
     result.material = std::move(material);
     return result;
+}
+
+ShaderFrontendRegistry::ShaderFrontendRegistry(
+    std::initializer_list<std::shared_ptr<const ShaderGraphFrontend>> builders) {
+    for (const auto &builder : builders) {
+        register_frontend(builder);
+    }
 }
 
 bool ShaderFrontendRegistry::register_frontend(
@@ -76,18 +81,6 @@ std::vector<std::string> ShaderFrontendRegistry::names() const {
         out.push_back(entry.info.name);
     }
     return out;
-}
-
-ShaderFrontendRegistry &default_shader_frontend_registry() {
-    static ShaderFrontendRegistry *const registry = []() {
-        auto *reg = new ShaderFrontendRegistry{};
-        static_cast<void>(
-            reg->register_frontend(std::make_shared<DirectMaterialBuilder>()));
-        static_cast<void>(
-            reg->register_frontend(std::make_shared<UsdMaterialFrontend>()));
-        return reg;
-    }();
-    return *registry;
 }
 
 }// namespace psycles::compiler

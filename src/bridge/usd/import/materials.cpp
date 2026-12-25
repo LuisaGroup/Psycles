@@ -241,7 +241,7 @@ auto UsdSceneSession::StageImport::prepare_material_reads() -> void {
             // Never key these reads on a prototype or shader ID. The same
             // network can have different values on each composed proxy.
             read_mesh_overrides(sample, row.prim, stage_dir, *row.graph, row.signature, local,
-                [&](const std::string &base, UsdShaderInput ov) {
+                [&](const std::string &base, graph::Input ov) {
                     row.inputs.emplace_back(base, std::move(ov));
                 });
         }
@@ -373,8 +373,8 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
         return {unbound_display_material(prim), {}};
     }
     const std::string mat_path = bound.GetPrim().GetPath().GetString();
-    UsdShaderNetwork local_net;
-    const UsdShaderNetwork *base_network = nullptr;
+    graph::Network local_net;
+    const graph::Network *base_network = nullptr;
     MeshInputs overrides;
     std::string ov_sig;
     bool is_ri_surface = false;
@@ -404,7 +404,7 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
         }
         base_network = &it->second;
         read_mesh_overrides(sample, prim, stage_dir, *base_network, ov_sig, profile,
-            [&](const std::string &base, UsdShaderInput ov) {
+            [&](const std::string &base, graph::Input ov) {
                 overrides.emplace_back(base, std::move(ov));
             });
     } else if (!extract_usd_shader_network(shader_assets, sample,
@@ -431,12 +431,12 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
         }
         base_network = nullptr;
     }
-    const UsdShaderNetwork &net = base_network ? *base_network : local_net;
+    const graph::Network &net = base_network ? *base_network : local_net;
     const PtexDisplacementSpec disp_spec =
         extract_displacement_spec_from_network(net, stage_dir);
     material_disp_cache.emplace(cache_key, disp_spec);
     material_is_ri_cache.emplace(cache_key, is_ri_surface);
-    const UsdMaterialLowerOptions lower_opts{
+    const graph::BuildOptions lower_opts{
         .enable_ptex_textures = options.enable_ptex_textures,
         .meters_per_unit = session._space.meters_per_unit,
         .albedo_only_override = options.albedo_only_override,
@@ -451,11 +451,11 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
         }};
     auto res = [&] {
         const auto lowering_timer = profile.measure(profile.lowering);
-        auto result = usd_mat_fe.lower(net, resolve_image_asset, lower_opts);
+        auto result = material_builder.build(net, resolve_image_asset, lower_opts);
         if (!result.ok() && !options.strict) {
             auto recovered = net;
             if (recover_empty_preview_inputs(recovered, stage, sample, out.diagnostics)) {
-                return usd_mat_fe.lower(recovered, resolve_image_asset, lower_opts);
+                return material_builder.build(recovered, resolve_image_asset, lower_opts);
             }
         }
         return result;

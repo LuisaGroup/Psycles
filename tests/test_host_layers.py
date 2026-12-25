@@ -27,6 +27,7 @@ HOST = {
     "render/sensors": {"core", "scene"},
     "io": {"core", "scene", "render/lenses"},
     "compiler": {"core", "scene", "io"},
+    "bridge/usd/graph": {"compiler", "core", "scene"},
 }
 DEVICE_COMPILER = ("compiler/direct/", "compiler/translator.cpp", "compiler/translator.h",
                    "compiler/osl/device/", "compiler/svm/device/")
@@ -64,6 +65,8 @@ def host_module(path):
     name = relative(path)
     if name.startswith(("core/device/", *DEVICE_COMPILER)):
         return None
+    if name.startswith("bridge/usd/graph/"):
+        return "bridge/usd/graph"
     if name.startswith("platform/"):
         return "platform" if name == "platform/device_options.h" else None
     if not name.startswith("render/"):
@@ -235,7 +238,8 @@ class ModuleBoundaries(unittest.TestCase):
 
     def test_public_layout(self):
         for root in (SOURCE, PUBLIC):
-            for moved in ["sampling", "render/math", "render/passes", "render/film", "render/transport"]:
+            for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
+                          "render/math", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():
             if path.is_relative_to(PUBLIC):

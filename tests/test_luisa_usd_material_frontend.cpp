@@ -1,6 +1,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/direct_builder.h>
-#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/bridge/usd/graph/builder.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -18,6 +18,8 @@
 #include <vector>
 
 #include <luisa/runtime/context.h>
+
+namespace usd_graph = psycles::adapter::usd::graph;
 
 namespace {
 
@@ -248,19 +250,19 @@ struct ImageStats {
 // identity color correction. The two consumers need different defaults.
 void check_disabled_ptex(const std::string &name, Vec3f base,
                          std::optional<Vec3f> missing = std::nullopt) {
-    UsdShaderNetwork net;
+    usd_graph::Network net;
     net.material_name = "SharedTexture";
     net.material_inputs["baseColor"].value = base;
     auto &tex = net.add_node(name, "PxrPtexture");
     if (missing) { tex.inputs["missingColor"].value = *missing; }
     auto &cc = net.add_node("Correction", "PxrColorCorrect");
-    cc.inputs["inputRGB"].connection = UsdShaderConnection{name, "resultRGB"};
+    cc.inputs["inputRGB"].connection = usd_graph::Connection{name, "resultRGB"};
     auto &bsdf = net.add_node("Surface", "PxrDisneyBsdf");
-    bsdf.inputs["baseColor"].connection = UsdShaderConnection{"Correction", "resultRGB"};
+    bsdf.inputs["baseColor"].connection = usd_graph::Connection{"Correction", "resultRGB"};
     bsdf.inputs["roughness"].connection = bsdf.inputs["baseColor"].connection;
-    net.surface_output = UsdShaderConnection{"Surface", "bxdf_out"};
+    net.surface_output = usd_graph::Connection{"Surface", "bxdf_out"};
 
-    const auto result = UsdMaterialFrontend{}.lower(net);
+    const auto result = usd_graph::MaterialBuilder{}.build(net);
     expect(result.ok(), "disabled shared Ptex lowering failed");
     const auto &graph = result.material->shader;
     const auto *root = graph.find(graph.root(ShaderDomain::surface).value().node);
@@ -298,40 +300,40 @@ int main(int argc, char **argv) {
     options.wavefront_frame_capacity = 4096u;
     Engine renderer{std::move(device), options};
 
-    const UsdMaterialFrontend usd_fe;
+    const usd_graph::MaterialBuilder usd_builder;
     const DirectMaterialBuilder dmb;
 
     // A MaterialX scalar map can feed both a roughness socket and a
     // height filter. The green channel flip belongs to the normal map.
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "HeightAndRoughness";
         auto &image = net.add_node("Texture", "ND_image_float");
-        image.inputs["file"].value = UsdShaderAsset{"height.tif"};
+        image.inputs["file"].value = usd_graph::Asset{"height.tif"};
         auto &height = net.add_node("Height", "ND_heighttonormal");
-        height.inputs["in"].connection = UsdShaderConnection{"Texture", "out"};
+        height.inputs["in"].connection = usd_graph::Connection{"Texture", "out"};
         height.inputs["scale"].value = 2.f;
         for (int i = 0; i < 3; ++i) {
             auto &c = net.add_node("Axis" + std::to_string(i), "ND_extract");
-            c.inputs["in"].connection = UsdShaderConnection{"Height", "out"};
+            c.inputs["in"].connection = usd_graph::Connection{"Height", "out"};
             c.inputs["index"].value = static_cast<std::int64_t>(i);
         }
         auto &inv = net.add_node("Invert", "ND_invert");
-        inv.inputs["in"].connection = UsdShaderConnection{"Axis1", "out"};
+        inv.inputs["in"].connection = usd_graph::Connection{"Axis1", "out"};
         auto &rgb = net.add_node("RGB", "ND_combine3");
-        rgb.inputs["in1"].connection = UsdShaderConnection{"Axis0", "out"};
-        rgb.inputs["in2"].connection = UsdShaderConnection{"Invert", "out"};
-        rgb.inputs["in3"].connection = UsdShaderConnection{"Axis2", "out"};
+        rgb.inputs["in1"].connection = usd_graph::Connection{"Axis0", "out"};
+        rgb.inputs["in2"].connection = usd_graph::Connection{"Invert", "out"};
+        rgb.inputs["in3"].connection = usd_graph::Connection{"Axis2", "out"};
         auto &normal = net.add_node("Normal", "ND_normalmap");
-        normal.inputs["in"].connection = UsdShaderConnection{"RGB", "out"};
+        normal.inputs["in"].connection = usd_graph::Connection{"RGB", "out"};
         auto &surface = net.add_node("Surface", "open_pbr_surface");
-        surface.inputs["specular_roughness"].connection = UsdShaderConnection{"Texture", "out"};
-        surface.inputs["geometry_normal"].connection = UsdShaderConnection{"Normal", "out"};
-        net.surface_output = UsdShaderConnection{"Surface", "out"};
+        surface.inputs["specular_roughness"].connection = usd_graph::Connection{"Texture", "out"};
+        surface.inputs["geometry_normal"].connection = usd_graph::Connection{"Normal", "out"};
+        net.surface_output = usd_graph::Connection{"Surface", "out"};
         for (const float meters : {0.01f, 1.f}) {
-            const auto lowered = usd_fe.lower(
+            const auto lowered = usd_builder.build(
                 net, [](std::string_view, ImageColorSpace) { return ImageId{17u}; },
-                UsdMaterialLowerOptions{.meters_per_unit = meters});
+                usd_graph::BuildOptions{.meters_per_unit = meters});
             expect(lowered.ok(), "MaterialX height filtering failed to lower");
             int direct = 0, filtered = 0, normal_maps = 0, flips = 0;
             for (const auto &n : lowered.material->shader.nodes()) {
@@ -371,7 +373,7 @@ int main(int argc, char **argv) {
         }
         const auto probe = [&](float gain, bool detail, std::optional<float> gain2 = {},
                                std::optional<bool> v = {}, bool u = false) {
-            UsdShaderNetwork net;
+            usd_graph::Network net;
             net.material_name = "Tilt";
             auto &p = net.add_node("P", "OmniPBR");
             p.inputs["normalmap_texture"].value = std::string{"base.png"};
@@ -383,10 +385,10 @@ int main(int argc, char **argv) {
             }
             if (v) p.inputs["flip_tangent_v"].value = *v;
             if (u) p.inputs["flip_tangent_u"].value = true;
-            net.surface_output = UsdShaderConnection{"P", "out"};
+            net.surface_output = usd_graph::Connection{"P", "out"};
             const ImageId id{18u};
             int images = 0;
-            const auto res = usd_fe.lower(net, [&](std::string_view, ImageColorSpace cs) {
+            const auto res = usd_builder.build(net, [&](std::string_view, ImageColorSpace cs) {
                 expect(cs == ImageColorSpace::data, "MDL normal must be raw");
                 ++images;
                 return id;
@@ -436,23 +438,23 @@ int main(int argc, char **argv) {
 
     // 1a. UsdPreviewSurface with UsdPrimvarReader_float2 -> UsdTransform2d -> UsdUVTexture (PPM)
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "UsdTexturedChecker";
         auto &pv = net.add_node("Primvar", "UsdPrimvarReader_float2");
         pv.inputs["varname"].value = std::string{"st"};
         auto &xf = net.add_node("Xform", "UsdTransform2d");
-        xf.inputs["in"].connection = UsdShaderConnection{"Primvar", "result"};
+        xf.inputs["in"].connection = usd_graph::Connection{"Primvar", "result"};
         xf.inputs["scale"].value = Vec2f{1.0f, 1.0f};
         auto &tex = net.add_node("DiffTex", "UsdUVTexture");
-        tex.inputs["file"].value = UsdShaderAsset{"usd_checker.ppm"};
-        tex.inputs["st"].connection = UsdShaderConnection{"Xform", "result"};
+        tex.inputs["file"].value = usd_graph::Asset{"usd_checker.ppm"};
+        tex.inputs["st"].connection = usd_graph::Connection{"Xform", "result"};
         auto &ps = net.add_node("PreviewSurface", "UsdPreviewSurface");
-        ps.inputs["diffuseColor"].connection = UsdShaderConnection{"DiffTex", "rgb"};
+        ps.inputs["diffuseColor"].connection = usd_graph::Connection{"DiffTex", "rgb"};
         ps.inputs["roughness"].value = 0.45f;
-        net.surface_output = UsdShaderConnection{"PreviewSurface", "surface"};
+        net.surface_output = usd_graph::Connection{"PreviewSurface", "surface"};
 
         const ImageId tex_id{10u};
-        const auto lowered = usd_fe.lower(
+        const auto lowered = usd_builder.build(
             net, [&](std::string_view, ImageColorSpace) { return tex_id; });
         expect(lowered.ok(), "UsdPreviewSurface textured lowering failed");
 
@@ -468,14 +470,14 @@ int main(int argc, char **argv) {
 
     // 1b. UsdPreviewSurface metallic gold vs emissive blue
     {
-        UsdShaderNetwork net_metal;
+        usd_graph::Network net_metal;
         net_metal.material_name = "UsdMetal";
         auto &ps_m = net_metal.add_node("PS", "UsdPreviewSurface");
         ps_m.inputs["diffuseColor"].value = Vec3f{0.96f, 0.72f, 0.25f};
         ps_m.inputs["metallic"].value = 1.0f;
         ps_m.inputs["roughness"].value = 0.25f;
-        net_metal.surface_output = UsdShaderConnection{"PS", "surface"};
-        const auto m_res = usd_fe.lower(net_metal);
+        net_metal.surface_output = usd_graph::Connection{"PS", "surface"};
+        const auto m_res = usd_builder.build(net_metal);
         expect(m_res.ok(), "UsdPreviewSurface metallic lowering failed");
         const auto st_metal = render_single_object_scene(
             renderer, *m_res.material, false, {0.12f, 0.12f, 0.12f}, true,
@@ -483,13 +485,13 @@ int main(int argc, char **argv) {
         expect(st_metal.mean_r > 0.04 && st_metal.mean_r > st_metal.mean_b * 1.4,
                "metallic UsdPreviewSurface did not produce warm reflection");
 
-        UsdShaderNetwork net_emit;
+        usd_graph::Network net_emit;
         net_emit.material_name = "UsdEmissive";
         auto &ps_e = net_emit.add_node("PS", "UsdPreviewSurface");
         ps_e.inputs["diffuseColor"].value = Vec3f{0.05f, 0.05f, 0.05f};
         ps_e.inputs["emissiveColor"].value = Vec3f{0.15f, 0.35f, 1.8f};
-        net_emit.surface_output = UsdShaderConnection{"PS", "surface"};
-        const auto e_res = usd_fe.lower(net_emit);
+        net_emit.surface_output = usd_graph::Connection{"PS", "surface"};
+        const auto e_res = usd_builder.build(net_emit);
         expect(e_res.ok(), "UsdPreviewSurface emissive lowering failed");
         const auto st_emit = render_single_object_scene(
             renderer, *e_res.material, false, {0.0f, 0.0f, 0.0f}, false,
@@ -503,7 +505,7 @@ int main(int argc, char **argv) {
     // Exercise the socket on both sides of zero, including a signed signal.
     {
         const auto panel = [&](float value, bool connected) {
-            UsdShaderNetwork net;
+            usd_graph::Network net;
             net.material_name = "OpenPbrEmitter";
             if (connected) {
                 auto &signal = net.add_node("Signal", "ND_constant_float");
@@ -512,12 +514,12 @@ int main(int argc, char **argv) {
             auto &s = net.add_node("Emitter", "ND_open_pbr_surface_surfaceshader");
             s.inputs["emission_color"].value = Vec3f{1.f, 1.f, 1.f};
             if (connected) {
-                s.inputs["emission_luminance"].connection = UsdShaderConnection{"Signal", "out"};
+                s.inputs["emission_luminance"].connection = usd_graph::Connection{"Signal", "out"};
             } else {
                 s.inputs["emission_luminance"].value = value;
             }
-            net.surface_output = UsdShaderConnection{"Emitter", "out"};
-            const auto lowered = usd_fe.lower(net);
+            net.surface_output = usd_graph::Connection{"Emitter", "out"};
+            const auto lowered = usd_builder.build(net);
             expect(lowered.ok(), "OpenPBR luminance did not lower");
             return render_single_object_scene(renderer, *lowered.material, false,
                                               {0.f, 0.f, 0.f}, false, "srgb").mean_lum();
@@ -537,7 +539,7 @@ int main(int argc, char **argv) {
     // Compare a closed object in a white world to avoid lighting dependence.
     {
         const auto glass = [&](Vec3f base, std::optional<Vec3f> transmission) {
-            UsdShaderNetwork net;
+            usd_graph::Network net;
             net.material_name = "IndependentTransmission";
             auto &node = net.add_node("Glass", "open_pbr_surface");
             node.inputs["base_color"].value = base;
@@ -547,8 +549,8 @@ int main(int argc, char **argv) {
             if (transmission) {
                 node.inputs["transmission_color"].value = *transmission;
             }
-            net.surface_output = UsdShaderConnection{"Glass", "out"};
-            const auto lowered = usd_fe.lower(net);
+            net.surface_output = usd_graph::Connection{"Glass", "out"};
+            const auto lowered = usd_builder.build(net);
             expect(lowered.ok(), "independent OpenPBR transmission did not lower");
             return render_single_object_scene(renderer, *lowered.material, true,
                                                {1.0f, 1.0f, 1.0f}, false, "srgb");
@@ -570,17 +572,17 @@ int main(int argc, char **argv) {
     // transmissive. The reflection is the other side of the layer mix.
     {
         const auto panel = [&](float weight, float key_y) {
-            UsdShaderNetwork net;
+            usd_graph::Network net;
             net.material_name = "OmniSheetEnergy";
             auto &m = net.add_node("Sheet", "OmniSurface");
-            net.surface_output = UsdShaderConnection{"Sheet", "out"};
+            net.surface_output = usd_graph::Connection{"Sheet", "out"};
             m.inputs["specular_reflection_weight"].value = 0.f;
             m.inputs["diffuse_reflection_weight"].value = 1.f;
             m.inputs["thin_walled"].value = true;
             m.inputs["enable_diffuse_transmission"].value = true;
             m.inputs["subsurface_weight"].value = weight;
             m.inputs["subsurface_transmission_color"].value = Vec3f{.8f, .45f, .35f};
-            const auto lowered = usd_fe.lower(net, {});
+            const auto lowered = usd_builder.build(net, {});
             expect(lowered.ok(), "OmniSurface sheet did not lower");
             return render_single_object_scene(renderer, *lowered.material, false, {}, true,
                                                "srgb", std::nullopt, ImageId{1u}, key_y);
@@ -606,15 +608,15 @@ int main(int argc, char **argv) {
     // subsurface sheet, even with no explicitly authored subsurface color.
     {
         const auto sheet = [&](Vec3f base, std::optional<Vec3f> scatter) {
-            UsdShaderNetwork net;
+            usd_graph::Network net;
             net.material_name = "SubsurfaceSheet";
             auto &node = net.add_node("Sheet", "open_pbr_surface");
             node.inputs["geometry_thin_walled"].value = true;
             node.inputs["base_color"].value = base;
             node.inputs["subsurface_weight"].value = 1.0f;
             if (scatter) node.inputs["subsurface_color"].value = *scatter;
-            net.surface_output = UsdShaderConnection{"Sheet", "out"};
-            auto lowered = usd_fe.lower(net);
+            net.surface_output = usd_graph::Connection{"Sheet", "out"};
+            auto lowered = usd_builder.build(net);
             expect(lowered.ok(), "OpenPBR sheet did not lower");
             const auto &n = lowered.material->shader.nodes().front();
             const auto radius = std::get<Vec3f>(n.inputs.at("SubsurfaceRadius").value->value);
@@ -635,7 +637,7 @@ int main(int argc, char **argv) {
                "OpenPBR subsurface albedo still depends on the diffuse substrate");
         expect(c.mean_g > c.mean_r + .08, "missing independent subsurface color");
 
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         auto &node = net.add_node("Mix", "ND_open_pbr_surface_surfaceshader");
         node.inputs["base_color"].value = Vec3f{1.f, 0.f, 0.f};
         node.inputs["subsurface_color"].value = Vec3f{0.f, 0.f, 1.f};
@@ -643,8 +645,8 @@ int main(int argc, char **argv) {
         node.inputs["subsurface_radius"].value = .5f;
         node.inputs["subsurface_radius_scale"].value = Vec3f{1.f, .4f, .2f};
         net.material_name = "MixedSubstrate";
-        net.surface_output = UsdShaderConnection{"Mix", "out"};
-        const auto mix = usd_fe.lower(net);
+        net.surface_output = usd_graph::Connection{"Mix", "out"};
+        const auto mix = usd_builder.build(net);
         expect(mix.ok(), "OpenPBR substrate mixture did not lower");
         const auto &n = mix.material->shader.nodes().front();
         expect(std::get<Vec3f>(n.inputs.at("BaseColor").value->value).x == 1.f &&
@@ -658,7 +660,7 @@ int main(int argc, char **argv) {
     }
 
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "LayeredMixture";
         auto &bg = net.add_node("Background", "ND_standard_surface_surfaceshader");
         bg.inputs["metalness"].value = 1.f;
@@ -667,12 +669,12 @@ int main(int argc, char **argv) {
         fg.inputs["specular_IOR"].value = 1.7f;
         fg.inputs["specular_roughness"].value = .03f;
         auto &mix = net.add_node("SurfaceMix", "ND_mix_surfaceshader");
-        mix.inputs["bg"].connection = UsdShaderConnection{"Background", "out"};
-        mix.inputs["fg"].connection = UsdShaderConnection{"Foreground", "out"};
-        net.surface_output = UsdShaderConnection{"SurfaceMix", "out"};
+        mix.inputs["bg"].connection = usd_graph::Connection{"Background", "out"};
+        mix.inputs["fg"].connection = usd_graph::Connection{"Foreground", "out"};
+        net.surface_output = usd_graph::Connection{"SurfaceMix", "out"};
         for (const float factor : {0.f, .95f, 1.f}) {
             if (factor != 0.f) mix.inputs["mix"].value = factor;
-            const auto result = usd_fe.lower(net);
+            const auto result = usd_builder.build(net);
             expect(result.ok(), "MaterialX surface mix failed to lower");
             const auto &g = result.material->shader;
             const auto *root = g.find(g.root(ShaderDomain::surface).value().node);
@@ -688,16 +690,16 @@ int main(int argc, char **argv) {
         }
         auto &fg_inputs = net.find_node("Foreground")->inputs;
         fg_inputs["transmission_dispersion"].value = 50.f;
-        expect(!usd_fe.lower(net).ok(), "branch-local dispersion cannot be represented by a surface mix");
+        expect(!usd_builder.build(net).ok(), "branch-local dispersion cannot be represented by a surface mix");
         fg_inputs.erase("transmission_dispersion");
         auto &mask = net.add_node("Mask", "ND_image_float");
-        mask.inputs["file"].value = UsdShaderAsset{"mask.exr"};
-        net.find_node("SurfaceMix")->inputs["mix"].connection = UsdShaderConnection{"Mask", "out"};
+        mask.inputs["file"].value = usd_graph::Asset{"mask.exr"};
+        net.find_node("SurfaceMix")->inputs["mix"].connection = usd_graph::Connection{"Mask", "out"};
         auto &outer = net.add_node("Outer", "ND_mix_surfaceshader");
-        outer.inputs["bg"].connection = UsdShaderConnection{"Foreground", "out"};
-        outer.inputs["fg"].connection = UsdShaderConnection{"SurfaceMix", "out"};
-        net.surface_output = UsdShaderConnection{"Outer", "out"};
-        const auto nested = usd_fe.lower(net);
+        outer.inputs["bg"].connection = usd_graph::Connection{"Foreground", "out"};
+        outer.inputs["fg"].connection = usd_graph::Connection{"SurfaceMix", "out"};
+        net.surface_output = usd_graph::Connection{"Outer", "out"};
+        const auto nested = usd_builder.build(net);
         expect(nested.ok(), "nested MaterialX surface mix failed");
         const auto &g = nested.material->shader;
         const auto *last = g.find(g.root(ShaderDomain::surface).value().node);
@@ -705,24 +707,24 @@ int main(int argc, char **argv) {
         expect(last->inputs.at("A").source->node == inner->inputs.at("B").source->node &&
                    inner->inputs.at("Factor").source.has_value(),
                "surface DAG must share closures and preserve the mask");
-        outer.inputs["bg"].connection = UsdShaderConnection{"Outer", "out"};
-        expect(!usd_fe.lower(net).ok(), "cyclic surface mix must fail");
+        outer.inputs["bg"].connection = usd_graph::Connection{"Outer", "out"};
+        expect(!usd_builder.build(net).ok(), "cyclic surface mix must fail");
         outer.inputs["bg"].connection.reset();
-        expect(!usd_fe.lower(net).ok(), "missing surface mix input must fail");
-        outer.inputs["bg"].connection = UsdShaderConnection{"Mask", "out"};
-        expect(!usd_fe.lower(net).ok(), "value node cannot replace a surface");
+        expect(!usd_builder.build(net).ok(), "missing surface mix input must fail");
+        outer.inputs["bg"].connection = usd_graph::Connection{"Mask", "out"};
+        expect(!usd_builder.build(net).ok(), "value node cannot replace a surface");
         std::cout << "[PASS] MaterialX closure mixing, mask, shared branches and cycles\n";
     }
 
     for (const char *id : {"ND_standard_surface_surfaceshader", "standard_surface"}) {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "StandardSurfaceFresnel";
         auto &node = net.add_node("Standard", id);
-        net.surface_output = UsdShaderConnection{"Standard", "out"};
+        net.surface_output = usd_graph::Connection{"Standard", "out"};
         node.inputs["specular_IOR"].value = 1.52f;
         node.inputs["specular_roughness"].value = .37f;
         const auto check = [&](float expected) {
-            const auto lower = usd_fe.lower(net);
+            const auto lower = usd_builder.build(net);
             expect(lower.ok(), "Standard Surface dielectric failed to lower");
             const auto &pbr = lower.material->shader.nodes().front();
             const auto value = [&](const char *key) {
@@ -741,10 +743,10 @@ int main(int argc, char **argv) {
         check(.125f);
         node.inputs.erase("specular_weight");
         node.inputs["specular"].value.reset();
-        node.inputs["specular"].connection = UsdShaderConnection{"Weight", "out"};
+        node.inputs["specular"].connection = usd_graph::Connection{"Weight", "out"};
         auto &mul = net.add_node("Weight", "ND_multiply_float");
         mul.inputs["in1"].value = .25f;
-        const auto lower = usd_fe.lower(net);
+        const auto lower = usd_builder.build(net);
         expect(lower.ok(), "Standard Surface linked specular failed to lower");
         const auto &graph = lower.material->shader;
         const auto &input = graph.nodes().front().inputs.at("SpecularIORLevel");
@@ -762,9 +764,9 @@ int main(int argc, char **argv) {
         normal.inputs["in"].value = Vec3f{.5f, .5f, 1.f};
         normal.inputs["scale"].value = .05f;
         for (const auto *socket : {"normal", "coat_normal"}) {
-            net.find_node("Standard")->inputs[socket].connection = UsdShaderConnection{"NormalMap", "out"};
+            net.find_node("Standard")->inputs[socket].connection = usd_graph::Connection{"NormalMap", "out"};
         }
-        const auto mapped = usd_fe.lower(net);
+        const auto mapped = usd_builder.build(net);
         expect(mapped.ok(), "MaterialX scalar normal-map connection failed");
         const auto &shading = mapped.material->shader;
         const auto &link = shading.nodes().front().inputs.at("Normal").source;
@@ -781,16 +783,16 @@ int main(int argc, char **argv) {
     // Standard Surface directions are in the USD world frame. Base and
     // coat may point in different directions, even without texture nodes.
     for (const bool y_up : {true, false}) {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "StandardSurfaceDirections";
         auto &node = net.add_node("Standard", "ND_standard_surface_surfaceshader");
-        net.surface_output = UsdShaderConnection{"Standard", "out"};
+        net.surface_output = usd_graph::Connection{"Standard", "out"};
         node.inputs["coat"].value = .5f;
         node.inputs["normal"].value = Vec3f{0.f, 1.f, 0.f};
         node.inputs["coat_normal"].value = Vec3f{0.f, .8f, .6f};
         node.inputs["tangent"].value = Vec3f{.8f, 0.f, .6f};
-        const UsdMaterialLowerOptions opts{.stage_y_up = y_up};
-        const auto lower = usd_fe.lower(net, {}, opts);
+        const usd_graph::BuildOptions opts{.stage_y_up = y_up};
+        const auto lower = usd_builder.build(net, {}, opts);
         expect(lower.ok(), "constant Standard Surface directions failed to lower");
         const auto &graph = lower.material->shader;
         const auto check_axis = [&](const char *socket, Vec3f expected, bool normal) {
@@ -816,11 +818,11 @@ int main(int argc, char **argv) {
 
         // A raw vector connection wins over the constant and needs the
         // same frame conversion. A typed normal-map connection does not.
-        node.inputs["coat_normal"].connection = UsdShaderConnection{"Tilt", "out"};
+        node.inputs["coat_normal"].connection = usd_graph::Connection{"Tilt", "out"};
         auto &tilt = net.add_node("Tilt", "ND_combine3");
         tilt.inputs["in2"].value = .8f;
         tilt.inputs["in3"].value = .6f;
-        const auto linked = usd_fe.lower(net, {}, opts);
+        const auto linked = usd_builder.build(net, {}, opts);
         expect(linked.ok(), "connected coat direction failed to lower");
         const auto &g = linked.material->shader;
         const auto &coat = g.nodes().front().inputs.at("CoatNormal");
@@ -837,16 +839,16 @@ int main(int argc, char **argv) {
     {
         // A smooth dielectric at 60 degrees distinguishes whole-layer weighting
         // from changing IOR to fit the normal-incidence reflectivity.
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "StandardSurfaceLayer";
         auto &s = net.add_node("Layer", "ND_standard_surface_surfaceshader");
-        net.surface_output = UsdShaderConnection{"Layer", "out"};
+        net.surface_output = usd_graph::Connection{"Layer", "out"};
         s.inputs["base_color"].value = Vec3f{0.f, 0.f, 0.f};
         s.inputs["specular"].value = .5f;
         s.inputs["specular_color"].value = Vec3f{1.f, .5f, .25f};
         s.inputs["specular_roughness"].value = 0.f;
         s.inputs["specular_IOR"].value = 1.5f;
-        const auto lowered = usd_fe.lower(net);
+        const auto lowered = usd_builder.build(net);
         expect(lowered.ok(), "weighted Standard Surface failed to lower");
         SceneDatabase db;
         SceneDelta d{.base_revision = db.snapshot().revision};
@@ -879,7 +881,7 @@ int main(int argc, char **argv) {
         s.inputs["transmission"].value = .5f;
         for (const bool explicit_white : {false, true}) {
             if (explicit_white) { s.inputs["transmission_color"].value = Vec3f{1.f, 1.f, 1.f}; }
-            const auto glass = usd_fe.lower(net);
+            const auto glass = usd_builder.build(net);
             expect(glass.ok(), "weighted Standard Surface glass failed to lower");
             const auto &pbr = glass.material->shader.nodes().front();
             expect(std::get<Vec3f>(pbr.inputs.at("TransmissionTint").value->value).x == 1.f &&
@@ -892,17 +894,17 @@ int main(int argc, char **argv) {
     }
 
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "WeightedDielectric";
         auto &node = net.add_node("Layered", "open_pbr_surface");
-        net.surface_output = UsdShaderConnection{"Layered", "out"};
+        net.surface_output = usd_graph::Connection{"Layered", "out"};
         node.inputs["specular_weight"].value = .5f;
         node.inputs["specular_ior"].value = 1.5f;
         node.inputs["specular_roughness"].value = .3f;
         node.inputs["transmission_weight"].value = 1.f;
         node.inputs["thin_film_thickness"].value = 2.f;
         const auto check = [&](float eta, float rough, float nm) {
-            const auto lower = usd_fe.lower(net);
+            const auto lower = usd_builder.build(net);
             expect(lower.ok(), "OpenPBR weighted dielectric failed to lower");
             const auto &n = lower.material->shader.nodes().front();
             const auto value = [&](const char *key) {
@@ -933,7 +935,7 @@ int main(int argc, char **argv) {
         node.inputs["coat_ior"].value = 1.f;
         check(1.5f, .3f, 2000.f);
         node.inputs["coat_ior"].value = 1.8f;
-        const auto coat = usd_fe.lower(net);
+        const auto coat = usd_builder.build(net);
         expect(coat.ok(), "OpenPBR anisotropic coat failed to lower");
         const auto &inputs = coat.material->shader.nodes().front().inputs;
         expect(std::get<float>(inputs.at("CoatAnisotropic").value->value) == .7f &&
@@ -951,13 +953,13 @@ int main(int argc, char **argv) {
                    "OpenPBR world tangent must use the USD stage up axis");
         };
         check_axis(coat, -1.f, 0.f);
-        const auto z_up = usd_fe.lower(net, {}, UsdMaterialLowerOptions{.stage_y_up = false});
+        const auto z_up = usd_builder.build(net, {}, usd_graph::BuildOptions{.stage_y_up = false});
         expect(z_up.ok(), "Z-up OpenPBR coat failed to lower");
         check_axis(z_up, 0.f, 1.f);
         node.inputs.erase("geometry_tangent");
         node.inputs.erase("geometry_coat_tangent");
         node.inputs["specular_roughness_anisotropy"].value = .4f;
-        const auto implicit = usd_fe.lower(net);
+        const auto implicit = usd_builder.build(net);
         expect(implicit.ok(), "OpenPBR default tangents failed to lower");
         const auto &g = implicit.material->shader;
         const auto &sockets = g.nodes().front().inputs;
@@ -978,7 +980,7 @@ int main(int argc, char **argv) {
                "implicit MaterialX tangents must follow UV set 0");
         node.inputs["specular_roughness_anisotropy"].value = 0.f;
         node.inputs["coat_roughness_anisotropy"].value = 0.f;
-        const auto isotropic = usd_fe.lower(net);
+        const auto isotropic = usd_builder.build(net);
         expect(isotropic.ok(), "isotropic OpenPBR failed to lower");
         for (const auto &n : isotropic.material->shader.nodes()) {
             expect(n.type != node_type::attribute && n.type != node_type::tangent,
@@ -988,16 +990,16 @@ int main(int argc, char **argv) {
     }
 
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "CoatedSubstrate";
         auto &node = net.add_node("Layer", "ND_open_pbr_surface_surfaceshader");
-        net.surface_output = UsdShaderConnection{"Layer", "out"};
+        net.surface_output = usd_graph::Connection{"Layer", "out"};
         node.inputs["base_color"].value = Vec3f{.2f, .5f, .8f};
         node.inputs["coat_weight"].value = 1.f;
         node.inputs["coat_ior"].value = 1.5f;
         node.inputs["transmission_weight"].value = 1.f;
         const auto active = [&] {
-            const auto result = usd_fe.lower(net);
+            const auto result = usd_builder.build(net);
             expect(result.ok(), "coated substrate failed to lower");
             const auto &inputs = result.material->shader.nodes().front().inputs;
             const auto it = inputs.find("CoatBaseAttenuation");
@@ -1007,20 +1009,20 @@ int main(int argc, char **argv) {
         node.inputs["specular_weight"].value = 0.f;
         node.inputs["specular_roughness"].value = 0.f;
         node.inputs["coat_roughness"].value = 0.f;
-        const auto check_mode = [&](const UsdMaterialLowerOptions &options, const char *expected) {
-            const auto result = usd_fe.lower(net, {}, options);
+        const auto check_mode = [&](const usd_graph::BuildOptions &options, const char *expected) {
+            const auto result = usd_builder.build(net, {}, options);
             expect(result.ok(), "OpenPBR sheet option failed to lower");
             const auto &props = result.material->shader.nodes().front().properties;
             expect(props.contains("ThinWallScattering") &&
                        std::get<std::string>(props.at("ThinWallScattering").value) == expected,
                    "incorrect OpenPBR sheet scattering mode");
         };
-        using Mode = OpenPbrThinScattering;
+        using Mode = usd_graph::OpenPbrThinScattering;
         check_mode({}, "MULTI");
         check_mode({.open_pbr_thin_scattering = Mode::single}, "SINGLE");
         check_mode({.open_pbr_thin_scattering = Mode::cycles}, "CYCLES");
         const auto furnace = [&] {
-            const auto result = usd_fe.lower(net);
+            const auto result = usd_builder.build(net);
             expect(result.ok(), "white furnace failed to lower");
             const auto &properties = result.material->shader.nodes().front().properties;
             expect(properties.contains("LayerModel") &&
@@ -1086,19 +1088,19 @@ int main(int argc, char **argv) {
     }
 
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "AttenuatingMedium";
         auto &node = net.add_node("Medium", "open_pbr_surface");
         node.inputs["transmission_weight"].value = 1.f;
         node.inputs["specular_ior"].value = 1.01f;
         node.inputs["specular_roughness"].value = 0.f;
-        net.surface_output = UsdShaderConnection{"Medium", "out"};
+        net.surface_output = usd_graph::Connection{"Medium", "out"};
         const auto medium = [&](float depth, Vec3f t, Vec3f scatter, bool thin = false) {
             node.inputs["transmission_depth"].value = depth;
             node.inputs["transmission_color"].value = t;
             node.inputs["transmission_scatter"].value = scatter;
             node.inputs["geometry_thin_walled"].value = thin;
-            const auto result = usd_fe.lower(net);
+            const auto result = usd_builder.build(net);
             expect(result.ok(), "OpenPBR homogeneous medium failed to lower");
             return *result.material;
         };
@@ -1148,7 +1150,7 @@ int main(int argc, char **argv) {
 
     // 2. MaterialX / OpenPBR dispersive glass under "xyz3"
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "OpenPbrDispersiveGlass";
         auto &opbr = net.add_node("OpenPBR", "ND_open_pbr_surface_surfaceshader");
         opbr.inputs["transmission_weight"].value = 1.0f;
@@ -1156,9 +1158,9 @@ int main(int argc, char **argv) {
         opbr.inputs["specular_ior"].value = 1.54f;
         opbr.inputs["specular_roughness"].value = 0.02f;
         opbr.inputs["transmission_dispersion_abbe_number"].value = 22.0f;
-        net.surface_output = UsdShaderConnection{"OpenPBR", "out"};
+        net.surface_output = usd_graph::Connection{"OpenPBR", "out"};
 
-        const auto lowered = usd_fe.lower(net);
+        const auto lowered = usd_builder.build(net);
         expect(lowered.ok() && lowered.material->dispersion_abbe == 22.0f,
                "OpenPBR dispersive glass lowering failed");
 
@@ -1259,46 +1261,46 @@ int main(int argc, char **argv) {
 
     // 4. Moana RenderMan Pxr* shader network lowering + render verification
     {
-        UsdShaderNetwork net;
+        usd_graph::Network net;
         net.material_name = "MoanaPalmFrond";
         net.material_inputs["baseColor"].value = Vec3f{0.28f, 0.52f, 0.16f};
         net.material_inputs["roughness"].value = 0.4f;
         net.material_inputs["specularTint"].value = 0.0f;
         net.material_inputs["diffuseTransmission"].value = 0.3f;
-        net.material_inputs["surfaceMap"].value = UsdShaderAsset{"frond.ptx"};
+        net.material_inputs["surfaceMap"].value = usd_graph::Asset{"frond.ptx"};
 
         auto &cc = net.add_node("CC", "PxrColorCorrect");
         cc.inputs["gamma"].value = Vec3f{0.45454547f, 0.45454547f, 0.45454547f};
-        cc.inputs["inputRGB"].connection = UsdShaderConnection{"__material__", "baseColor"};
+        cc.inputs["inputRGB"].connection = usd_graph::Connection{"__material__", "baseColor"};
 
         auto &ptex = net.add_node("PtexTex", "PxrPtexture");
-        ptex.inputs["filename"].connection = UsdShaderConnection{"__material__", "surfaceMap"};
+        ptex.inputs["filename"].connection = usd_graph::Connection{"__material__", "surfaceMap"};
 
         auto &blend = net.add_node("Blend", "PxrBlend");
         blend.inputs["operation"].value = std::int64_t{19};
-        blend.inputs["bottomRGB"].connection = UsdShaderConnection{"CC", "resultRGB"};
-        blend.inputs["topRGB"].connection = UsdShaderConnection{"PtexTex", "resultRGB"};
+        blend.inputs["bottomRGB"].connection = usd_graph::Connection{"CC", "resultRGB"};
+        blend.inputs["topRGB"].connection = usd_graph::Connection{"PtexTex", "resultRGB"};
         blend.inputs["topA"].value = 0.2f;
 
         auto &tf3 = net.add_node("TF3", "PxrToFloat3");
-        tf3.inputs["inputR"].connection = UsdShaderConnection{"Blend", "resultR"};
-        tf3.inputs["inputG"].connection = UsdShaderConnection{"Blend", "resultG"};
-        tf3.inputs["inputB"].connection = UsdShaderConnection{"Blend", "resultB"};
+        tf3.inputs["inputR"].connection = usd_graph::Connection{"Blend", "resultR"};
+        tf3.inputs["inputG"].connection = usd_graph::Connection{"Blend", "resultG"};
+        tf3.inputs["inputB"].connection = usd_graph::Connection{"Blend", "resultB"};
 
         auto &bump = net.add_node("Bump", "PxrBump");
-        bump.inputs["inputBump"].connection = UsdShaderConnection{"PtexTex", "resultR"};
+        bump.inputs["inputBump"].connection = usd_graph::Connection{"PtexTex", "resultR"};
         bump.inputs["scale"].value = 0.5f;
 
         auto &bsdf = net.add_node("Bsdf", "PxrDisneyBsdf");
-        bsdf.inputs["baseColor"].connection = UsdShaderConnection{"TF3", "resultRGB"};
-        bsdf.inputs["roughness"].connection = UsdShaderConnection{"__material__", "roughness"};
-        bsdf.inputs["specularTint"].connection = UsdShaderConnection{"__material__", "specularTint"};
-        bsdf.inputs["anisotropic"].connection = UsdShaderConnection{"__material__", "unauthored"};
-        bsdf.inputs["diffTrans"].connection = UsdShaderConnection{"__material__", "diffuseTransmission"};
-        bsdf.inputs["bumpNormal"].connection = UsdShaderConnection{"Bump", "resultN"};
-        net.surface_output = UsdShaderConnection{"Bsdf", "bxdf_out"};
+        bsdf.inputs["baseColor"].connection = usd_graph::Connection{"TF3", "resultRGB"};
+        bsdf.inputs["roughness"].connection = usd_graph::Connection{"__material__", "roughness"};
+        bsdf.inputs["specularTint"].connection = usd_graph::Connection{"__material__", "specularTint"};
+        bsdf.inputs["anisotropic"].connection = usd_graph::Connection{"__material__", "unauthored"};
+        bsdf.inputs["diffTrans"].connection = usd_graph::Connection{"__material__", "diffuseTransmission"};
+        bsdf.inputs["bumpNormal"].connection = usd_graph::Connection{"Bump", "resultN"};
+        net.surface_output = usd_graph::Connection{"Bsdf", "bxdf_out"};
 
-        const auto lowered = usd_fe.lower(net);
+        const auto lowered = usd_builder.build(net);
         expect(lowered.ok(), "Moana PxrDisneyBsdf + PxrColorCorrect + PxrBlend + PxrBump lowering failed");
         const auto st_moana = render_single_object_scene(
             renderer, *lowered.material, false, {0.1f, 0.1f, 0.1f}, true, "srgb");
@@ -1306,19 +1308,19 @@ int main(int argc, char **argv) {
                "Moana frond PxrDisneyBsdf render should remain greenish and sunlit");
         // Verify PxrDisneyBsdf sheen=1.0 on dark basalt uses subtle Burley scale without heavy washout.
         {
-            UsdShaderNetwork rock_no_sheen;
+            usd_graph::Network rock_no_sheen;
             rock_no_sheen.material_name = "LavaRockNoSheen";
             auto &b0 = rock_no_sheen.add_node("B", "PxrDisneyBsdf");
             b0.inputs["baseColor"].value = Vec3f{0.07f, 0.054f, 0.049f};
             b0.inputs["roughness"].value = 0.65f;
             b0.inputs["sheen"].value = 0.0f;
-            rock_no_sheen.surface_output = UsdShaderConnection{"B", "bxdf_out"};
-            const auto r0 = usd_fe.lower(rock_no_sheen);
+            rock_no_sheen.surface_output = usd_graph::Connection{"B", "bxdf_out"};
+            const auto r0 = usd_builder.build(rock_no_sheen);
             expect(r0.ok(), "LavaRockNoSheen lowering failed");
-            UsdShaderNetwork rock_sheen = rock_no_sheen;
+            usd_graph::Network rock_sheen = rock_no_sheen;
             rock_sheen.material_name = "LavaRockSheen1";
             rock_sheen.find_node("B")->inputs["sheen"].value = 1.0f;
-            const auto r1 = usd_fe.lower(rock_sheen);
+            const auto r1 = usd_builder.build(rock_sheen);
             expect(r1.ok(), "LavaRockSheen1 lowering failed");
             const auto st0 = render_single_object_scene(
                 renderer, *r0.material, false, {0.35f, 0.35f, 0.35f}, false, "srgb");
@@ -1333,22 +1335,22 @@ int main(int argc, char **argv) {
 
     // 5. PxrSurface (osOcean water) & PxrVolume
     {
-        UsdShaderNetwork water;
+        usd_graph::Network water;
         water.material_name = "OceanWater";
         auto &cc_dt = water.add_node("CC_dt", "PxrColorCorrect");
         cc_dt.inputs["gamma"].value = Vec3f{0.45454547f, 0.45454547f, 0.45454547f};
         cc_dt.inputs["inputRGB"].value = Vec3f{0.37f, 0.9f, 0.64f};
         auto &surf = water.add_node("Water", "PxrSurface");
         surf.inputs["diffuseGain"].value = 0.0f;
-        surf.inputs["diffuseTransmitColor"].connection = UsdShaderConnection{"CC_dt", "resultRGB"};
+        surf.inputs["diffuseTransmitColor"].connection = usd_graph::Connection{"CC_dt", "resultRGB"};
         surf.inputs["diffuseDoubleSided"].value = 1.0f;
         surf.inputs["diffuseTransmitGain"].value = 0.4f;
         surf.inputs["glassIor"].value = 1.33f;
         surf.inputs["glassRoughness"].value = 0.001f;
         surf.inputs["reflectionGain"].value = 1.0f;
         surf.inputs["refractionGain"].value = 1.0f;
-        water.surface_output = UsdShaderConnection{"Water", "bxdf_out"};
-        const auto w_res = usd_fe.lower(water);
+        water.surface_output = usd_graph::Connection{"Water", "bxdf_out"};
+        const auto w_res = usd_builder.build(water);
         expect(w_res.ok(), "PxrSurface water lowering failed");
         bool white_glass = false, translucent = false, fresnel = false, sum = false;
         for (const auto &n : w_res.material->shader.nodes()) {
@@ -1376,11 +1378,11 @@ int main(int argc, char **argv) {
         }
         expect(white_glass && translucent && fresnel && sum,
                "PxrSurface ocean water must pair glass with Fresnel-gated translucent_bsdf");
-        UsdShaderNetwork sheet = water;
+        usd_graph::Network sheet = water;
         sheet.material_name = "NonRefractiveDoubleSidedSheet";
         sheet.find_node("Water")->inputs["reflectionGain"].value = 0.0f;
         sheet.find_node("Water")->inputs["refractionGain"].value = 0.0f;
-        const auto sheet_res = usd_fe.lower(sheet);
+        const auto sheet_res = usd_builder.build(sheet);
         expect(sheet_res.ok(), "Non-refractive double-sided PxrSurface lowering failed");
         bool sheet_has_translucent = false;
         for (const auto &n : sheet_res.material->shader.nodes()) {
@@ -1389,7 +1391,7 @@ int main(int argc, char **argv) {
         expect(sheet_has_translucent, "Non-refractive double-sided PxrSurface must retain translucent_bsdf");
         auto single = water;
         single.find_node("Water")->inputs.erase("diffuseDoubleSided");
-        const auto s_res = usd_fe.lower(single);
+        const auto s_res = usd_builder.build(single);
         expect(s_res.ok(), "Single-sided PxrSurface lowering failed");
         for (const auto &n : s_res.material->shader.nodes()) {
             expect(n.type != node_type::translucent_bsdf,
@@ -1400,9 +1402,9 @@ int main(int argc, char **argv) {
         expect(st_water.mean_lum() > 0.02 && st_water.mean_g > st_water.mean_r * 1.08,
                "PxrSurface ocean water must tint emerald under neutral light");
 
-        UsdShaderNetwork water_pure = water;
+        usd_graph::Network water_pure = water;
         water_pure.find_node("Water")->inputs["diffuseTransmitGain"].value = 0.0f;
-        const auto w_pure_res = usd_fe.lower(water_pure);
+        const auto w_pure_res = usd_builder.build(water_pure);
         expect(w_pure_res.ok(), "PxrSurface pure refractive water lowering failed");
         for (const auto &n : w_pure_res.material->shader.nodes()) {
             expect(n.type != node_type::translucent_bsdf,
@@ -1416,26 +1418,26 @@ int main(int argc, char **argv) {
         // Verify PxrPtexture(linearize=0) resolves as Non-Color (no double gamma when paired with PxrColorCorrect),
         // while HwPtexTexture_1 honors sRGB default and sourceColorSpace=raw override.
         {
-            UsdShaderNetwork ptex_net;
+            usd_graph::Network ptex_net;
             ptex_net.material_name = "PtexColorSpaceCheck";
             auto &ptx = ptex_net.add_node("Ptx", "PxrPtexture");
-            ptx.inputs["filename"].value = UsdShaderAsset{"surface.ptx"};
+            ptx.inputs["filename"].value = usd_graph::Asset{"surface.ptx"};
             ptx.inputs["linearize"].value = std::int64_t{0};
             auto &cc = ptex_net.add_node("CC", "PxrColorCorrect");
             cc.inputs["gamma"].value = Vec3f{0.45454547f, 0.45454547f, 0.45454547f};
-            cc.inputs["inputRGB"].connection = UsdShaderConnection{"Ptx", "resultRGB"};
+            cc.inputs["inputRGB"].connection = usd_graph::Connection{"Ptx", "resultRGB"};
             auto &bsdf = ptex_net.add_node("Bsdf", "PxrDisneyBsdf");
-            bsdf.inputs["baseColor"].connection = UsdShaderConnection{"CC", "resultRGB"};
-            ptex_net.surface_output = UsdShaderConnection{"Bsdf", "bxdf_out"};
+            bsdf.inputs["baseColor"].connection = usd_graph::Connection{"CC", "resultRGB"};
+            ptex_net.surface_output = usd_graph::Connection{"Bsdf", "bxdf_out"};
 
             ImageColorSpace got_pxr_cs = ImageColorSpace::srgb;
-            const auto res_pxr = usd_fe.lower(
+            const auto res_pxr = usd_builder.build(
                 ptex_net,
                 [&](std::string_view, ImageColorSpace cs) -> std::optional<ImageId> {
                     got_pxr_cs = cs;
                     return ImageId{1u};
                 },
-                UsdMaterialLowerOptions{.enable_ptex_textures = true});
+                usd_graph::BuildOptions{.enable_ptex_textures = true});
             expect(res_pxr.ok(), "PxrPtexture enabled lowering failed");
             expect(got_pxr_cs == ImageColorSpace::data,
                    "PxrPtexture(linearize=0) must resolve ImageColorSpace::data (Non-Color)");
@@ -1453,50 +1455,50 @@ int main(int argc, char **argv) {
             }
             expect(checked_tex_cs, "Missing image_texture node for PxrPtexture");
 
-            UsdShaderNetwork hw_net;
+            usd_graph::Network hw_net;
             hw_net.material_name = "HwPtexColorSpaceCheck";
             auto &hw = hw_net.add_node("HwPtx", "HwPtexTexture_1");
-            hw.inputs["filename"].value = UsdShaderAsset{"surface.ptx"};
+            hw.inputs["filename"].value = usd_graph::Asset{"surface.ptx"};
             auto &ps = hw_net.add_node("Prev", "UsdPreviewSurface");
-            ps.inputs["diffuseColor"].connection = UsdShaderConnection{"HwPtx", "rgb"};
-            hw_net.surface_output = UsdShaderConnection{"Prev", "surface"};
+            ps.inputs["diffuseColor"].connection = usd_graph::Connection{"HwPtx", "rgb"};
+            hw_net.surface_output = usd_graph::Connection{"Prev", "surface"};
             ImageColorSpace got_hw_cs = ImageColorSpace::data;
-            const auto res_hw = usd_fe.lower(
+            const auto res_hw = usd_builder.build(
                 hw_net,
                 [&](std::string_view, ImageColorSpace cs) -> std::optional<ImageId> {
                     got_hw_cs = cs;
                     return ImageId{2u};
                 },
-                UsdMaterialLowerOptions{.enable_ptex_textures = true});
+                usd_graph::BuildOptions{.enable_ptex_textures = true});
             expect(res_hw.ok() && got_hw_cs == ImageColorSpace::srgb,
                    "HwPtexTexture_1 default must resolve ImageColorSpace::srgb");
 
             hw_net.find_node("HwPtx")->inputs["sourceColorSpace"].value = std::string{"raw"};
             ImageColorSpace got_hw_raw_cs = ImageColorSpace::srgb;
-            const auto res_hw_raw = usd_fe.lower(
+            const auto res_hw_raw = usd_builder.build(
                 hw_net,
                 [&](std::string_view, ImageColorSpace cs) -> std::optional<ImageId> {
                     got_hw_raw_cs = cs;
                     return ImageId{3u};
                 },
-                UsdMaterialLowerOptions{.enable_ptex_textures = true});
+                usd_graph::BuildOptions{.enable_ptex_textures = true});
             expect(res_hw_raw.ok() && got_hw_raw_cs == ImageColorSpace::data,
                    "HwPtexTexture_1 with sourceColorSpace=raw must resolve ImageColorSpace::data");
         }
 
-        UsdShaderNetwork vol;
+        usd_graph::Network vol;
         vol.material_name = "DeepWaterVol";
         auto &pv = vol.add_node("Vol", "PxrVolume");
         pv.inputs["diffuseColor"].value = Vec3f{0.2f, 0.6f, 0.5f};
         pv.inputs["densityFloatPrimVar"].value = std::string{"density"};
         pv.inputs["densityFloat"].value = 2.0f;
-        vol.surface_output = UsdShaderConnection{"Vol", "bxdf_out"};
-        const auto v_res = usd_fe.lower(vol);
+        vol.surface_output = usd_graph::Connection{"Vol", "bxdf_out"};
+        const auto v_res = usd_builder.build(vol);
         expect(v_res.ok() && v_res.material->shader.root(ShaderDomain::volume).has_value(),
                "PxrVolume lowering failed to produce volume root");
         const auto check_density = [&](const std::string &field, float expected) {
-            const auto result = usd_fe.lower(
-                vol, {}, UsdMaterialLowerOptions{.meters_per_unit = 0.25f});
+            const auto result = usd_builder.build(
+                vol, {}, usd_graph::BuildOptions{.meters_per_unit = 0.25f});
             expect(result.ok(), "PxrVolume density translation failed");
             const auto &graph = result.material->shader;
             const auto *node = graph.find(graph.root(ShaderDomain::volume).value().node);
@@ -1516,14 +1518,14 @@ int main(int argc, char **argv) {
         std::cout << "[PASS] Moana PxrSurface, PxrPtexture ColorSpace & PxrVolume (" << backend << ")\n";
 
         {
-            UsdShaderNetwork omni_black;
+            usd_graph::Network omni_black;
             omni_black.material_name = "PaperBlackEm";
             auto &ob = omni_black.add_node("Shader", "OmniPBR");
             ob.inputs["enable_emission"].value = true;
             ob.inputs["emissive_color"].value = Vec3f{0.0f, 0.0f, 0.0f};
             ob.inputs["emissive_intensity"].value = 3250.0f;
-            omni_black.surface_output = UsdShaderConnection{"Shader", "out"};
-            const auto black_res = usd_fe.lower(omni_black);
+            omni_black.surface_output = usd_graph::Connection{"Shader", "out"};
+            const auto black_res = usd_builder.build(omni_black);
             expect(black_res.ok(), "OmniPBR constant-black emission lowering failed");
             const auto *black_pbr = black_res.material->shader.find(
                 black_res.material->shader.root(ShaderDomain::surface).value().node);
@@ -1534,12 +1536,12 @@ int main(int argc, char **argv) {
 
             // Cross-checked with the MDL SDK CPU baker and both Kit 106
             // and 110 OmniPBR. Compare before the closure squares roughness.
-            UsdShaderNetwork omni;
+            usd_graph::Network omni;
             omni.material_name = "PbrParameters";
             auto &ot = omni.add_node("Shader", "OmniPBR");
-            omni.surface_output = UsdShaderConnection{"Shader", "out"};
+            omni.surface_output = usd_graph::Connection{"Shader", "out"};
             auto lower_omni = [&]() {
-                auto result = usd_fe.lower(omni, [](std::string_view, ImageColorSpace) {
+                auto result = usd_builder.build(omni, [](std::string_view, ImageColorSpace) {
                     return ImageId{7u};
                 });
                 expect(result.ok(), "OmniPBR parameter lowering failed");
@@ -1590,7 +1592,7 @@ int main(int argc, char **argv) {
             const auto mix = lower_omni();
             expect(source(mix, "Roughness")->type == node_type::mix_float &&
                        scalar(mix, "Metallic") == .25f, "OmniPBR default texture influence");
-            const auto missing = usd_fe.lower(omni, [](std::string_view, ImageColorSpace) {
+            const auto missing = usd_builder.build(omni, [](std::string_view, ImageColorSpace) {
                 return std::optional<ImageId>{};
             });
             expect(!missing.ok(), "an unresolved file must not silently become an empty handle");
@@ -1626,12 +1628,12 @@ int main(int argc, char **argv) {
             }
             std::cout << "[PASS] OmniPBR emission, roughness and opacity (" << backend << ")\n";
 
-            UsdShaderNetwork glass;
+            usd_graph::Network glass;
             glass.material_name = "GlassParameters";
             auto &gs = glass.add_node("Dielectric", "OmniGlass_Opacity");
-            glass.surface_output = UsdShaderConnection{"Dielectric", "out"};
+            glass.surface_output = usd_graph::Connection{"Dielectric", "out"};
             const auto glass_mat = [&]() {
-                auto res = usd_fe.lower(glass, [](std::string_view, ImageColorSpace) {
+                auto res = usd_builder.build(glass, [](std::string_view, ImageColorSpace) {
                     return ImageId{19u};
                 });
                 expect(res.ok(), "OmniGlass lowering failed");
@@ -1680,14 +1682,14 @@ int main(int argc, char **argv) {
                    "enabled OmniGlass cutout must honor its channel selection");
             std::cout << "[PASS] OmniGlass surface, volume and opacity (" << backend << ")\n";
 
-            UsdShaderNetwork fiber;
+            usd_graph::Network fiber;
             fiber.material_name = "TwoSided";
             auto &os = fiber.add_node("Fabric", "OmniSurface");
-            fiber.surface_output = UsdShaderConnection{"Fabric", "out"};
+            fiber.surface_output = usd_graph::Connection{"Fabric", "out"};
             const auto fabric = [&]() {
-                auto res = usd_fe.lower(fiber, [](std::string_view, ImageColorSpace) {
+                auto res = usd_builder.build(fiber, [](std::string_view, ImageColorSpace) {
                     return ImageId{23u};
-                }, UsdMaterialLowerOptions{.meters_per_unit = .01f});
+                }, usd_graph::BuildOptions{.meters_per_unit = .01f});
                 expect(res.ok(), "OmniSurface lowering failed");
                 return std::move(*res.material);
             };
@@ -1741,13 +1743,13 @@ int main(int argc, char **argv) {
                    "disabled diffuse transmission should not evaluate the mask");
             std::cout << "[PASS] OmniSurface thin/solid, image channels and normals (" << backend << ")\n";
 
-            UsdShaderNetwork dome_net;
+            usd_graph::Network dome_net;
             dome_net.material_name = "SkydomeBackdrop";
             auto &dp = dome_net.add_node("Shader", "OmniProject_Environment");
             dp.inputs["skydome_color_tint"].value = Vec3f{0.5f, 0.7f, 1.0f};
             dp.inputs["exposure"].value = 9.0f;
-            dome_net.surface_output = UsdShaderConnection{"Shader", "out"};
-            const auto dome_res = usd_fe.lower(dome_net);
+            dome_net.surface_output = usd_graph::Connection{"Shader", "out"};
+            const auto dome_res = usd_builder.build(dome_net);
             expect(dome_res.ok() &&
                        dome_res.material->emission_sampling == EmissionSampling::none,
                    "OmniProject_Environment must set EmissionSampling::none");

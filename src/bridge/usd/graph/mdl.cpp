@@ -1,8 +1,8 @@
-#include "usd_material_lowering.h"
+#include "context.h"
 
-namespace psycles::compiler::usd_lowering {
+namespace psycles::adapter::usd::graph::detail {
 
-void UsdLoweringContext::bind_omni_normal(const UsdShaderNode &node, OutputRef uv, NodeId pbr,
+void BuildContext::bind_omni_normal(const Node &node, OutputRef uv, NodeId pbr,
                       bool with_detail) {
     const auto base_param = with_detail ? "normalmap_texture" : "normal_map_texture";
     const auto strength_param = with_detail ? "bump_factor" : "normal_map_strength";
@@ -81,7 +81,7 @@ void UsdLoweringContext::bind_omni_normal(const UsdShaderNode &node, OutputRef u
     static_cast<void>(graph.set_input(map, "Strength", SocketValue::floating(1.f)));
 }
 
-NodeId UsdLoweringContext::bind_tangent_normal(const UsdShaderNode &node, OutputRef encoded, NodeId pbr,
+NodeId BuildContext::bind_tangent_normal(const Node &node, OutputRef encoded, NodeId pbr,
                            bool flip_v) {
     // A common V reflection commutes with the rotation above. Apply it
     // once through the normal node instead of expanding channel math.
@@ -100,7 +100,7 @@ NodeId UsdLoweringContext::bind_tangent_normal(const UsdShaderNode &node, Output
     return map;
 }
 
-void UsdLoweringContext::bind_omni_surface_normal(const UsdShaderNode &node, OutputRef uv, NodeId pbr) {
+void BuildContext::bind_omni_surface_normal(const Node &node, OutputRef uv, NodeId pbr) {
     const auto gain = resolved_constant_float(node, {"geometry_normal_strength"}).value_or(1.f);
     if (gain == 0.f) return;
     const auto tex = lower_mdl_texture(node, "geometry_normal_image", ImageColorSpace::data, uv);
@@ -126,13 +126,13 @@ void UsdLoweringContext::bind_omni_surface_normal(const UsdShaderNode &node, Out
     static_cast<void>(graph.set_input(map, "Strength", SocketValue::floating(1.f)));
 }
 
-[[nodiscard]] bool UsdLoweringContext::mdl_switch(const UsdShaderNode &node, std::string_view name,
+[[nodiscard]] bool BuildContext::mdl_switch(const Node &node, std::string_view name,
                               bool fallback) const {
     const auto *input = resolve_direct_material_input(find_input(node, name));
     return input && input->value ? value_as_bool(*input->value).value_or(fallback) : fallback;
 }
 
-[[nodiscard]] OutputRef UsdLoweringContext::mdl_mono(const UsdShaderNode &node, NodeId image,
+[[nodiscard]] OutputRef BuildContext::mdl_mono(const Node &node, NodeId image,
                                  std::string_view parameter, int default_mode) {
     const auto name = to_lower(resolved_asset_path(node, {parameter}).value_or(""));
     const auto mode = resolved_constant_int(node, {parameter}).value_or(
@@ -155,7 +155,7 @@ void UsdLoweringContext::bind_omni_surface_normal(const UsdShaderNode &node, Out
     return dot;
 }
 
-void UsdLoweringContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, float constant,
+void BuildContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, float constant,
                      float threshold) {
     if (alpha) {
         if (threshold != 0.f) {
@@ -170,7 +170,7 @@ void UsdLoweringContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> al
     }
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_omni_pbr(const UsdShaderNode &node) {
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_omni_pbr(const Node &node) {
     const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
     const OutputRef uv_vec = build_mdl_uv(node);
 
@@ -352,8 +352,8 @@ void UsdLoweringContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> al
     return OutputRef{.node = pbr, .socket = "Closure"};
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_omni_glass(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_omni_glass(
+    const Node &node,
     bool opacity_variant) {
     const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
     const OutputRef uv_vec = build_mdl_uv(node);
@@ -427,8 +427,8 @@ void UsdLoweringContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> al
     return OutputRef{.node = pbr, .socket = "Closure"};
 }
 
-[[nodiscard]] UsdLoweringContext::ScalarSocket UsdLoweringContext::scalar_socket(
-    const UsdShaderNode &node, std::string_view name, float fallback) {
+[[nodiscard]] BuildContext::ScalarSocket BuildContext::scalar_socket(
+    const Node &node, std::string_view name, float fallback) {
     const auto *in = resolve_direct_material_input(find_input(node, name));
     if (in && in->connection) {
         if (const auto out = lower_connection(*in->connection, ImageColorSpace::data)) {
@@ -439,7 +439,7 @@ void UsdLoweringContext::bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> al
     return {resolved_constant_float(node, {name}).value_or(fallback)};
 }
 
-void UsdLoweringContext::bind_scalar(NodeId id, std::string_view socket, const ScalarSocket &x) {
+void BuildContext::bind_scalar(NodeId id, std::string_view socket, const ScalarSocket &x) {
     if (x.link) {
         static_cast<void>(graph.connect(*x.link, id, std::string{socket}));
     } else {
@@ -448,7 +448,7 @@ void UsdLoweringContext::bind_scalar(NodeId id, std::string_view socket, const S
     }
 }
 
-[[nodiscard]] UsdLoweringContext::ScalarSocket UsdLoweringContext::omni_surface_scalar(const UsdShaderNode &node,
+[[nodiscard]] BuildContext::ScalarSocket BuildContext::omni_surface_scalar(const Node &node,
                                                 std::string_view parameter, float fallback,
                                                 OutputRef uv) {
     const auto image = std::string{parameter} + "_image";
@@ -470,7 +470,7 @@ void UsdLoweringContext::bind_scalar(NodeId id, std::string_view socket, const S
     return {0.f, mdl_mono(node, *tex, {}, mode == 6 ? 2 : mode == 7 ? 1 : 0)};
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_omni_surface(const UsdShaderNode &node) {
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_omni_surface(const Node &node) {
     const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
     const auto uv = build_mdl_uv(node);
     const auto scalar = [&](std::string_view name, float fallback, float scale = 1.f) {
@@ -578,7 +578,7 @@ void UsdLoweringContext::bind_scalar(NodeId id, std::string_view socket, const S
     return OutputRef{.node = pbr, .socket = "Closure"};
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_omni_project_environment(const UsdShaderNode &node) {
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_omni_project_environment(const Node &node) {
     const auto geom = graph.add_node(node_type::geometry, unique_name(node.name + "_geom"));
     const float mpu = options.meters_per_unit > 0.0f ? options.meters_per_unit : 1.0f;
     const OutputRef geom_pos_v = convert_output(
@@ -681,4 +681,4 @@ void UsdLoweringContext::bind_scalar(NodeId id, std::string_view socket, const S
     return OutputRef{.node = em, .socket = "Closure"};
 }
 
-} // namespace psycles::compiler::usd_lowering
+} // namespace psycles::adapter::usd::graph::detail

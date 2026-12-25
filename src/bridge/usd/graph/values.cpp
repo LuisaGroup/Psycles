@@ -1,8 +1,8 @@
-#include "usd_material_lowering.h"
+#include "context.h"
 
-namespace psycles::compiler::usd_lowering {
+namespace psycles::adapter::usd::graph::detail {
 
-[[nodiscard]] OutputRef UsdLoweringContext::convert_world_direction(
+[[nodiscard]] OutputRef BuildContext::convert_world_direction(
     std::string_view tag, OutputRef vector, WorldFrame to) {
     if (!options.stage_y_up) {
         return vector;
@@ -25,7 +25,7 @@ namespace psycles::compiler::usd_lowering {
     return {.node = comb, .socket = "Vector"};
 }
 
-[[nodiscard]] OutputRef UsdLoweringContext::build_mdl_uv(const UsdShaderNode &node, bool detail) {
+[[nodiscard]] OutputRef BuildContext::build_mdl_uv(const Node &node, bool detail) {
     const int uv_idx = static_cast<int>(resolved_constant_int(node, {"uv_space_index"}).value_or(0));
     const OutputRef base_uv = emit_uv_vector(node.name, uv_idx);
     Vec2f trans{0.f, 0.f};
@@ -45,8 +45,8 @@ namespace psycles::compiler::usd_lowering {
     return apply_2d_uv_transform(node.name, base_uv, trans, scale, rot_deg);
 }
 
-[[nodiscard]] std::optional<NodeId> UsdLoweringContext::lower_mdl_texture(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<NodeId> BuildContext::lower_mdl_texture(
+    const Node &node,
     std::string_view param,
     ImageColorSpace default_cs,
     OutputRef uv_vec,
@@ -86,12 +86,12 @@ namespace psycles::compiler::usd_lowering {
     return tex;
 }
 
-[[nodiscard]] bool UsdLoweringContext::is_heighttonormal_id(std::string_view sid) noexcept {
+[[nodiscard]] bool BuildContext::is_heighttonormal_id(std::string_view sid) noexcept {
     return sid == "ND_heighttonormal" || sid == "ND_heighttonormal_vector3" ||
            sid == "heighttonormal";
 }
 
-[[nodiscard]] TypedOutput UsdLoweringContext::lower_mtlx_colorcorrect(const UsdShaderNode &node) {
+[[nodiscard]] TypedOutput BuildContext::lower_mtlx_colorcorrect(const Node &node) {
     TypedOutput cur = lower_color_value(
         node, {"in"}, {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
 
@@ -161,8 +161,8 @@ namespace psycles::compiler::usd_lowering {
     return cur;
 }
 
-[[nodiscard]] std::optional<TypedOutput> UsdLoweringContext::lower_mtlx_remap(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<TypedOutput> BuildContext::lower_mtlx_remap(
+    const Node &node,
     ImageColorSpace suggested_cs) {
     auto is_vec_input = [&](std::string_view name) {
         const auto *in = find_input(node, name);
@@ -217,7 +217,7 @@ namespace psycles::compiler::usd_lowering {
                           SocketType::color, node.name + "_c");
 }
 
-[[nodiscard]] TypedOutput UsdLoweringContext::lower_mtlx_ramp4(const UsdShaderNode &node) {
+[[nodiscard]] TypedOutput BuildContext::lower_mtlx_ramp4(const Node &node) {
     std::optional<TypedOutput> uv_src;
     if (const auto *tx = find_input(node, "texcoord"); tx != nullptr && tx->connection) {
         uv_src = lower_connection(*tx->connection, ImageColorSpace::data);
@@ -288,8 +288,8 @@ namespace psycles::compiler::usd_lowering {
     return {OutputRef{mfin, "Color"}, SocketType::color};
 }
 
-[[nodiscard]] std::optional<TypedOutput> UsdLoweringContext::lower_value_node(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<TypedOutput> BuildContext::lower_value_node(
+    const Node &node,
     std::string_view out_name,
     ImageColorSpace suggested_cs,
     PtexFallback fallback) {
@@ -807,10 +807,10 @@ namespace psycles::compiler::usd_lowering {
     return std::nullopt;
 }
 
-[[nodiscard]] const UsdShaderInput *UsdLoweringContext::resolve_direct_material_input(
-    const UsdShaderInput *in) const noexcept {
+[[nodiscard]] const Input *BuildContext::resolve_direct_material_input(
+    const Input *in) const noexcept {
     int guard = 0;
-    const UsdShaderInput *cur = in;
+    const Input *cur = in;
     while (cur != nullptr && cur->connection &&
            (cur->connection->node.empty() ||
             cur->connection->node == "__material__") &&
@@ -820,13 +820,13 @@ namespace psycles::compiler::usd_lowering {
     return cur;
 }
 
-[[nodiscard]] std::string UsdLoweringContext::uv_reader_name(const UsdShaderNode &reader) const {
+[[nodiscard]] std::string BuildContext::uv_reader_name(const Node &reader) const {
     const auto *var = resolve_direct_material_input(
         find_any_input(reader, {"varname", "geomprop"}));
     return var && var->value ? value_as_string(*var->value).value_or("") : std::string{};
 }
 
-void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *input) {
+void BuildContext::bind_tangent_uv(NodeId nmap, const Input *input) {
     for (std::size_t i = 0; i < network.nodes.size(); ++i) {
         input = resolve_direct_material_input(input);
         if (!input || !input->connection) return;
@@ -860,8 +860,8 @@ void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *inpu
     }
 }
 
-[[nodiscard]] std::optional<float> UsdLoweringContext::resolved_constant_float(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<float> BuildContext::resolved_constant_float(
+    const Node &node,
     std::initializer_list<std::string_view> names) const noexcept {
     const auto *in = find_any_input(node, names);
     const auto *resolved = resolve_direct_material_input(in);
@@ -871,8 +871,8 @@ void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *inpu
     return std::nullopt;
 }
 
-[[nodiscard]] std::optional<Vec3f> UsdLoweringContext::resolved_constant_vec3(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<Vec3f> BuildContext::resolved_constant_vec3(
+    const Node &node,
     std::initializer_list<std::string_view> names) const noexcept {
     const auto *in = find_any_input(node, names);
     const auto *resolved = resolve_direct_material_input(in);
@@ -882,8 +882,8 @@ void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *inpu
     return std::nullopt;
 }
 
-[[nodiscard]] std::optional<std::int64_t> UsdLoweringContext::resolved_constant_int(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<std::int64_t> BuildContext::resolved_constant_int(
+    const Node &node,
     std::initializer_list<std::string_view> names) const noexcept {
     const auto *in = find_any_input(node, names);
     const auto *resolved = resolve_direct_material_input(in);
@@ -893,8 +893,8 @@ void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *inpu
     return std::nullopt;
 }
 
-[[nodiscard]] bool UsdLoweringContext::has_resolvable_connection(
-    const UsdShaderNode &node,
+[[nodiscard]] bool BuildContext::has_resolvable_connection(
+    const Node &node,
     std::initializer_list<std::string_view> names) const noexcept {
     const auto *in = find_any_input(node, names);
     if (in == nullptr || !in->connection) return false;
@@ -907,8 +907,8 @@ void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *inpu
     return true;
 }
 
-[[nodiscard]] std::optional<std::string> UsdLoweringContext::resolved_asset_path(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<std::string> BuildContext::resolved_asset_path(
+    const Node &node,
     std::initializer_list<std::string_view> names) const {
     const auto *in = find_any_input(node, names);
     const auto *resolved = resolve_direct_material_input(in);
@@ -921,7 +921,7 @@ void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *inpu
     return std::nullopt;
 }
 
-[[nodiscard]] std::string UsdLoweringContext::color_channel(std::string_view out_name) {
+[[nodiscard]] std::string BuildContext::color_channel(std::string_view out_name) {
     const auto lo = to_lower(out_name);
     if (lo == "resultr" || lo == "r") return "R";
     if (lo == "resultg" || lo == "g") return "G";
@@ -929,7 +929,7 @@ void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *inpu
     return {};
 }
 
-[[nodiscard]] TypedOutput UsdLoweringContext::extract_channel_output(
+[[nodiscard]] TypedOutput BuildContext::extract_channel_output(
     NodeId src_node,
     std::string_view src_socket,
     std::string_view cache_key,
@@ -958,4 +958,4 @@ void UsdLoweringContext::bind_tangent_uv(NodeId nmap, const UsdShaderInput *inpu
         SocketType::color};
 }
 
-} // namespace psycles::compiler::usd_lowering
+} // namespace psycles::adapter::usd::graph::detail

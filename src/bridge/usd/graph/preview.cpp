@@ -1,9 +1,9 @@
-#include "usd_material_lowering.h"
+#include "context.h"
 
-namespace psycles::compiler::usd_lowering {
+namespace psycles::adapter::usd::graph::detail {
 
-[[nodiscard]] SocketType UsdLoweringContext::osl_output_type(
-    const UsdShaderNode &node,
+[[nodiscard]] SocketType BuildContext::osl_output_type(
+    const Node &node,
     std::string_view out_name) const noexcept {
     if (const auto *it = find_input(node, "OutputTypes");
         it != nullptr && it->value) {
@@ -32,8 +32,8 @@ namespace psycles::compiler::usd_lowering {
     return SocketType::color;
 }
 
-[[nodiscard]] std::optional<NodeId> UsdLoweringContext::add_osl_script_node(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<NodeId> BuildContext::add_osl_script_node(
+    const Node &node,
     bool as_surface_root) {
     const auto bytecode_in = find_any_input(node, {"bytecode", "Bytecode", "oso"});
     const std::string bytecode =
@@ -120,8 +120,8 @@ namespace psycles::compiler::usd_lowering {
     return osl;
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_preview_surface(
-    const UsdShaderNode &node) {
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_preview_surface(
+    const Node &node) {
     if (options.albedo_only_override || options.raw_ptex_only_override) {
         const auto em =
             graph.add_node(node_type::emission,
@@ -287,7 +287,7 @@ namespace psycles::compiler::usd_lowering {
     return OutputRef{.node = pbr, .socket = "Closure"};
 }
 
-[[nodiscard]] OutputRef UsdLoweringContext::reorient_normal(OutputRef base, OutputRef grain) {
+[[nodiscard]] OutputRef BuildContext::reorient_normal(OutputRef base, OutputRef grain) {
     // Reoriented normal mapping. Rotate the detail vector from +Z
     // onto the primary normal. Multiply through by (1 + base.z)
     // before normalizing to avoid a division at grazing angles.
@@ -309,4 +309,4 @@ namespace psycles::compiler::usd_lowering {
                                      std::nullopt, {});
 }
 
-} // namespace psycles::compiler::usd_lowering
+} // namespace psycles::adapter::usd::graph::detail

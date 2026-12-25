@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/bridge/usd/graph/builder.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/bridge/usd/import/space.h>
@@ -84,7 +84,7 @@ struct UsdLoadOptions {
     bool strict{false};
     scene::ImageColorSpace exr_color_space{scene::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
-    compiler::OpenPbrThinScattering open_pbr_thin_scattering{compiler::OpenPbrThinScattering::multi};
+    graph::OpenPbrThinScattering open_pbr_thin_scattering{graph::OpenPbrThinScattering::multi};
     // Display width / height including pixel aspect, independent of a crop.
     // When set, expand the aperture to retain the entire authored camera gate.
     std::optional<double> camera_fit_aspect;

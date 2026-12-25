@@ -20,6 +20,7 @@ directory shared by both trees unless the public column says otherwise.
 | `bridge/blender/import`, `bridge/blender/plugin` | Import and plugin entry points | JSON graph conversion and host lifecycle respectively |
 | `bridge/blender/addon/psycles` | Python extension under `src/` only | Blender registration, UI, scene sync, and in-memory export. Package the contents at the ZIP root. |
 | `bridge/blender/cycles` | Normalized Blender node graph adapter | Convert normalized inputs without a JSON dependency |
+| `bridge/usd/graph` | USD network builder | Convert Preview Surface, MaterialX, MDL and Pxr networks without opening a stage or loading the USD SDK |
 | `bridge/usd/import`, `bridge/usd/hydra` | Scene loader and optional delegate | Keep stage reading independent of imaging and the engine |
 | `bridge/pbrt`, `bridge/sms` | Loaders | Format conversion |
 | `bridge/capi` | `api.h` | Native sessions, viewport tasks and the `psycles_core.py` binding |
@@ -70,6 +71,13 @@ for a material described by parameters. The [surfaces](../src/compiler/graph/sur
 scene graphs. Private [texture](../src/compiler/graph/texture_builder.cpp)
 helpers own UV mapping, color spaces and environment coordinates. A dual world builds two background
 branches and selects the camera branch using the light path node.
+
+The [USD builder](../include/psycles/bridge/usd/graph/builder.h) resolves
+format-specific sockets, units and image references. Link it with
+`Psycles::usd_graph` to lower an in-memory network independently of stage I/O.
+The [bridge registry](../include/psycles/bridge/graph.h) creates a fresh set
+of direct and USD builders for each caller. Link `Psycles::graph_registry`
+only for discovery. A compiler-only target links neither adapter.
 
 An adapter with a complete graph can submit it directly. Keep source-specific
 names, socket coercion and unit conversions in the adapter. The Blender importer

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/bridge/usd/import/scene_loader.h>
-#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/bridge/usd/graph/network.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -18,7 +18,7 @@ namespace psycles::adapter::usd::stage_detail {
 
 struct MdlWrapperParsed {
     std::string shader_id;
-    std::map<std::string, compiler::UsdShaderInput, std::less<>> inputs;
+    std::map<std::string, graph::Input, std::less<>> inputs;
     bool ok{false};
 };
 
@@ -28,7 +28,7 @@ struct MaterialXDocument {
         std::string surface_node;
     };
     std::vector<SurfaceMatRec> surfacemats;
-    std::vector<compiler::UsdShaderNode> nodes;
+    std::vector<graph::Node> nodes;
     std::vector<std::string> unknown_ids;
     bool ok{false};
 };

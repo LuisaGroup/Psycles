@@ -147,7 +147,7 @@ struct UsdSceneSession::StageImport {
     std::unordered_set<std::string> dumped_material_keys;
     static auto format_socket_value(const SocketValue &sv) -> std::string;
     const DirectMaterialBuilder dmb{};
-    const UsdMaterialFrontend usd_mat_fe{};
+    const graph::MaterialBuilder material_builder{};
     static auto is_material_partition_eligible(const scene::MaterialDesc &mat) noexcept -> bool;
     std::unordered_map<std::uint64_t, bool> material_partition_eligible;
     std::unordered_set<std::uint64_t> volume_materials;
@@ -168,7 +168,7 @@ struct UsdSceneSession::StageImport {
     std::unordered_map<std::string, scene::MaterialId> material_cache;
     // One immutable graph per full material path within this composed stage.
     // Mesh inputs, bindings and the lowered material remain per occurrence.
-    std::unordered_map<std::string, UsdShaderNetwork> base_networks;
+    std::unordered_map<std::string, graph::Network> base_networks;
     std::unordered_map<std::string, bool> base_network_is_ri;
     std::unordered_map<std::string, PtexDisplacementSpec> material_disp_cache;
     std::unordered_map<std::string, bool> material_is_ri_cache;
@@ -193,12 +193,12 @@ struct UsdSceneSession::StageImport {
     // Read the composed stage in bounded batches. Only USD queries run on
     // workers. Binding caches, network publication, lowering, asset loading
     // and every ID assignment stay on the original traversal thread.
-    using MeshInputs = std::vector<std::pair<std::string, UsdShaderInput>>;
+    using MeshInputs = std::vector<std::pair<std::string, graph::Input>>;
 
     struct MaterialRead {
         pxr::UsdPrim prim;
         pxr::UsdShadeMaterial bound;
-        UsdShaderNetwork *graph{};
+        graph::Network *graph{};
         bool is_ri_surface{false};
         MeshInputs inputs;
         std::string signature;

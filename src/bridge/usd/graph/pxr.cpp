@@ -1,9 +1,9 @@
-#include "usd_material_lowering.h"
+#include "context.h"
 
-namespace psycles::compiler::usd_lowering {
+namespace psycles::adapter::usd::graph::detail {
 
-[[nodiscard]] std::optional<TypedOutput> UsdLoweringContext::lower_pxr_ptexture(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<TypedOutput> BuildContext::lower_pxr_ptexture(
+    const Node &node,
     std::string_view out_name,
     PtexFallback fallback) {
     const Vec3f missing =
@@ -100,8 +100,8 @@ namespace psycles::compiler::usd_lowering {
     return extract_channel_output(tex_id, "Color", node.name, out_name);
 }
 
-[[nodiscard]] std::optional<TypedOutput> UsdLoweringContext::lower_pxr_color_correct(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<TypedOutput> BuildContext::lower_pxr_color_correct(
+    const Node &node,
     std::string_view out_name,
     ImageColorSpace suggested_cs,
     PtexFallback fallback) {
@@ -170,8 +170,8 @@ namespace psycles::compiler::usd_lowering {
     return extract_channel_output(comb, "Color", node.name, out_name);
 }
 
-[[nodiscard]] std::optional<TypedOutput> UsdLoweringContext::lower_pxr_blend(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<TypedOutput> BuildContext::lower_pxr_blend(
+    const Node &node,
     std::string_view out_name,
     ImageColorSpace suggested_cs,
     PtexFallback fallback) {
@@ -206,8 +206,8 @@ namespace psycles::compiler::usd_lowering {
     return extract_channel_output(mix, "Color", node.name, out_name);
 }
 
-[[nodiscard]] std::optional<TypedOutput> UsdLoweringContext::lower_pxr_to_float3(
-    const UsdShaderNode &node,
+[[nodiscard]] std::optional<TypedOutput> BuildContext::lower_pxr_to_float3(
+    const Node &node,
     std::string_view out_name) {
     const auto comb = graph.add_node(
         node_type::combine_color, unique_name(node.name));
@@ -217,8 +217,8 @@ namespace psycles::compiler::usd_lowering {
     return extract_channel_output(comb, "Color", node.name, out_name);
 }
 
-[[nodiscard]] std::optional<TypedOutput> UsdLoweringContext::lower_pxr_bump(
-    const UsdShaderNode &node) {
+[[nodiscard]] std::optional<TypedOutput> BuildContext::lower_pxr_bump(
+    const Node &node) {
     const auto bump = graph.add_node(
         node_type::bump, unique_name(node.name));
     static_cast<void>(
@@ -278,8 +278,8 @@ namespace psycles::compiler::usd_lowering {
         SocketType::normal};
 }
 
-void UsdLoweringContext::bind_scalar_tinted_color(
-    const UsdShaderNode &node,
+void BuildContext::bind_scalar_tinted_color(
+    const Node &node,
     std::initializer_list<std::string_view> tint_names,
     std::initializer_list<std::string_view> base_names,
     NodeId target_node,
@@ -350,8 +350,8 @@ void UsdLoweringContext::bind_scalar_tinted_color(
         SocketValue::color({1.0f, 1.0f, 1.0f})));
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_pxr_disney_bsdf(
-    const UsdShaderNode &node) {
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_pxr_disney_bsdf(
+    const Node &node) {
     if (options.albedo_only_override || options.raw_ptex_only_override) {
         const auto em =
             graph.add_node(node_type::emission,
@@ -518,7 +518,7 @@ void UsdLoweringContext::bind_scalar_tinted_color(
     return OutputRef{.node = pbr, .socket = "Closure"};
 }
 
-void UsdLoweringContext::bind_pxr_lobe(const UsdShaderNode &node, std::string_view color,
+void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
                    std::string_view gain, NodeId target,
                    std::string_view socket, Vec3f base, float scale) {
     const auto v = resolved_constant_float(node, {gain});
@@ -535,8 +535,8 @@ void UsdLoweringContext::bind_pxr_lobe(const UsdShaderNode &node, std::string_vi
         OutputRef{.node = mul, .socket = "Color"}, target, std::string{socket}));
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_pxr_surface(
-    const UsdShaderNode &node) {
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_pxr_surface(
+    const Node &node) {
     if (options.albedo_only_override || options.raw_ptex_only_override) {
         const auto em =
             graph.add_node(node_type::emission,
@@ -858,8 +858,8 @@ void UsdLoweringContext::bind_pxr_lobe(const UsdShaderNode &node, std::string_vi
     return surf_out;
 }
 
-[[nodiscard]] std::optional<OutputRef> UsdLoweringContext::lower_pxr_volume(
-    const UsdShaderNode &node) {
+[[nodiscard]] std::optional<OutputRef> BuildContext::lower_pxr_volume(
+    const Node &node) {
     const auto vol = graph.add_node(node_type::principled_volume, node.name);
     bind_color_input(node, {"diffuseColor"}, vol, "Color",
                      {0.8f, 0.8f, 0.8f}, ImageColorSpace::data);
@@ -910,4 +910,4 @@ void UsdLoweringContext::bind_pxr_lobe(const UsdShaderNode &node, std::string_vi
     return OutputRef{.node = vol, .socket = "Volume"};
 }
 
-} // namespace psycles::compiler::usd_lowering
+} // namespace psycles::adapter::usd::graph::detail

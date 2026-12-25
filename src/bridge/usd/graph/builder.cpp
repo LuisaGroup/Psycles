@@ -1,65 +1,36 @@
-#include "usd_material_lowering.h"
+#include "context.h"
 
-namespace psycles::compiler {
+namespace psycles::adapter::usd::graph {
 
-UsdShaderNode *UsdShaderNetwork::find_node(std::string_view node_name) noexcept {
-    for (auto &node : nodes) {
-        if (node.name == node_name) {
-            return &node;
-        }
-    }
-    return nullptr;
+using namespace detail;
+
+compiler::ShaderFrontendResult MaterialBuilder::build(
+    const Network &network,
+    const ImageResolver &image_resolver) const {
+    return build(network, image_resolver, BuildOptions{});
 }
 
-const UsdShaderNode *UsdShaderNetwork::find_node(
-    std::string_view node_name) const noexcept {
-    for (const auto &node : nodes) {
-        if (node.name == node_name) {
-            return &node;
-        }
-    }
-    return nullptr;
-}
-
-UsdShaderNode &UsdShaderNetwork::add_node(
-    std::string name,
-    std::string shader_id) {
-    nodes.push_back(UsdShaderNode{
-        .name = std::move(name),
-        .shader_id = std::move(shader_id),
-        .inputs = {}});
-    return nodes.back();
-}
-
-using namespace usd_lowering;
-
-ShaderFrontendResult UsdMaterialFrontend::lower(
-    const UsdShaderNetwork &network,
-    const UsdImageResolver &image_resolver) const {
-    return lower(network, image_resolver, UsdMaterialLowerOptions{});
-}
-
-ShaderFrontendResult UsdMaterialFrontend::lower(
-    const UsdShaderNetwork &network,
-    const UsdImageResolver &image_resolver,
-    const UsdMaterialLowerOptions &options) const {
-    ShaderFrontendResult out;
+compiler::ShaderFrontendResult MaterialBuilder::build(
+    const Network &network,
+    const ImageResolver &image_resolver,
+    const BuildOptions &options) const {
+    compiler::ShaderFrontendResult out;
     if (!network.surface_output && !network.volume_output) {
-        out.diagnostics.push_back(ShaderFrontendDiagnostic{
+        out.diagnostics.push_back(compiler::ShaderFrontendDiagnostic{
             .message = "USD shader network has no surface_output or volume_output",
             .node_name = network.material_name,
             .input_name = "outputs:surface"});
         return out;
     }
 
-    UsdLoweringContext ctx{network, image_resolver, options};
+    BuildContext ctx{network, image_resolver, options};
     bool has_surface = false;
     bool has_volume = false;
 
     if (network.surface_output) {
         const auto *surf_node = network.find_node(network.surface_output->node);
         if (surf_node == nullptr) {
-            out.diagnostics.push_back(ShaderFrontendDiagnostic{
+            out.diagnostics.push_back(compiler::ShaderFrontendDiagnostic{
                 .message = "USD surface_output references missing node '" +
                            network.surface_output->node + "'",
                 .node_name = network.surface_output->node,
@@ -143,7 +114,7 @@ ShaderFrontendResult UsdMaterialFrontend::lower(
     material.shader = std::move(ctx.graph);
     material.dispersion_abbe = ctx.dispersion_abbe;
     material.emission_sampling = ctx.emission_sampling;
-    return validate_material_graph(std::move(material));
+    return compiler::validate_material_graph(std::move(material));
 }
 
-}// namespace psycles::compiler
+}// namespace psycles::adapter::usd::graph

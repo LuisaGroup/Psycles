@@ -2,6 +2,7 @@
 
 #include <psycles/scene/scene.h>
 
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -56,6 +57,10 @@ private:
     std::vector<Entry> _entries;
 
 public:
+    ShaderFrontendRegistry() = default;
+    explicit ShaderFrontendRegistry(
+        std::initializer_list<std::shared_ptr<const ShaderGraphFrontend>> builders);
+
     bool register_frontend(std::shared_ptr<const ShaderGraphFrontend> frontend);
 
     [[nodiscard]] std::shared_ptr<const ShaderGraphFrontend> find(
@@ -65,7 +70,5 @@ public:
 
     [[nodiscard]] std::vector<std::string> names() const;
 };
-
-[[nodiscard]] ShaderFrontendRegistry &default_shader_frontend_registry();
 
 }// namespace psycles::compiler

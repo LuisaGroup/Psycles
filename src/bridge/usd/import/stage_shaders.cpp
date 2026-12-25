@@ -182,9 +182,9 @@ namespace {
                         const std::string val_s = trim_ascii(entry.substr(colon + 1u));
                         if (key.empty() || val_s.empty()) return;
                         if (val_s == "true") {
-                            parsed.inputs.insert_or_assign(key, UsdShaderInput{.value = true});
+                            parsed.inputs.insert_or_assign(key, graph::Input{.value = true});
                         } else if (val_s == "false") {
-                            parsed.inputs.insert_or_assign(key, UsdShaderInput{.value = false});
+                            parsed.inputs.insert_or_assign(key, graph::Input{.value = false});
                         } else if (val_s.starts_with("texture_2d")) {
                             const auto q0 = val_s.find('"');
                             const auto q1 = (q0 != std::string::npos) ? val_s.find('"', q0 + 1u) : std::string::npos;
@@ -194,14 +194,14 @@ namespace {
                                 if (p.is_relative()) p = mdl_path.parent_path() / p;
                                 p = p.lexically_normal();
                                 if (!is_apple_double(p)) {
-                                    parsed.inputs.insert_or_assign(key, UsdShaderInput{
-                                        .value = UsdShaderAsset{.path = io::image_path_utf8(p)}});
+                                    parsed.inputs.insert_or_assign(key, graph::Input{
+                                        .value = graph::Asset{.path = io::image_path_utf8(p)}});
                                     if (val_s.find("gamma_srgb", q1) != std::string::npos) {
                                         parsed.inputs.insert_or_assign(
-                                            key + "__colorspace", UsdShaderInput{.value = std::string{"srgb"}});
+                                            key + "__colorspace", graph::Input{.value = std::string{"srgb"}});
                                     } else if (val_s.find("gamma_linear", q1) != std::string::npos) {
                                         parsed.inputs.insert_or_assign(
-                                            key + "__colorspace", UsdShaderInput{.value = std::string{"raw"}});
+                                            key + "__colorspace", graph::Input{.value = std::string{"raw"}});
                                     }
                                 }
                             }
@@ -224,10 +224,10 @@ namespace {
                                     s0 = cm + 1u;
                                 }
                                 if (is_v2 && !nums.empty()) {
-                                    parsed.inputs.insert_or_assign(key, UsdShaderInput{
+                                    parsed.inputs.insert_or_assign(key, graph::Input{
                                         .value = Vec2f{nums[0], nums.size() > 1u ? nums[1] : nums[0]}});
                                 } else if (!is_v2 && !nums.empty()) {
-                                    parsed.inputs.insert_or_assign(key, UsdShaderInput{
+                                    parsed.inputs.insert_or_assign(key, graph::Input{
                                         .value = Vec3f{nums[0],
                                                        nums.size() > 1u ? nums[1] : nums[0],
                                                        nums.size() > 2u ? nums[2] : nums[0]}});
@@ -243,12 +243,12 @@ namespace {
                                                      val_s.find('F') != std::string::npos;
                                 if (!has_dot) {
                                     parsed.inputs.insert_or_assign(
-                                        key, UsdShaderInput{.value = static_cast<std::int64_t>(f)});
+                                        key, graph::Input{.value = static_cast<std::int64_t>(f)});
                                 } else {
-                                    parsed.inputs.insert_or_assign(key, UsdShaderInput{.value = f});
+                                    parsed.inputs.insert_or_assign(key, graph::Input{.value = f});
                                 }
                             } else {
-                                parsed.inputs.insert_or_assign(key, UsdShaderInput{.value = val_s});
+                                parsed.inputs.insert_or_assign(key, graph::Input{.value = val_s});
                             }
                         }
                     };
@@ -296,7 +296,7 @@ namespace {
     return out;
 }
 
-[[nodiscard]] std::optional<UsdShaderValue> parse_mtlx_typed_value(
+[[nodiscard]] std::optional<graph::Value> parse_mtlx_typed_value(
     std::string_view type,
     std::string_view val_raw,
     const std::filesystem::path &mtlx_dir) {
@@ -307,7 +307,7 @@ namespace {
         if (p.is_relative()) p = mtlx_dir / p;
         p = p.lexically_normal();
         if (is_apple_double(p)) return std::nullopt;
-        return UsdShaderAsset{.path = io::image_path_utf8(p)};
+        return graph::Asset{.path = io::image_path_utf8(p)};
     }
     if (type == "string") return val;
     if (type == "boolean") return (val == "true" || val == "1");
@@ -397,7 +397,7 @@ namespace {
     ShaderAssets &assets,
     const std::filesystem::path &mtlx_path,
     std::string_view preferred_mat_name,
-    UsdShaderNetwork &net,
+    graph::Network &net,
     std::set<std::string> &unknown_shaders) {
     const auto *previous = assets.previous ? &assets.previous->material_x : nullptr;
     const auto *document = assets.current->material_x.get(
@@ -519,7 +519,7 @@ namespace {
                         rec.unknown_ids.push_back(sid);
                     }
                     if (!nname.empty()) {
-                        rec.nodes.push_back(UsdShaderNode{.name = nname, .shader_id = sid});
+                        rec.nodes.push_back(graph::Node{.name = nname, .shader_id = sid});
                         if (!self_closing) active_node = rec.nodes.size() - 1u;
                     }
                 }
@@ -533,16 +533,16 @@ namespace {
                         }
                     } else if (active_node && *active_node < rec.nodes.size()) {
                         auto &node = rec.nodes[*active_node];
-                        UsdShaderInput uin;
+                        graph::Input uin;
                         const auto tit = attrs.find("type");
                         const std::string itype = tit != attrs.end() ? tit->second : "string";
                         if (const auto nref = attrs.find("nodename"); nref != attrs.end()) {
                             const auto oit = attrs.find("output");
-                            uin.connection = UsdShaderConnection{
+                            uin.connection = graph::Connection{
                                 .node = nref->second,
                                 .output = oit != attrs.end() ? oit->second : "out"};
                         } else if (const auto iref = attrs.find("interfacename"); iref != attrs.end()) {
-                            uin.connection = UsdShaderConnection{
+                            uin.connection = graph::Connection{
                                 .node = "__material__",
                                 .output = iref->second};
                         } else if (const auto vit = attrs.find("value"); vit != attrs.end()) {
@@ -552,7 +552,7 @@ namespace {
                         if (init->second == "file") {
                             if (const auto cit = attrs.find("colorspace"); cit != attrs.end()) {
                                 node.inputs.insert_or_assign(
-                                    "colorspace", UsdShaderInput{.value = cit->second});
+                                    "colorspace", graph::Input{.value = cit->second});
                             }
                         }
                     }
@@ -585,7 +585,7 @@ namespace {
     for (auto node : rec.nodes) {
         net.nodes.push_back(std::move(node));
     }
-    net.surface_output = UsdShaderConnection{.node = chosen_surface, .output = "out"};
+    net.surface_output = graph::Connection{.node = chosen_surface, .output = "out"};
     return true;
 }
 
@@ -596,7 +596,7 @@ namespace {
 } // namespace
 
 [[nodiscard]] bool recover_empty_preview_inputs(
-    UsdShaderNetwork &net,
+    graph::Network &net,
     const pxr::UsdStageRefPtr &stage,
     const UsdSample &sample,
     std::vector<std::string> &diagnostics) {
@@ -631,7 +631,7 @@ namespace {
     const pxr::UsdShadeMaterial &mat,
     const pxr::UsdPrim *mesh_prim,
     const std::filesystem::path &stage_dir,
-    UsdShaderNetwork &net,
+    graph::Network &net,
     std::string &override_sig,
     std::set<std::string> &unknown_shaders,
     UsdLoadProfile &profile,
@@ -658,7 +658,7 @@ namespace {
     auto resolve_source = [&](pxr::UsdShadeConnectableAPI src,
                               pxr::TfToken src_name,
                               pxr::UsdShadeAttributeType src_type,
-                              std::optional<UsdShaderValue> *fallback_val = nullptr)
+                              std::optional<graph::Value> *fallback_val = nullptr)
         -> std::optional<std::pair<pxr::UsdShadeConnectableAPI, pxr::TfToken>> {
         int guard = 0;
         while (src && src.GetPrim().GetPath() != mat_path &&
@@ -749,7 +749,7 @@ namespace {
             const auto shader = terminal_shader(mtlx_out);
             pxr::TfToken id;
             if (!preview && shader && shader.GetShaderId(&id) &&
-                UsdMaterialFrontend::is_materialx_surface(id.GetString())) {
+                graph::MaterialBuilder::is_materialx_surface(id.GetString())) {
                 surf_out = mtlx_out;
             } else {
                 surf_out = get_surf(pxr::TfToken{});
@@ -819,8 +819,8 @@ namespace {
     auto enqueue_source = [&](const pxr::UsdShadeConnectableAPI &raw_src,
                               const pxr::TfToken &raw_name,
                               pxr::UsdShadeAttributeType raw_type,
-                              std::optional<UsdShaderValue> *fallback_val = nullptr)
-        -> std::optional<UsdShaderConnection> {
+                              std::optional<graph::Value> *fallback_val = nullptr)
+        -> std::optional<graph::Connection> {
         const auto resolved = resolve_source(raw_src, raw_name, raw_type, fallback_val);
         if (!resolved) {
             return std::nullopt;
@@ -831,7 +831,7 @@ namespace {
             return std::nullopt;
         }
         if (src_prim.GetPath() == mat_path) {
-            return UsdShaderConnection{
+            return graph::Connection{
                 .node = "__material__",
                 .output = src_name.GetString()};
         }
@@ -839,14 +839,14 @@ namespace {
         if (visited_paths.insert(path_str).second) {
             worklist.push_back(src_prim);
         }
-        return UsdShaderConnection{
+        return graph::Connection{
             .node = path_str,
             .output = src_name.GetString()};
     };
 
     // Capture Material interface inputs.
     for (const auto &in : mat.GetInputs()) {
-        UsdShaderInput uin;
+        graph::Input uin;
         pxr::UsdShadeConnectableAPI src;
         pxr::TfToken src_name;
         pxr::UsdShadeAttributeType src_type{};
@@ -869,7 +869,7 @@ namespace {
     // Match authored mesh primvars to the material interface.
     if (mesh_prim != nullptr) {
         read_mesh_overrides(sample, *mesh_prim, stage_dir, net, override_sig, profile,
-            [&](const std::string &base, UsdShaderInput ov) {
+            [&](const std::string &base, graph::Input ov) {
                 net.material_inputs.insert_or_assign(base, std::move(ov));
             });
     }
@@ -927,7 +927,7 @@ namespace {
             unknown_shaders.insert(sid);
         }
 
-        UsdShaderNode &unode =
+        graph::Node &unode =
             net.add_node(sprim.GetPath().GetString(), sid);
         if (has_mdl && !mdl_parsed.inputs.empty()) {
             for (auto &[k, v] : mdl_parsed.inputs) {
@@ -935,7 +935,7 @@ namespace {
             }
         }
         for (const auto &in : shader.GetInputs()) {
-            UsdShaderInput uin;
+            graph::Input uin;
             pxr::UsdShadeConnectableAPI src;
             pxr::TfToken src_name;
             pxr::UsdShadeAttributeType src_type{};
@@ -969,14 +969,14 @@ namespace {
                 const auto cs = in.GetAttr().GetColorSpace();
                 if (!cs.IsEmpty()) {
                     unode.inputs.try_emplace(
-                        "colorspace", UsdShaderInput{.value = cs.GetString()});
+                        "colorspace", graph::Input{.value = cs.GetString()});
                 }
             }
             if (has_mdl && in.GetTypeName() == pxr::SdfValueTypeNames->Asset) {
                 const auto hint = to_lower_ascii(in.GetAttr().GetColorSpace().GetString());
                 if (hint == "raw" || hint == "linear" || hint == "srgb") {
                     unode.inputs.insert_or_assign(
-                        in_name + "__colorspace", UsdShaderInput{.value = hint, .connection = {}});
+                        in_name + "__colorspace", graph::Input{.value = hint, .connection = {}});
                 }
             }
             unode.inputs.insert_or_assign(in_name, std::move(uin));
@@ -987,11 +987,11 @@ namespace {
 }
 
 [[nodiscard]] PtexDisplacementSpec extract_displacement_spec_from_network(
-    const UsdShaderNetwork &net,
+    const graph::Network &net,
     const std::filesystem::path &stage_dir) {
     PtexDisplacementSpec spec;
-    auto resolve_input = [&](const UsdShaderInput *in) -> const UsdShaderInput * {
-        const UsdShaderInput *cur = in;
+    auto resolve_input = [&](const graph::Input *in) -> const graph::Input * {
+        const graph::Input *cur = in;
         int guard = 0;
         while (cur != nullptr && cur->connection &&
                (cur->connection->node.empty() || cur->connection->node == "__material__") &&
@@ -1001,8 +1001,8 @@ namespace {
         }
         return cur;
     };
-    auto find_in = [&](const UsdShaderNode &n, std::initializer_list<std::string_view> names)
-        -> const UsdShaderInput * {
+    auto find_in = [&](const graph::Node &n, std::initializer_list<std::string_view> names)
+        -> const graph::Input * {
         for (const auto nm : names) {
             if (const auto it = n.inputs.find(nm); it != n.inputs.end()) {
                 return &it->second;
@@ -1010,7 +1010,7 @@ namespace {
         }
         return nullptr;
     };
-    auto read_float = [&](const UsdShaderInput *in) -> std::optional<float> {
+    auto read_float = [&](const graph::Input *in) -> std::optional<float> {
         const auto *r = resolve_input(in);
         if (r == nullptr || !r->value) return std::nullopt;
         if (const auto *f = std::get_if<float>(&*r->value)) return *f;
@@ -1018,18 +1018,18 @@ namespace {
         if (const auto *i = std::get_if<std::int64_t>(&*r->value)) return static_cast<float>(*i);
         return std::nullopt;
     };
-    auto read_int = [&](const UsdShaderInput *in) -> std::optional<int> {
+    auto read_int = [&](const graph::Input *in) -> std::optional<int> {
         const auto *r = resolve_input(in);
         if (r == nullptr || !r->value) return std::nullopt;
         if (const auto *i = std::get_if<std::int64_t>(&*r->value)) return static_cast<int>(*i);
         if (const auto *f = std::get_if<float>(&*r->value)) return static_cast<int>(*f);
         return std::nullopt;
     };
-    auto read_path = [&](const UsdShaderInput *in) -> std::filesystem::path {
+    auto read_path = [&](const graph::Input *in) -> std::filesystem::path {
         const auto *r = resolve_input(in);
         if (r == nullptr || !r->value) return {};
         std::string raw;
-        if (const auto *a = std::get_if<UsdShaderAsset>(&*r->value)) raw = a->path;
+        if (const auto *a = std::get_if<graph::Asset>(&*r->value)) raw = a->path;
         else if (const auto *s = std::get_if<std::string>(&*r->value)) raw = *s;
         if (raw.empty()) return {};
         std::filesystem::path p{raw};
@@ -1038,7 +1038,7 @@ namespace {
         return is_apple_double(p) ? std::filesystem::path{} : p;
     };
 
-    auto collect_disp_terms = [&](auto &self, const UsdShaderConnection &conn, int depth) -> void {
+    auto collect_disp_terms = [&](auto &self, const graph::Connection &conn, int depth) -> void {
         if (depth > 8 || conn.node.empty() || conn.node == "__material__") return;
         const auto *node = net.find_node(conn.node);
         if (node == nullptr) return;

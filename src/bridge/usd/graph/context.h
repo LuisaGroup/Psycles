@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/bridge/usd/graph/builder.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
 
@@ -14,7 +14,9 @@
 #include <tuple>
 #include <utility>
 
-namespace psycles::compiler::usd_lowering {
+namespace psycles::adapter::usd::graph::detail {
+
+namespace node_type = compiler::node_type;
 
 using scene::ImageColorSpace;
 using scene::ImageId;
@@ -39,7 +41,7 @@ struct TypedOutput {
 }
 
 [[nodiscard]] inline std::optional<float> value_as_float(
-    const UsdShaderValue &val) noexcept {
+    const Value &val) noexcept {
     if (const auto *f = std::get_if<float>(&val)) return *f;
     if (const auto *d = std::get_if<double>(&val)) return static_cast<float>(*d);
     if (const auto *i = std::get_if<std::int64_t>(&val)) {
@@ -53,7 +55,7 @@ struct TypedOutput {
 }
 
 [[nodiscard]] inline std::optional<std::int64_t> value_as_int(
-    const UsdShaderValue &val) noexcept {
+    const Value &val) noexcept {
     if (const auto *i = std::get_if<std::int64_t>(&val)) return *i;
     if (const auto *b = std::get_if<bool>(&val)) return *b ? 1 : 0;
     if (const auto *f = std::get_if<float>(&val)) return static_cast<std::int64_t>(*f);
@@ -62,7 +64,7 @@ struct TypedOutput {
 }
 
 [[nodiscard]] inline std::optional<bool> value_as_bool(
-    const UsdShaderValue &val) noexcept {
+    const Value &val) noexcept {
     if (const auto *b = std::get_if<bool>(&val)) return *b;
     if (const auto *i = std::get_if<std::int64_t>(&val)) return *i != 0;
     if (const auto *f = std::get_if<float>(&val)) return *f != 0.0f;
@@ -70,28 +72,28 @@ struct TypedOutput {
 }
 
 [[nodiscard]] inline std::optional<Vec2f> value_as_vec2(
-    const UsdShaderValue &val) noexcept {
+    const Value &val) noexcept {
     if (const auto *v2 = std::get_if<Vec2f>(&val)) return *v2;
     if (const auto f = value_as_float(val)) return Vec2f{*f, *f};
     return std::nullopt;
 }
 
 [[nodiscard]] inline std::optional<Vec3f> value_as_vec3(
-    const UsdShaderValue &val) noexcept {
+    const Value &val) noexcept {
     if (const auto *v3 = std::get_if<Vec3f>(&val)) return *v3;
     if (const auto f = value_as_float(val)) return Vec3f{*f, *f, *f};
     return std::nullopt;
 }
 
 [[nodiscard]] inline std::optional<std::string> value_as_string(
-    const UsdShaderValue &val) {
+    const Value &val) {
     if (const auto *s = std::get_if<std::string>(&val)) return *s;
-    if (const auto *a = std::get_if<UsdShaderAsset>(&val)) return a->path;
+    if (const auto *a = std::get_if<Asset>(&val)) return a->path;
     return std::nullopt;
 }
 
-[[nodiscard]] inline const UsdShaderInput *find_input(
-    const UsdShaderNode &node,
+[[nodiscard]] inline const Input *find_input(
+    const Node &node,
     std::string_view name) noexcept {
     if (const auto it = node.inputs.find(name); it != node.inputs.end()) {
         return &it->second;
@@ -99,8 +101,8 @@ struct TypedOutput {
     return nullptr;
 }
 
-[[nodiscard]] inline const UsdShaderInput *find_any_input(
-    const UsdShaderNode &node,
+[[nodiscard]] inline const Input *find_any_input(
+    const Node &node,
     std::initializer_list<std::string_view> names) noexcept {
     for (const auto name : names) {
         if (const auto *in = find_input(node, name)) {
@@ -213,13 +215,13 @@ struct TypedOutput {
     return src;
 }
 
-class UsdLoweringContext {
+class BuildContext {
 public:
-    const UsdShaderNetwork &network;
-    const UsdImageResolver &image_resolver;
-    UsdMaterialLowerOptions options{};
+    const Network &network;
+    const ImageResolver &image_resolver;
+    BuildOptions options{};
     ShaderGraph graph;
-    std::vector<ShaderFrontendDiagnostic> diagnostics;
+    std::vector<compiler::ShaderFrontendDiagnostic> diagnostics;
     // A shared shader output can feed both albedo and utility inputs. Only a
     // disabled Ptex texture on the albedo path can use the material base color.
     enum class PtexFallback { missing_color, base_color };
@@ -239,10 +241,10 @@ public:
         return id == "PxrPtexture" || id == "HwPtexTexture_1";
     }
 
-    UsdLoweringContext(
-        const UsdShaderNetwork &net,
-        const UsdImageResolver &res,
-        const UsdMaterialLowerOptions &opts = {})
+    BuildContext(
+        const Network &net,
+        const ImageResolver &res,
+        const BuildOptions &opts = {})
         : network{net}, image_resolver{res}, options{opts} {
         if (options.enable_ptex_textures) { return; }
         const auto *base = resolve_direct_material_input(find_material_input("baseColor"));
@@ -267,7 +269,7 @@ public:
         return name;
     }
 
-    [[nodiscard]] const UsdShaderInput *find_material_input(
+    [[nodiscard]] const Input *find_material_input(
         std::string_view raw_name) const noexcept {
         if (const auto it = network.material_inputs.find(raw_name);
             it != network.material_inputs.end()) {
@@ -284,7 +286,7 @@ public:
     }
 
     void add_error(std::string msg, std::string node = {}, std::string input = {}) {
-        diagnostics.push_back(ShaderFrontendDiagnostic{
+        diagnostics.push_back(compiler::ShaderFrontendDiagnostic{
             .message = std::move(msg),
             .node_name = std::move(node),
             .input_name = std::move(input)});
@@ -327,7 +329,7 @@ public:
                 res = TypedOutput{
                     OutputRef{.node = cid, .socket = "Color"},
                     SocketType::color};
-            } else if (std::holds_alternative<UsdShaderAsset>(*mat_in->value) ||
+            } else if (std::holds_alternative<Asset>(*mat_in->value) ||
                        std::holds_alternative<std::string>(*mat_in->value)) {
                 res = std::nullopt;
             } else if (const auto f = value_as_float(*mat_in->value)) {
@@ -349,7 +351,7 @@ public:
     }
 
     [[nodiscard]] std::optional<TypedOutput> lower_connection(
-        const UsdShaderConnection &conn,
+        const Connection &conn,
         ImageColorSpace suggested_colorspace = ImageColorSpace::data,
         PtexFallback fallback = PtexFallback::missing_color) {
         if (conn.node.empty() || conn.node == "__material__") {
@@ -383,7 +385,7 @@ public:
     }
 
     bool bind_color_input(
-        const UsdShaderNode &usd_node,
+        const Node &usd_node,
         std::initializer_list<std::string_view> usd_names,
         NodeId target_node,
         std::string_view target_socket,
@@ -429,7 +431,7 @@ public:
     // lowering, so connected color parameters must forward directly without an
     // intervening constant_color node.
     [[nodiscard]] TypedOutput lower_color_value(
-        const UsdShaderNode &usd_node,
+        const Node &usd_node,
         std::initializer_list<std::string_view> usd_names,
         Vec3f fallback,
         ImageColorSpace colorspace = ImageColorSpace::srgb,
@@ -450,7 +452,7 @@ public:
     }
 
     bool bind_float_input(
-        const UsdShaderNode &usd_node,
+        const Node &usd_node,
         std::initializer_list<std::string_view> usd_names,
         NodeId target_node,
         std::string_view target_socket,
@@ -487,7 +489,7 @@ public:
     }
 
     [[nodiscard]] float constant_float_or(
-        const UsdShaderNode &node,
+        const Node &node,
         std::initializer_list<std::string_view> names,
         float fallback) const noexcept {
         if (const auto *in = find_any_input(node, names);
@@ -527,7 +529,7 @@ public:
     }
 
     [[nodiscard]] Vec4f texture_parameter(
-        const UsdShaderNode &node, std::string_view name, Vec4f fallback) {
+        const Node &node, std::string_view name, Vec4f fallback) {
         if (node.shader_id != "UsdUVTexture") return fallback;
         const auto *in = resolve_direct_material_input(find_input(node, name));
         if (!in) return fallback;
@@ -575,7 +577,7 @@ public:
     }
 
     [[nodiscard]] std::optional<TypedOutput> lower_image_texture(
-        const UsdShaderNode &node,
+        const Node &node,
         std::string_view out_name,
         ImageColorSpace suggested_cs,
         bool tangent_normal = false,
@@ -815,10 +817,10 @@ public:
     [[nodiscard]] OutputRef convert_world_direction(
         std::string_view tag, OutputRef vector, WorldFrame to);
 
-    [[nodiscard]] OutputRef build_mdl_uv(const UsdShaderNode &node, bool detail = false);
+    [[nodiscard]] OutputRef build_mdl_uv(const Node &node, bool detail = false);
 
     [[nodiscard]] std::optional<NodeId> lower_mdl_texture(
-        const UsdShaderNode &node,
+        const Node &node,
         std::string_view param,
         ImageColorSpace default_cs,
         OutputRef uv_vec,
@@ -826,47 +828,47 @@ public:
 
     [[nodiscard]] bool is_heighttonormal_id(std::string_view sid) noexcept;
 
-    [[nodiscard]] TypedOutput lower_mtlx_colorcorrect(const UsdShaderNode &node);
+    [[nodiscard]] TypedOutput lower_mtlx_colorcorrect(const Node &node);
 
     [[nodiscard]] std::optional<TypedOutput> lower_mtlx_remap(
-        const UsdShaderNode &node,
+        const Node &node,
         ImageColorSpace suggested_cs);
 
-    [[nodiscard]] TypedOutput lower_mtlx_ramp4(const UsdShaderNode &node);
+    [[nodiscard]] TypedOutput lower_mtlx_ramp4(const Node &node);
 
     [[nodiscard]] std::optional<TypedOutput> lower_value_node(
-        const UsdShaderNode &node,
+        const Node &node,
         std::string_view out_name,
         ImageColorSpace suggested_cs,
         PtexFallback fallback);
 
-    [[nodiscard]] const UsdShaderInput *resolve_direct_material_input(
-        const UsdShaderInput *in) const noexcept;
+    [[nodiscard]] const Input *resolve_direct_material_input(
+        const Input *in) const noexcept;
 
-    [[nodiscard]] std::string uv_reader_name(const UsdShaderNode &reader) const;
+    [[nodiscard]] std::string uv_reader_name(const Node &reader) const;
 
     // The tangent basis and the texture lookup must use the same UV set.
     // Trace only known UV-preserving links, including material input forwarding.
-    void bind_tangent_uv(NodeId nmap, const UsdShaderInput *input);
+    void bind_tangent_uv(NodeId nmap, const Input *input);
 
     [[nodiscard]] std::optional<float> resolved_constant_float(
-        const UsdShaderNode &node,
+        const Node &node,
         std::initializer_list<std::string_view> names) const noexcept;
 
     [[nodiscard]] std::optional<Vec3f> resolved_constant_vec3(
-        const UsdShaderNode &node,
+        const Node &node,
         std::initializer_list<std::string_view> names) const noexcept;
 
     [[nodiscard]] std::optional<std::int64_t> resolved_constant_int(
-        const UsdShaderNode &node,
+        const Node &node,
         std::initializer_list<std::string_view> names) const noexcept;
 
     [[nodiscard]] bool has_resolvable_connection(
-        const UsdShaderNode &node,
+        const Node &node,
         std::initializer_list<std::string_view> names) const noexcept;
 
     [[nodiscard]] std::optional<std::string> resolved_asset_path(
-        const UsdShaderNode &node,
+        const Node &node,
         std::initializer_list<std::string_view> names) const;
 
     [[nodiscard]] static std::string color_channel(std::string_view out_name);
@@ -878,67 +880,67 @@ public:
         std::string_view out_name);
 
     [[nodiscard]] std::optional<TypedOutput> lower_pxr_ptexture(
-        const UsdShaderNode &node,
+        const Node &node,
         std::string_view out_name,
         PtexFallback fallback);
 
     [[nodiscard]] std::optional<TypedOutput> lower_pxr_color_correct(
-        const UsdShaderNode &node,
+        const Node &node,
         std::string_view out_name,
         ImageColorSpace suggested_cs,
         PtexFallback fallback);
 
     [[nodiscard]] std::optional<TypedOutput> lower_pxr_blend(
-        const UsdShaderNode &node,
+        const Node &node,
         std::string_view out_name,
         ImageColorSpace suggested_cs,
         PtexFallback fallback);
 
     [[nodiscard]] std::optional<TypedOutput> lower_pxr_to_float3(
-        const UsdShaderNode &node,
+        const Node &node,
         std::string_view out_name);
 
     [[nodiscard]] std::optional<TypedOutput> lower_pxr_bump(
-        const UsdShaderNode &node);
+        const Node &node);
 
     [[nodiscard]] SocketType osl_output_type(
-        const UsdShaderNode &node,
+        const Node &node,
         std::string_view out_name) const noexcept;
 
     [[nodiscard]] std::optional<NodeId> add_osl_script_node(
-        const UsdShaderNode &node,
+        const Node &node,
         bool as_surface_root);
 
     [[nodiscard]] std::optional<OutputRef> lower_preview_surface(
-        const UsdShaderNode &node);
+        const Node &node);
 
     [[nodiscard]] OutputRef reorient_normal(OutputRef base, OutputRef grain);
 
     // OmniPBR and OmniGlass specify a signed tangent convention and
     // scale the two tangential components, leaving Z unchanged. The detail
     // layer samples its own transform of the original UVs.
-    void bind_omni_normal(const UsdShaderNode &node, OutputRef uv, NodeId pbr,
+    void bind_omni_normal(const Node &node, OutputRef uv, NodeId pbr,
                           bool with_detail);
 
-    NodeId bind_tangent_normal(const UsdShaderNode &node, OutputRef encoded, NodeId pbr,
+    NodeId bind_tangent_normal(const Node &node, OutputRef encoded, NodeId pbr,
                                bool flip_v);
 
-    void bind_omni_surface_normal(const UsdShaderNode &node, OutputRef uv, NodeId pbr);
+    void bind_omni_surface_normal(const Node &node, OutputRef uv, NodeId pbr);
 
-    [[nodiscard]] bool mdl_switch(const UsdShaderNode &node, std::string_view name,
+    [[nodiscard]] bool mdl_switch(const Node &node, std::string_view name,
                                   bool fallback = false) const;
 
     // MDL's base::mono_mode selects a channel reduction of the decoded color.
-    [[nodiscard]] OutputRef mdl_mono(const UsdShaderNode &node, NodeId image,
+    [[nodiscard]] OutputRef mdl_mono(const Node &node, NodeId image,
                                      std::string_view parameter, int default_mode);
 
     void bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, float constant,
                          float threshold);
 
-    [[nodiscard]] std::optional<OutputRef> lower_omni_pbr(const UsdShaderNode &node);
+    [[nodiscard]] std::optional<OutputRef> lower_omni_pbr(const Node &node);
 
     [[nodiscard]] std::optional<OutputRef> lower_omni_glass(
-        const UsdShaderNode &node,
+        const Node &node,
         bool opacity_variant);
 
     // Scalar sockets in external materials are commonly a mixture of constants and
@@ -951,25 +953,25 @@ public:
     };
 
     [[nodiscard]] ScalarSocket scalar_socket(
-        const UsdShaderNode &node, std::string_view name, float fallback);
+        const Node &node, std::string_view name, float fallback);
 
     void bind_scalar(NodeId id, std::string_view socket, const ScalarSocket &x);
 
     // OmniImage's alpha_mode is a separate enum from base::mono_mode.
     // A color image's default mono component is its alpha (1 for RGB).
-    [[nodiscard]] ScalarSocket omni_surface_scalar(const UsdShaderNode &node,
+    [[nodiscard]] ScalarSocket omni_surface_scalar(const Node &node,
                                                     std::string_view parameter, float fallback,
                                                     OutputRef uv);
 
-    [[nodiscard]] std::optional<OutputRef> lower_omni_surface(const UsdShaderNode &node);
+    [[nodiscard]] std::optional<OutputRef> lower_omni_surface(const Node &node);
 
-    [[nodiscard]] std::optional<OutputRef> lower_omni_project_environment(const UsdShaderNode &node);
+    [[nodiscard]] std::optional<OutputRef> lower_omni_project_environment(const Node &node);
 
     // Estimate the substrate's normal-incidence albedo for OpenPBR coat
     // darkening. Keep this multiplier separate from the surface colors,
     // the coat's own tint, opacity and emission.
     void bind_open_pbr_base_attenuation(
-        const UsdShaderNode &node, NodeId pbr, ScalarSocket amount,
+        const Node &node, NodeId pbr, ScalarSocket amount,
         ScalarSocket internal_ratio, ScalarSocket specular_weight, ScalarSocket diffuse_fraction,
         ScalarSocket metal, ScalarSocket opaque_fraction);
 
@@ -977,43 +979,43 @@ public:
     // substrate sees the coat as the exterior medium. Use the same IOR
     // for transmitted and reflected rays, and leave the Cycles IOR-level
     // multiplier neutral to avoid scaling normal reflectance twice.
-    void bind_open_pbr_dielectric(const UsdShaderNode &node, NodeId pbr);
+    void bind_open_pbr_dielectric(const Node &node, NodeId pbr);
 
     // Return true if the tint is accounted for inside the object. A
     // homogeneous medium measures extinction per meter of path, not per
     // boundary. An explicit volume terminal always owns the interior.
-    [[nodiscard]] bool bind_open_pbr_interior(const UsdShaderNode &node);
+    [[nodiscard]] bool bind_open_pbr_interior(const Node &node);
 
     // A MaterialX surface mix combines closures, not base colors or a single
     // interpolated roughness. Preserve both lobes through SVM compilation.
     [[nodiscard]] std::optional<OutputRef> lower_materialx_terminal(
-        const UsdShaderNode &node);
+        const Node &node);
 
     [[nodiscard]] std::optional<OutputRef> lower_materialx_surface(
-        const UsdShaderNode &node,
+        const Node &node,
         bool is_open_pbr);
 
     void bind_scalar_tinted_color(
-        const UsdShaderNode &node,
+        const Node &node,
         std::initializer_list<std::string_view> tint_names,
         std::initializer_list<std::string_view> base_names,
         NodeId target_node,
         std::string_view target_socket);
 
     [[nodiscard]] std::optional<OutputRef> lower_pxr_disney_bsdf(
-        const UsdShaderNode &node);
+        const Node &node);
 
     // PxrSurface gains are lobe multipliers. Scale the color after any
     // texture or color correction, including connected parameter values.
-    void bind_pxr_lobe(const UsdShaderNode &node, std::string_view color,
+    void bind_pxr_lobe(const Node &node, std::string_view color,
                        std::string_view gain, NodeId target,
                        std::string_view socket, Vec3f base, float scale);
 
     [[nodiscard]] std::optional<OutputRef> lower_pxr_surface(
-        const UsdShaderNode &node);
+        const Node &node);
 
     [[nodiscard]] std::optional<OutputRef> lower_pxr_volume(
-        const UsdShaderNode &node);
+        const Node &node);
 };
 
-} // namespace psycles::compiler::usd_lowering
+} // namespace psycles::adapter::usd::graph::detail

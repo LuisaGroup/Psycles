@@ -70,7 +70,11 @@ def check(build, config, engine, headless, osl=True):
     verify("psycles_light_distribution_tests", {"psycles_host_lights", "psycles_compiler"},
            compiler | utility | {"psycles_host_lights"})
     graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
-    verify("psycles_shader_frontends_tests", graph, shared | graph)
+    usd_graph = {"psycles_usd_graph"}
+    registry = {"psycles_graph_registry"} | usd_graph
+    verify("psycles_usd_graph", {"psycles_contract"}, shared)
+    verify("psycles_graph_registry", usd_graph, shared | usd_graph)
+    verify("psycles_shader_frontends_tests", graph | registry, shared | graph | registry)
     verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)
     # Imported targets are absent from the file API. CMake checks their
     # static type. A locally compiled yyjson must be an actual static archive.
@@ -95,8 +99,8 @@ def check(build, config, engine, headless, osl=True):
         for name in sorted(adapters):
             verify(name, importer, shared | importer)
     if "psycles_usd_import_objects" in by_name:
-        usd = shared | {"psycles_usd_import_objects"}
-        verify("psycles_usd_import_objects", {"psycles_contract"}, usd)
+        usd = shared | usd_graph | {"psycles_usd_import_objects"}
+        verify("psycles_usd_import_objects", {"psycles_contract"} | usd_graph, usd)
         reader = ("psycles_bridge_usd_import" if "psycles_bridge_hydra" in by_name
                   else "psycles_frontend_usd")
         verify(reader, {"psycles_usd_import_objects"}, usd)

@@ -149,8 +149,8 @@ struct CliArgs {
     bool strict{false};
     psycles::scene::ImageColorSpace exr_color_space{psycles::scene::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
-    psycles::compiler::OpenPbrThinScattering open_pbr_thin_scattering{
-        psycles::compiler::OpenPbrThinScattering::multi};
+    psycles::adapter::usd::graph::OpenPbrThinScattering open_pbr_thin_scattering{
+        psycles::adapter::usd::graph::OpenPbrThinScattering::multi};
     std::string caustics_solver{"mnee"};
     bool caustics_method_explicit{};
     IntegratorConfig integrator_config{};

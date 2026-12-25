@@ -477,7 +477,7 @@ if(PSYCLES_ENABLE_LUISA)
                 TEST_STEM
                     luisa_usd_material_frontend
                 LIBRARIES
-                    Psycles::engine)
+                    Psycles::engine Psycles::usd_graph)
 
             if(TARGET Psycles::bridge_usd_import)
                 psycles_add_luisa_backend_test(

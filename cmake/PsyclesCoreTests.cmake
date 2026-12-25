@@ -52,7 +52,7 @@ if(PSYCLES_BUILD_TESTS)
     add_executable(psycles_shader_frontends_tests tests/test_shader_frontends.cpp)
     target_link_libraries(psycles_shader_frontends_tests
         PRIVATE
-            Psycles::contract
+            Psycles::graph_registry
             Psycles::cycles_graph)
     target_compile_features(psycles_shader_frontends_tests PRIVATE cxx_std_20)
     set_target_properties(

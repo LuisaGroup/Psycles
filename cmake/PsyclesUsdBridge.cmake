@@ -45,7 +45,7 @@ target_include_directories(psycles_usd_import_objects
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>)
 target_compile_features(psycles_usd_import_objects PUBLIC cxx_std_20)
-target_link_libraries(psycles_usd_import_objects PUBLIC Psycles::contract)
+target_link_libraries(psycles_usd_import_objects PUBLIC Psycles::contract Psycles::usd_graph)
 if(TARGET OpenImageIO::OpenImageIO)
     target_compile_definitions(psycles_usd_import_objects PRIVATE PSYCLES_USD_HAS_OIIO=1)
     target_link_libraries(psycles_usd_import_objects PRIVATE OpenImageIO::OpenImageIO)

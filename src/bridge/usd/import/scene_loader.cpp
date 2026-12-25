@@ -4,7 +4,7 @@
 #include "camera_optics.h"
 
 #include <psycles/compiler/graph/direct_builder.h>
-#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/bridge/usd/graph/builder.h>
 #include <psycles/io/image.h>
 
 #include <algorithm>
@@ -391,10 +391,10 @@ struct UsdaCurveChannel {
     return local;
 }
 
-[[nodiscard]] std::optional<UsdShaderValue> convert_usda_scalar(
+[[nodiscard]] std::optional<graph::Value> convert_usda_scalar(
     const UsdaScalarValue &v) {
     return std::visit(
-        [](const auto &val) -> std::optional<UsdShaderValue> {
+        [](const auto &val) -> std::optional<graph::Value> {
             using T = std::decay_t<decltype(val)>;
             if constexpr (std::is_same_v<T, bool> ||
                           std::is_same_v<T, std::int64_t> ||
@@ -402,9 +402,9 @@ struct UsdaCurveChannel {
                           std::is_same_v<T, std::string> ||
                           std::is_same_v<T, Vec2f> ||
                           std::is_same_v<T, Vec3f>) {
-                return UsdShaderValue{val};
+                return graph::Value{val};
             } else if constexpr (std::is_same_v<T, UsdaAssetPath>) {
-                return UsdShaderValue{UsdShaderAsset{val.path}};
+                return graph::Value{graph::Asset{val.path}};
             } else {
                 return std::nullopt;
             }
@@ -412,7 +412,7 @@ struct UsdaCurveChannel {
         v);
 }
 
-[[nodiscard]] std::optional<UsdShaderConnection> parse_connection_target(
+[[nodiscard]] std::optional<graph::Connection> parse_connection_target(
     std::string_view target) {
     const auto dot = target.rfind('.');
     if (dot == std::string_view::npos) {
@@ -423,14 +423,14 @@ struct UsdaCurveChannel {
     if (out_name.starts_with("outputs:")) {
         out_name.remove_prefix(8u);
     }
-    return UsdShaderConnection{
+    return graph::Connection{
         .node = std::string{node_path},
         .output = std::string{out_name}};
 }
 
 void collect_shader_nodes_recursive(
     const UsdaPrim &prim,
-    UsdShaderNetwork &network) {
+    graph::Network &network) {
     if (prim.type_name == "Shader") {
         std::string sid;
         if (const auto s = prop_string(prim, "info:id")) {
@@ -442,7 +442,7 @@ void collect_shader_nodes_recursive(
                 continue;
             }
             const std::string in_name = pname.substr(7u);
-            UsdShaderInput &in = node.inputs[in_name];
+            graph::Input &in = node.inputs[in_name];
             if (!prop.targets.empty()) {
                 in.connection = parse_connection_target(prop.targets.front());
             }
@@ -561,20 +561,20 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
                        .base_color = {0.75f, 0.75f, 0.75f},
                        .roughness = 0.5f}));
 
-    const UsdMaterialFrontend usd_mat_fe;
+    const graph::MaterialBuilder material_builder;
     std::set<std::string, std::less<>> prototype_prim_paths;
 
     // Pass 1: Collect Material prims and PointInstancer prototype roots.
     auto collect_materials_and_protos = [&](auto &&self, const UsdaPrim &prim) -> void {
         if (prim.type_name == "Material") {
-            UsdShaderNetwork net;
+            graph::Network net;
             net.material_name = prim.name;
             if (const auto *surf = prim.find_property("outputs:surface");
                 surf != nullptr && !surf->targets.empty()) {
                 net.surface_output = parse_connection_target(surf->targets.front());
             }
             collect_shader_nodes_recursive(prim, net);
-            auto lowered = usd_mat_fe.lower(net, resolve_image_asset);
+            auto lowered = material_builder.build(net, resolve_image_asset);
             if (!lowered.ok()) {
                 for (const auto &d : lowered.diagnostics) {
                     out.diagnostics.push_back(

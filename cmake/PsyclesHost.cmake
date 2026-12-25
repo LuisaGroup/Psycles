@@ -99,12 +99,6 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/volume_builder.cpp
     src/compiler/graph/shader_frontend.cpp
     src/compiler/graph/shader_program.cpp
-    src/compiler/graph/usd_material_values.cpp
-    src/compiler/graph/usd_material_preview.cpp
-    src/compiler/graph/usd_material_mdl.cpp
-    src/compiler/graph/usd_material_openpbr.cpp
-    src/compiler/graph/usd_material_pxr.cpp
-    src/compiler/graph/usd_material_frontend.cpp
     third_party/sky_hosek/sky_hosek.cpp
     third_party/sky_nishita/sky_single_scattering.cpp
     third_party/sky_nishita/sky_multiple_scattering.cpp)

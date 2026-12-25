@@ -1,65 +1,18 @@
 #pragma once
 
+#include <psycles/bridge/usd/graph/network.h>
 #include <psycles/compiler/graph/shader_frontend.h>
 #include <psycles/scene/scene.h>
 
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <variant>
-#include <vector>
 
-namespace psycles::compiler {
+namespace psycles::adapter::usd::graph {
 
-struct UsdShaderAsset {
-    std::string path;
-};
-
-using UsdShaderValue = std::variant<
-    float,
-    double,
-    std::int64_t,
-    bool,
-    Vec2f,
-    Vec3f,
-    std::string,
-    UsdShaderAsset,
-    Vec4f>;
-
-struct UsdShaderConnection {
-    std::string node;
-    std::string output;
-};
-
-struct UsdShaderInput {
-    std::optional<UsdShaderValue> value;
-    std::optional<UsdShaderConnection> connection;
-};
-
-struct UsdShaderNode {
-    std::string name;
-    std::string shader_id;
-    std::map<std::string, UsdShaderInput, std::less<>> inputs;
-};
-
-struct UsdShaderNetwork {
-    std::string material_name{"UsdMaterial"};
-    std::optional<UsdShaderConnection> surface_output;
-    std::optional<UsdShaderConnection> volume_output;
-    std::optional<UsdShaderConnection> displacement_output;
-    std::map<std::string, UsdShaderInput, std::less<>> material_inputs;
-    std::vector<UsdShaderNode> nodes;
-
-    [[nodiscard]] UsdShaderNode *find_node(std::string_view node_name) noexcept;
-    [[nodiscard]] const UsdShaderNode *find_node(
-        std::string_view node_name) const noexcept;
-    UsdShaderNode &add_node(std::string name, std::string shader_id);
-};
-
-using UsdImageResolver = std::function<std::optional<scene::ImageId>(
+using ImageResolver = std::function<std::optional<scene::ImageId>(
     std::string_view asset_path,
     scene::ImageColorSpace color_space)>;
 
@@ -67,7 +20,7 @@ using UsdImageResolver = std::function<std::optional<scene::ImageId>(
 // Coating, fuzz, material coverage and path depth are independent.
 enum class OpenPbrThinScattering : std::uint8_t { multi, single, cycles };
 
-struct UsdMaterialLowerOptions {
+struct BuildOptions {
     bool enable_ptex_textures{false};
     float meters_per_unit{1.0f};
     bool albedo_only_override{false};
@@ -85,7 +38,7 @@ struct UsdMaterialLowerOptions {
         std::string_view, scene::ImageColorSpace, Vec4f)> resolve_uv_texture;
 };
 
-class UsdMaterialFrontend final : public ShaderGraphFrontend {
+class MaterialBuilder final : public compiler::ShaderGraphFrontend {
 public:
     [[nodiscard]] static constexpr bool is_open_pbr_surface(std::string_view id) noexcept {
         return id == "ND_open_pbr_surface_surfaceshader" || id == "open_pbr_surface";
@@ -110,14 +63,14 @@ public:
         return "OpenUSD UsdPreviewSurface, MaterialX/OpenPBR, RenderMan, and OSL frontend";
     }
 
-    [[nodiscard]] ShaderFrontendResult lower(
-        const UsdShaderNetwork &network,
-        const UsdImageResolver &image_resolver = {}) const;
+    [[nodiscard]] compiler::ShaderFrontendResult build(
+        const Network &network,
+        const ImageResolver &image_resolver = {}) const;
 
-    [[nodiscard]] ShaderFrontendResult lower(
-        const UsdShaderNetwork &network,
-        const UsdImageResolver &image_resolver,
-        const UsdMaterialLowerOptions &options) const;
+    [[nodiscard]] compiler::ShaderFrontendResult build(
+        const Network &network,
+        const ImageResolver &image_resolver,
+        const BuildOptions &options) const;
 };
 
-}// namespace psycles::compiler
+}// namespace psycles::adapter::usd::graph

@@ -1,3 +1,30 @@
+# Network conversion uses authored USD values and the canonical ShaderGraph.
+# Stage I/O, Hydra and the USD SDK stay optional.
+add_library(psycles_usd_graph STATIC
+    src/bridge/usd/graph/builder.cpp
+    src/bridge/usd/graph/mdl.cpp
+    src/bridge/usd/graph/network.cpp
+    src/bridge/usd/graph/openpbr.cpp
+    src/bridge/usd/graph/preview.cpp
+    src/bridge/usd/graph/pxr.cpp
+    src/bridge/usd/graph/values.cpp)
+add_library(Psycles::usd_graph ALIAS psycles_usd_graph)
+target_link_libraries(psycles_usd_graph PUBLIC Psycles::contract)
+
+add_library(psycles_graph_registry STATIC src/bridge/graph.cpp)
+add_library(Psycles::graph_registry ALIAS psycles_graph_registry)
+target_link_libraries(psycles_graph_registry PUBLIC Psycles::usd_graph)
+
+foreach(_graph_target IN ITEMS psycles_usd_graph psycles_graph_registry)
+    set_target_properties(${_graph_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(MSVC)
+        target_compile_options(${_graph_target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${_graph_target} PRIVATE
+            -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+    endif()
+endforeach()
+
 set(PSYCLES_CYCLES_GRAPH_SOURCES
     src/bridge/blender/cycles/shader_frontend.cpp
     src/bridge/blender/cycles/shader_graph.cpp)

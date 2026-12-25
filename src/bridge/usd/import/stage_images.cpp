@@ -41,7 +41,7 @@ namespace psycles::adapter::usd::stage_detail {
     return std::filesystem::absolute(anchor / disk).lexically_normal();
 }
 
-[[nodiscard]] std::optional<UsdShaderValue> vt_to_usd_shader_value(
+[[nodiscard]] std::optional<graph::Value> vt_to_usd_shader_value(
     const pxr::VtValue &val,
     const pxr::UsdAttribute &source, const UsdSample &sample,
     const std::filesystem::path &stage_dir) {
@@ -94,12 +94,12 @@ namespace psycles::adapter::usd::stage_detail {
     if (val.IsHolding<pxr::SdfAssetPath>()) {
         const auto p = resolve_shader_asset(
             val.UncheckedGet<pxr::SdfAssetPath>(), source, sample, stage_dir);
-        return UsdShaderAsset{.path = io::image_path_utf8(p)};
+        return graph::Asset{.path = io::image_path_utf8(p)};
     }
     return std::nullopt;
 }
 
-[[nodiscard]] std::string signature_of_value(const UsdShaderValue &val) {
+[[nodiscard]] std::string signature_of_value(const graph::Value &val) {
     std::ostringstream os;
     // Mesh override cache keys must distinguish adjacent authored values.
     os.precision(std::holds_alternative<double>(val)
@@ -114,7 +114,7 @@ namespace psycles::adapter::usd::stage_detail {
                 os << "v3(" << v.x << ',' << v.y << ',' << v.z << ')';
             } else if constexpr (std::is_same_v<T, Vec4f>) {
                 os << "v4(" << v.x << ',' << v.y << ',' << v.z << ',' << v.w << ')';
-            } else if constexpr (std::is_same_v<T, UsdShaderAsset>) {
+            } else if constexpr (std::is_same_v<T, graph::Asset>) {
                 os << "a(" << v.path << ')';
             } else if constexpr (std::is_same_v<T, bool>) {
                 os << "b(" << (v ? 1 : 0) << ')';

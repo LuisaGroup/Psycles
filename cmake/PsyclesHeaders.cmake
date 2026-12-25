@@ -7,9 +7,12 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/bridge/capi/api.h
     include/psycles/bridge/blender/cycles/shader_frontend.h
     include/psycles/bridge/blender/cycles/shader_graph.h
+    include/psycles/bridge/graph.h
     include/psycles/bridge/pbrt/scene_loader.h
     include/psycles/bridge/plugin_names.h
     include/psycles/bridge/sms/scene_loader.h
+    include/psycles/bridge/usd/graph/builder.h
+    include/psycles/bridge/usd/graph/network.h
     include/psycles/bridge/usd/hydra/render_delegate.h
     include/psycles/bridge/usd/import/scene_loader.h
     include/psycles/bridge/usd/import/space.h
@@ -21,7 +24,6 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/graph/shader_frontend.h
     include/psycles/compiler/graph/shader_program.h
     include/psycles/compiler/graph/surface_builder.h
-    include/psycles/compiler/graph/usd_material_frontend.h
     include/psycles/compiler/graph/volume_builder.h
     include/psycles/compiler/osl/binding.h
     include/psycles/compiler/svm/attribute_request.h

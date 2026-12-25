@@ -178,7 +178,7 @@ void print_usage(const char *argv0) {
                 return false;
             }
         } else if (a == "--openpbr-thin-scatter") {
-            using Mode = psycles::compiler::OpenPbrThinScattering;
+            using Mode = psycles::adapter::usd::graph::OpenPbrThinScattering;
             const auto v = next_val(a);
             if (!v) return false;
             if (*v == "multi") args.open_pbr_thin_scattering = Mode::multi;
