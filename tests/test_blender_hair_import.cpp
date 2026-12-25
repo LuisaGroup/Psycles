@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/shader_program.h>
@@ -44,15 +45,11 @@ public:
 
 void test_legacy_hair_closure_import() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin",
-                           std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],
   "node_groups":[],
   "materials":[{

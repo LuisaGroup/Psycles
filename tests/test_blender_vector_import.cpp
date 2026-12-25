@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
@@ -46,15 +47,11 @@ public:
 
 void test_blender_separate_combine_xyz_import() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin",
-                           std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],"node_groups":[],
   "materials":[{
     "name":"SVM Separate Combine Vector",
@@ -230,15 +227,11 @@ void test_blender_separate_combine_xyz_import() {
 
 void test_blender_vector_rotate_import() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin",
-                           std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],"node_groups":[],
   "materials":[{
     "name":"SVM Vector Rotate Import",
@@ -375,14 +368,11 @@ void test_blender_vector_rotate_import() {
 
 void test_blender_vector_transform_import() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],"node_groups":[],
   "materials":[{
     "name":"SVM Vector Transform Import",
@@ -495,15 +485,11 @@ void test_blender_vector_transform_import() {
 
 void test_blender_geometry_tangent_parametric_import() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin",
-                           std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],"node_groups":[],
   "materials":[{
     "name":"SVM Geometry Tangent Parametric Import",
@@ -702,15 +688,11 @@ void test_blender_geometry_tangent_parametric_import() {
 
 void test_blender_vector_rotate_linked_point_inputs_import() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin",
-                           std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],"node_groups":[],
   "materials":[{
     "name":"SVM Vector Rotate Linked Point Inputs",
@@ -853,14 +835,11 @@ void test_blender_vector_rotate_linked_point_inputs_import() {
 
 void test_blender_vect_transform_rna_type_import() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],"node_groups":[],
   "materials":[{
     "name":"SVM VECT_TRANSFORM Import",

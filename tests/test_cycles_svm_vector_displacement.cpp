@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
@@ -58,10 +59,7 @@ constexpr std::string_view scene_json = R"JSON({"schema":"psycles.blender-scene.
 
 void write_scene_bundle(const std::filesystem::path &directory,
                         std::string_view payload = scene_json) {
-  {
-    std::ofstream geometry{directory / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO2\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(directory);
   std::ofstream scene{directory / "scene.json"};
   scene << payload;
 }

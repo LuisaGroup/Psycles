@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 
 #include <chrono>
@@ -37,12 +38,11 @@ int main() {
   try {
     TemporaryDirectory temporary;
     {
-      std::ofstream geometry{temporary.path / "geometry.bin", std::ios::binary};
-      geometry.write("PSYGEO1\0", 8);
+      psycles::test_support::write_empty_blender_geometry(temporary.path);
       // Resource-boundary fixture only: no expected SVM words or reference
       // shading implementation. There is deliberately no source pixel file.
       std::ofstream json{temporary.path / "scene.json"};
-      json << R"JSON({"schema":"psycles.blender-scene.v1",
+      json << R"JSON({"schema":"psycles.blender-scene.v2",
         "images":[
           {"name":"Missing sRGB","source":"FILE","colorspace":"sRGB",
            "alpha_mode":"STRAIGHT","width":0,"height":0,"load_failed":true},

@@ -340,10 +340,7 @@ void read_placement_chunks(
 
     const auto schema = text(member(root, "schema"));
     const bool binary_instances = schema == "psycles.blender-scene.v3";
-    const auto compact_geometry =
-        binary_instances || schema == "psycles.blender-scene.v2";
-    if (!compact_geometry &&
-        schema != "psycles.blender-scene.v1") {
+    if (!binary_instances && schema != "psycles.blender-scene.v2") {
         error("unsupported Blender scene bundle schema");
         return result;
     }
@@ -976,9 +973,7 @@ void read_placement_chunks(
             reinterpret_cast<const char *>(geometry_bin.data()), 8u};
         const auto expected_magic = binary_instances
             ? std::string_view{"PSYGEO3\0", 8u}
-            : compact_geometry
-                ? std::string_view{"PSYGEO2\0", 8u}
-                : std::string_view{"PSYGEO1\0", 8u};
+            : std::string_view{"PSYGEO2\0", 8u};
         if (geometry_magic != expected_magic) {
             throw std::runtime_error(
                 "geometry.bin has an invalid header");
@@ -999,7 +994,6 @@ void read_placement_chunks(
             parsed_meshes[i] = detail::parse_blender_triangle_mesh(
                 mesh_vals[i],
                 geometry_bin,
-                compact_geometry,
                 material_ids,
                 default_material);
         });

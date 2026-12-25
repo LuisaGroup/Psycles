@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include "blender_import_fixture.h"
 
 void test_blender_legacy_mix_import();
@@ -6,16 +7,21 @@ void test_blender_vector_import();
 namespace {
 using namespace psycles::test_support::blender_import;
 
+void test_retired_scene_schema() {
+  const auto retired = psycles::adapter::blender::load_blender_scene_memory(
+      R"({"schema":"psycles.blender-scene.v1"})", {});
+  expect(!retired.ok() && !retired.diagnostics.empty() &&
+             retired.diagnostics.front().message == "unsupported Blender scene bundle schema",
+         "Retired bundle must fail before reading any geometry");
+}
+
 void test_integrator_settings_round_trip() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema": "psycles.blender-scene.v1",
+  "schema": "psycles.blender-scene.v2",
   "cycles_sync": {"object_count": 13, "uses_light_linking": true},
   "images": [],
   "node_groups": [],
@@ -1446,14 +1452,11 @@ void test_integrator_settings_round_trip() {
 void test_texture_limit_import() {
   const auto load_case = [](std::string_view cycles_fields) {
     TemporaryDirectory temporary;
-    {
-      std::ofstream geometry{temporary.path() / "geometry.bin", std::ios::binary};
-      geometry.write("PSYGEO1\0", 8);
-    }
+    psycles::test_support::write_empty_blender_geometry(temporary.path());
     {
       std::ofstream scene{temporary.path() / "scene.json"};
       scene << R"JSON({
-  "schema": "psycles.blender-scene.v1",
+  "schema": "psycles.blender-scene.v2",
   "images": [],
   "node_groups": [],
   "materials": [],
@@ -1498,6 +1501,7 @@ void test_texture_limit_import() {
 } // namespace
 int main() {
   try {
+    test_retired_scene_schema();
     test_integrator_settings_round_trip();
     test_texture_limit_import();
     test_cycles_float_to_boolean_conversion();

@@ -130,7 +130,6 @@ std::vector<float> compute_cycles_random_per_island(
 scene::TriangleMeshDesc parse_blender_triangle_mesh(
     yyjson_val *geometry,
     std::span<const std::byte> geometry_bin,
-    bool compact_geometry,
     const std::map<std::string, scene::MaterialId, std::less<>> &material_ids,
     scene::MaterialId default_material) {
     using scene::MeshAttributeDomain;
@@ -139,12 +138,10 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
     const auto triangle_count = static_cast<std::size_t>(
         unsigned_number(member(geometry, "triangle_count")));
     const auto point_count = static_cast<std::size_t>(unsigned_number(
-        member(geometry, compact_geometry ? "point_count" : "vertex_count")));
+        member(geometry, "point_count")));
     const auto corner_count = triangle_count * 3u;
-    if (compact_geometry &&
-        static_cast<std::size_t>(unsigned_number(
-            member(geometry, "corner_count"))) != corner_count) {
-        throw std::runtime_error("compact geometry has an invalid corner count");
+    if (unsigned_number(member(geometry, "corner_count")) != corner_count) {
+        throw std::runtime_error("triangle mesh has an invalid corner count");
     }
     const auto domain_count = [&](MeshAttributeDomain domain) noexcept {
         switch (domain) {
@@ -158,22 +155,10 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
         return std::size_t{0u};
     };
 
-    const auto normal_domain =
-        compact_geometry
-            ? mesh_attribute_domain(member(geometry, "normal_domain"))
-            : MeshAttributeDomain::point;
-    const auto uv_domain =
-        compact_geometry
-            ? mesh_attribute_domain(member(geometry, "uv_domain"))
-            : MeshAttributeDomain::point;
-    const auto uv_tangent_domain =
-        compact_geometry
-            ? mesh_attribute_domain(member(geometry, "uv_tangent_domain"))
-            : MeshAttributeDomain::point;
-    const auto generated_domain =
-        compact_geometry
-            ? mesh_attribute_domain(member(geometry, "generated_domain"))
-            : MeshAttributeDomain::point;
+    const auto normal_domain = mesh_attribute_domain(member(geometry, "normal_domain"));
+    const auto uv_domain = mesh_attribute_domain(member(geometry, "uv_domain"));
+    const auto uv_tangent_domain = mesh_attribute_domain(member(geometry, "uv_tangent_domain"));
+    const auto generated_domain = mesh_attribute_domain(member(geometry, "generated_domain"));
 
     const auto normal_count = domain_count(normal_domain);
     const auto uv_count = domain_count(uv_domain);
@@ -238,12 +223,8 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
         yyjson_arr_iter uv_layer_iterator = yyjson_arr_iter_with(uv_layers);
         while (auto *uv_layer = yyjson_arr_iter_next(&uv_layer_iterator)) {
             const auto name = text(member(uv_layer, "name"));
-            const auto domain =
-                compact_geometry
-                    ? mesh_attribute_domain(
-                          member(uv_layer, "domain"),
-                          MeshAttributeDomain::corner)
-                    : MeshAttributeDomain::point;
+            const auto domain = mesh_attribute_domain(
+                member(uv_layer, "domain"), MeshAttributeDomain::corner);
             const auto value_count = domain_count(domain);
             auto &uv_destination = mesh.uv_layers[name];
             uv_destination.domain = domain;
@@ -271,10 +252,7 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
             yyjson_arr_iter_with(color_attributes);
         while (auto *attribute = yyjson_arr_iter_next(&attribute_iterator)) {
             const auto name = text(member(attribute, "name"));
-            const auto domain =
-                compact_geometry
-                    ? mesh_attribute_domain(member(attribute, "domain"))
-                    : MeshAttributeDomain::point;
+            const auto domain = mesh_attribute_domain(member(attribute, "domain"));
             const auto value_count = domain_count(domain);
             auto &destination = mesh.color_attributes[name];
             destination.domain = domain;

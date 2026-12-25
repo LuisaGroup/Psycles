@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 
 #include <chrono>
@@ -14,13 +15,12 @@ int main() {
     std::filesystem::path path;
     ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); }
   } cleanup{directory};
-  { std::ofstream geometry{directory / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8); }
+  psycles::test_support::write_empty_blender_geometry(directory);
   bool passed = true;
   for (unsigned variant = 0u; variant < 3u; ++variant) {
     {
       std::ofstream scene{directory / "scene.json"};
-      scene << R"({"schema":"psycles.blender-scene.v1","images":[],"node_groups":[],
+      scene << R"({"schema":"psycles.blender-scene.v2","images":[],"node_groups":[],
         "materials":[],"render":{"width":900,"height":1600,"cycles":{}},
         "camera":{"name":"Physical","type":"PERSP","sensor_fit":"AUTO",
         "transform":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],

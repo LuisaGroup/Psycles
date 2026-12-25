@@ -1,18 +1,15 @@
+#include "blender_bundle.h"
 #include "blender_import_fixture.h"
 
 namespace psycles::test_support::blender_import {
 
 void test_cycles_float_to_boolean_conversion() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin",
-                           std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],
   "node_groups":[],
   "materials":[{
@@ -96,15 +93,11 @@ void test_cycles_float_to_boolean_conversion() {
 
 void test_cycles_default_microfacet_tangent_import() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin",
-                           std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],
   "node_groups":[],
   "materials":[
@@ -357,15 +350,11 @@ void test_cycles_default_microfacet_tangent_import() {
 
 void test_cycles_boolean_and_closure_conversions() {
   TemporaryDirectory temporary;
-  {
-    std::ofstream geometry{temporary.path() / "geometry.bin",
-                           std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(temporary.path());
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],
   "node_groups":[
     {

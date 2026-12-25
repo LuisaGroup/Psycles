@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
@@ -263,12 +264,9 @@ void write_material(std::ostream &scene, const Family &family,
 }
 
 void write_scene_bundle(const std::filesystem::path &directory) {
-  {
-    std::ofstream geometry{directory / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(directory);
   std::ofstream scene{directory / "scene.json"};
-  scene << "{\"schema\":\"psycles.blender-scene.v1\","
+  scene << "{\"schema\":\"psycles.blender-scene.v2\","
            "\"images\":[],\"node_groups\":[],\"materials\":[";
   for (auto index = std::size_t{}; index < families.size(); ++index) {
     write_material(scene, families[index], index == 0u);

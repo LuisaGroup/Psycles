@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include "../src/render/world/shader_scene.h"
 
 #include <psycles/bridge/blender/import/scene.h>
@@ -38,9 +39,7 @@ public:
     require(std::filesystem::create_directory(_path),
             "cannot create unique shader input fixture directory");
     std::filesystem::copy_file(PSYCLES_CAMERA_SCENE, _path / "scene.json");
-    std::ofstream geometry{_path / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO2\0", 8);
-    require(geometry.good(), "cannot write empty geometry fixture header");
+    psycles::test_support::write_empty_blender_geometry(_path);
   }
   ~TemporaryBundle() {
     std::error_code error;

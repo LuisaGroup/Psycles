@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include "cycles_svm_map_range_fixture.h"
 
 #include <psycles/bridge/blender/import/scene.h>
@@ -28,9 +29,7 @@ struct Bundle {
   explicit Bundle(const char *scene) {
     require(std::filesystem::create_directory(path), "cannot create bundle");
     std::filesystem::copy_file(scene, path / "scene.json");
-    std::ofstream geometry{path / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO2\0", 8);
-    require(geometry.good(), "cannot write empty geometry fixture");
+    psycles::test_support::write_empty_blender_geometry(path);
   }
   ~Bundle() {
     std::error_code error;

@@ -54,7 +54,6 @@ template <typename T>
 [[nodiscard]] scene::TriangleMeshDesc parse_blender_triangle_mesh(
     yyjson_val *geometry,
     std::span<const std::byte> geometry_bin,
-    bool compact_geometry,
     const std::map<std::string, scene::MaterialId, std::less<>> &material_ids,
     scene::MaterialId default_material);
 

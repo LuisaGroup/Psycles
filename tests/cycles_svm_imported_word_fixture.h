@@ -1,5 +1,6 @@
 #pragma once
 
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
@@ -36,9 +37,7 @@ struct Bundle {
     std::filesystem::copy_file(std::filesystem::path{PSYCLES_SVM_IMPORT_FIXTURE_DIR} /
                                    (std::string{stem} + "_scene.json"),
                                path / "scene.json");
-    std::ofstream geometry{path / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO2\0", 8);
-    require(geometry.good(), "cannot write empty geometry header");
+    psycles::test_support::write_empty_blender_geometry(path);
   }
   ~Bundle() {
     std::error_code error;

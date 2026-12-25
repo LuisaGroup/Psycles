@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
@@ -47,13 +48,10 @@ public:
 };
 
 void write_scene(const std::filesystem::path &path) {
-  {
-    std::ofstream geometry{path / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(path);
   std::ofstream scene{path / "scene.json"};
   scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],"node_groups":[],
   "materials":[
     {

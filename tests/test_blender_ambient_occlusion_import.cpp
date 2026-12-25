@@ -1,3 +1,4 @@
+#include "blender_bundle.h"
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
@@ -53,13 +54,10 @@ public:
 void write_scene_bundle(const std::filesystem::path &directory, std::string_view normal_socket) {
   const bool link_normal = !normal_socket.empty();
   const auto geometry_output = link_normal ? normal_socket : std::string_view{"Normal"};
-  {
-    std::ofstream geometry{directory / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(directory);
   std::ofstream scene{directory / "scene.json"};
   scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],
   "node_groups":[],
   "materials":[{
@@ -243,13 +241,10 @@ void test_ambient_occlusion_import(std::string_view normal_socket) {
 }
 
 void write_closure_zone_bundle(const std::filesystem::path &directory) {
-  {
-    std::ofstream geometry{directory / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(directory);
   std::ofstream scene{directory / "scene.json"};
   scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],
   "node_groups":[{
     "name":"EvalClosureGroup",
@@ -410,13 +405,10 @@ void test_closure_zone_import() {
 }
 
 void write_bevel_bundle(const std::filesystem::path &directory) {
-  {
-    std::ofstream geometry{directory / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO1\0", 8);
-  }
+  psycles::test_support::write_empty_blender_geometry(directory);
   std::ofstream scene{directory / "scene.json"};
   scene << R"JSON({
-  "schema":"psycles.blender-scene.v1",
+  "schema":"psycles.blender-scene.v2",
   "images":[],
   "node_groups":[],
   "materials":[
