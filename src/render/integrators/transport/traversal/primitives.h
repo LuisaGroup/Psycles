@@ -157,8 +157,11 @@ struct OocProxySlabHit {
     const Var<luisa::compute::Ray> &object_ray,
     Expr<std::uint32_t> geometry_index) noexcept {
   const auto bounds = scene->ooc_accel_cache->proxy_bounds(geometry_index);
-  const auto o = object_ray->origin();
-  const auto d = object_ray->direction();
+  // Use the candidate's scalar components inside the ray-query callback.
+  // Materializing two float3 locals here makes them live across the OOC
+  // suspension even though every candidate overwrites all six components.
+  const auto &o = object_ray.compressed_origin;
+  const auto &d = object_ray.compressed_direction;
   Float t0 = object_ray->t_min();
   Float t1 = object_ray->t_max();
   Bool inside_parallel = true;
@@ -174,9 +177,9 @@ struct OocProxySlabHit {
       t1 = min(t1, max(a, b));
     };
   };
-  clip_axis(o.x, d.x, bounds.first.x, bounds.second.x);
-  clip_axis(o.y, d.y, bounds.first.y, bounds.second.y);
-  clip_axis(o.z, d.z, bounds.first.z, bounds.second.z);
+  clip_axis(o[0u], d[0u], bounds.first.x, bounds.second.x);
+  clip_axis(o[1u], d[1u], bounds.first.y, bounds.second.y);
+  clip_axis(o[2u], d[2u], bounds.first.z, bounds.second.z);
   const Bool hit = inside_parallel & (t0 <= t1) & (t1 >= object_ray->t_min());
   const Float t_enter = min(object_ray->t_max(), max(t0, object_ray->t_min()));
   return {.hit = hit, .t_enter = t_enter};
