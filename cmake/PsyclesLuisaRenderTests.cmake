@@ -145,9 +145,11 @@ foreach(_backend IN LISTS _psycles_backends)
         set(_case "psycles.luisa_spectral_caustics_kitchen_sink_${_pair}_${_backend}")
         if(TEST "${_case}")
             set_tests_properties("${_case}" PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE)
-            if(_backend MATCHES "^(simd|dx)$")
+            # Cold spectral caustics pipelines can take several minutes to compile.
+            if(_backend MATCHES "^(simd|dx|cuda|vk)$")
                 set_tests_properties("${_case}" PROPERTIES TIMEOUT 900)
-            elseif(_backend STREQUAL "vk")
+            endif()
+            if(_backend STREQUAL "vk")
                 set_tests_properties("${_case}" PROPERTIES ENVIRONMENT
                     "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
             endif()
