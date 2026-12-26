@@ -767,8 +767,8 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
 
   if (need_weights) {
     static const std::array<luisa::float4, 4u> weights{
-        luisa::make_float4(0.f, 0.f, 0.f, 0.f), luisa::make_float4(1.f, 0.f, 0.f, 0.f),
-        luisa::make_float4(0.f, 1.f, 0.f, 0.f), luisa::make_float4(1.f, 1.f, 0.f, 0.f)};
+        luisa::make_float4(1.f, 0.f, 0.f, 0.f), luisa::make_float4(0.f, 1.f, 0.f, 0.f),
+        luisa::make_float4(0.f, 0.f, 1.f, 0.f), luisa::make_float4(0.f, 0.f, 0.f, 1.f)};
     stream << _linear_weights.copy_from(weights.data());
   }
   stream << _atlas_heap.update()
