@@ -1,24 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "shadow.h"
+#include "residency.h"
 #include "../shift/visibility.h"
 #include "traversal.h"
 #include "../traversal/shadow_intersection.h"
+#include "../../../schedule/coro/residency.h"
 #include "../../../world/bindings.h"
 
 namespace psycles::render::detail::bidir {
-namespace {
-
-[[nodiscard]] UInt2 shader_identity(
-    const SceneData &scene, const UInt &instance, const UInt &primitive) noexcept {
-  UInt2 id = make_uint2(kInvalidId);
-  $if((instance != kInvalidId) & (primitive != kInvalidId)) {
-    const auto entry = scene.instance_buffer->read(instance);
-    id = make_uint2(entry.source_object_index, entry.source_primitive_offset + primitive);
-  };
-  return id;
-}
-
-} // namespace
 
 Float3 connection_transmittance(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
@@ -29,23 +18,79 @@ Float3 connection_transmittance(
                                          target_instance, target_primitive, shadow_visibility);
     return select(make_float3(0.0f), make_float3(1.0f), visible);
   }
-  namespace transport = integrators::transport;
-  const auto source = shader_identity(*scene, source_instance, source_primitive);
-  const auto target = shader_identity(*scene, target_instance, target_primitive);
-  const auto incident = history.shader_state();
-  const auto state = transport::state::shadow_shader_state(
-      incident.bounce, incident.diffuse_bounce, incident.glossy_bounce,
-      incident.transparent_bounce, incident.transmission_bounce, incident.portal_bounce);
-  const auto offset = (incident.bounce + incident.transparent_bounce) * transport::bounce_dimension_count;
-  const auto context = make_shadow_shader_context(
-      pack_shader_evaluation_state(state), 0.0f, 0u, params.seed, offset);
-  // Local bounded hits, including ordered continuation through more than one
-  // batch. The normal path's external queue storage belongs to its executor.
-  const auto shadow = make_shadow_trace_callables(scene);
-  const auto result = shadow.trace(
-      ray, 0.0f, 0.0f, source.x, source.y, target.x, target.y, params.transparent_max_bounces,
-      0u, 0u, make_float3(1.0f), context, params);
-  return result.transmittance;
+  const auto source = bidir_endpoint_object_prim(scene, source_instance, source_primitive);
+  const auto target = bidir_endpoint_object_prim(scene, target_instance, target_primitive);
+  auto *res = current_coro_residency();
+  Bool part_occluded = false;
+  if (scene->ooc_instance_partition_cache != nullptr) {
+    std::function<void(Expr<luisa::uint>)> part_wait;
+    if (res != nullptr && res->stages.partitions) {
+      part_wait = [cache = scene->ooc_instance_partition_cache](Expr<luisa::uint> cell) noexcept {
+        scheduler::wait_partition(*cache, cell);
+      };
+    }
+    scene->ooc_instance_partition_cache->emit_trace_shadow_any_blocking(
+        ray, shadow_visibility, source.x, source.y, part_occluded, part_wait,
+        ~0u, target.x, target.y);
+  }
+
+  Float3 out_transmittance = make_float3(0.0f);
+  $if(!part_occluded) {
+    namespace transport = integrators::transport;
+    const auto incident = history.shader_state();
+    const auto state = transport::state::shadow_shader_state(
+        incident.bounce, incident.diffuse_bounce, incident.glossy_bounce,
+        incident.transparent_bounce, incident.transmission_bounce, incident.portal_bounce);
+    const auto offset = (incident.bounce + incident.transparent_bounce) * transport::bounce_dimension_count;
+    const auto context = make_shadow_shader_context(
+        pack_shader_evaluation_state(state), 0.0f, 0u, params.seed, offset);
+    const bool enable_vt = res != nullptr && res->stages.textures;
+    const bool enable_ooc = res != nullptr && res->stages.geometry &&
+                            scene->ooc_accel_cache &&
+                            scene->ooc_accel_cache->has_ooc_geometries();
+    if (enable_vt || enable_ooc) {
+      const auto shadow = make_shadow_trace_callables(scene, {}, enable_vt, enable_ooc);
+      std::function<void(Expr<luisa::uint>)> wait_geom;
+      std::function<void(Expr<luisa::uint>)> wait_tex;
+      if (enable_ooc) {
+        wait_geom = scheduler::wait_geometry;
+      }
+      if (enable_vt) {
+        wait_tex = scheduler::wait_texture;
+      }
+      const auto emitter = make_fused_shadow_trace_emitter(
+          shadow.intersect, shadow.shade_surface, enable_vt, wait_geom, wait_tex);
+      if (enable_vt && !enable_ooc) {
+        Bool vt_loop = true;
+        $while(vt_loop) {
+          const auto result = emitter(
+              ray, 0.0f, 0.0f, source.x, source.y, target.x, target.y, params.transparent_max_bounces,
+              0u, 0u, make_float3(1.0f), context, params);
+          $if(result->vt_miss_page == vt_invalid_page) {
+            out_transmittance = result.transmittance;
+            vt_loop = false;
+          }
+          $else {
+            wait_tex(result->vt_miss_page);
+          };
+        };
+      } else {
+        const auto result = emitter(
+            ray, 0.0f, 0.0f, source.x, source.y, target.x, target.y, params.transparent_max_bounces,
+            0u, 0u, make_float3(1.0f), context, params);
+        out_transmittance = result.transmittance;
+      }
+    } else {
+      // Local bounded hits, including ordered continuation through more than one
+      // batch. The normal path's external queue storage belongs to its executor.
+      const auto shadow = make_shadow_trace_callables(scene);
+      const auto result = shadow.trace(
+          ray, 0.0f, 0.0f, source.x, source.y, target.x, target.y, params.transparent_max_bounces,
+          0u, 0u, make_float3(1.0f), context, params);
+      out_transmittance = result.transmittance;
+    }
+  };
+  return out_transmittance;
 }
 
 Float3 connection_transmittance(

@@ -165,7 +165,10 @@ inline void restir_xor_pair_pixel(
     UInt skip_inst1,
     UInt skip_prim1,
     UInt visibility = UInt{kRestirShadowVisibility}) noexcept {
-  if (!scene->curve_geometries.empty() || platform::execution_policy(scene->device).is_scalar_cpu()) {
+  if (!scene->curve_geometries.empty() ||
+      platform::execution_policy(scene->device).is_scalar_cpu() ||
+      (scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries()) ||
+      scene->ooc_instance_partition_cache != nullptr) {
     return bidir::segment_visible(
         scene, ray, skip_inst0, skip_prim0, skip_inst1, skip_prim1, visibility);
   }

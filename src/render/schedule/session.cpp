@@ -1148,9 +1148,10 @@ bool DeviceSession::render_samples(const SampleRange &samples,
   }
   // A custom traversal can use Coro without registering miss replay. Its
   // eager bindings must remain valid for every batch of the session.
-  const bool can_replay_geometry = !_custom_integrator_runner &&
-      _options.ooc_accel_cache.enabled && supports_geometry_replay(
-          _options.scheduler, _integrator ? _integrator->capabilities() : IntegratorCapabilities{});
+  const bool can_replay_geometry =
+      _options.ooc_accel_cache.enabled &&
+      live_execution_replays_geometry(_custom_integrator_runner.get(),
+                                      _render_executor);
   auto pending = std::span{batches};
   bool stream_synced = false;
   while (!pending.empty()) {

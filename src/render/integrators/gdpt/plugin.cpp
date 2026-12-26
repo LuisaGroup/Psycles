@@ -16,6 +16,7 @@
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 #include "../../schedule/host_profiler_hook.h"
+#include "../../schedule/memory/geometry_replay.h"
 
 #include "../registry/runner.h"
 
@@ -29,7 +30,8 @@ namespace {
 using namespace bidir;
 using namespace gdpt;
 
-class GdptRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
+class GdptRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
+                         public GeometryReplayRunner {
 public:
   static constexpr std::string_view key{"gdpt"};
 
@@ -62,9 +64,15 @@ public:
     }
   }
 
+  [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
+    return _program ? _program->bound_residency() : scheduler::ReplayStages{};
+  }
+
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return _buffers.plan(gdpt::Shape::for_render(request));
+    auto plan = _buffers.plan(gdpt::Shape::for_render(request));
+    account_live_coro_program(plan, _program ? _program->live_frame_bytes() : 0ull);
+    return plan;
   }
 
   void render(Stream &stream,

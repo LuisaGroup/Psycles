@@ -1,5 +1,6 @@
 #include "budget.h"
 #include "buffers.h"
+#include "types.h"
 
 #include <psycles/scene/render.h>
 #include <psycles/platform/device_execution.h>
@@ -18,6 +19,14 @@ core::RenderMemoryPlan cold_plan(const RenderMemoryRequest &request) noexcept {
   const bool coop = use_cooperative_model(device, config.nrc_mode);
   NrcBuffers buffers{config.nrc_hash_table_log2, coop};
   return buffers.plan(pixels, shape.rays, shape.batch_size);
+}
+
+std::uint64_t auxiliary_wavefront_frames(
+    const AuxiliaryWavefrontRequest &request) noexcept {
+  return ((request.memory.integrator.nrc_mode & 0xffu) != 2u &&
+          request.residency.active())
+             ? request.bounded_frames(kMaxTrainRays)
+             : 0ull;
 }
 
 } // namespace psycles::render::detail::nrc

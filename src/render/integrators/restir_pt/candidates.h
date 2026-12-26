@@ -2,6 +2,7 @@
 
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/executor.h"
+#include "../transport/bidir/residency.h"
 #include "../transport/bidir/wavefront.h"
 #include "../transport/ris/types.h"
 
@@ -22,7 +23,7 @@ struct CandidateKernels {
                bool is_cpu, bool has_non_lambertian,
                const PathKernelExecutorConfig &execution);
 
-  std::optional<luisa::compute::Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, Buffer<ris::RestirInitWalkGpu>,
       Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
       Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,

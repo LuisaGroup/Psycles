@@ -1,7 +1,9 @@
 #include "surface.h"
+#include "residency.h"
 #include "../../../shaders/closures/prepare.h"
 
 #include "../manifold/walk.h"
+#include "../../../schedule/coro/residency.h"
 #include "../../../world/geometry/curve_access.h"
 #include "../../../world/geometry/curve_intersection.h"
 #include "../../../world/geometry/curve_ribbon_component.h"
@@ -21,16 +23,73 @@ namespace psycles::render::detail::bidir {
 namespace abi = compiler::svm;
 namespace cc = shaders::closure;
 
+namespace {
+
+[[nodiscard]] std::optional<UInt> initial_vt_miss() noexcept {
+  const auto *res = current_coro_residency();
+  if (res != nullptr && res->stages.textures) {
+    return UInt{vt_invalid_page};
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] std::optional<PartitionHitPayload> initial_partition_hit(
+    const std::shared_ptr<SceneData> &scene) noexcept {
+  if (scene && scene->ooc_instance_partition_cache != nullptr) {
+    return PartitionHitPayload{
+        .global_part_id = ooc_part_invalid_id,
+        .o2w_r0 = make_float4(1.0f, 0.0f, 0.0f, 0.0f),
+        .o2w_r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f),
+        .o2w_r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f)};
+  }
+  return std::nullopt;
+}
+
+} // namespace
+
+ResolvedBidirInstance resolve_bidir_instance(
+    const std::shared_ptr<SceneData> &scene,
+    luisa::compute::Expr<luisa::uint> inst_id) noexcept {
+  ResolvedBidirInstance out{
+      .is_part = Bool{false},
+      .template_inst = inst_id,
+      .source_prim_offset = UInt{0u},
+      .part = {
+          .global_part_id = UInt{ooc_part_invalid_id},
+          .o2w_r0 = make_float4(1.0f, 0.0f, 0.0f, 0.0f),
+          .o2w_r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f),
+          .o2w_r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f)}};
+  if (scene && scene->ooc_instance_partition_cache != nullptr) {
+    out.is_part =
+        (inst_id != kInvalidId) & ((inst_id & ooc_part_source_object_bit) != 0u);
+    $if(out.is_part) {
+      scene->ooc_instance_partition_cache->emit_resolve_placement(
+          inst_id & ooc_part_source_object_mask,
+          out.template_inst, out.source_prim_offset, out.part);
+    };
+  }
+  return out;
+}
+
 BidirSurfaceContext::BidirSurfaceContext(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     CameraProjection projection) noexcept
-    : kg{scene,
+    : active_vt_miss{initial_vt_miss()},
+      active_partition_hit{initial_partition_hit(scene)},
+      kg{scene,
          parameters,
          projection,
          true,
          true,
-         PathShaderDomain::surface_only},
+         PathShaderDomain::surface_only,
+         {},
+         false,
+         active_vt_miss ? &*active_vt_miss : nullptr,
+         nullptr,
+         nullptr,
+         std::nullopt,
+         active_partition_hit ? &*active_partition_hit : nullptr},
       closure_types{shaders::closure::types_for_kernel_features(
           scene->shader_runtime->kernel_features)},
       pool_opts{closure_pool_options_for_kg(kg, 0u)},
@@ -48,9 +107,22 @@ Float3 bidir_triangle_world_pos(
     UInt inst_id,
     UInt prim_id,
     Float2 bary) noexcept {
-  const auto inst = scene->instance_buffer->read(inst_id);
+  const auto resolved = resolve_bidir_instance(scene, inst_id);
+  const auto inst = scene->instance_buffer->read(resolved.template_inst);
   const auto geom_gpu = scene->geometry_buffer->read(inst.geometry_index);
   Float3 result = make_float3(0.0f);
+  const auto xform_point = [&](Float3 p) noexcept -> Float3 {
+    $if(resolved.is_part) {
+      const auto part_m = partition_o2w_from_rows(
+          resolved.part.o2w_r0, resolved.part.o2w_r1, resolved.part.o2w_r2);
+      p = (part_m * make_float4(p, 1.0f)).xyz();
+    }
+    $elif(inst.static_transform_applied == 0u) {
+      const auto o2w = scene->accel->instance_transform(resolved.template_inst);
+      p = (o2w * make_float4(p, 1.0f)).xyz();
+    };
+    return p;
+  };
   $if(geom_gpu.primitive_kind == geometry_kind_curve) {
     if (!scene->curve_geometries.empty()) {
       const auto seg =
@@ -59,26 +131,31 @@ Float3 bidir_triangle_world_pos(
           scene, geom_gpu.bindless_base, inst.source_object_index,
           geom_gpu.curve_subdivision_level, seg);
       Float3 p = lerp(keys.begin.xyz(), keys.end.xyz(), clamp(bary.x, 0.0f, 1.0f));
-      $if(inst.static_transform_applied == 0u) {
-        const auto o2w = scene->accel->instance_transform(inst_id);
-        p = (o2w * make_float4(p, 1.0f)).xyz();
-      };
-      result = p;
+      result = xform_point(p);
     }
   }
   $else {
-    const auto tris = scene->heap->buffer<Triangle>(geom_gpu.bindless_base + 0u);
-    const auto pos = scene->heap->buffer<luisa::float3>(geom_gpu.bindless_base + 1u);
-    const auto tri = tris.read(prim_id);
-    Float3 p0 = pos.read(tri.i0);
-    Float3 p1 = pos.read(tri.i1);
-    Float3 p2 = pos.read(tri.i2);
-    $if(inst.static_transform_applied == 0u) {
-      const auto o2w = scene->accel->instance_transform(inst_id);
-      p0 = (o2w * make_float4(p0, 1.0f)).xyz();
-      p1 = (o2w * make_float4(p1, 1.0f)).xyz();
-      p2 = (o2w * make_float4(p2, 1.0f)).xyz();
-    };
+    Float3 p0 = make_float3(0.0f);
+    Float3 p1 = make_float3(0.0f);
+    Float3 p2 = make_float3(0.0f);
+    if (scene->indexed_quads) {
+      const auto obj = scene->shader_runtime->objects->read_object(inst.source_object_index);
+      const auto base = obj.position_offset.cast<unsigned>();
+      const auto tri = indexed::triangle(*scene, inst.source_primitive_offset + prim_id);
+      p0 = indexed::position(*scene, base + tri.x);
+      p1 = indexed::position(*scene, base + tri.y);
+      p2 = indexed::position(*scene, base + tri.z);
+    } else {
+      const auto tris = scene->heap->buffer<Triangle>(geom_gpu.bindless_base + 0u);
+      const auto pos = scene->heap->buffer<luisa::float3>(geom_gpu.bindless_base + 1u);
+      const auto tri = tris.read(prim_id);
+      p0 = pos.read(tri.i0);
+      p1 = pos.read(tri.i1);
+      p2 = pos.read(tri.i2);
+    }
+    p0 = xform_point(p0);
+    p1 = xform_point(p1);
+    p2 = xform_point(p2);
     result = (1.0f - bary.x - bary.y) * p0 + bary.x * p1 + bary.y * p2;
   };
   return result;
@@ -130,19 +207,44 @@ void visit_surface(
     Float2 bary,
     Float hit_t,
     const shaders::PathState &state, const SurfaceCallback &callback) noexcept {
-  shaders::ClosurePool closures{ctx.closure_cap, ctx.pool_opts};
-  shaders::TriangleVertices vertices{};
-  shaders::TriangleNormals normals{};
-  Var<InstanceGpu> inst_gpu{};
-  auto setup = setup_ray_shader_data(
-      scene, ctx.kg, ray, inst_id, prim_id, bary, hit_t,
-      0.0f, 0.0f, 0.0f, 1u, parameters,
-      &inst_gpu, &vertices, &normals);
-  auto &sd = setup.shader_data;
-  sd.closure = &closures;
-  const Bool backfacing = (sd.flag & static_cast<unsigned>(abi::SD_BACKFACING)) != 0u;
-  eval_surface_svm_nodes(scene, ctx, setup.transforms, sd, state);
-  callback(sd, closures, setup.transforms, vertices, normals, backfacing);
+  const auto resolved = resolve_bidir_instance(scene, inst_id);
+  if (ctx.active_partition_hit.has_value()) {
+    *ctx.active_partition_hit = resolved.part;
+  }
+  const auto *part_ptr =
+      ctx.active_partition_hit ? &*ctx.active_partition_hit : nullptr;
+  const auto run_once = [&](bool check_vt_ready) noexcept {
+    shaders::ClosurePool closures{ctx.closure_cap, ctx.pool_opts};
+    shaders::TriangleVertices vertices{};
+    shaders::TriangleNormals normals{};
+    Var<InstanceGpu> inst_gpu{};
+    auto setup = setup_ray_shader_data(
+        scene, ctx.kg, ray, resolved.template_inst, prim_id, bary, hit_t,
+        0.0f, 0.0f, 0.0f, 1u, parameters,
+        &inst_gpu, &vertices, &normals, part_ptr);
+    auto &sd = setup.shader_data;
+    sd.closure = &closures;
+    const Bool backfacing = (sd.flag & static_cast<unsigned>(abi::SD_BACKFACING)) != 0u;
+    eval_surface_svm_nodes(scene, ctx, setup.transforms, sd, state);
+    if (check_vt_ready) {
+      $if(*ctx.active_vt_miss == vt_invalid_page) {
+        callback(sd, closures, setup.transforms, vertices, normals, backfacing);
+      };
+    } else {
+      callback(sd, closures, setup.transforms, vertices, normals, backfacing);
+    }
+  };
+  if (auto *res = current_coro_residency();
+      res != nullptr && res->stages.textures && ctx.active_vt_miss.has_value()) {
+    $loop {
+      *ctx.active_vt_miss = vt_invalid_page;
+      run_once(true);
+      $if(*ctx.active_vt_miss == vt_invalid_page) { $break; };
+      scheduler::wait_texture(*ctx.active_vt_miss);
+    };
+  } else {
+    run_once(false);
+  }
 }
 
 } // namespace
@@ -384,7 +486,11 @@ TriangleEmissionSides sampled_faces(const std::shared_ptr<SceneData> &scene,
                                     const shaders::ShaderData &sd,
                                     const UInt &instance) noexcept {
   if (!scene->emissive_triangle_count) { return {Bool{false}, Bool{false}}; }
-  const UInt visibility = scene->instance_buffer->read(instance).visibility_mask;
+  const auto resolved = resolve_bidir_instance(scene, instance);
+  UInt visibility = 0u;
+  $if(resolved.template_inst != kInvalidId) {
+    visibility = scene->instance_buffer->read(resolved.template_inst).visibility_mask;
+  };
   const Bool curve = (sd.type & unsigned(abi::PRIMITIVE_CURVE)) != 0u;
   // Match transport/surface/shader_geometry.cpp. Emission alone does not
   // put the hit face in the mesh-light distribution.
@@ -401,23 +507,12 @@ Float3 bidir_shader_emission_radiance(const shaders::ShaderData &sd) noexcept {
 }
 
 bool bidir_scene_may_have_holdout(const SceneData &scene) noexcept {
-  if (scene.shader_runtime == nullptr ||
-      scene.shader_runtime->objects == nullptr ||
-      !scene.shader_runtime->objects->image.valid) {
-    return true;
-  }
-  const bool any_shader_holdout =
-      !scene.shader_runtime->compilation.table.valid ||
-      scene.shader_runtime->compilation.table
-          .usage_for(abi::SHADER_TYPE_SURFACE)
-          .node_types_used[abi::NODE_CLOSURE_HOLDOUT];
-  const bool any_object_holdout = std::any_of(
-      scene.shader_runtime->objects->image.object_flags.begin(),
-      scene.shader_runtime->objects->image.object_flags.end(),
-      [](std::uint32_t f) noexcept {
-        return (f & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u;
-      });
-  return any_shader_holdout || any_object_holdout;
+  return scene.may_have_holdout();
+}
+
+bool bidir_scene_may_have_transparent_surface(
+    const SceneData &scene) noexcept {
+  return scene.may_have_transparent_surfaces();
 }
 
 bool bidir_scene_may_have_transparent_surface(
@@ -433,7 +528,8 @@ Bool bidir_instance_camera_visible(const std::shared_ptr<SceneData> &scene,
                                    UInt inst_id) noexcept {
   Bool vis = false;
   $if(inst_id != kInvalidId) {
-    const auto entry = scene->instance_buffer->read(inst_id);
+    const auto resolved = resolve_bidir_instance(scene, inst_id);
+    const auto entry = scene->instance_buffer->read(resolved.template_inst);
     vis = (entry.visibility_mask &
            scene::visibility_bit(scene::RayVisibility::camera)) != 0u;
   };
@@ -504,52 +600,58 @@ Float3 bidir_camera_segment_transmittance(
       UInt skip_inst = kInvalidId;
       UInt skip_prim = kInvalidId;
       UInt steps = 0u;
-      $while((rem_t > 0.0f) & !is_black(throughput)) {
+      Bool active = (rem_t > 0.0f) & !is_black(throughput);
+      $while(active) {
         const auto step_ray = make_ray(cur_o, wi_from_cam, 0.0f, rem_t);
         const auto hit = bidir_trace_closest(scene, step_ray, skip_inst, skip_prim, cam_vis);
         $if(hit->miss() | ((hit.inst == target_inst) & (hit.prim == target_prim))) {
-          $break;
-        };
-        $if(steps >= params.transparent_max_bounces) {
+          active = false;
+        }
+        $elif(steps >= params.transparent_max_bounces) {
           throughput = make_float3(0.0f);
-          $break;
-        };
-        Float3 step_trans = make_float3(0.0f);
-        UInt sd_flag = 0u;
-        Bool term = false;
-        visit_surface_hit(
-            scene, ctx, params, step_ray, hit.inst, hit.prim, hit.bary,
-            hit->committed_ray_t, out_cam_history,
-            [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
-                const shaders::TransformState &, const shaders::TriangleVertices &,
-                const shaders::TriangleNormals &, Bool) noexcept {
-              const auto holdout = bidir_apply_surface_holdout(
-                  *scene, sd, out_cam_history, throughput);
-              term = holdout.terminated;
-              sd_flag = sd.flag;
-              $if(!term) {
-                UInt ci = 0u;
-                $while(ci < pool.count()) {
-                  const auto c = pool.common(ci);
-                  $if(c.type == cc::type_transparent) {
-                    step_trans += max(c.weight, make_float3(0.0f));
+          active = false;
+        }
+        $else {
+          Float3 step_trans = make_float3(0.0f);
+          UInt sd_flag = 0u;
+          Bool term = false;
+          visit_surface_hit(
+              scene, ctx, params, step_ray, hit.inst, hit.prim, hit.bary,
+              hit->committed_ray_t, out_cam_history,
+              [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+                  const shaders::TransformState &, const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &, Bool) noexcept {
+                const auto holdout = bidir_apply_surface_holdout(
+                    *scene, sd, out_cam_history, throughput);
+                term = holdout.terminated;
+                sd_flag = sd.flag;
+                $if(!term) {
+                  UInt ci = 0u;
+                  $while(ci < pool.count()) {
+                    const auto c = pool.common(ci);
+                    $if(c.type == cc::type_transparent) {
+                      step_trans += max(c.weight, make_float3(0.0f));
+                    };
+                    ci += 1u;
                   };
-                  ci += 1u;
                 };
-              };
-            });
-        $if(term | is_black(step_trans)) {
-          throughput = make_float3(0.0f);
-          $break;
+              });
+          $if(term | is_black(step_trans)) {
+            throughput = make_float3(0.0f);
+            active = false;
+          }
+          $else {
+            throughput = sanitize_radiance(throughput * step_trans);
+            out_cam_history = out_cam_history.scatter(UInt{cc::label_transparent}, sd_flag);
+            const Float adv = max(hit->committed_ray_t, 0.0f);
+            cur_o = cur_o + wi_from_cam * adv;
+            rem_t = max(rem_t - adv, 0.0f);
+            skip_inst = hit.inst;
+            skip_prim = hit.prim;
+            steps += 1u;
+            active = (rem_t > 0.0f) & !is_black(throughput);
+          };
         };
-        throughput = sanitize_radiance(throughput * step_trans);
-        out_cam_history = out_cam_history.scatter(UInt{cc::label_transparent}, sd_flag);
-        const Float adv = max(hit->committed_ray_t, 0.0f);
-        cur_o = cur_o + wi_from_cam * adv;
-        rem_t = max(rem_t - adv, 0.0f);
-        skip_inst = hit.inst;
-        skip_prim = hit.prim;
-        steps += 1u;
       };
     }
   };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "walk.h"
+#include "../transport/bidir/residency.h"
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/coro/subpath_walk.h"
 
@@ -16,8 +17,10 @@ using WalkProgram = scheduler::SubpathProgram<
 inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &execution,
                           const std::shared_ptr<SceneData> &scene,
                           CameraProjection proj, const BidirLightMeta &light_meta) {
-  program.compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
-    return [scene, proj, light_meta, cuts](
+  bidir::compile_staged_subpath(
+      program, scene, execution, "bdpt_subpaths",
+      [scene, proj, light_meta](PathCoroutineCutPolicy cuts) {
+        return [scene, proj, light_meta, cuts](
                BufferVar<BidirVertexGpu> vertices, BufferUInt counts,
                BufferFloat cam_transparency, BufferVar<BdptWalkStateGpu> walk_states,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> cam,
@@ -42,7 +45,7 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
       // The connection pass continues the emitter RNG after the entire walk.
       $if(from_light != 0u) { walk_states.write(lane, ws); };
     };
-  }, "bdpt_subpaths", execution);
+  });
 }
 
 } // namespace psycles::render::detail::bdpt

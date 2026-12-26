@@ -41,10 +41,14 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
   ho.t = kInfDist;
   ho.inst = kInvalidId;
   ho.prim = kInvalidId;
+  const bool use_raw_intersect =
+      scene->curve_geometries.empty() && !is_cpu &&
+      !(scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries()) &&
+      scene->ooc_instance_partition_cache == nullptr;
   $if(r.t_max >= 0.0f) {
     const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
     const UInt vis = bidir::SurfaceHistory{r.history}.traversal_visibility();
-    if (scene->curve_geometries.empty() && !is_cpu) {
+    if (use_raw_intersect) {
       auto sh = scene->accel->intersect(ray, {.visibility_mask = vis});
       $if(!sh->miss() & (r.skip_inst != kInvalidId) &
           (sh.inst == r.skip_inst) & (sh.prim == r.skip_prim)) {

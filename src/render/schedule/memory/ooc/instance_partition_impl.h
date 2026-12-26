@@ -476,6 +476,9 @@ struct OocInstancePartitionCache::Impl {
   luisa::compute::Buffer<luisa::uint> aux_miss_counts_gpu;
   luisa::compute::Buffer<luisa::uint> live_main_demand_gpu;
   luisa::compute::Buffer<luisa::uint> slot_touched_gpu;
+  std::uint32_t records_table_count{0u};
+  luisa::vector<luisa::uint4> records_table_host;
+  luisa::compute::Buffer<luisa::uint4> records_table_gpu;
 
   bool initialized_on_device{false};
   std::uint64_t tick{0ull};
@@ -695,6 +698,34 @@ struct OocInstancePartitionCache::Impl {
     stats.records = partition_set->records.size();
     stats.templates = templates.size();
     stats.active_slots = active_slots;
+
+    if (!mapped_banks) {
+      std::uint32_t max_gid = 0u;
+      for (const auto &rec : partition_set->records) {
+        LUISA_ASSERT(rec.global_id < ooc_part_source_object_bit,
+                     "Partition global_id {} exceeds 31-bit placement limit.",
+                     rec.global_id);
+        LUISA_ASSERT(rec.template_index < templates.size(),
+                     "Invalid partition template index.");
+        max_gid = std::max(max_gid, rec.global_id);
+      }
+      records_table_count = max_gid + 1u;
+      records_table_host.resize(
+          static_cast<std::size_t>(records_table_count) * 4u,
+          luisa::make_uint4(0u));
+      for (const auto &rec : partition_set->records) {
+        const auto &tpl = templates[rec.template_index];
+        const auto row = static_cast<std::size_t>(rec.global_id) * 4u;
+        records_table_host[row] = luisa::make_uint4(
+            rec.global_id, tpl.source_primitive_offset,
+            tpl.template_object_index, 0u);
+        static_assert(sizeof(rec.transform_3x4) == sizeof(luisa::uint4) * 3u);
+        std::memcpy(records_table_host.data() + row + 1u,
+                    rec.transform_3x4.data(), sizeof(rec.transform_3x4));
+      }
+      records_table_gpu = device.create_buffer<luisa::uint4>(
+          records_table_host.size());
+    }
   }
 
   // Keep the exact proxy traversal and per-page cursor in both layouts. A
@@ -956,6 +987,9 @@ struct OocInstancePartitionCache::Impl {
          << aux_miss_counts_gpu.copy_from(zero_cells_host.data())
          << slot_touched_gpu.copy_from(zero_slots_host.data());
     if (live_main_demand_gpu) cmds << live_main_demand_gpu.copy_from(zero_cells_host.data());
+    if (records_table_gpu) {
+      cmds << records_table_gpu.copy_from(records_table_host.data());
+    }
     if (paged() && !portable_pages) {
       if (!mapped_banks) { flush_page_banks(cmds); }
     } else {
@@ -1585,7 +1619,8 @@ struct OocInstancePartitionCache::Impl {
       luisa::compute::Float4 &o2w_r2,
       const std::function<void(luisa::compute::Expr<luisa::uint>)>
           &part_wait_resident,
-      luisa::compute::UInt *miss_cell) const noexcept;
+      luisa::compute::UInt *miss_cell,
+      luisa::compute::UInt *out_placement_id = nullptr) const noexcept;
 };
 
 } // namespace psycles::render::detail

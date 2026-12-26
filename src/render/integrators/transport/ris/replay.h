@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../bidir/residency.h"
+#include "../../../schedule/coro/coro_transitions.h"
 #include "../bidir/traversal.h"
 #include "../bidir/wavefront.h"
 #include "shift.h"
@@ -9,7 +11,7 @@ namespace psycles::render::detail::ris {
 struct RestirShiftKernels {
   // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
   // Also records non-Lambertian pixels into nonlamb_queue if any exist.
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<luisa::float4>, // prim_ng_depth
       Buffer<luisa::float4>, // prim_p_flags
       Buffer<luisa::float4>, // prim_ns_scale
@@ -37,7 +39,7 @@ struct RestirShiftKernels {
       std::uint32_t>> spatial_shift_lambert_k;
 
   // Compacted pure-hardware-RT visibility pass for non-Lambertian spatial shifts only.
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<RestirRcVisItemGpu>,
       Buffer<luisa::uint>,
       std::uint32_t,
@@ -47,11 +49,12 @@ struct RestirShiftKernels {
       Buffer<RestirDiGeomGpu>,
       Buffer<RestirGiGeomGpu>,
       Buffer<luisa::float4>,
-      Buffer<luisa::float4>>> trace_rc_vis_k;
+      Buffer<luisa::float4>,
+      std::uint32_t>> trace_rc_vis_k;
 
   // Compacted pure-CUDA SVM evaluation at non-Lambertian reconnection vertex x_k
   // (evaluates BOTH BSDF continuation branch AND d==k NEE branch in a single SVM pass!).
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<RestirRcVisItemGpu>,
       Buffer<luisa::uint>,
       Buffer<luisa::uint>,
@@ -61,7 +64,8 @@ struct RestirShiftKernels {
       Buffer<RestirX2NeeGpu>,
       Buffer<luisa::float4>,
       RenderKernelParameters,
-      float>> eval_x2_svm_k;
+      float,
+      std::uint32_t>> eval_x2_svm_k;
 };
 
 inline void restir_compile_shift_kernels(
@@ -69,39 +73,43 @@ inline void restir_compile_shift_kernels(
     CameraProjection proj,
     bool is_cpu,
     bool has_non_lambertian,
+    const PathKernelExecutorConfig &exec_cfg,
     const ShaderOption &opt,
     RestirShiftKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
 
   // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
   if (!out.spatial_shift_lambert_k) {
-    Kernel1D k = [scene, block_sz, has_non_lambertian](
-                     BufferFloat4 prim_ng_depth,
-                     BufferFloat4 prim_p_flags,
-                     BufferFloat4 prim_ns_scale,
-                     BufferFloat4 prim_alb,
-                     BufferFloat4 prim_beta,
-                     BufferUInt4 prim_ip_bv,
-                     BufferFloat4 di_fw,
-                     BufferVar<RestirDiGeomGpu> di_geom,
-                     BufferFloat4 gi_fw,
-                     BufferVar<RestirGiGeomGpu> gi_geom,
-                     BufferFloat2 m_pair,
-                     BufferUInt prim_fb,
-                     BufferFloat4 shift_di,
-                     BufferFloat4 shift_gi,
-                     BufferVar<RestirRcVisItemGpu> rc_vis_items,
-                     BufferUInt x2_svm_queue,
-                     BufferUInt nonlamb_queue,
-                     BufferUInt counters,
-                     UInt vis_cap,
-                     UInt w,
-                     UInt h,
-                     Var<RestirSpatialOffsetsGpu> off,
-                     Float d_min,
-                     UInt w_mul,
-                     UInt w_shift) noexcept {
-      set_block_size(block_sz);
+    out.spatial_shift_lambert_k.emplace().compile(
+        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        "restir_pt_spatial_shift_lambert", block_sz,
+        [scene, has_non_lambertian](PathCoroutineCutPolicy cuts) {
+          return [scene, has_non_lambertian, cuts](
+              BufferFloat4 prim_ng_depth,
+            BufferFloat4 prim_p_flags,
+            BufferFloat4 prim_ns_scale,
+            BufferFloat4 prim_alb,
+            BufferFloat4 prim_beta,
+            BufferUInt4 prim_ip_bv,
+            BufferFloat4 di_fw,
+            BufferVar<RestirDiGeomGpu> di_geom,
+            BufferFloat4 gi_fw,
+            BufferVar<RestirGiGeomGpu> gi_geom,
+            BufferFloat2 m_pair,
+            BufferUInt prim_fb,
+            BufferFloat4 shift_di,
+            BufferFloat4 shift_gi,
+            BufferVar<RestirRcVisItemGpu> rc_vis_items,
+            BufferUInt x2_svm_queue,
+            BufferUInt nonlamb_queue,
+            BufferUInt counters,
+            UInt vis_cap,
+            UInt w,
+            UInt h,
+            Var<RestirSpatialOffsetsGpu> off,
+            Float d_min,
+            UInt w_mul,
+            UInt w_shift) noexcept {
       const UInt pix = dispatch_x();
       const UInt pixel_count = w * h;
       $if(pix < pixel_count) {
@@ -148,6 +156,7 @@ inline void restir_compile_shift_kernels(
 
           UInt ki = 0u;
           $while(ki < off.k_count) {
+            maybe_suspend(cuts, "restir_lambert_nbr_step");
             Float4 out_di = make_float4(0.0f);
             Float4 out_gi = make_float4(0.0f);
             Bool in_b = false;
@@ -259,27 +268,32 @@ inline void restir_compile_shift_kernels(
           };
         };
       };
-    };
-    k.function()->set_name("restir_pt_spatial_shift_lambert");
-    out.spatial_shift_lambert_k = scene->device.compile(k, opt);
+          };
+        },
+    65536u, opt);
   }
 
   if (!out.trace_rc_vis_k) {
-    Kernel1D k = [scene, block_sz](
-                     BufferVar<RestirRcVisItemGpu> items,
-                     BufferUInt counters,
-                     UInt in_cnt_off,
-                     UInt x2_cnt_off,
-                     UInt max_items,
-                     BufferUInt x2_queue,
-                     BufferVar<RestirDiGeomGpu> di_geom_src,
-                     BufferVar<RestirGiGeomGpu> gi_geom_src,
-                     BufferFloat4 shift_di_out,
-                     BufferFloat4 shift_gi_out) noexcept {
-      set_block_size(block_sz);
+    out.trace_rc_vis_k.emplace().compile(
+        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        "restir_pt_trace_rc_vis", block_sz,
+        [scene](PathCoroutineCutPolicy cuts) {
+          return [scene, cuts](
+              BufferVar<RestirRcVisItemGpu> items,
+              BufferUInt counters,
+              UInt in_cnt_off,
+              UInt x2_cnt_off,
+              UInt max_items,
+              BufferUInt x2_queue,
+              BufferVar<RestirDiGeomGpu> di_geom_src,
+              BufferVar<RestirGiGeomGpu> gi_geom_src,
+              BufferFloat4 shift_di_out,
+              BufferFloat4 shift_gi_out,
+              UInt grid_stride) noexcept {
       const UInt n = min(counters.read(in_cnt_off), max_items);
       UInt tid = dispatch_x();
       $while(tid < n) {
+        maybe_suspend(cuts, "restir_rc_vis_step");
         const auto it = items.read(tid);
         const UInt src_pix = restir_vis_src_pix(it.meta.w);
         const UInt vis_mode = restir_vis_mode(it.meta.w);
@@ -322,29 +336,34 @@ inline void restir_compile_shift_kernels(
             };
           };
         };
-        tid += dispatch_size_x();
+        tid += grid_stride;
       };
-    };
-    k.function()->set_name("restir_pt_trace_rc_vis");
-    out.trace_rc_vis_k = scene->device.compile(k, opt);
+          };
+        },
+    65536u, opt);
   }
 
   if (has_non_lambertian && !out.eval_x2_svm_k) {
-    Kernel1D k = [scene, proj, block_sz](
-                     BufferVar<RestirRcVisItemGpu> items,
-                     BufferUInt x2_queue,
-                     BufferUInt counters,
-                     UInt x2_cnt_off,
-                     UInt max_items,
-                     BufferVar<RestirGiGeomGpu> gi_geom_src,
-                     BufferVar<RestirX2NeeGpu> x2_nee_src,
-                     BufferFloat4 shift_out,
-                     Var<RenderKernelParameters> params,
-                     Float tau_r) noexcept {
-      set_block_size(block_sz);
+    out.eval_x2_svm_k.emplace().compile(
+        scene, exec_cfg, bidir::ResidencyDomain::shading_only,
+        "restir_pt_eval_x2_svm", block_sz,
+        [scene, proj](PathCoroutineCutPolicy cuts) {
+          return [scene, proj, cuts](
+              BufferVar<RestirRcVisItemGpu> items,
+              BufferUInt x2_queue,
+              BufferUInt counters,
+              UInt x2_cnt_off,
+              UInt max_items,
+              BufferVar<RestirGiGeomGpu> gi_geom_src,
+              BufferVar<RestirX2NeeGpu> x2_nee_src,
+              BufferFloat4 shift_out,
+              Var<RenderKernelParameters> params,
+              Float tau_r,
+              UInt grid_stride) noexcept {
       const UInt n = min(counters.read(x2_cnt_off), max_items);
       UInt qid = dispatch_x();
       $while(qid < n) {
+        maybe_suspend(cuts, "restir_x2_svm_step");
         const UInt tid = x2_queue.read(qid);
         const auto it = items.read(tid);
         const UInt src_pix = restir_vis_src_pix(it.meta.w);
@@ -398,11 +417,11 @@ inline void restir_compile_shift_kernels(
                 shift_out.write(it.meta.z, make_float4(F_sh, 1.0f));
               };
             });
-        qid += dispatch_size_x();
+        qid += grid_stride;
       };
-    };
-    k.function()->set_name("restir_pt_eval_x2_svm");
-    out.eval_x2_svm_k = scene->device.compile(k, opt);
+          };
+        },
+    65536u, opt);
   }
 }
 

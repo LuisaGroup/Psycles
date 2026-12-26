@@ -1,6 +1,7 @@
 #pragma once
 
 #include "walk.h"
+#include "../transport/bidir/residency.h"
 #include "../../schedule/coro/subpath_mode.h"
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/coro/subpath_walk.h"
@@ -22,14 +23,18 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
   }
   const float probability = std::clamp(config.mlt_large_step_prob, 0.0f, 1.0f);
   const float sigma = std::max(config.mlt_sigma, 1.0e-5f);
-  program.compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
-    return [scene, proj, lights, probability, sigma, cuts](
+  bidir::compile_staged_subpath(
+      program, scene, execution, "pssmlt_subpath",
+      [scene, proj, lights, probability, sigma](PathCoroutineCutPolicy cuts) {
+        return [scene, proj, lights, probability, sigma, cuts](
                BufferVar<PrimarySampleGpu> pss, BufferVar<PssmltChainStateGpu> chains,
                BufferUInt seeds, BufferFloat radiance,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> camera,
                UInt count, UInt phase, UInt offset, UInt batch_seed, UInt max_depth) noexcept {
       const UInt lane = dispatch_x();
       $if(lane >= count) { $return(); };
+      const Bool is_replay = scheduler::pin_coro_predicate(phase != 2u);
+      const Bool write_pss = scheduler::pin_coro_predicate(phase != 0u);
       Var<PssmltWalkStateGpu> ws{};
       const Walk path{pss, chains, ws, radiance, lane, count, sigma};
       scheduler::record_subpath_walk(
@@ -42,8 +47,8 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
             scheduler::record_shadow_step<WfShadowItemGpu>(
                 cuts,
                 [&](const auto &shadow) noexcept {
-                  path.shade(scene, proj, lights, params, depth, max_depth, phase != 2u,
-                             phase != 0u, hit, emit, shadow);
+                  path.shade(scene, proj, lights, params, depth, max_depth, is_replay,
+                             write_pss, hit, emit, shadow);
                 },
                 [&](auto &item) noexcept { return resolve_shadow_task(scene, params, item); },
                 [&](const auto &item) noexcept {
@@ -51,7 +56,7 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
                 });
           });
     };
-  }, "pssmlt_subpath", execution);
+  });
 }
 
 } // namespace psycles::render::detail::pssmlt

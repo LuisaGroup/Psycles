@@ -3,6 +3,7 @@
 #include "traversal.h"
 #include "common.h"
 #include "contribution.h"
+#include "residency.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -190,6 +191,8 @@ inline void wf_enqueue_shadow(
 class BidirWavefrontTracer {
 public:
   void compile_closest(const std::shared_ptr<SceneData> &scene, bool enable_cache);
+  void compile_shadow(const std::shared_ptr<SceneData> &scene,
+                      const PathKernelExecutorConfig &exec_cfg);
   void compile_shadow(const std::shared_ptr<SceneData> &scene, bool enable_cache);
 
   void trace_closest(Stream &stream,
@@ -216,11 +219,19 @@ public:
     trace_shadow(stream, items, count_buf, count_offset, max_dispatch, target_rgb, target_rgb, params);
   }
 
+  [[nodiscard]] scheduler::ReplayStages shadow_bound_residency() const noexcept {
+    return _trace_shadow_kernel ? _trace_shadow_kernel->bound_residency()
+                                 : scheduler::ReplayStages{};
+  }
+  [[nodiscard]] std::uint64_t shadow_live_frame_bytes() const noexcept {
+    return _trace_shadow_kernel ? _trace_shadow_kernel->live_frame_bytes() : 0ull;
+  }
+
 private:
   std::optional<Shader1D<
       Buffer<WfTraceRayGpu>, Buffer<WfTraceHitGpu>,
       Buffer<luisa::uint>, std::uint32_t, std::uint32_t>> _trace_closest_kernel;
-  std::optional<Shader1D<
+  std::optional<ResidencyProgram1D<
       Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
       Buffer<float>, Buffer<float>, RenderKernelParameters>> _trace_shadow_kernel;
 };

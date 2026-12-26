@@ -2,6 +2,7 @@
 
 #include "../transport/bidir/traversal.h"
 #include "path.h"
+#include "../../schedule/coro/coro_transitions.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -46,7 +47,9 @@ inline void mf_eval_system(
     ArrayVar<float3, kMaxManifoldChain> &out_T1,
     ArrayVar<float3, kMaxManifoldChain> &out_T2,
     Float &out_max_err,
-    Bool &out_ok) noexcept {
+    Bool &out_ok,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none,
+    const char *sys_stage = "veach_mf_sys_vertex") noexcept {
   out_ok = (m >= 1u) & (m <= kMaxManifoldChain);
   out_max_err = 0.0f;
 
@@ -60,6 +63,7 @@ inline void mf_eval_system(
   $if(out_ok) {
     UInt j = 0u;
     $while((j <= m + 1u) & out_ok) {
+      maybe_suspend(cuts, sys_stage);
       dg_ior[j] = 1.0f;
       const auto zj = z_buf.read(z_base + j);
       $if((unpack_type(zj.packed_type_flags) == kVertSurface) & (zj.inst_id != kInvalidId)) {
@@ -254,7 +258,9 @@ inline void mf_solve_tridiag(
     const BufferVar<VeachVertexGpu> &z_buf,
     UInt z_base,
     UInt m,
-    Bool &out_ok) noexcept {
+    Bool &out_ok,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none,
+    const char *sys_stage = "veach_mf_jac_sys") noexcept {
   ArrayVar<float2, kMaxManifoldChain> C;
   ArrayVar<float4, kMaxManifoldChain> A;
   ArrayVar<float4, kMaxManifoldChain> B;
@@ -263,7 +269,8 @@ inline void mf_solve_tridiag(
   ArrayVar<float3, kMaxManifoldChain> T2;
   Float max_err = 0.0f;
   Bool sys_ok = false;
-  mf_eval_system(scene, surf_ctx, params, z_buf, z_base, m, C, A, B, Cmat, T1, T2, max_err, sys_ok);
+  mf_eval_system(scene, surf_ctx, params, z_buf, z_base, m, C, A, B, Cmat, T1, T2,
+                 max_err, sys_ok, cuts, sys_stage);
 
   Float dw_dA0 = 0.0f;
   out_ok = false;
@@ -319,7 +326,11 @@ inline void mf_walk(
     Float step_scale,
     Bool require_verify,
     Float verify_tol,
-    Bool &out_ok) noexcept {
+    Bool &out_ok,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none,
+    const char *iter_stage = "veach_mf_walk_iter",
+    const char *sys_stage = "veach_mf_walk_sys",
+    const char *proj_stage = "veach_mf_walk_proj") noexcept {
   out_ok = false;
   ArrayVar<luisa::uint, kMaxManifoldChain> orig_inst;
   ArrayVar<luisa::uint, kMaxManifoldChain> orig_tr;
@@ -337,7 +348,9 @@ inline void mf_walk(
   Bool projected = !require_verify;
 
   UInt iter = 0u;
-  $while(iter < max_iters) {
+  Bool walk_active = iter < max_iters;
+  $while(walk_active) {
+    maybe_suspend(cuts, iter_stage);
     ArrayVar<float2, kMaxManifoldChain> C;
     ArrayVar<float4, kMaxManifoldChain> A;
     ArrayVar<float4, kMaxManifoldChain> B;
@@ -346,140 +359,163 @@ inline void mf_walk(
     ArrayVar<float3, kMaxManifoldChain> T2;
     Float max_err = 0.0f;
     Bool sys_ok = false;
-    mf_eval_system(scene, surf_ctx, params, z_buf, z_base, m, C, A, B, Cmat, T1, T2, max_err, sys_ok);
-    $if(!sys_ok) { $break; };
-
-    const Bool converged = max_err < conv_tol;
-    $if(converged & projected) {
-      out_ok = true;
-      $break;
-    };
-
-    const Bool verify = converged;
-    Bool step_ok = true;
-    $if(verify) {
-      UInt j = 0u;
-      $while(j < m) {
-        p_target[j] = z_buf.read(z_base + j + 1u).p;
-        j += 1u;
-      };
+    mf_eval_system(scene, surf_ctx, params, z_buf, z_base, m, C, A, B, Cmat, T1, T2,
+                   max_err, sys_ok, cuts, sys_stage);
+    $if(!sys_ok) {
+      walk_active = false;
     }
     $else {
-      ArrayVar<float2, kMaxManifoldChain> rhs;
-      ArrayVar<float2, kMaxManifoldChain> dx;
-      UInt j = 0u;
-      $while(j < m) {
-        rhs[j] = -C[j];
-        j += 1u;
-      };
-      mf_solve_tridiag(m, A, B, Cmat, rhs, dx, step_ok);
-      $if(!step_ok) { $break; };
-      j = 0u;
-      $while(j < m) {
-        const Float2 d = dx[j] * beta_step;
-        const Float3 pz = z_buf.read(z_base + j + 1u).p;
-        p_target[j] = pz + d.x * T1[j] + d.y * T2[j];
-        j += 1u;
+      const Bool converged = max_err < conv_tol;
+      $if(converged & projected) {
+        out_ok = true;
+        walk_active = false;
+      }
+      $else {
+        const Bool verify = converged;
+        Bool step_ok = true;
+        $if(verify) {
+          UInt j = 0u;
+          $while(j < m) {
+            p_target[j] = z_buf.read(z_base + j + 1u).p;
+            j += 1u;
+          };
+        }
+        $else {
+          ArrayVar<float2, kMaxManifoldChain> rhs;
+          ArrayVar<float2, kMaxManifoldChain> dx;
+          UInt j = 0u;
+          $while(j < m) {
+            rhs[j] = -C[j];
+            j += 1u;
+          };
+          mf_solve_tridiag(m, A, B, Cmat, rhs, dx, step_ok);
+          $if(!step_ok) {
+            walk_active = false;
+          }
+          $else {
+            j = 0u;
+            $while(j < m) {
+              const Float2 d = dx[j] * beta_step;
+              const Float3 pz = z_buf.read(z_base + j + 1u).p;
+              p_target[j] = pz + d.x * T1[j] + d.y * T2[j];
+              j += 1u;
+            };
+          };
+        };
+
+        $if(walk_active) {
+          // Project updated vertices onto same instance by shooting from neighbor j+1 toward p_target[j-1].
+          Bool proj_ok = true;
+          Var<VeachVertexGpu> prev_proj = z_buf.read(z_base + m + 1u);
+          ArrayVar<float3, kMaxManifoldChain> backup_p;
+          ArrayVar<float3, kMaxManifoldChain> backup_ng;
+          ArrayVar<float3, kMaxManifoldChain> backup_ns;
+          ArrayVar<float2, kMaxManifoldChain> backup_bary;
+          ArrayVar<luisa::uint, kMaxManifoldChain> backup_prim;
+          ArrayVar<float, kMaxManifoldChain> backup_eta;
+          ArrayVar<luisa::uint, kMaxManifoldChain> backup_pf;
+
+          UInt bi = 0u;
+          $while(bi < m) {
+            const auto bz = z_buf.read(z_base + bi + 1u);
+            backup_p[bi] = bz.p;
+            backup_ng[bi] = bz.ng;
+            backup_ns[bi] = bz.ns;
+            backup_bary[bi] = bz.bary;
+            backup_prim[bi] = bz.prim_id;
+            backup_eta[bi] = bz.spec_eta;
+            backup_pf[bi] = bz.packed_type_flags;
+            bi += 1u;
+          };
+
+          Int j = cast<int>(m);
+          $while((j >= 1) & proj_ok) {
+            maybe_suspend(cuts, proj_stage);
+            const UInt uj = cast<luisa::uint>(j);
+            const Float3 pt = p_target[uj - 1u];
+            const Bool on_surf = unpack_type(prev_proj.packed_type_flags) == kVertSurface;
+            Float3 d_raw = pt - prev_proj.p;
+            $if(dot(d_raw, d_raw) <= 1.0e-12f) {
+              proj_ok = false;
+            }
+            $else {
+              Float3 dir = normalize(d_raw);
+              Float3 ray_o = select(prev_proj.p, offset_ray_origin_dir(prev_proj.p, prev_proj.ng, dir), on_surf);
+              const Float3 d_adj = pt - ray_o;
+              $if(dot(d_adj, d_adj) <= 1.0e-12f) {
+                proj_ok = false;
+              }
+              $else {
+                dir = normalize(d_adj);
+                const auto ray = make_ray(ray_o, dir, 0.0f, kInfDist);
+                const auto hit = bidir_trace_closest(scene, ray, prev_proj.inst_id, prev_proj.prim_id);
+                $if(!!hit->miss() | (hit.inst != orig_inst[uj - 1u])) {
+                  proj_ok = false;
+                }
+                $else {
+                  Bool is_d = false;
+                  Float eta = 1.0f;
+                  Var<VeachVertexGpu> zh = veach_vertex_from_hit(
+                      scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
+                      hit->committed_ray_t, is_d, eta);
+                  $if(!is_d) {
+                    proj_ok = false;
+                  }
+                  $else {
+                    veach_set_flag(zh, kVeachFlagSpecTransmit, orig_tr[uj - 1u] != 0u);
+                    $if(verify & (length(zh.p - pt) > verify_tol)) {
+                      proj_ok = false;
+                    }
+                    $else {
+                      z_buf.write(z_base + uj, zh);
+                      prev_proj = zh;
+                      j -= 1;
+                    };
+                  };
+                };
+              };
+            };
+          };
+
+          $if(verify) {
+            out_ok = proj_ok;
+            walk_active = false;
+          }
+          $elif(proj_ok) {
+            projected = true;
+            beta_step = min(1.0f, beta_step * 2.0f);
+            iter += 1u;
+            walk_active = iter < max_iters;
+          }
+          $else {
+            // Restore backup before halving step.
+            UInt ri = 0u;
+            $while(ri < m) {
+              Var<VeachVertexGpu> rv{};
+              rv.p = backup_p[ri];
+              rv.ng = backup_ng[ri];
+              rv.ns = backup_ns[ri];
+              rv.bary = backup_bary[ri];
+              rv.inst_id = orig_inst[ri];
+              rv.prim_id = backup_prim[ri];
+              rv.spec_eta = backup_eta[ri];
+              rv.light_dist_idx = kInvalidId;
+              rv.packed_type_flags = backup_pf[ri];
+              z_buf.write(z_base + ri + 1u, rv);
+              ri += 1u;
+            };
+            beta_step *= 0.5f;
+            $if(beta_step < 1.0e-3f) {
+              walk_active = false;
+            }
+            $else {
+              iter += 1u;
+              walk_active = iter < max_iters;
+            };
+          };
+        };
       };
     };
-
-    // Project updated vertices onto same instance by shooting from neighbor j+1 toward p_target[j-1].
-    Bool proj_ok = true;
-    Var<VeachVertexGpu> prev_proj = z_buf.read(z_base + m + 1u);
-    ArrayVar<float3, kMaxManifoldChain> backup_p;
-    ArrayVar<float3, kMaxManifoldChain> backup_ng;
-    ArrayVar<float3, kMaxManifoldChain> backup_ns;
-    ArrayVar<float2, kMaxManifoldChain> backup_bary;
-    ArrayVar<luisa::uint, kMaxManifoldChain> backup_prim;
-    ArrayVar<float, kMaxManifoldChain> backup_eta;
-    ArrayVar<luisa::uint, kMaxManifoldChain> backup_pf;
-
-    UInt bi = 0u;
-    $while(bi < m) {
-      const auto bz = z_buf.read(z_base + bi + 1u);
-      backup_p[bi] = bz.p;
-      backup_ng[bi] = bz.ng;
-      backup_ns[bi] = bz.ns;
-      backup_bary[bi] = bz.bary;
-      backup_prim[bi] = bz.prim_id;
-      backup_eta[bi] = bz.spec_eta;
-      backup_pf[bi] = bz.packed_type_flags;
-      bi += 1u;
-    };
-
-    Int j = cast<int>(m);
-    $while((j >= 1) & proj_ok) {
-      const UInt uj = cast<luisa::uint>(j);
-      const Float3 pt = p_target[uj - 1u];
-      const Bool on_surf = unpack_type(prev_proj.packed_type_flags) == kVertSurface;
-      Float3 d_raw = pt - prev_proj.p;
-      $if(dot(d_raw, d_raw) <= 1.0e-12f) {
-        proj_ok = false;
-        $break;
-      };
-      Float3 dir = normalize(d_raw);
-      Float3 ray_o = select(prev_proj.p, offset_ray_origin_dir(prev_proj.p, prev_proj.ng, dir), on_surf);
-      const Float3 d_adj = pt - ray_o;
-      $if(dot(d_adj, d_adj) <= 1.0e-12f) {
-        proj_ok = false;
-        $break;
-      };
-      dir = normalize(d_adj);
-      const auto ray = make_ray(ray_o, dir, 0.0f, kInfDist);
-      const auto hit = bidir_trace_closest(scene, ray, prev_proj.inst_id, prev_proj.prim_id);
-      $if(!!hit->miss() | (hit.inst != orig_inst[uj - 1u])) {
-        proj_ok = false;
-        $break;
-      };
-      Bool is_d = false;
-      Float eta = 1.0f;
-      Var<VeachVertexGpu> zh = veach_vertex_from_hit(
-          scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
-          hit->committed_ray_t, is_d, eta);
-      $if(!is_d) {
-        proj_ok = false;
-        $break;
-      };
-      veach_set_flag(zh, kVeachFlagSpecTransmit, orig_tr[uj - 1u] != 0u);
-      $if(verify & (length(zh.p - pt) > verify_tol)) {
-        proj_ok = false;
-        $break;
-      };
-      z_buf.write(z_base + uj, zh);
-      prev_proj = zh;
-      j -= 1;
-    };
-
-    $if(verify) {
-      out_ok = proj_ok;
-      $break;
-    };
-
-    $if(proj_ok) {
-      projected = true;
-      beta_step = min(1.0f, beta_step * 2.0f);
-    }
-    $else {
-      // Restore backup before halving step.
-      UInt ri = 0u;
-      $while(ri < m) {
-        Var<VeachVertexGpu> rv{};
-        rv.p = backup_p[ri];
-        rv.ng = backup_ng[ri];
-        rv.ns = backup_ns[ri];
-        rv.bary = backup_bary[ri];
-        rv.inst_id = orig_inst[ri];
-        rv.prim_id = backup_prim[ri];
-        rv.spec_eta = backup_eta[ri];
-        rv.light_dist_idx = kInvalidId;
-        rv.packed_type_flags = backup_pf[ri];
-        z_buf.write(z_base + ri + 1u, rv);
-        ri += 1u;
-      };
-      beta_step *= 0.5f;
-      $if(beta_step < 1.0e-3f) { $break; };
-    };
-    iter += 1u;
   };
 }
 
@@ -512,6 +548,7 @@ inline void mf_walk(
       // Camera-side specular chain v[len-2] .. v[b+1]
       Int i = cast<int>(len) - 2;
       $while((i > cast<int>(b)) & chain_ok) {
+        maybe_suspend(cuts, "veach_mf_q_cam_spec");
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
@@ -554,6 +591,7 @@ inline void mf_walk(
       // Specular manifold chain v[b-1] .. v[c+1] (Radiance mode)
       i = cast<int>(b) - 1;
       $while((i > cast<int>(c)) & chain_ok) {
+        maybe_suspend(cuts, "veach_mf_q_chain_spec");
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
@@ -582,7 +620,8 @@ inline void mf_walk(
           zi += 1u;
         };
         Bool j_ok = false;
-        const Float dw_dA0 = mf_eval_jacobian_det(scene, surf_ctx, params, work, work_base, m_spec, j_ok);
+        const Float dw_dA0 = mf_eval_jacobian_det(
+            scene, surf_ctx, params, work, work_base, m_spec, j_ok, cuts, "veach_mf_q_jac_sys");
         $if(!j_ok) { chain_ok = false; }
         $else { Q *= dw_dA0; };
       };

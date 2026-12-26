@@ -1,3 +1,5 @@
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/core/device/pack.h>
 #include <psycles/core/device/recording.h>
@@ -10,6 +12,7 @@
 #include "../integrators/transport/integrator_limits.h"
 #include "memory/render_memory.h"
 #include "builder.h"
+#include "subpath_policy.h"
 #include "memory/ooc/instance_partition_cache.h"
 #include "executor.h"
 #include "coro/subpath_mode.h"
@@ -979,6 +982,37 @@ void DeviceSession::initialize(const RenderSettings &settings,
                 ? static_cast<std::uint64_t>(signature.wavefront_frame_capacity) *
                       wf_frame_bytes
                 : 0ull;
+        const scheduler::ReplayStages upcoming_replay =
+            (will_rebuild &&
+             !platform::execution_policy(_scene->device).is_scalar_cpu() &&
+             scheduler::uses_staged_subpath(_options.scheduler))
+                ? scheduler::ReplayStages{
+                      .textures = _options.virtual_texture_cache.enabled &&
+                                  _scene->virtual_texture_cache &&
+                                  _scene->virtual_texture_cache->has_virtual_images() &&
+                                  !_scene->virtual_texture_cache->eager_fallback_active(),
+                      .geometry = _options.ooc_accel_cache.enabled &&
+                                  _scene->ooc_accel_cache &&
+                                  _scene->ooc_accel_cache->has_ooc_geometries(),
+                      .partitions = _options.ooc_instance_partition.enabled &&
+                                    _scene->ooc_instance_partition_cache != nullptr}
+                : scheduler::ReplayStages{};
+        const auto upcoming_aux_wf_bytes =
+            [&](std::uint32_t wf_cap) noexcept -> std::uint64_t {
+          if (!will_rebuild || wf_cap == 0u) {
+            return 0ull;
+          }
+          return planned_auxiliary_coro_frame_bytes(
+              AuxiliaryCoroFrameRequest{
+                  .memory = memory_request,
+                  .primary_frame_capacity = wf_cap,
+                  .frame_bytes = wf_frame_bytes,
+                  .replay = upcoming_replay,
+                  .transparent_or_holdout =
+                      signature.transparent_background || _scene->may_have_holdout(),
+                  .has_non_lambertian = !_scene->has_pure_diffuse_surfaces_only(),
+                  .has_transparent_surfaces = _scene->may_have_transparent_surfaces()});
+        };
         const auto upcoming_environment = will_rebuild && _scene->background_equal_area_frame
             ? equal_area_cdf_memory(_scene->background_map_width)
             : EnvironmentCdfMemory{};
@@ -988,11 +1022,14 @@ void DeviceSession::initialize(const RenderSettings &settings,
             memory_request, will_rebuild ? nullptr : _custom_integrator_runner.get());
         auto upcoming = pass_memory;
         upcoming.request(0u, upcoming_wf_bytes);
+        upcoming.request(0u, upcoming_aux_wf_bytes(signature.wavefront_frame_capacity));
         upcoming.request(0u, upcoming_sppm_bytes);
         const bool can_replay_geometry = _options.ooc_accel_cache.enabled &&
-            (will_rebuild || !_custom_integrator_runner) &&
-            supports_geometry_replay(_options.scheduler,
-                _integrator ? _integrator->capabilities() : IntegratorCapabilities{});
+            (will_rebuild
+                 ? supports_upcoming_geometry_replay(
+                       _scene->device, _options.scheduler, _integrator.get())
+                 : live_execution_replays_geometry(
+                       _custom_integrator_runner.get(), _render_executor));
         const std::uint64_t upcoming_delta = saturating_add_u64(
             upcoming_environment.resident,
             std::max(upcoming_environment.temporary, upcoming.additional));
@@ -1007,13 +1044,15 @@ void DeviceSession::initialize(const RenderSettings &settings,
                 // Credit only frames in the current program, even if the
                 // scene budget permits a wider program on the next render.
                 const auto orig_frames = signature.wavefront_frame_capacity;
+                const auto orig_aux = upcoming_aux_wf_bytes(orig_frames);
                 std::uint32_t next_frames = orig_frames;
                 while (next_frames > (1u << 15u)) {
                     const std::uint32_t candidate =
                         std::max<std::uint32_t>(next_frames / 2u, 1u << 15u);
                     const std::uint64_t reclaimed =
                         static_cast<std::uint64_t>(orig_frames - candidate) *
-                        wf_frame_bytes;
+                            wf_frame_bytes +
+                        saturating_sub_u64(orig_aux, upcoming_aux_wf_bytes(candidate));
                     next_frames = candidate;
                     if (reclaimed >= remaining) {
                         break;
@@ -1022,7 +1061,8 @@ void DeviceSession::initialize(const RenderSettings &settings,
                 if (next_frames < orig_frames) {
                     const std::uint64_t wf_reclaimed =
                         static_cast<std::uint64_t>(orig_frames - next_frames) *
-                        wf_frame_bytes;
+                            wf_frame_bytes +
+                        saturating_sub_u64(orig_aux, upcoming_aux_wf_bytes(next_frames));
                     _scene->ooc_wavefront_capacity = next_frames;
                     signature = update_kernel_parameters(settings);
                     remaining = saturating_sub_u64(remaining, wf_reclaimed);
@@ -1093,6 +1133,16 @@ void DeviceSession::initialize(const RenderSettings &settings,
         refresh_environment_and_volume_runtime();
         initialize_executor(signature, count, /*clear_film_on_build=*/true);
         _kernel_signature = signature;
+        if (_options.ooc_accel_cache.enabled && _scene && _scene->ooc_accel_cache &&
+            _scene->ooc_accel_cache->has_ooc_geometries() &&
+            !platform::execution_policy(_scene->device).is_cpu()) {
+            LUISA_ASSERT(
+                supports_upcoming_geometry_replay(
+                    _scene->device, _options.scheduler, _integrator.get()) ==
+                    live_execution_replays_geometry(
+                        _custom_integrator_runner.get(), _render_executor),
+                "Pre-compile geometry replay prediction diverged from bound runner/executor residency.");
+        }
     } else {
         prepare_runner_depth(_custom_integrator_runner.get(), _kernel_parameters.max_bounces);
         clear_film_buffers(count);

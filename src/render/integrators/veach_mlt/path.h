@@ -3,6 +3,7 @@
 #include "types.h"
 #include "../transport/shift/geometry.h"
 #include "../transport/bidir/pdf.h"
+#include "../../schedule/coro/coro_transitions.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -327,7 +328,8 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     UInt base,
     UInt len,
     Int l,
-    Int m) noexcept {
+    Int m,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float3 S = make_float3(1.0f);
   Bool ok = true;
 
@@ -367,42 +369,50 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 
     Int i = 1;
     $while((i < l) & ok) {
+      maybe_suspend(cuts, "veach_unchanged_prefix");
       const auto vi = verts.read(base + cast<luisa::uint>(i));
       const auto vp = verts.read(base + cast<luisa::uint>(i - 1));
       const auto vn = verts.read(base + cast<luisa::uint>(i + 1));
       const Float3 w_prev = veach_dir_between(vi, vp);
       const Float3 w_next = veach_dir_between(vi, vn);
       const Float d2 = veach_dist2_between(vi, vn);
-      $if(d2 <= 1.0e-12f) { ok = false; $break; };
-
-      bidir_with_surface_svm_at(
-          scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
-          [&](shaders::ShaderData &sd,
-              const shaders::ClosurePool &pool,
-              const shaders::TransformState &,
-              const shaders::TriangleVertices &,
-              const shaders::TriangleNormals &,
-              Bool) noexcept {
-            $if(veach_is_delta(vi)) {
-              const auto sp = bidir_bsdf_eval_specular_existing(
-                  surf_ctx, sd, pool, w_prev, physical_radiance);
-              $if(!sp.valid) { ok = false; }
+      $if(d2 <= 1.0e-12f) {
+        ok = false;
+      }
+      $else {
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
+                Bool) noexcept {
+              $if(veach_is_delta(vi)) {
+                const auto sp = bidir_bsdf_eval_specular_existing(
+                    surf_ctx, sd, pool, w_prev, physical_radiance);
+                $if(!sp.valid) { ok = false; }
+                $else {
+                  const Float cos_out = abs(dot(w_next, vi.ng));
+                  S *= (sp.weight * sp.pdf_w) * (cos_out / d2);
+                };
+              }
               $else {
+                const auto ev = bidir_bsdf_eval(
+                    surf_ctx, sd, pool, w_prev, physical_radiance);
                 const Float cos_out = abs(dot(w_next, vi.ng));
-                S *= (sp.weight * sp.pdf_w) * (cos_out / d2);
+                S *= ev.f_cos * (cos_out / d2);
               };
-            }
-            $else {
-              const auto ev = bidir_bsdf_eval(
-                  surf_ctx, sd, pool, w_prev, physical_radiance);
-              const Float cos_out = abs(dot(w_next, vi.ng));
-              S *= ev.f_cos * (cos_out / d2);
-            };
-          });
-      const Float mc = max_component(S);
-      $if((mc <= 0.0f) | isnan(mc) | isinf(mc)) { ok = false; $break; };
-      S /= mc;
-      i += 1;
+            });
+        const Float mc = max_component(S);
+        $if((mc <= 0.0f) | isnan(mc) | isinf(mc)) {
+          ok = false;
+        }
+        $else {
+          S /= mc;
+          i += 1;
+        };
+      };
     };
 
     $if(ok & (l < cast<int>(len) - 1)) {
@@ -423,42 +433,50 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 
     Int i = m + 1;
     $while((i < cast<int>(len) - 1) & ok) {
+      maybe_suspend(cuts, "veach_unchanged_suffix");
       const auto vi = verts.read(base + cast<luisa::uint>(i));
       const auto vp = verts.read(base + cast<luisa::uint>(i - 1));
       const auto vn = verts.read(base + cast<luisa::uint>(i + 1));
       const Float3 w_prev = veach_dir_between(vi, vp);
       const Float3 w_next = veach_dir_between(vi, vn);
       const Float d2 = veach_dist2_between(vi, vp);
-      $if(d2 <= 1.0e-12f) { ok = false; $break; };
-
-      bidir_with_surface_svm_at(
-          scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
-          [&](shaders::ShaderData &sd,
-              const shaders::ClosurePool &pool,
-              const shaders::TransformState &,
-              const shaders::TriangleVertices &,
-              const shaders::TriangleNormals &,
-              Bool) noexcept {
-            $if(veach_is_delta(vi)) {
-              const auto sp = bidir_bsdf_eval_specular_existing(
-                  surf_ctx, sd, pool, w_prev, physical_radiance);
-              $if(!sp.valid) { ok = false; }
+      $if(d2 <= 1.0e-12f) {
+        ok = false;
+      }
+      $else {
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
+                Bool) noexcept {
+              $if(veach_is_delta(vi)) {
+                const auto sp = bidir_bsdf_eval_specular_existing(
+                    surf_ctx, sd, pool, w_prev, physical_radiance);
+                $if(!sp.valid) { ok = false; }
+                $else {
+                  const Float cos_out = abs(dot(w_next, vi.ng));
+                  S *= (sp.weight * sp.pdf_w) * (cos_out / d2);
+                };
+              }
               $else {
+                const auto ev = bidir_bsdf_eval(
+                    surf_ctx, sd, pool, w_prev, physical_radiance);
                 const Float cos_out = abs(dot(w_next, vi.ng));
-                S *= (sp.weight * sp.pdf_w) * (cos_out / d2);
+                S *= ev.f_cos * (cos_out / d2);
               };
-            }
-            $else {
-              const auto ev = bidir_bsdf_eval(
-                  surf_ctx, sd, pool, w_prev, physical_radiance);
-              const Float cos_out = abs(dot(w_next, vi.ng));
-              S *= ev.f_cos * (cos_out / d2);
-            };
-          });
-      const Float mc = max_component(S);
-      $if((mc <= 0.0f) | isnan(mc) | isinf(mc)) { ok = false; $break; };
-      S /= mc;
-      i += 1;
+            });
+        const Float mc = max_component(S);
+        $if((mc <= 0.0f) | isnan(mc) | isinf(mc)) {
+          ok = false;
+        }
+        $else {
+          S /= mc;
+          i += 1;
+        };
+      };
     };
 
     $if(ok) {

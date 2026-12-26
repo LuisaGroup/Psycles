@@ -49,7 +49,8 @@ struct SubpathRecorder {
       SurfaceHistory history{v0.scattered_history};
 
       UInt cur_idx = 1u;
-      $while(cur_idx < max_verts) {
+      Bool active = cur_idx < max_verts;
+      $while(active) {
         const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
         const auto hit = scheduler::record_intersection(
             cuts, camera_queue,
@@ -76,9 +77,9 @@ struct SubpathRecorder {
           const auto vl = edge.analytic_light(al_hit);
           cam_verts.write(cur_idx, vl);
           cam_cnt = cur_idx + 1u;
-          $break;
-        };
-        $if(!!hit->miss()) {
+          active = false;
+        }
+        $elif(!!hit->miss()) {
           $if((params.transparent_background != 0u) & history.transparent_background()) {
             if (out_transparency != nullptr) {
               *out_transparency += average_transparency(beta);
@@ -91,38 +92,50 @@ struct SubpathRecorder {
               cam_cnt = cur_idx + 1u;
             }
           };
-          $break;
+          active = false;
+        }
+        $else {
+          const Float hit_t = hit->committed_ray_t;
+          SurfaceStep step;
+          step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
+                      [&] { return rng.next_float3(); });
+          if (out_transparency != nullptr) {
+            $if(step.transparency_add > 0.0f) {
+              *out_transparency += step.transparency_add;
+            };
+          }
+
+          cam_verts.write(cur_idx, step.vertex);
+          cam_cnt = cur_idx + 1u;
+
+          $if(!step.valid) {
+            active = false;
+          }
+          $else {
+            if (roulette) {
+              $if(cur_idx >= 3u) {
+                const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
+                $if(rng.next_float() > q) {
+                  active = false;
+                }
+                $else {
+                  step.beta /= q;
+                };
+              };
+            }
+            $if(active) {
+              ray_o = step.origin;
+              ray_d = step.direction;
+              beta = step.beta;
+              pdf_fwd = step.pdf;
+              skip_inst = hit.inst;
+              skip_prim = hit.prim;
+              history.bits = step.vertex.scattered_history;
+              cur_idx += 1u;
+              active = cur_idx < max_verts;
+            };
+          };
         };
-
-        const Float hit_t = hit->committed_ray_t;
-        SurfaceStep step;
-        step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
-                    [&] { return rng.next_float3(); });
-        if (out_transparency != nullptr) {
-          $if(step.transparency_add > 0.0f) {
-            *out_transparency += step.transparency_add;
-          };
-        }
-
-        cam_verts.write(cur_idx, step.vertex);
-        cam_cnt = cur_idx + 1u;
-
-        $if(!step.valid) { $break; };
-        if (roulette) {
-          $if(cur_idx >= 3u) {
-            const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
-            $if(rng.next_float() > q) { $break; };
-            step.beta /= q;
-          };
-        }
-        ray_o = step.origin;
-        ray_d = step.direction;
-        beta = step.beta;
-        pdf_fwd = step.pdf;
-        skip_inst = hit.inst;
-        skip_prim = hit.prim;
-        history.bits = step.vertex.scattered_history;
-        cur_idx += 1u;
       };
     };
     return cam_cnt;
@@ -151,44 +164,59 @@ struct SubpathRecorder {
         Bool prev_is_inf = le.is_infinite;
 
         UInt cur_idx = 1u;
-        $while(cur_idx < max_verts) {
+        Bool active = cur_idx < max_verts;
+        $while(active) {
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           const auto hit = scheduler::record_intersection(
               cuts, light_queue,
               [&] {
                 return bidir_trace_closest(scene, ray, skip_inst, skip_prim, history.traversal_visibility());
               });
-          $if(!!hit->miss()) { $break; };
-
-          const Float hit_t = hit->committed_ray_t;
-          Var<BidirVertexGpu> prev = light_verts[cur_idx - 1u];
-          const SubpathEdge edge{adjoint_importance, prev_is_inf,
-              cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
-          edge.complete(light_verts, {scene, surf_ctx, params}, hit_t);
-          SurfaceStep step;
-          step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
-                      [&] { return rng.next_float3(); });
-
-          light_verts.write(cur_idx, step.vertex);
-          light_cnt = cur_idx + 1u;
-
-          $if(!step.valid) { $break; };
-          if (roulette) {
-            $if(cur_idx >= 3u) {
-              const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
-              $if(rng.next_float() > q) { $break; };
-              step.beta /= q;
-            };
+          $if(!!hit->miss()) {
+            active = false;
           }
-          ray_o = step.origin;
-          ray_d = step.direction;
-          beta = step.beta;
-          pdf_fwd = step.pdf;
-          skip_inst = hit.inst;
-          skip_prim = hit.prim;
-          history.bits = step.vertex.scattered_history;
-          prev_is_inf = false;
-          cur_idx += 1u;
+          $else {
+            const Float hit_t = hit->committed_ray_t;
+            Var<BidirVertexGpu> prev = light_verts[cur_idx - 1u];
+            const SubpathEdge edge{adjoint_importance, prev_is_inf,
+                cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
+            edge.complete(light_verts, {scene, surf_ctx, params}, hit_t);
+            SurfaceStep step;
+            step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
+                        [&] { return rng.next_float3(); });
+
+            light_verts.write(cur_idx, step.vertex);
+            light_cnt = cur_idx + 1u;
+
+            $if(!step.valid) {
+              active = false;
+            }
+            $else {
+              if (roulette) {
+                $if(cur_idx >= 3u) {
+                  const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
+                  $if(rng.next_float() > q) {
+                    active = false;
+                  }
+                  $else {
+                    step.beta /= q;
+                  };
+                };
+              }
+              $if(active) {
+                ray_o = step.origin;
+                ray_d = step.direction;
+                beta = step.beta;
+                pdf_fwd = step.pdf;
+                skip_inst = hit.inst;
+                skip_prim = hit.prim;
+                history.bits = step.vertex.scattered_history;
+                prev_is_inf = false;
+                cur_idx += 1u;
+                active = cur_idx < max_verts;
+              };
+            };
+          };
         };
       });
     };

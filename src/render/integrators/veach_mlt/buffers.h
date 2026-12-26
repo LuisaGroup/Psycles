@@ -109,7 +109,7 @@ private:
     // Visit dormant buffers too. A smaller batch cannot release storage
     // that the stream may still be reading from the previous submission.
     const auto proposals = shape.scalar() ? 0u : chains;
-    const auto queued = shape.queued() ? chains : 0u;
+    const auto queued = shape.scalar() ? 0u : chains;
     request(self.prop_headers, proposals);
     request(self.prop_acc, proposals);
     request(self.chain_mut_info, queued);

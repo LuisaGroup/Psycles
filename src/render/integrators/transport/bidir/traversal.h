@@ -7,6 +7,11 @@ namespace psycles::render::detail::bidir {
 // Test one shadow segment after the estimator has chosen its origin, direction
 // and extent. Only exact hardware (instance, primitive) pairs are excluded.
 // Missing endpoints cannot shadow unrelated instances with the same local ID.
+[[nodiscard]] UInt2 bidir_endpoint_object_prim(
+    const std::shared_ptr<SceneData> &scene,
+    luisa::compute::Expr<luisa::uint> inst_id,
+    luisa::compute::Expr<luisa::uint> prim_id) noexcept;
+
 [[nodiscard]] Bool segment_visible(
     const std::shared_ptr<SceneData> &scene,
     const Var<luisa::compute::Ray> &ray,

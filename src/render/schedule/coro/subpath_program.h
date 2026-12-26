@@ -6,6 +6,8 @@
 #include "../transitions.h"
 #include "../wavefront_config.h"
 #include "frame_io.h"
+#include "residency.h"
+#include "subpath_mode.h"
 
 #include <luisa/core/logging.h>
 #include <luisa/coro/schedulers/wavefront.h>
@@ -32,6 +34,7 @@ class SubpathProgram {
   std::uint32_t _subroutines{};
   std::uint32_t _frame_bytes{};
   std::uint32_t _capacity{};
+  ReplayStages _bound_residency{};
 
 public:
   template<typename Recorder>
@@ -41,12 +44,13 @@ public:
                SubpathFrames frames = {}) {
     using namespace luisa::compute;
     LUISA_ASSERT(!_scalar && !_staged, "Subpath program was already compiled.");
-    if (!uses_staged_subpath(execution.scheduler)) {
+    if (select_subpath_mode(device, execution.scheduler) != SubpathMode::staged) {
       Kernel1D kernel = record(PathCoroutineCutPolicy::none);
       kernel.function()->set_name(label);
       _scalar = std::make_unique<Scalar>(device.compile(kernel, execution.shader_option));
       return;
     }
+    LUISA_INFO("Psycles recording subpath '{}'...", label);
     const typename Staged::Coro program{record(PathCoroutineCutPolicy::staged)};
     const auto block_size = staged_block_size(execution);
     LUISA_ASSERT(execution.wavefront_frame_capacity > 0u &&
@@ -85,6 +89,7 @@ public:
     auto stream = scene.device.create_stream();
     stages.bind(*_staged, stream, scene);
     stream << luisa::compute::synchronize();
+    _bound_residency = stages;
   }
 
   template<typename... Bound>
@@ -99,6 +104,11 @@ public:
   [[nodiscard]] std::uint32_t subroutine_count() const noexcept { return _subroutines; }
   [[nodiscard]] std::uint32_t frame_bytes() const noexcept { return _frame_bytes; }
   [[nodiscard]] std::uint32_t capacity() const noexcept { return _capacity; }
+  [[nodiscard]] ReplayStages bound_residency() const noexcept { return _bound_residency; }
+  [[nodiscard]] bool replays_geometry() const noexcept { return _bound_residency.geometry; }
+  [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept {
+    return _staged ? SubpathFrames::live_bytes(_capacity, _frame_bytes) : 0ull;
+  }
 };
 
 } // namespace psycles::render::detail::scheduler

@@ -4,6 +4,7 @@
 
 #include <psycles/core/render_memory.h>
 #include <psycles/scene/render.h>
+#include "../../../schedule/executor.h"
 
 #include <memory>
 
@@ -52,11 +53,16 @@ class OnlineCache {
 public:
   OnlineCache(const std::shared_ptr<SceneData> &scene, CameraProjection projection,
               const BidirLightMeta &lights, const scene::IntegratorConfig &config,
+              const PathKernelExecutorConfig &exec_cfg);
+  OnlineCache(const std::shared_ptr<SceneData> &scene, CameraProjection projection,
+              const BidirLightMeta &lights, const scene::IntegratorConfig &config,
               bool enable_shader_cache);
   ~OnlineCache() noexcept;
 
   [[nodiscard]] core::RenderMemoryPlan plan(std::uint32_t pixels) const noexcept;
   [[nodiscard]] bool uses_cooperative_vectors() const noexcept;
+  [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept;
+  [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept;
 
   // Recorders that capture a query buffer at JIT time must bind it
   // before compilation. The handle remains stable across training rounds.

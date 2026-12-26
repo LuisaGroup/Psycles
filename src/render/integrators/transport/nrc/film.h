@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../schedule/coro/residency.h"
 #include "types.h"
 #include "transport.h"
 
@@ -25,7 +26,7 @@ inline void nrc_finish_sample(const BufferFloat4 &film, const BufferUInt &counts
   const Float3 safe_rgb =
       select(make_float3(0.0f), max(rad.xyz(), make_float3(0.0f)), is_finite3(rad.xyz()));
   nrc_commit_sample(film, counts, pid, make_float4(safe_rgb, rad.w));
-  $if(write_aux != 0u) {
+  $if(scheduler::pin_coro_predicate(write_aux != 0u)) {
     normal.write(pid, normal.read(pid) + read_normal());
     albedo.write(pid, albedo.read(pid) + read_albedo());
   };

@@ -7,6 +7,7 @@
 #include "../transport/mlt/metropolis.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
+#include "../../schedule/memory/geometry_replay.h"
 
 #include "../registry/mlt.h"
 
@@ -26,9 +27,33 @@ using mmlt::MmltChainStateGpu;
 using mmlt::MmltWalkStateGpu;
 
 class MmltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
-                         public DepthSpecializedKernels {
+                         public DepthSpecializedKernels, public GeometryReplayRunner {
 public:
   static constexpr std::string_view key{"mmlt"};
+
+  [[nodiscard]] static std::uint64_t auxiliary_wavefront_frames(
+      const AuxiliaryWavefrontRequest &request) noexcept {
+    const auto &cfg = request.memory.integrator;
+    const auto boot_limit = std::min<std::uint32_t>(
+        65536u, std::max(1u, mlt::Batch::staged_lane_limit(cfg)));
+    const auto chain_limit = std::min<std::uint32_t>(
+        65536u,
+        std::max(1u, mlt::Batch::for_render(cfg, false, UINT32_MAX, 0u, 1u).chains));
+    const bool shadow_coro = request.has_transparent_surfaces
+                                 ? request.residency.active()
+                                 : request.residency.rays();
+    const bool connect_coro = request.has_transparent_surfaces
+                                  ? request.residency.active()
+                                  : request.residency.textures;
+    return (shadow_coro ? request.bounded_frames(65536u) : 0ull) +
+           (connect_coro
+                ? request.bounded_frames(boot_limit) +
+                      request.bounded_frames(chain_limit)
+                : 0ull) +
+           ((request.transparent_or_holdout && request.residency.active())
+                ? request.bounded_frames(65536u)
+                : 0ull);
+  }
 
   MmltRunner(const PathKernelConfig &config,
              const PathKernelExecutorConfig &exec_cfg,
@@ -36,6 +61,7 @@ public:
       : _scene{config.scene},
         _camera_projection{config.camera.projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
+        _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
     _buffers.splat.compile(_scene->device, _enable_cache);
@@ -46,11 +72,11 @@ public:
     } else {
       _tracer.compile_closest(_scene, _enable_cache);
     }
-    _tracer.compile_shadow(_scene, _enable_cache);
+    _tracer.compile_shadow(_scene, _exec_cfg);
     _clear_counts.compile(_scene->device, _enable_cache);
     _clear_values.compile(_scene->device, _enable_cache);
     if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
-      _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
+      _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg);
     }
   }
 
@@ -62,9 +88,67 @@ public:
     _prepared_depth = depth;
   }
 
+  [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
+    if (!_program) { return {}; }
+    const auto shadow_domain = _scene->has_transparent_shadow_materials
+                                   ? ResidencyDomain::rays_and_shading
+                                   : ResidencyDomain::rays_only;
+    const auto connect_domain = _scene->may_have_transparent_surfaces()
+                                    ? ResidencyDomain::rays_and_shading
+                                    : ResidencyDomain::shading_only;
+    auto stages = intersect_domain_replay_stages(
+        _program->bound_residency(), _tracer.shadow_bound_residency(), shadow_domain);
+    if (_connect_boot_k) {
+      stages = intersect_domain_replay_stages(
+          stages, _connect_boot_k->bound_residency(), connect_domain);
+    }
+    if (_connect_chain_k) {
+      stages = intersect_domain_replay_stages(
+          stages, _connect_chain_k->bound_residency(), connect_domain);
+    }
+    if (_transparency.is_compiled()) {
+      stages = intersect_replay_stages(stages, _transparency.bound_residency());
+    }
+    return stages;
+  }
+
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return _buffers.plan(mlt::planned_batch(request), !_program);
+    auto plan = _buffers.plan(mlt::planned_batch(request), !_program);
+    account_live_coro_program(plan, _program ? _program->live_frame_bytes() : 0ull);
+    account_live_coro_program(plan, _tracer.shadow_live_frame_bytes());
+    account_live_coro_program(plan, _transparency.live_frame_bytes());
+    const bool depth_changed = _prepared_depth != subpath_depth(request.max_bounces);
+    if (_connect_boot_k) {
+      account_live_coro_program(plan, _connect_boot_k->live_frame_bytes(), depth_changed);
+    }
+    if (_connect_chain_k) {
+      account_live_coro_program(plan, _connect_chain_k->live_frame_bytes(), depth_changed);
+    }
+    const auto connect_domain = _scene->may_have_transparent_surfaces()
+                                    ? ResidencyDomain::rays_and_shading
+                                    : ResidencyDomain::shading_only;
+    if ((!_connect_boot_k || !_connect_chain_k) && _program &&
+        domain_replay_stages(scene_replay_stages(_scene, _exec_cfg.scheduler),
+                             connect_domain).active()) {
+      const auto wf_cap = std::max(1u, _exec_cfg.wavefront_frame_capacity);
+      if (!_connect_boot_k) {
+        const auto boot_cap = std::min(
+            wf_cap, std::min<std::uint32_t>(65536u, std::max(1u, mlt::Batch::staged_lane_limit(_int_cfg))));
+        plan.request(0u, static_cast<std::uint64_t>(boot_cap) *
+                             _scene->ooc_wavefront_frame_bytes);
+      }
+      if (!_connect_chain_k) {
+        const auto chain_cap = std::min(
+            wf_cap,
+            std::min<std::uint32_t>(
+                65536u,
+                std::max(1u, mlt::Batch::for_render(_int_cfg, false, UINT32_MAX, 0u, 1u).chains)));
+        plan.request(0u, static_cast<std::uint64_t>(chain_cap) *
+                             _scene->ooc_wavefront_frame_bytes);
+      }
+    }
+    return plan;
   }
 
   void render(Stream &stream,
@@ -132,10 +216,11 @@ public:
 
       for (std::uint32_t d = 0u; d < num_depths; ++d) {
         traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, paths.boot_L, dispatch.parameters, [&] {
-          stream << (*_connect_boot_k)(paths.cam_verts, paths.cam_counts, paths.light_verts, paths.light_counts,
-                                       paths.boot_L, _buffers.shadow_items, _buffers.counters, boot_shadow_cap,
-                                       dispatch.parameters, cam_params, off, cnt, batch_seed, d)
-                        .dispatch(cnt);
+          _connect_boot_k->dispatch(
+              stream, cnt, paths.cam_verts, paths.cam_counts,
+              paths.light_verts, paths.light_counts,
+              paths.boot_L, _buffers.shadow_items, _buffers.counters, boot_shadow_cap,
+              dispatch.parameters, cam_params, off, cnt, batch_seed, d);
         });
       }
       stream << (*_collect_boot_k)(paths.boot_L, _buffers.boot_weights, off, cnt).dispatch(cnt);
@@ -171,7 +256,7 @@ public:
       _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, dispatch.samples, 0.0f, true);
       _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
-                               dispatch, cam_params, _enable_cache);
+                               dispatch, cam_params, _exec_cfg);
       return;
     }
 
@@ -211,11 +296,12 @@ public:
            << paths.chain_depths.view(0u, num_chains).copy_from(init_depths.data());
     walk_pair(num_chains, 1u, 0u);
     traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
-      stream << (*_connect_chain_k)(_buffers.pss_buffer, _buffers.chain_states, paths.cam_verts, paths.cam_counts,
-                                    paths.light_verts, paths.light_counts, _buffers.prop_L,
-                                    _buffers.shadow_items, _buffers.counters, boot_shadow_cap,
-                                    dispatch.parameters, cam_params, num_chains, 1u)
-                    .dispatch(num_chains);
+      _connect_chain_k->dispatch(
+          stream, num_chains, _buffers.pss_buffer, _buffers.chain_states,
+          paths.cam_verts, paths.cam_counts,
+          paths.light_verts, paths.light_counts, _buffers.prop_L,
+          _buffers.shadow_items, _buffers.counters, boot_shadow_cap,
+          dispatch.parameters, cam_params, num_chains, 1u);
     });
     stream << (*_finish_init_k)(_buffers.chain_states, _buffers.prop_L, num_chains).dispatch(num_chains);
 
@@ -223,13 +309,14 @@ public:
     for (std::uint64_t m = 0u; m < n_mut_per_chain; ++m) {
       _clear_values(stream, _buffers.prop_L, num_chains * 3u);
       walk_pair(num_chains, 2u, 0u);
-      traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
-        stream << (*_connect_chain_k)(_buffers.pss_buffer, _buffers.chain_states, paths.cam_verts, paths.cam_counts,
-                                      paths.light_verts, paths.light_counts, _buffers.prop_L,
-                                      _buffers.shadow_items, _buffers.counters, boot_shadow_cap,
-                                      dispatch.parameters, cam_params, num_chains, 0u)
-                      .dispatch(num_chains);
-      });
+          traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
+            _connect_chain_k->dispatch(
+                stream, num_chains, _buffers.pss_buffer, _buffers.chain_states,
+                paths.cam_verts, paths.cam_counts,
+                paths.light_verts, paths.light_counts, _buffers.prop_L,
+                _buffers.shadow_items, _buffers.counters, boot_shadow_cap,
+                dispatch.parameters, cam_params, num_chains, 0u);
+          });
       stream << (*_mh_step_k)(_buffers.splat.buffer(), _buffers.pss_buffer, _buffers.chain_states, _buffers.prop_L,
                               cam_params, num_chains, static_cast<float>(b_total))
                     .dispatch(num_chains);
@@ -241,7 +328,7 @@ public:
     _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, dispatch.samples, batch.splat_scale(dispatch.samples), true);
     _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
-                             dispatch, cam_params, _enable_cache);
+                             dispatch, cam_params, _exec_cfg);
   }
 
 private:
@@ -368,8 +455,15 @@ private:
       _walk_light_k = make_walk_kernel(false);
     }
 
+    const auto connect_domain = _scene->may_have_transparent_surfaces()
+                                    ? bidir::ResidencyDomain::rays_and_shading
+                                    : bidir::ResidencyDomain::shading_only;
     {
-      Kernel1D k = [scene, proj, light_meta, num_depths, block_sz](
+      auto &prog = _connect_boot_k.emplace();
+      prog.compile(
+          scene, _exec_cfg, connect_domain,
+          "mmlt_wf_connect_boot", block_sz,
+          [scene, proj, light_meta, num_depths](
                        BufferVar<BidirVertexGpu> cam_verts,
                        BufferUInt cam_counts,
                        BufferVar<BidirVertexGpu> light_verts,
@@ -384,7 +478,6 @@ private:
                        UInt boot_cnt,
                        UInt batch_seed,
                        UInt d) noexcept {
-        set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < boot_cnt) {
           const UInt rseed = mlt_boot_seed(batch_seed, boot_off + lane);
@@ -408,13 +501,16 @@ private:
                 s3, spx, spy, is_sp);
           };
         };
-      };
-      k.function()->set_name("mmlt_wf_connect_boot");
-      _connect_boot_k = _scene->device.compile(k, opt);
+      }, std::min<std::uint32_t>(65536u, std::max(1u, mlt::Batch::staged_lane_limit(_int_cfg))),
+      opt);
     }
 
     {
-      Kernel1D k = [scene, proj, light_meta, sigma, block_sz](
+      auto &prog = _connect_chain_k.emplace();
+      prog.compile(
+          scene, _exec_cfg, connect_domain,
+          "mmlt_wf_connect_chain", block_sz,
+          [scene, proj, light_meta, sigma](
                        BufferVar<PrimarySampleGpu> pss,
                        BufferVar<MmltChainStateGpu> chains,
                        BufferVar<BidirVertexGpu> cam_verts,
@@ -429,7 +525,6 @@ private:
                        Var<BidirCameraParams> cam,
                        UInt num_chains,
                        UInt is_replay_u) noexcept {
-        set_block_size(block_sz);
         const UInt c = dispatch_x();
         $if(c < num_chains) {
           auto ch = chains.read(c);
@@ -461,9 +556,11 @@ private:
             chains.write(c, ch);
           };
         };
-      };
-      k.function()->set_name("mmlt_wf_connect_chain");
-      _connect_chain_k = _scene->device.compile(k, opt);
+      },
+      std::min<std::uint32_t>(
+          65536u,
+          std::max(1u, mlt::Batch::for_render(_int_cfg, false, UINT32_MAX, 0u, 1u).chains)),
+      opt);
     }
 
     {
@@ -520,6 +617,7 @@ private:
   std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
   bool _enable_cache{true};
+  PathKernelExecutorConfig _exec_cfg{};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   mmlt::Storage _buffers;
@@ -551,12 +649,12 @@ private:
       Buffer<luisa::uint>, Buffer<WfTraceHitGpu>, Buffer<luisa::uint>,
       Buffer<WfTraceRayGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t, std::uint32_t,
       RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t>> _walk_light_k;
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<float>, Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _connect_boot_k;
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<float>, Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,

@@ -45,7 +45,7 @@ struct CandidateTimings {
 // scratch belong to this walk. History and film stay with the estimator.
 struct CandidateWalk {
   CandidateKernels &shading;
-  const ris::RestirInitAuxKernels &aux;
+  ris::RestirInitAuxKernels &aux;
   const scheduler::BufferClear<luisa::uint> &clear_counts;
   const RenderKernelParameters &parameters;
   luisa::compute::BufferView<float> filter_table;

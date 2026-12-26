@@ -6,9 +6,8 @@
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 #include "../../schedule/host_profiler_hook.h"
+#include "../../schedule/memory/geometry_replay.h"
 
-#include <psycles/compiler/svm/closure_usage.h>
-#include <psycles/render/shaders/closures/closure.h>
 #include "../registry/mlt.h"
 
 #include <luisa/core/logging.h>
@@ -27,9 +26,25 @@ using namespace bidir;
 using veach_mlt::kVeachIndirectMinLen;
 
 class VeachMltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
-                             public DepthSpecializedKernels {
+                             public DepthSpecializedKernels, public GeometryReplayRunner {
 public:
   static constexpr std::string_view key{"veach_mlt"};
+  static constexpr std::uint64_t kIndirectCoroPrograms = 1ull + veach_mlt::mutation_classes;
+
+  [[nodiscard]] static std::uint64_t auxiliary_wavefront_frames(
+      const AuxiliaryWavefrontRequest &request) noexcept {
+    const auto &cfg = request.memory.integrator;
+    const std::uint64_t indirect =
+        veach_mlt::Shape::for_render(request.memory).vertices() >=
+                veach_mlt::kVeachIndirectMinLen
+            ? kIndirectCoroPrograms * request.bounded_frames(std::max(32768u, cfg.mlt_num_chains))
+            : 0ull;
+    const std::uint64_t transparency =
+        (request.transparent_or_holdout && request.residency.active())
+            ? request.bounded_frames(65536u)
+            : 0ull;
+    return indirect + transparency;
+  }
 
   VeachMltRunner(const PathKernelConfig &config,
                  const PathKernelExecutorConfig &exec_cfg,
@@ -38,6 +53,7 @@ public:
         _camera_projection{config.camera.projection},
         _scheduler{exec_cfg.scheduler},
         _enable_cache{exec_cfg.shader_option.enable_cache},
+        _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
     _buffers.splat.compile(_scene->device, _enable_cache);
@@ -46,7 +62,7 @@ public:
       _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg);
     }
     if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
-      _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
+      _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg);
     }
   }
 
@@ -64,9 +80,38 @@ public:
     if (indirect) { ensure_mlt_kernels(depth, vertices, scalar); }
   }
 
+  [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
+    if (!_traversal) { return {}; }
+    auto stages = _traversal->bound_residency();
+    if (_transparency.is_compiled()) {
+      stages = intersect_replay_stages(stages, _transparency.bound_residency());
+    }
+    return stages;
+  }
+
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return _buffers.plan(veach_mlt::Shape::for_render(request));
+    auto plan = _buffers.plan(veach_mlt::Shape::for_render(request));
+    account_live_coro_program(plan, _transparency.live_frame_bytes());
+    if (_traversal) {
+      if (_traversal->has_direct()) {
+        account_live_coro_program(plan, _traversal->direct_live_frame_bytes());
+      } else {
+        plan.request(0u, static_cast<std::uint64_t>(
+                             std::max(1u, _exec_cfg.wavefront_frame_capacity)) *
+                             _scene->ooc_wavefront_frame_bytes);
+      }
+      if (_traversal->has_indirect()) {
+        account_live_coro_program(plan, _traversal->indirect_live_frame_bytes());
+      } else if (veach_mlt::Shape::for_render(request).vertices() >= veach_mlt::kVeachIndirectMinLen) {
+        const auto indirect_cap = std::min(
+            std::max(1u, _exec_cfg.wavefront_frame_capacity),
+            std::max(32768u, _int_cfg.mlt_num_chains));
+        plan.request(0u, kIndirectCoroPrograms * static_cast<std::uint64_t>(indirect_cap) *
+                             _scene->ooc_wavefront_frame_bytes);
+      }
+    }
+    return plan;
   }
 
   void render(Stream &stream,
@@ -110,7 +155,7 @@ public:
       storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, total_samples, 0.0f, true);
       _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
-                               dispatch, cam_params, _enable_cache);
+                               dispatch, cam_params, _exec_cfg);
       return;
     }
 
@@ -151,7 +196,7 @@ public:
       storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, total_samples, 0.0f, true);
       _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
-                               dispatch, cam_params, _enable_cache);
+                               dispatch, cam_params, _exec_cfg);
       return;
     }
 
@@ -281,7 +326,7 @@ public:
     storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, total_samples, splat_scale, true);
     _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
-                             dispatch, cam_params, _enable_cache);
+                             dispatch, cam_params, _exec_cfg);
   }
 
 private:
@@ -509,6 +554,7 @@ private:
   CameraProjection _camera_projection;
   PathScheduler _scheduler;
   bool _enable_cache{true};
+  PathKernelExecutorConfig _exec_cfg{};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   veach_mlt::Buffers _buffers;

@@ -9,6 +9,17 @@
 
 namespace psycles::render::detail::scheduler {
 
+// Wrap a kernel-argument-derived predicate in an ordinary callable so
+// CoroReplayableValueAnalysis spills it to the frame instead of
+// rematerializing it inside an empty post-suspend merge block.
+[[nodiscard]] inline luisa::compute::Bool pin_coro_predicate(
+    luisa::compute::Expr<bool> cond) noexcept {
+  luisa::compute::Callable id = [](luisa::compute::Bool v) noexcept {
+    return v;
+  };
+  return id(cond);
+}
+
 // A stage publishes the exact missing key. The resumed operation rechecks
 // residency before committing any estimator output.
 inline void wait_texture(luisa::compute::Expr<luisa::uint> page) noexcept {

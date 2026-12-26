@@ -225,32 +225,34 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
 
   // The primary hit initializes a compact set of indirect candidates.
   {
-    Kernel1D k = [scene, proj, light_meta, block_sz, emit_di_nee_at_primary](
-                     BufferVar<WfTraceRayGpu> cam_rays,
-                     BufferVar<WfTraceHitGpu> trace_hits,
-                     BufferVar<RestirInitWalkGpu> walks,
-                     BufferFloat4 prim_ng_depth,
-                     BufferFloat4 prim_p_flags,
-                     BufferFloat4 prim_ns_scale,
-                     BufferFloat4 prim_alb,
-                     BufferFloat4 prim_beta,
-                     BufferFloat4 prim_wi_bu,
-                     BufferUInt4 prim_ip_bv,
-                     BufferUInt prim_fb,
-                     BufferFloat2 m_pair,
-                     BufferFloat direct_emit,
-                     BufferFloat pass_transparency,
-                     BufferUInt active_out,
-                     BufferVar<RestirShadowRayGpu> di_rays,
-                     BufferFloat4 di_fw_pl,
-                     BufferVar<RestirDiGeomGpu> di_geom_pl,
-                     BufferUInt counters,
-                     UInt pixel_count,
-                     Var<RenderKernelParameters> params,
-                     UInt max_depth,
-                     UInt pass_id,
-                     Float tau_r) noexcept {
-      set_block_size(block_sz);
+    primary.emplace().compile(
+        scene, execution, bidir::ResidencyDomain::shading_only,
+        "restir_pt_init_primary", block_sz,
+        [scene, proj, light_meta, emit_di_nee_at_primary](
+            BufferVar<WfTraceRayGpu> cam_rays,
+            BufferVar<WfTraceHitGpu> trace_hits,
+            BufferVar<RestirInitWalkGpu> walks,
+            BufferFloat4 prim_ng_depth,
+            BufferFloat4 prim_p_flags,
+            BufferFloat4 prim_ns_scale,
+            BufferFloat4 prim_alb,
+            BufferFloat4 prim_beta,
+            BufferFloat4 prim_wi_bu,
+            BufferUInt4 prim_ip_bv,
+            BufferUInt prim_fb,
+            BufferFloat2 m_pair,
+            BufferFloat direct_emit,
+            BufferFloat pass_transparency,
+            BufferUInt active_out,
+            BufferVar<RestirShadowRayGpu> di_rays,
+            BufferFloat4 di_fw_pl,
+            BufferVar<RestirDiGeomGpu> di_geom_pl,
+            BufferUInt counters,
+            UInt pixel_count,
+            Var<RenderKernelParameters> params,
+            UInt max_depth,
+            UInt pass_id,
+            Float tau_r) noexcept {
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
         const auto cr = cam_rays.read(pix);
@@ -398,9 +400,8 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
           };
         };
       };
-    };
-    k.function()->set_name("restir_pt_init_primary");
-    primary = scene->device.compile(k, opt);
+    },
+    65536u, opt);
   }
 
   const auto mode = scheduler::select_subpath_mode(scene->device, execution.scheduler);
@@ -408,7 +409,9 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
     auto config = execution;
     if (mode == scheduler::SubpathMode::scalar) { config.scheduler = PathScheduler::megakernel; }
     program.emplace();
-    program->compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
+    bidir::compile_staged_subpath(
+        *program, scene, config, "restir_candidates",
+        [&](PathCoroutineCutPolicy cuts) {
       return [scene, proj, light_meta, lt_callables, is_cpu, cuts, emit_di_nee_at_primary,
               delayed_di = has_non_lambertian](
                  BufferVar<RestirInitWalkGpu> walks,
@@ -497,7 +500,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                   });
             });
       };
-    }, "restir_candidates", config);
+    });
     return;
   }
 

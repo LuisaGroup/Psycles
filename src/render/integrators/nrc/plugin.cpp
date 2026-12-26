@@ -1,3 +1,4 @@
+#include "../transport/bidir/residency.h"
 #include "../transport/bidir/traversal.h"
 #include "../../samplers/pcg.h"
 #include "../transport/nrc/online.h"
@@ -10,6 +11,7 @@
 #include "../transport/bidir/surface.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
+#include "../../schedule/memory/geometry_replay.h"
 
 #include "../registry/runner.h"
 
@@ -28,7 +30,8 @@ namespace {
 using namespace bidir;
 using namespace nrc;
 
-class NrcRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
+class NrcRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
+                        public GeometryReplayRunner {
 public:
   static constexpr std::string_view key{"nrc"};
 
@@ -37,19 +40,27 @@ public:
             scene::IntegratorConfig int_cfg)
       : _scene{config.scene},
         _camera_projection{config.camera.projection},
+        _scheduler{exec_cfg.scheduler},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
     if ((_int_cfg.nrc_mode & 0xffu) != 2u) {
       _pass = std::make_unique<OnlineCache>(_scene, _camera_projection, _light_meta,
-                                            _int_cfg, _enable_cache);
+                                            _int_cfg, exec_cfg);
     }
     compile_kernels(exec_cfg);
   }
 
+  [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
+    return _pass ? intersect_replay_stages(_cached.bound_residency(), _pass->bound_residency())
+                 : _direct.bound_residency();
+  }
+
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return _pass ? _pass->plan(request.pixels) : core::RenderMemoryPlan{};
+    auto plan = _pass ? _pass->plan(request.pixels) : core::RenderMemoryPlan{};
+    account_live_coro_program(plan, _pass ? _cached.live_frame_bytes() : _direct.live_frame_bytes());
+    return plan;
   }
 
   void render(Stream &stream,
@@ -63,7 +74,7 @@ public:
     const std::uint32_t nrc_mode = _int_cfg.nrc_mode & 0xffu;
 
     const auto storage = enable_profile
-                             ? plan_render_memory({_scene->device, _int_cfg, pixel_count})
+                             ? plan_render_memory({_scene->device, _int_cfg, pixel_count, _scheduler})
                              : core::RenderMemoryPlan{};
     if (_pass) {
       _pass->prepare(stream, pixel_count, is_first_batch, dispatch.parameters.seed);
@@ -220,7 +231,7 @@ private:
 
           $if(feat.has_bsdf & (walk.bounce < max_bounces)) {
             const auto nee = [&] {
-              walk.radiance += sanitize_radiance(walk.beta * hit.direct());
+              hit.queue_direct_radiance(walk.beta);
             };
             const auto scatter = [&] {
               const auto bs = hit.sample();
@@ -253,7 +264,6 @@ private:
   }
 
   void compile_kernels(const PathKernelExecutorConfig &exec_cfg) {
-    auto &dev = _scene->device;
     const auto make_opt = [&](const char *name) {
       ShaderOption opt{};
       opt.enable_fast_math = true;
@@ -267,18 +277,21 @@ private:
     // every query, and inference follows the last resumed prefix lane.
     if (_pass) {
       auto prefix = exec_cfg;
-      if (!scheduler::uses_staged_subpath(prefix.scheduler)) {
+      if (scheduler::select_subpath_mode(_scene->device, prefix.scheduler) !=
+          scheduler::SubpathMode::staged) {
         prefix.shader_option = make_opt("nrc_trace_render_paths");
       }
-      _cached.compile(dev, [this](PathCoroutineCutPolicy cuts) {
-                        return record_prefix<CachedPrefix>(cuts);
-                      },
-                      "nrc_trace_render_paths", prefix);
+      bidir::compile_staged_subpath(
+          _cached, _scene, prefix, "nrc_trace_render_paths",
+          [this](PathCoroutineCutPolicy cuts) {
+            return record_prefix<CachedPrefix>(cuts);
+          });
     } else {
-      _direct.compile(dev, [this](PathCoroutineCutPolicy cuts) {
-                        return record_prefix<DirectFilm>(cuts);
-                      },
-                      "nrc_direct", exec_cfg);
+      bidir::compile_staged_subpath(
+          _direct, _scene, exec_cfg, "nrc_direct",
+          [this](PathCoroutineCutPolicy cuts) {
+            return record_prefix<DirectFilm>(cuts);
+          });
     }
   }
 
@@ -305,6 +318,7 @@ private:
 
   std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
+  PathScheduler _scheduler{PathScheduler::megakernel};
   bool _enable_cache{true};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
@@ -316,11 +330,21 @@ private:
   RenderProgram<luisa::uint> _direct;
 };
 
-class NrcIntegratorPlugin final : public RunnerPlugin<NrcRunner>, public RenderMemoryProvider {
+class NrcIntegratorPlugin final : public RunnerPlugin<NrcRunner>,
+                                  public RenderMemoryProvider,
+                                  public AuxiliaryWavefrontProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(
       const RenderMemoryRequest &request) const noexcept override {
-    return scheduler::uses_staged_subpath(request.scheduler);
+    return scheduler::select_subpath_mode(request.device, request.scheduler) ==
+           scheduler::SubpathMode::staged;
+  }
+
+  [[nodiscard]] std::uint64_t auxiliary_wavefront_frames(
+      const AuxiliaryWavefrontRequest &request) const noexcept override {
+    return uses_wavefront_frames(request.memory)
+               ? nrc::auxiliary_wavefront_frames(request)
+               : 0ull;
   }
 
   [[nodiscard]] core::RenderMemoryPlan

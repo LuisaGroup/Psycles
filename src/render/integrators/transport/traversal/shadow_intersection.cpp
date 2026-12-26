@@ -392,12 +392,21 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
     state.previous_triangle = luisa::compute::make_uint2(~0u);
     state.cursor = state.batch.count = state.batch.total = 0u;
     state.shade_index = collecting;
-    $loop {
+    Bool shadow_loop = true;
+    $while(shadow_loop) {
       const auto request = advance(ray, ray_dP, ray_dD, source_object, source_primitive,
                                    light_object, light_primitive, maximum, parameters, state);
-      $if(request.x == 0u) { $break; };
-      $if(request.x == geometry_request) { wait_geometry(request.y); }
-      $else { if (wait_texture) { wait_texture(request.y); } };
+      $if(request.x == 0u) {
+        shadow_loop = false;
+      }
+      $elif(request.x == geometry_request) {
+        wait_geometry(request.y);
+      }
+      $else {
+        if (wait_texture) {
+          wait_texture(request.y);
+        }
+      };
     };
     return state.result;
   };

@@ -8,6 +8,15 @@
 
 namespace psycles::render::detail::nrc {
 
+struct PendingNrcNee {
+  Bool active{false};
+  Var<BidirLightLiSample> li{};
+  Float3 f_cos{make_float3(0.0f)};
+  Float pdf_w{0.0f};
+  Float3 beta{make_float3(1.0f)};
+  UInt train_slot{0u};
+};
+
 // A local recording context. These references never become a device payload.
 // Estimators can sample only the operations they need at this surface.
 struct RadianceHit {
@@ -32,10 +41,38 @@ struct RadianceHit {
   Bool delta = false;
   UInt next_label = 0u;
   UInt next_shader_flags = 0u;
+  PendingNrcNee pending_nee{};
 
   [[nodiscard]] Float3 direct() const noexcept {
     return nrc_eval_nee(
         scene, lights, params, surface, sd, pool, dg.p, dg.ng, inst, prim, history, rng);
+  }
+
+  void sample_pending_direct(const Float3 &scale, const UInt &slot) noexcept {
+    const auto light = rng.light();
+    if (lights.light_dist_count == 0u) {
+      return;
+    }
+    const auto li = bidir_light_sample_li(scene, lights, params, dg.p, light.choice, light.uv);
+    $if(li.valid & (li.pdf_solid > 0.0f)) {
+      const auto ev = bidir_bsdf_eval(surface, sd, pool, li.wi, reduced_radiance);
+      $if(!is_black(ev.f_cos)) {
+        pending_nee.active = true;
+        pending_nee.li = li;
+        pending_nee.f_cos = ev.f_cos;
+        pending_nee.pdf_w = ev.pdf_w;
+        pending_nee.beta = scale;
+        pending_nee.train_slot = slot;
+      };
+    };
+  }
+
+  void queue_direct_radiance(const Float3 &scale) noexcept {
+    sample_pending_direct(scale, UInt{0u});
+  }
+
+  void queue_direct_training(const UInt &slot) noexcept {
+    sample_pending_direct(make_float3(1.0f), slot);
   }
 
   [[nodiscard]] Var<BidirBsdfSample> sample() const noexcept {
@@ -103,13 +140,15 @@ struct RadianceWalk {
 
   template<typename Visit>
   void trace(const Var<BidirCameraRay> &camera, NrcStream &rng,
-             PathCoroutineCutPolicy cuts, Float *background_alpha, Visit &&visit) noexcept {
+             PathCoroutineCutPolicy cuts, Float *background_alpha, Visit &&visit,
+             const std::function<void(const UInt &, const Float3 &)> &commit_train_direct = {}) noexcept {
     Float3 ray_o = camera.origin;
     Float3 ray_d = camera.dir;
     UInt prev_inst = kInvalidId;
     UInt prev_prim = kInvalidId;
     bidir::SurfaceHistory history = bidir::SurfaceHistory::camera();
-    $while(bounce <= max_bounces) {
+    Bool active = bounce <= max_bounces;
+    $while(active) {
       maybe_suspend(cuts, path_transition::intersect_closest);
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
       const auto hit = bidir_trace_closest(
@@ -120,9 +159,9 @@ struct RadianceWalk {
       $if(light.valid) {
         const Float weight = emission_weight(light.pdf_pos, light.t, light.ng, -ray_d, false);
         radiance += sanitize_radiance(beta * light.Le * weight);
-        $break;
-      };
-      $if(miss) {
+        active = false;
+      }
+      $elif(miss) {
         if (background_alpha) {
           $if((params.transparent_background != 0u) & history.transparent_background()) {
             *background_alpha += bidir::average_transparency(beta);
@@ -133,47 +172,78 @@ struct RadianceWalk {
         } else {
           environment(ray_d);
         }
-        $break;
-      };
-
-      Bool continued = false;
-      visit_surface_hit(
-          scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance, history,
-          [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
-              const shaders::TransformState &transforms,
-              const shaders::TriangleVertices &verts,
-              const shaders::TriangleNormals &norms, Bool backfacing) noexcept {
-            const auto holdout = bidir_apply_surface_holdout(*scene, sd, history, beta);
-            if (background_alpha) {
-              $if(holdout.transparency_add > 0.0f) {
-                *background_alpha += holdout.transparency_add;
+        active = false;
+      }
+      $else {
+        Bool continued = false;
+        PendingNrcNee pending{};
+        Float3 hit_p = make_float3(0.0f);
+        Float3 hit_ng = make_float3(0.0f);
+        const bidir::SurfaceHistory hit_history = history;
+        visit_surface_hit(
+            scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance, history,
+            [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+                const shaders::TransformState &transforms,
+                const shaders::TriangleVertices &verts,
+                const shaders::TriangleNormals &norms, Bool backfacing) noexcept {
+              const auto holdout = bidir_apply_surface_holdout(*scene, sd, history, beta);
+              if (background_alpha) {
+                $if(holdout.transparency_add > 0.0f) {
+                  *background_alpha += holdout.transparency_add;
+                };
+              }
+              $if(!holdout.terminated) {
+                const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
+                const Float3 wi = -ray_d;
+                const Float3 em = bidir_shader_emission_radiance(sd);
+                $if(!is_black(em)) {
+                  const Float weight = emission_weight(tri_area_pdf, distance, dg.ng, wi, true);
+                  radiance += sanitize_radiance(beta * em * weight);
+                };
+                RadianceHit event{scene, lights, params, surface, sd, pool, dg, wi, distance,
+                                  hit.inst, hit.prim, history, rng};
+                visit(event);
+                pending = event.pending_nee;
+                hit_p = dg.p;
+                hit_ng = dg.ng;
+                $if(event.continued) {
+                  ray_o = event.origin;
+                  ray_d = event.direction;
+                  prev_inst = hit.inst;
+                  prev_prim = hit.prim;
+                  prev_pdf = event.pdf;
+                  prev_delta = event.delta;
+                  history = history.scatter(event.next_label, event.next_shader_flags);
+                  continued = true;
+                };
               };
+            });
+        $if(pending.active) {
+          const Float3 tr = bidir::connection_transmittance(
+              scene, params, hit_p, hit_ng, hit.inst, hit.prim,
+              pending.li.light_p, pending.li.shadow_inst, pending.li.shadow_prim,
+              pending.li.is_infinite, hit_history);
+          $if(!bidir::is_black(tr)) {
+            const Float mis_w = select(
+                nrc_mis_weight(pending.li.pdf_solid, pending.pdf_w),
+                1.0f, pending.li.is_delta);
+            const Float3 L_nee = sanitize_radiance(
+                pending.f_cos * tr * (pending.li.Le / pending.li.pdf_solid) * mis_w);
+            if (commit_train_direct) {
+              commit_train_direct(pending.train_slot, L_nee);
+            } else {
+              radiance += sanitize_radiance(pending.beta * L_nee);
             }
-            $if(!holdout.terminated) {
-              const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
-              const Float3 wi = -ray_d;
-              const Float3 em = bidir_shader_emission_radiance(sd);
-              $if(!is_black(em)) {
-                const Float weight = emission_weight(tri_area_pdf, distance, dg.ng, wi, true);
-                radiance += sanitize_radiance(beta * em * weight);
-              };
-              RadianceHit event{scene, lights, params, surface, sd, pool, dg, wi, distance,
-                                hit.inst, hit.prim, history, rng};
-              visit(event);
-              $if(event.continued) {
-                ray_o = event.origin;
-                ray_d = event.direction;
-                prev_inst = hit.inst;
-                prev_prim = hit.prim;
-                prev_pdf = event.pdf;
-                prev_delta = event.delta;
-                history = history.scatter(event.next_label, event.next_shader_flags);
-                continued = true;
-              };
-            };
-          });
-      $if(!continued) { $break; };
-      bounce += 1u;
+          };
+        };
+        $if(!continued) {
+          active = false;
+        }
+        $else {
+          bounce += 1u;
+          active = bounce <= max_bounces;
+        };
+      };
     };
   }
 };

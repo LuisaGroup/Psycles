@@ -3,6 +3,7 @@
 #include "../src/render/schedule/queues/surface_buckets.h"
 #include "../src/render/schedule/queues/surface_queue.h"
 #include "../src/render/schedule/queues/surface_sort.h"
+#include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/vram_residency_planner.h"
 #include "../src/render/schedule/transitions.h"
 #include "../src/render/shaders/context/kernel_globals.h"
@@ -14,6 +15,8 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/translator.h>
 #include <psycles/io/image.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/integrators/integrator.h>
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
@@ -1312,6 +1315,57 @@ bool check_recoverable_non_replay_budget_host_survival(Device &device) {
     return false;
   }
 
+  class UnboundNonReplayRunner final : public b::CustomIntegratorRunner {
+  public:
+    void render(Stream &, const b::detail::PathKernelDispatch &, bool) override {}
+  };
+
+  class UnboundNonReplayInstance final : public b::IntegratorInstance {
+    c::IntegratorConfig _config;
+
+  public:
+    explicit UnboundNonReplayInstance(c::IntegratorConfig config) noexcept
+        : _config{std::move(config)} {}
+    [[nodiscard]] std::string_view name() const noexcept override {
+      return "test_unbound_non_replay";
+    }
+    [[nodiscard]] const c::IntegratorConfig &config() const noexcept override {
+      return _config;
+    }
+    [[nodiscard]] b::IntegratorCapabilities capabilities() const noexcept override {
+      return {.supports_direct_light_queue = false,
+              .supports_caustics_queue = false,
+              .supports_surface_sorting = false,
+              .supports_volume_guiding = false,
+              .uses_path_stage_partition = false};
+    }
+    [[nodiscard]] std::shared_ptr<b::CustomIntegratorRunner> create_custom_runner(
+        const b::detail::PathKernelConfig &path,
+        const b::detail::PathKernelExecutorConfig &execution) const override {
+      b::detail::prepare_resident_subpath(path, execution, {});
+      return std::make_shared<UnboundNonReplayRunner>();
+    }
+    void emit_sample(const b::detail::PathKernelConfig &, b::detail::PathSampleContext &,
+                     b::detail::PathCoroutineCutPolicy,
+                     const SampleCompleteHandler &) const noexcept override {}
+  };
+
+  class UnboundNonReplayPlugin final : public b::IntegratorPlugin {
+  public:
+    [[nodiscard]] std::string_view name() const noexcept override {
+      return "test_unbound_non_replay";
+    }
+    [[nodiscard]] std::shared_ptr<b::IntegratorInstance>
+    create(const c::IntegratorConfig &config) const override {
+      return std::make_shared<UnboundNonReplayInstance>(config);
+    }
+  };
+
+  auto &reg = b::IntegratorRegistry::instance();
+  if (!reg.find("test_unbound_non_replay")) {
+    reg.register_plugin(std::make_shared<UnboundNonReplayPlugin>());
+  }
+
   auto make_settings = [](std::string_view plugin_name) {
     c::RenderSettings s{.full_extent = {16u, 12u},
                         .seed = 7u,
@@ -1327,13 +1381,14 @@ bool check_recoverable_non_replay_budget_host_survival(Device &device) {
                 {.kind = c::PassKind::sample_count, .channels = 1u}};
     return s;
   };
+  const auto non_replay_settings = make_settings("test_unbound_non_replay");
   const auto bdpt_settings = make_settings("bdpt");
   const auto path_settings = make_settings("path");
 
   // 1. Non-replay session creation must throw a recoverable exception instead of aborting.
   bool caught_create = false;
   try {
-    static_cast<void>(engine.create_session(*compiled.scene, bdpt_settings));
+    static_cast<void>(engine.create_session(*compiled.scene, non_replay_settings));
   } catch (const std::runtime_error &e) {
     caught_create =
         std::string_view{e.what()}.find("Non-replay path traversal") != std::string_view::npos;
@@ -1347,7 +1402,8 @@ bool check_recoverable_non_replay_budget_host_survival(Device &device) {
     return false;
   }
 
-  // 2. Host Engine and CompiledScene remain valid for replay-capable path rendering.
+  // 2. Host Engine and CompiledScene remain valid for replay-capable path rendering
+  //    (and staged BDPT on GPU).
   auto verify_path_ok = [&](c::RenderSession &sess) {
     psycles::io::MemoryOutputSink sink;
     if (!sess.render_samples({.first = 0u, .count = 4u, .offset = 0u, .total = 4u}, sink) ||
@@ -1378,11 +1434,31 @@ bool check_recoverable_non_replay_budget_host_survival(Device &device) {
     return false;
   }
 
+  if (psycles::platform::execution_policy(device).is_scalar_cpu()) {
+    bool caught_bdpt = false;
+    try {
+      static_cast<void>(engine.create_session(*compiled.scene, bdpt_settings));
+    } catch (const std::runtime_error &e) {
+      caught_bdpt =
+          std::string_view{e.what()}.find("Non-replay path traversal") != std::string_view::npos;
+    }
+    if (!caught_bdpt) {
+      std::cerr << "FAIL scalar CPU BDPT did not trigger non-replay budget check\n";
+      return false;
+    }
+  } else {
+    auto bdpt_session = engine.create_session(*compiled.scene, bdpt_settings);
+    if (!bdpt_session || !verify_path_ok(*bdpt_session)) {
+      std::cerr << "FAIL staged GPU BDPT with VT replay failed under 1 KiB non-replay cap\n";
+      return false;
+    }
+  }
+
   // 3. Resetting a live session to an unsafe non-replay config must throw cleanly, leave
   //    render_samples returning false safely, and recover on reset back to path.
   bool caught_reset = false;
   try {
-    session->reset(bdpt_settings);
+    session->reset(non_replay_settings);
   } catch (const std::runtime_error &e) {
     caught_reset =
         std::string_view{e.what()}.find("Non-replay path traversal") != std::string_view::npos;

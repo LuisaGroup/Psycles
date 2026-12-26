@@ -4,6 +4,7 @@
 #include "base.h"
 #include "shift.h"
 #include "buffers.h"
+#include "../transport/bidir/residency.h"
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/coro/subpath_walk.h"
 #include "../../schedule/coro/lane_tasks.h"
@@ -27,8 +28,10 @@ inline void compile_walks(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const bidir::BidirLightMeta &light_meta, bool has_sss) {
   using namespace path_transition;
-  program.compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
-    return [scene, proj, light_meta, has_sss, cuts](
+  bidir::compile_staged_subpath(
+      program, scene, execution, "gdpt_subpaths",
+      [&](PathCoroutineCutPolicy cuts) {
+        return [scene, proj, light_meta, has_sss, cuts](
                BufferFloat primal, BufferFloat gx, BufferFloat gy,
                BufferFloat transparency,
                BufferVar<GdptBaseBounceRecGpu> recs,
@@ -125,7 +128,7 @@ inline void compile_walks(
             }, gdpt_shift_closest);
       };
     };
-  }, "gdpt_subpaths", execution, {gdpt_base_closest, gdpt_shift_closest});
+  }, {gdpt_base_closest, gdpt_shift_closest});
 }
 
 } // namespace psycles::render::detail::gdpt

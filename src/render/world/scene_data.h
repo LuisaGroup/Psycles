@@ -17,12 +17,16 @@
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
 #include <vector>
+
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/compiler/svm/types.h>
 
 namespace psycles::render::detail {
 
@@ -85,6 +89,49 @@ struct SceneData {
     }
     [[nodiscard]] bool needs_shadow_mis() const noexcept {
         return shader_runtime && shader_runtime->shadow_only_skip_buffer.has_value();
+    }
+    [[nodiscard]] bool may_have_holdout() const noexcept {
+        if (!shader_runtime || !shader_runtime->objects ||
+            !shader_runtime->objects->image.valid) {
+            return true;
+        }
+        const bool any_shader_holdout =
+            !shader_runtime->compilation.table.valid ||
+            shader_runtime->compilation.table
+                .usage_for(compiler::svm::SHADER_TYPE_SURFACE)
+                .node_types_used[compiler::svm::NODE_CLOSURE_HOLDOUT];
+        const bool any_object_holdout = std::any_of(
+            shader_runtime->objects->image.object_flags.begin(),
+            shader_runtime->objects->image.object_flags.end(),
+            [](std::uint32_t f) noexcept {
+                return (f & unsigned(compiler::svm::SD_OBJECT_HOLDOUT_MASK)) != 0u;
+            });
+        return any_shader_holdout || any_object_holdout;
+    }
+    [[nodiscard]] bool may_have_transparent_surfaces() const noexcept {
+        if (!shader_runtime) {
+            return true;
+        }
+        const auto &cu = shader_runtime->compilation.surface_closure_usage;
+        return has_transparent_shadow_materials ||
+               (cu.surface_closure_mask &
+                compiler::svm::ClosureUsage::bit(
+                    compiler::svm::CLOSURE_BSDF_TRANSPARENT_ID)) != 0ull ||
+               (cu.principled_mask &
+                compiler::svm::ClosureUsage::principled_alpha) != 0u;
+    }
+    [[nodiscard]] bool has_pure_diffuse_surfaces_only(bool has_curves) const noexcept {
+        if (!shader_runtime || has_curves) {
+            return false;
+        }
+        const auto smask =
+            shader_runtime->compilation.surface_closure_usage.surface_closure_mask;
+        const auto diff_bit =
+            compiler::svm::ClosureUsage::bit(compiler::svm::CLOSURE_BSDF_DIFFUSE_ID);
+        return (smask != 0ull) && ((smask & ~diff_bit) == 0ull);
+    }
+    [[nodiscard]] bool has_pure_diffuse_surfaces_only() const noexcept {
+        return has_pure_diffuse_surfaces_only(!curve_geometries.empty());
     }
     bool has_caustics_casters{false};
     bool has_caustics_receivers{false};

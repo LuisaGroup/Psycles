@@ -78,7 +78,8 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
     luisa::compute::Float4 &o2w_r2,
     const std::function<void(luisa::compute::Expr<luisa::uint>)>
         &part_wait_resident,
-    luisa::compute::UInt *miss_cell) const noexcept {
+    luisa::compute::UInt *miss_cell,
+    luisa::compute::UInt *out_placement_id) const noexcept {
   const auto *_impl = this;
   using namespace luisa::compute;
   const auto ray_orig = ray->origin();
@@ -232,7 +233,12 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
     };
   };
   const auto resolve_winner = [&] {
-    if (!_impl->mapped_banks) { return; }
+    if (!_impl->mapped_banks) {
+      if (out_placement_id != nullptr) {
+        $if(hit_is_part) { *out_placement_id = part_gid; };
+      }
+      return;
+    }
     // Each bank has <= 2^22 records. The high byte is the bank ID;
     // neither a miss nor a preexisting nonpartition hit changes the outputs.
     const UInt row = (mapped_winner & 0x00ffffffu) * 4u;
@@ -248,6 +254,9 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
       }
       $default {};
     };
+    if (out_placement_id != nullptr) {
+      $if(hit_is_part) { *out_placement_id = mapped_winner; };
+    }
   };
   if (_impl->use_bank_mask) {
     const auto proxy_ray = make_ray(ray_orig, ray_dir, ray_tmin, original_limit);
@@ -259,7 +268,8 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
     _impl->record_ray_event(1u);
     return;
   }
-  $loop {
+  Bool part_loop = true;
+  $while(part_loop) {
     UInt best_res_cell = ooc_part_invalid_id;
     Float best_res_t = best_t;
     UInt best_miss_cell = ooc_part_invalid_id;
@@ -343,20 +353,18 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
         _impl->locate_page(slot, bank, base, span);
         trace_bank(bank, base, span, search_limit);
       };
-      $continue;
     } $elif(best_miss_cell != ooc_part_invalid_id) {
       if (part_wait_resident) {
         part_wait_resident(best_miss_cell);
-        $continue;
       } else {
         if (miss_cell != nullptr) {
           *miss_cell = best_miss_cell;
         }
-        $break;
+        part_loop = false;
       }
     } $else {
       _impl->record_ray_event(1u);
-      $break;
+      part_loop = false;
     };
   };
   resolve_winner();
@@ -379,12 +387,56 @@ void OocInstancePartitionCache::emit_trace_closest_step(
     luisa::compute::Float4 &o2w_r1,
     luisa::compute::Float4 &o2w_r2,
     const std::function<void(luisa::compute::Expr<luisa::uint>)>
-        &part_wait_resident) const noexcept {
+        &part_wait_resident,
+    luisa::compute::UInt *out_placement_id) const noexcept {
   _impl->emit_trace_closest_step_impl(
       _triangle_self_map, nullptr, ray, visibility_mask,
       source_object, source_primitive, tested_lo, tested_hi, best_t,
       hit_is_part, part_tpl_obj, part_prim, part_gid, part_bary,
-      o2w_r0, o2w_r1, o2w_r2, part_wait_resident, nullptr);
+      o2w_r0, o2w_r1, o2w_r2, part_wait_resident, nullptr, out_placement_id);
+}
+
+void OocInstancePartitionCache::emit_resolve_placement(
+    luisa::compute::Expr<luisa::uint> placement_id,
+    luisa::compute::UInt &template_inst_id,
+    luisa::compute::UInt &source_prim_offset,
+    PartitionHitPayload &payload) const noexcept {
+  using namespace luisa::compute;
+  if (_impl->mapped_banks) {
+    const UInt bank = placement_id >> 24u;
+    const UInt idx = placement_id & 0x00ffffffu;
+    $switch(bank) {
+      for (std::uint32_t k = 0u; k < _impl->physical_banks; ++k) {
+        $case(k) {
+          const auto &hits = _impl->slots[k].host_hits;
+          const UInt count = static_cast<std::uint32_t>(hits.size() / 4u);
+          $if(idx < count) {
+            const UInt row = idx * 4u;
+            const UInt4 meta = hits->read(row);
+            payload.global_part_id = meta.x;
+            source_prim_offset = meta.y;
+            template_inst_id = meta.z;
+            payload.o2w_r0 = hits->read(row + 1u).as<luisa::float4>();
+            payload.o2w_r1 = hits->read(row + 2u).as<luisa::float4>();
+            payload.o2w_r2 = hits->read(row + 3u).as<luisa::float4>();
+          };
+        };
+      }
+      $default {};
+    };
+  } else if (_impl->records_table_gpu) {
+    const UInt count = _impl->records_table_count;
+    $if(placement_id < count) {
+      const UInt row = placement_id * 4u;
+      const UInt4 meta = _impl->records_table_gpu->read(row);
+      payload.global_part_id = meta.x;
+      source_prim_offset = meta.y;
+      template_inst_id = meta.z;
+      payload.o2w_r0 = _impl->records_table_gpu->read(row + 1u).as<luisa::float4>();
+      payload.o2w_r1 = _impl->records_table_gpu->read(row + 2u).as<luisa::float4>();
+      payload.o2w_r2 = _impl->records_table_gpu->read(row + 3u).as<luisa::float4>();
+    };
+  }
 }
 
 void OocInstancePartitionCache::emit_trace_caustics_receiver_step(
@@ -424,7 +476,9 @@ OocPartitionShadowStepResult OocInstancePartitionCache::emit_trace_shadow_any_st
     luisa::compute::Expr<luisa::uint> source_primitive,
     luisa::compute::UInt4 &tested_lo,
     luisa::compute::UInt4 &tested_hi,
-    luisa::compute::Expr<luisa::uint> light_object) const noexcept {
+    luisa::compute::Expr<luisa::uint> light_object,
+    luisa::compute::Expr<luisa::uint> target_object,
+    luisa::compute::Expr<luisa::uint> target_primitive) const noexcept {
   const auto shadow_scene = _impl->shadow_scene.lock();
   using namespace luisa::compute;
   const auto ray_orig = ray->origin();
@@ -435,6 +489,10 @@ OocPartitionShadowStepResult OocInstancePartitionCache::emit_trace_shadow_any_st
       (source_object != surface_ray::invalid_primitive) &
       ((source_object & ooc_part_source_object_bit) != 0u);
   const auto src_gid = source_object & ooc_part_source_object_mask;
+  const auto is_part_dst =
+      (target_object != surface_ray::invalid_primitive) &
+      ((target_object & ooc_part_source_object_bit) != 0u);
+  const auto dst_gid = target_object & ooc_part_source_object_mask;
 
   Bool occluded = false;
   UInt miss_cell = ooc_part_invalid_id;
@@ -451,14 +509,22 @@ OocPartitionShadowStepResult OocInstancePartitionCache::emit_trace_shadow_any_st
                       [&](SurfaceCandidate &cand) noexcept {
                         const auto ch = cand.hit();
                         const auto check_source = [&] {
-                          $if(!is_part_src) {
+                          $if(!is_part_src & !is_part_dst) {
                             cand.commit();
                             cand.terminate();
                           } $else {
                             const auto meta =
                                 _impl->identity(k, ch->inst);
-                            $if(!matches_triangle_endpoint(_triangle_self_map.get(),
-                                    meta.x == src_gid, source_primitive, meta.y + ch->prim)) {
+                            const auto cand_prim = meta.y + ch->prim;
+                            const Bool skip_src =
+                                is_part_src &
+                                matches_triangle_endpoint(_triangle_self_map.get(),
+                                    meta.x == src_gid, source_primitive, cand_prim);
+                            const Bool skip_dst =
+                                is_part_dst &
+                                matches_triangle_endpoint(_triangle_self_map.get(),
+                                    meta.x == dst_gid, target_primitive, cand_prim);
+                            $if(!skip_src & !skip_dst) {
                               cand.commit();
                               cand.terminate();
                             };
@@ -606,27 +672,29 @@ void OocInstancePartitionCache::emit_trace_shadow_any_blocking(
     luisa::compute::Bool &occluded,
     const std::function<void(luisa::compute::Expr<luisa::uint>)>
         &part_wait_resident,
-    luisa::compute::Expr<luisa::uint> light_object) const noexcept {
+    luisa::compute::Expr<luisa::uint> light_object,
+    luisa::compute::Expr<luisa::uint> target_object,
+    luisa::compute::Expr<luisa::uint> target_primitive) const noexcept {
   using namespace luisa::compute;
   UInt4 tested_lo = make_uint4(0u);
   UInt4 tested_hi = make_uint4(0u);
-  $loop {
+  Bool part_loop = true;
+  $while(part_loop) {
     const auto step = emit_trace_shadow_any_step(
         ray, visibility_mask, source_object, source_primitive,
-        tested_lo, tested_hi, light_object);
+        tested_lo, tested_hi, light_object, target_object, target_primitive);
     $if(step.occluded) {
       occluded = true;
-      $break;
-    };
-    $if(step.miss_cell != ooc_part_invalid_id) {
+      part_loop = false;
+    } $elif(step.miss_cell != ooc_part_invalid_id) {
       if (part_wait_resident) {
         part_wait_resident(step.miss_cell);
-        $continue;
       } else {
-        $break;
+        part_loop = false;
       }
+    } $else {
+      part_loop = false;
     };
-    $break;
   };
 }
 

@@ -72,35 +72,47 @@ void BidirWavefrontTracer::compile_closest(const std::shared_ptr<SceneData> &sc,
   _trace_closest_kernel = sc->device.compile(k, ShaderOption{.enable_cache = enable_cache});
 }
 
-void BidirWavefrontTracer::compile_shadow(const std::shared_ptr<SceneData> &sc, bool enable_cache) {
+void BidirWavefrontTracer::compile_shadow(
+    const std::shared_ptr<SceneData> &sc,
+    const PathKernelExecutorConfig &exec_cfg) {
   const bool is_cpu = platform::execution_policy(sc->device).is_scalar_cpu();
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
-  Kernel1D k = [sc, block_sz](
-                   BufferVar<WfShadowItemGpu> items,
-                   BufferUInt count_buf,
-                   UInt count_offset,
-                   UInt max_dispatch,
-                   BufferFloat cam_rgb,
-                   BufferFloat splat_rgb, Var<RenderKernelParameters> params) noexcept {
-    set_block_size(block_sz);
-    const UInt tid = dispatch_x();
-    const UInt n = min(count_buf.read(count_offset), max_dispatch);
-    $if(tid < n) {
-      auto it = items.read(tid);
-      $if(resolve_shadow_task(sc, params, it)) {
-        const UInt target = it.target_and_flag & kWfTargetMask;
-        const Bool is_splat = (it.target_and_flag & kWfSplatFlag) != 0u;
-        $if(is_splat) {
-          wf_atomic_add_rgb3(splat_rgb, target, it.contrib);
-        }
-        $else {
-          wf_atomic_add_rgb3(cam_rgb, target, it.contrib);
+  const auto domain = sc->has_transparent_shadow_materials
+                          ? ResidencyDomain::rays_and_shading
+                          : ResidencyDomain::rays_only;
+  auto &prog = _trace_shadow_kernel.emplace();
+  prog.compile(
+      sc, exec_cfg, domain, "bidir_wf_trace_shadow", block_sz,
+      [sc](BufferVar<WfShadowItemGpu> items,
+           BufferUInt count_buf,
+           UInt count_offset,
+           UInt max_dispatch,
+           BufferFloat cam_rgb,
+           BufferFloat splat_rgb,
+           Var<RenderKernelParameters> params) noexcept {
+        const UInt tid = dispatch_x();
+        const UInt n = min(count_buf.read(count_offset), max_dispatch);
+        $if(tid < n) {
+          auto it = items.read(tid);
+          $if(resolve_shadow_task(sc, params, it)) {
+            const UInt target = it.target_and_flag & kWfTargetMask;
+            const Bool is_splat = (it.target_and_flag & kWfSplatFlag) != 0u;
+            $if(is_splat) {
+              wf_atomic_add_rgb3(splat_rgb, target, it.contrib);
+            }
+            $else {
+              wf_atomic_add_rgb3(cam_rgb, target, it.contrib);
+            };
+          };
         };
-      };
-    };
-  };
-  k.function()->set_name("bidir_wf_trace_shadow");
-  _trace_shadow_kernel = sc->device.compile(k, ShaderOption{.enable_cache = enable_cache});
+      });
+}
+
+void BidirWavefrontTracer::compile_shadow(const std::shared_ptr<SceneData> &sc, bool enable_cache) {
+  PathKernelExecutorConfig cfg{};
+  cfg.scheduler = PathScheduler::megakernel;
+  cfg.shader_option.enable_cache = enable_cache;
+  compile_shadow(sc, cfg);
 }
 
 void BidirWavefrontTracer::trace_closest(Stream &stream,
@@ -127,8 +139,8 @@ void BidirWavefrontTracer::trace_shadow(Stream &stream,
   if (max_dispatch == 0u) {
     return;
   }
-  stream << (*_trace_shadow_kernel)(items, count_buf, count_offset, max_dispatch, cam_rgb, splat_rgb, params)
-                .dispatch(max_dispatch);
+  _trace_shadow_kernel->dispatch(stream, max_dispatch, items, count_buf, count_offset,
+                                  max_dispatch, cam_rgb, splat_rgb, params);
 }
 
 } // namespace psycles::render::detail::bidir

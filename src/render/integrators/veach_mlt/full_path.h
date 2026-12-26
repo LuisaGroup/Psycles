@@ -219,7 +219,8 @@ struct VeachFullSplitCache {
     UInt base,
     UInt len,
     UInt target_s,
-    Float3 &out_color_for_target) noexcept {
+    Float3 &out_color_for_target,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   out_color_for_target = make_float3(0.0f);
   Float R = 0.0f;
   $if(len >= 2u) {
@@ -316,6 +317,7 @@ struct VeachFullSplitCache {
     // f_light_cos for u = s_add - 1), matching veach_eval_full_C_mid exactly.
     UInt u = 1u;
     $while(u < min(len - 1u, UInt{kVeachMaxVerts})) {
+      maybe_suspend(cuts, "veach_full_rgen_vertex");
       const auto vi = verts.read(base + u);
       const Float3 w_cam = veach_dir_between(vi, verts.read(base + u + 1u));
       const Float3 w_light = veach_dir_between(vi, verts.read(base + u - 1u));
@@ -626,18 +628,20 @@ inline Float veach_mutate_bidir_full(
       Float R_y = 0.0f;
       Float R_x = 0.0f;
       UInt pass = 0u;
-      $while(pass < 2u) {
+      Bool run_pass = true;
+      $while((pass < 2u) & run_pass) {
+        maybe_suspend(cuts, "veach_full_rgen_pass");
         const UInt r_base = select(cur_base, prop_base, pass == 0u);
         const UInt r_len = select(cur_len, new_len, pass == 0u);
         const UInt r_target = select(UInt{kInvalidId}, s_add, pass == 0u);
         Float3 C_tmp = make_float3(0.0f);
         const Float R_tmp = veach_eval_full_R_gen(
             scene, surf_ctx, light_meta, params, cam, prop_verts, r_base, r_len,
-            r_target, C_tmp);
+            r_target, C_tmp, cuts);
         $if(pass == 0u) {
           R_y = R_tmp;
           C_y = C_tmp;
-          $if((R_y <= 0.0f) | is_black(C_y)) { $break; };
+          $if((R_y <= 0.0f) | is_black(C_y)) { run_pass = false; };
         }
         $else {
           R_x = R_tmp;

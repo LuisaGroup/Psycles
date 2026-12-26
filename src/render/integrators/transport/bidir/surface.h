@@ -52,7 +52,24 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirDiffGeom,
 
 namespace psycles::render::detail::bidir {
 
+struct ResolvedBidirInstance {
+  Bool is_part{false};
+  UInt template_inst{kInvalidId};
+  UInt source_prim_offset{0u};
+  PartitionHitPayload part{
+      .global_part_id = UInt{ooc_part_invalid_id},
+      .o2w_r0 = luisa::compute::make_float4(1.0f, 0.0f, 0.0f, 0.0f),
+      .o2w_r1 = luisa::compute::make_float4(0.0f, 1.0f, 0.0f, 0.0f),
+      .o2w_r2 = luisa::compute::make_float4(0.0f, 0.0f, 1.0f, 0.0f)};
+};
+
+[[nodiscard]] ResolvedBidirInstance resolve_bidir_instance(
+    const std::shared_ptr<SceneData> &scene,
+    luisa::compute::Expr<luisa::uint> inst_id) noexcept;
+
 struct BidirSurfaceContext {
+  mutable std::optional<UInt> active_vt_miss{};
+  mutable std::optional<PartitionHitPayload> active_partition_hit{};
   SceneKernelGlobals kg;
   shaders::closure::ClosureTypeMask closure_types{};
   shaders::ClosurePool::Options pool_opts{};
@@ -63,6 +80,10 @@ struct BidirSurfaceContext {
   BidirSurfaceContext(const std::shared_ptr<SceneData> &scene,
                       const Var<RenderKernelParameters> &parameters,
                       CameraProjection projection) noexcept;
+  BidirSurfaceContext(const BidirSurfaceContext &) = delete;
+  BidirSurfaceContext &operator=(const BidirSurfaceContext &) = delete;
+  BidirSurfaceContext(BidirSurfaceContext &&) = delete;
+  BidirSurfaceContext &operator=(BidirSurfaceContext &&) = delete;
 };
 
 using SurfaceCallback = std::function<void(
@@ -180,6 +201,8 @@ struct BidirHoldoutResult {
     const SceneData &scene) noexcept;
 
 // Host gate indicating whether any surface shader in the scene may emit transparent closures.
+[[nodiscard]] bool bidir_scene_may_have_transparent_surface(
+    const SceneData &scene) noexcept;
 [[nodiscard]] bool bidir_scene_may_have_transparent_surface(
     const SceneData &scene, const BidirSurfaceContext &ctx) noexcept;
 

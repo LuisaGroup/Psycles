@@ -3,6 +3,7 @@
 #include "executor.h"
 
 #include "builder.h"
+#include "subpath_policy.h"
 #include "queues/caustics_queue.h"
 #include "queues/direct_light_queue.h"
 #include "../sensors/film/film.h"
@@ -18,6 +19,7 @@
 #include "wavefront_config.h"
 #include "coro/frame_io.h"
 #include "coro/residency.h"
+#include "memory/subpath_frames.h"
 #include "memory/ooc/accel_cache.h"
 #include "memory/geometry_replay.h"
 #include "memory/ooc/instance_partition_cache.h"
@@ -419,6 +421,12 @@ class PathKernelExecutorImpl {
 public:
     virtual ~PathKernelExecutorImpl() noexcept = default;
   [[nodiscard]] virtual PathScheduler scheduler() const noexcept = 0;
+  [[nodiscard]] virtual scheduler::ReplayStages bound_residency() const noexcept {
+    return {};
+  }
+  [[nodiscard]] virtual std::uint64_t live_frame_bytes() const noexcept {
+    return 0ull;
+  }
   virtual void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) noexcept = 0;
 };
@@ -689,18 +697,31 @@ private:
     std::unique_ptr<RenderSchedulers::Base> _scheduler;
     std::shared_ptr<DirectLightQueueWork> _trace_queue;
     WavefrontPixelOrder _order;
+    scheduler::ReplayStages _bound_residency{};
+    std::uint64_t _live_frame_bytes{};
 
 public:
   CoroutineExecutor(PathScheduler scheduler_kind,
                     std::unique_ptr<RenderSchedulers::Base> scheduler,
                     std::shared_ptr<DirectLightQueueWork> trace_queue = {},
-                    WavefrontPixelOrder order = {}) noexcept
+                    WavefrontPixelOrder order = {},
+                    scheduler::ReplayStages bound_residency = {},
+                    std::uint64_t live_frame_bytes = 0ull) noexcept
       : _scheduler_kind{scheduler_kind},
         _scheduler{std::move(scheduler)}, _trace_queue{std::move(trace_queue)},
-        _order{order} {}
+        _order{order}, _bound_residency{bound_residency},
+        _live_frame_bytes{live_frame_bytes} {}
 
   [[nodiscard]] PathScheduler scheduler() const noexcept override {
         return _scheduler_kind;
+    }
+
+  [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept override {
+        return _bound_residency;
+    }
+
+  [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept override {
+        return _live_frame_bytes;
     }
 
   void dispatch(luisa::compute::Stream &stream,
@@ -797,6 +818,14 @@ PathKernelExecutor::operator bool() const noexcept { return _impl != nullptr; }
 
 PathScheduler PathKernelExecutor::scheduler() const noexcept {
   return _impl == nullptr ? PathScheduler::megakernel : _impl->scheduler();
+}
+
+scheduler::ReplayStages PathKernelExecutor::bound_residency() const noexcept {
+  return _impl == nullptr ? scheduler::ReplayStages{} : _impl->bound_residency();
+}
+
+std::uint64_t PathKernelExecutor::live_frame_bytes() const noexcept {
+  return _impl == nullptr ? 0ull : _impl->live_frame_bytes();
 }
 
 void PathKernelExecutor::dispatch(
@@ -923,11 +952,37 @@ void prepare_path_inputs(luisa::compute::Device &device,
 
 } // namespace
 
+scheduler::ReplayStages custom_runner_replay_stages(
+    const PathKernelConfig &path,
+    const PathKernelExecutorConfig &config) noexcept {
+  if (!path.scene ||
+      platform::execution_policy(path.scene->device).is_scalar_cpu() ||
+      !scheduler::uses_staged_subpath(config.scheduler)) {
+    return {};
+  }
+  const bool vt_active =
+      path.enable_virtual_texture_cache &&
+      path.scene->virtual_texture_cache &&
+      path.scene->virtual_texture_cache->has_virtual_images() &&
+      !path.scene->virtual_texture_cache->eager_fallback_active();
+  const bool ooc_active =
+      path.enable_ooc_accel_cache &&
+      path.scene->ooc_accel_cache &&
+      path.scene->ooc_accel_cache->has_ooc_geometries();
+  const bool ooc_part_active =
+      path.enable_ooc_instance_partition &&
+      path.scene->ooc_instance_partition_cache != nullptr;
+  return {.textures = vt_active,
+          .geometry = ooc_active,
+          .partitions = ooc_part_active};
+}
+
 void prepare_resident_subpath(const PathKernelConfig &path,
-                              const PathKernelExecutorConfig &config) {
+                              const PathKernelExecutorConfig &config,
+                              scheduler::ReplayStages replay) {
   // A VT preflight worker may still be reading the original image bindings.
   if (config.on_before_register_extensions) { config.on_before_register_extensions(); }
-  prepare_path_inputs(path.scene->device, path, config, {});
+  prepare_path_inputs(path.scene->device, path, config, replay);
 }
 
 PathKernelExecutor
@@ -1078,8 +1133,12 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 ext_t0, ext_t1, "VT Extension Handler Compile");
         }
     }
+    const auto live_bytes = scheduler::SubpathFrames::live_bytes(
+        scheduler_config.thread_count,
+        static_cast<std::uint32_t>(coroutine.frame().frame_type()->size()));
     return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
-        config.scheduler, std::move(scheduler), nullptr, order)};
+        config.scheduler, std::move(scheduler), nullptr, order, extensions,
+        live_bytes)};
         }
         case PathScheduler::wavefront_graph: {
             LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
@@ -1332,9 +1391,13 @@ build_path_kernel_executor(luisa::compute::Device &device,
                path.staged_surface_sorting,
                staged_path.staged_surface_sort_annotation,
                direct_light_queue.work != nullptr);
+    const auto live_bytes = scheduler::SubpathFrames::live_bytes(
+        scheduler_config.thread_count,
+        static_cast<std::uint32_t>(coroutine.frame().frame_type()->size()));
     return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
         config.scheduler, std::move(scheduler),
-        trace_queue ? direct_light_queue.work : nullptr, order)};
+        trace_queue ? direct_light_queue.work : nullptr, order, extensions,
+        live_bytes)};
         }
         case PathScheduler::persistent: {
     LUISA_ASSERT(config.persistent_worker_count != 0u,

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../../../samplers/pcg.h"
+#include "../../../schedule/coro/coro_transitions.h"
 #include "candidate.h"
+#include "../bidir/residency.h"
 #include "../bidir/wavefront.h"
 #include "shift.h"
 #include "../../../sensors/raster_layout.h"
@@ -26,17 +28,19 @@ struct RestirInitAuxKernels {
       Buffer<float>, std::uint32_t, RenderKernelParameters, bidir::BidirCameraParams,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> init_cam_k;
 
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
       Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
-      Buffer<float>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>>> init_di_vis_k;
+      Buffer<float>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
+      std::uint32_t>> init_di_vis_k;
 
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<RestirShadowRayGpu>, Buffer<RestirDeepNeePayloadGpu>,
       Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
       Buffer<float>, Buffer<luisa::float4>, Buffer<RestirGiGeomGpu>,
       Buffer<float>, Buffer<luisa::uint>,
-      Buffer<float>, Buffer<float>, Buffer<RestirX2NeeGpu>>> init_deep_vis_k;
+      Buffer<float>, Buffer<float>, Buffer<RestirX2NeeGpu>,
+      std::uint32_t>> init_deep_vis_k;
 
   std::optional<Shader1D<
       Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
@@ -53,7 +57,7 @@ struct RestirInitAuxKernels {
       Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t>> accum_k;
 
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, std::uint32_t>> trace_primary_k;
 
   // Only the explicit queue walk needs a separate indirect trace.
@@ -65,6 +69,7 @@ struct RestirInitAuxKernels {
 inline void restir_compile_init_aux_kernels(
     const std::shared_ptr<SceneData> &scene,
     bool is_cpu, bool queued,
+    const PathKernelExecutorConfig &exec_cfg,
     const ShaderOption &opt,
     RestirInitAuxKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
@@ -155,20 +160,25 @@ inline void restir_compile_init_aux_kernels(
   }
 
   if (!out.init_di_vis_k) {
-    Kernel1D k = [scene, block_sz](
-                     BufferVar<RestirShadowRayGpu> rays,
-                     BufferFloat4 fw_pl,
-                     BufferVar<RestirDiGeomGpu> geom_pl,
-                     BufferUInt counters,
-                     UInt cnt_off,
-                     UInt max_items,
-                     BufferFloat direct_emit,
-                     BufferFloat4 di_fw,
-                     BufferVar<RestirDiGeomGpu> di_geom) noexcept {
-      set_block_size(block_sz);
+    out.init_di_vis_k.emplace().compile(
+        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        "restir_pt_init_di_vis", block_sz,
+        [scene](PathCoroutineCutPolicy cuts) {
+          return [scene, cuts](
+              BufferVar<RestirShadowRayGpu> rays,
+              BufferFloat4 fw_pl,
+              BufferVar<RestirDiGeomGpu> geom_pl,
+              BufferUInt counters,
+              UInt cnt_off,
+              UInt max_items,
+              BufferFloat direct_emit,
+              BufferFloat4 di_fw,
+              BufferVar<RestirDiGeomGpu> di_geom,
+              UInt grid_stride) noexcept {
       const UInt n = min(counters.read(cnt_off), max_items);
       UInt tid = dispatch_x();
       $while(tid < n) {
+        maybe_suspend(cuts, "restir_init_di_vis_step");
         const auto sr = rays.read(tid);
         $if(candidate_visible(scene, sr)) {
           const Float4 fw = fw_pl.read(tid);
@@ -181,32 +191,37 @@ inline void restir_compile_init_aux_kernels(
             di_geom.write(pix, geom_pl.read(tid));
           };
         };
-        tid += dispatch_size_x();
+        tid += grid_stride;
       };
-    };
-    k.function()->set_name("restir_pt_init_di_vis");
-    out.init_di_vis_k = scene->device.compile(k, opt);
+          };
+        },
+    65536u, opt);
   }
 
   if (!out.init_deep_vis_k) {
-    Kernel1D k = [scene, block_sz](
-                     BufferVar<RestirShadowRayGpu> rays,
-                     BufferVar<RestirDeepNeePayloadGpu> payloads,
-                     BufferUInt counters,
-                     UInt cnt_off,
-                     UInt max_items,
-                     BufferFloat direct_emit,
-                     BufferFloat4 gi_fw,
-                     BufferVar<RestirGiGeomGpu> gi_geom,
-                     BufferFloat gi_init_wsum,
-                     BufferUInt gi_init_rng,
-                     BufferFloat rc_sum_F,
-                     BufferFloat rc_sum_Ltail,
-                     BufferVar<RestirX2NeeGpu> x2_nee) noexcept {
-      set_block_size(block_sz);
+    out.init_deep_vis_k.emplace().compile(
+        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        "restir_pt_init_deep_vis", block_sz,
+        [scene](PathCoroutineCutPolicy cuts) {
+          return [scene, cuts](
+              BufferVar<RestirShadowRayGpu> rays,
+              BufferVar<RestirDeepNeePayloadGpu> payloads,
+              BufferUInt counters,
+              UInt cnt_off,
+              UInt max_items,
+              BufferFloat direct_emit,
+              BufferFloat4 gi_fw,
+              BufferVar<RestirGiGeomGpu> gi_geom,
+              BufferFloat gi_init_wsum,
+              BufferUInt gi_init_rng,
+              BufferFloat rc_sum_F,
+              BufferFloat rc_sum_Ltail,
+              BufferVar<RestirX2NeeGpu> x2_nee,
+              UInt grid_stride) noexcept {
       const UInt n = min(counters.read(cnt_off), max_items);
       UInt tid = dispatch_x();
       $while(tid < n) {
+        maybe_suspend(cuts, "restir_init_deep_vis_step");
         const auto sr = rays.read(tid);
         $if(candidate_visible(scene, sr)) {
           const auto pl = payloads.read(tid);
@@ -232,11 +247,11 @@ inline void restir_compile_init_aux_kernels(
                           gi_fw, gi_geom, gi_init_wsum, gi_init_rng);
           };
         };
-        tid += dispatch_size_x();
+        tid += grid_stride;
       };
-    };
-    k.function()->set_name("restir_pt_init_deep_vis");
-    out.init_deep_vis_k = scene->device.compile(k, opt);
+          };
+        },
+    65536u, opt);
   }
 
   if (!out.init_finalize_k) {
@@ -366,18 +381,19 @@ inline void restir_compile_init_aux_kernels(
   }
 
   if (!out.trace_primary_k) {
-    Kernel1D k = [scene, block_sz, is_cpu](
-                     BufferVar<bidir::WfTraceRayGpu> rays,
-                     BufferVar<bidir::WfTraceHitGpu> hits,
-                     UInt pixel_count) noexcept {
-      set_block_size(block_sz);
+    out.trace_primary_k.emplace().compile(
+        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        "restir_pt_trace_primary", block_sz,
+        [scene, is_cpu](
+            BufferVar<bidir::WfTraceRayGpu> rays,
+            BufferVar<bidir::WfTraceHitGpu> hits,
+            UInt pixel_count) noexcept {
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
         hits.write(pix, trace_candidate(scene, rays.read(pix), is_cpu));
       };
-    };
-    k.function()->set_name("restir_pt_trace_primary");
-    out.trace_primary_k = scene->device.compile(k, opt);
+    },
+    65536u, opt);
   }
 
   if (queued && !out.trace_closest_gs_k) {

@@ -61,7 +61,8 @@ inline Float3 veach_perturb_direction(
     UInt base,
     UInt len,
     Int a,
-    Bool &out_ok) noexcept {
+    Bool &out_ok,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   out_ok = false;
   Float3 Q = make_float3(1.0f);
   $if((a >= 0) & (a <= cast<int>(len) - 2)) {
@@ -71,6 +72,7 @@ inline Float3 veach_perturb_direction(
       Bool ok = true;
       Int i = cast<int>(len) - 2;
       $while((i > a) & ok) {
+        maybe_suspend(cuts, "veach_lens_q_spec");
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
@@ -192,7 +194,8 @@ inline Float3 veach_perturb_direction(
     UInt base,
     UInt len,
     Int a,
-    Bool &out_ok) noexcept {
+    Bool &out_ok,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   out_ok = false;
   Float3 Q = make_float3(1.0f);
   $if((len >= 4u) & (a >= 0) & (a <= cast<int>(len) - 3)) {
@@ -240,6 +243,7 @@ inline Float3 veach_perturb_direction(
     $if(ok & !is_black(Q)) {
       Int i = a + 1;
       $while((i <= cast<int>(len) - 3) & ok) {
+        maybe_suspend(cuts, "veach_caustic_q_spec");
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
@@ -346,8 +350,9 @@ inline void veach_retrace_camera_chain(
       prop_verts.write(prop_base + len - 1u, vcam);
 
       Bool ok = true;
+      Bool done = false;
       Int vi_idx = cast<int>(len) - 2;
-      $while((vi_idx >= cast<int>(target_idx)) & ok) {
+      $while((vi_idx >= cast<int>(target_idx)) & ok & !done) {
         maybe_suspend(cuts, ray_stage);
         const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
         const auto hit = bidir_trace_closest(
@@ -371,9 +376,9 @@ inline void veach_retrace_camera_chain(
           $else {
             ok = false;
           };
-          $break;
-        };
-        $if(!!hit->miss()) {
+          done = true;
+        }
+        $elif(!!hit->miss()) {
           $if((vi_idx == 0) & (target_idx == 0u) & Bool{light_meta.has_background}) {
             Var<VeachVertexGpu> venv{};
             venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
@@ -389,61 +394,79 @@ inline void veach_retrace_camera_chain(
           $else {
             ok = false;
           };
-          $break;
-        };
-
-        Bool is_d = false;
-        Float eta = 1.0f;
-        Bool holdout_term = false;
-        Var<VeachVertexGpu> vh = veach_vertex_from_hit(
-            scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
-            hit->committed_ray_t, cam_hist, is_d, eta, holdout_term);
-        $if(holdout_term) { ok = false; $break; };
-
-        $if(vi_idx > cast<int>(target_idx)) {
-          $if(!is_d) { ok = false; $break; };
-          const auto cur_vi = cur_verts.read(cur_base + cast<luisa::uint>(vi_idx));
-          const Bool want_tr = veach_is_spec_transmission(cur_vi);
-          veach_set_flag(vh, kVeachFlagSpecTransmit, want_tr);
-
-          // Sample matching specular branch across all closures.
-          Bool branch_ok = false;
-          Float3 next_d = make_float3(0.0f);
-          UInt next_label = 0u;
-          UInt next_flag = 0u;
-          visit_surface_hit(
-              scene, surf_ctx, params, ray, vh.inst_id, vh.prim_id, vh.bary,
-              hit->committed_ray_t, cam_hist,
-              [&](shaders::ShaderData &sd,
-                  const shaders::ClosurePool &pool,
-                  const shaders::TransformState &,
-                  const shaders::TriangleVertices &,
-                  const shaders::TriangleNormals &,
-                  Bool) noexcept {
-                const auto bs = bidir_bsdf_sample_specular_branch(
-                    surf_ctx, sd, pool, want_tr, physical_radiance);
-                $if(bs.valid) {
-                  next_d = bs.wo;
-                  vh.spec_eta = bs.eta;
-                  next_label = bs.label;
-                  next_flag = sd.flag;
-                  branch_ok = true;
-                };
-              });
-          $if(!branch_ok) { ok = false; $break; };
-          prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
-          cam_hist = cam_hist.scatter(next_label, next_flag);
-          ray_d = next_d;
-          ray_o = offset_ray_origin_dir(vh.p, vh.ng, ray_d);
-          skip_inst = hit.inst;
-          skip_prim = hit.prim;
+          done = true;
         }
         $else {
-          $if((target_idx > 0u) & is_d) { ok = false; $break; };
-          $if((target_idx == 0u) & !veach_has_flag(vh, kFlagEmissive)) { ok = false; $break; };
-          prop_verts.write(prop_base + target_idx, vh);
+          Bool is_d = false;
+          Float eta = 1.0f;
+          Bool holdout_term = false;
+          Var<VeachVertexGpu> vh = veach_vertex_from_hit(
+              scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
+              hit->committed_ray_t, cam_hist, is_d, eta, holdout_term);
+          $if(holdout_term) {
+            ok = false;
+          }
+          $elif(vi_idx > cast<int>(target_idx)) {
+            $if(!is_d) {
+              ok = false;
+            }
+            $else {
+              const auto cur_vi = cur_verts.read(cur_base + cast<luisa::uint>(vi_idx));
+              const Bool want_tr = veach_is_spec_transmission(cur_vi);
+              veach_set_flag(vh, kVeachFlagSpecTransmit, want_tr);
+
+              // Sample matching specular branch across all closures.
+              Bool branch_ok = false;
+              Float3 next_d = make_float3(0.0f);
+              UInt next_label = 0u;
+              UInt next_flag = 0u;
+              visit_surface_hit(
+                  scene, surf_ctx, params, ray, vh.inst_id, vh.prim_id, vh.bary,
+                  hit->committed_ray_t, cam_hist,
+                  [&](shaders::ShaderData &sd,
+                      const shaders::ClosurePool &pool,
+                      const shaders::TransformState &,
+                      const shaders::TriangleVertices &,
+                      const shaders::TriangleNormals &,
+                      Bool) noexcept {
+                    const auto bs = bidir_bsdf_sample_specular_branch(
+                        surf_ctx, sd, pool, want_tr, physical_radiance);
+                    $if(bs.valid) {
+                      next_d = bs.wo;
+                      vh.spec_eta = bs.eta;
+                      next_label = bs.label;
+                      next_flag = sd.flag;
+                      branch_ok = true;
+                    };
+                  });
+              $if(!branch_ok) {
+                ok = false;
+              }
+              $else {
+                prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
+                cam_hist = cam_hist.scatter(next_label, next_flag);
+                ray_d = next_d;
+                ray_o = offset_ray_origin_dir(vh.p, vh.ng, ray_d);
+                skip_inst = hit.inst;
+                skip_prim = hit.prim;
+              };
+            };
+          }
+          $else {
+            $if((target_idx > 0u) & is_d) {
+              ok = false;
+            }
+            $elif((target_idx == 0u) & !veach_has_flag(vh, kFlagEmissive)) {
+              ok = false;
+            }
+            $else {
+              prop_verts.write(prop_base + target_idx, vh);
+            };
+          };
+          $if(ok) {
+            vi_idx -= 1;
+          };
         };
-        vi_idx -= 1;
       };
       out_ok = ok;
     };
@@ -510,7 +533,7 @@ inline Float veach_mutate_lens(
       Float3 S_unch = make_float3(1.0f);
       $if(a > 0) {
         S_unch = veach_eval_unchanged_spectrum(scene, surf_ctx, light_meta, params, cam,
-                                               prop_verts, prop_base, len, a - 1, cast<int>(len));
+                                               prop_verts, prop_base, len, a - 1, cast<int>(len), cuts);
       };
       $if(!is_black(S_unch)) {
         Bool qy_ok = false, qx_ok = false;
@@ -522,7 +545,7 @@ inline Float veach_mutate_lens(
           Bool q_ok = false;
           const UInt q_base = select(cur_base, prop_base, pass == 0u);
           const Float3 q_val = veach_eval_lens_Q(
-              scene, surf_ctx, light_meta, params, cam, prop_verts, q_base, len, a, q_ok);
+              scene, surf_ctx, light_meta, params, cam, prop_verts, q_base, len, a, q_ok, cuts);
           $if(pass == 0u) {
             Q_y = q_val;
             qy_ok = q_ok;
@@ -589,50 +612,67 @@ inline Float veach_mutate_caustic(
     maybe_suspend(cuts, path_transition::veach_caustic_ray);
     const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
     const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
-    $if(!!hit->miss()) { ok = false; $break; };
-
-    Bool is_d = false;
-    Float eta = 1.0f;
-    Var<VeachVertexGpu> vh = veach_vertex_from_hit(
-        scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
-        hit->committed_ray_t, is_d, eta);
-
-    $if(vi_idx < cast<int>(len) - 2) {
-      $if(!is_d) { ok = false; $break; };
-      const auto cur_vi = cur_verts.read(cur_base + cast<luisa::uint>(vi_idx));
-      const Bool want_tr = veach_is_spec_transmission(cur_vi);
-      veach_set_flag(vh, kVeachFlagSpecTransmit, want_tr);
-
-      Bool branch_ok = false;
-      Float3 next_d = make_float3(0.0f);
-      bidir_with_surface_svm_at(
-          scene, surf_ctx, params, vh.p, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
-          [&](shaders::ShaderData &sd,
-              const shaders::ClosurePool &pool,
-              const shaders::TransformState &,
-              const shaders::TriangleVertices &,
-              const shaders::TriangleNormals &,
-              Bool) noexcept {
-                const auto bs = bidir_bsdf_sample_specular_branch(
-                    surf_ctx, sd, pool, want_tr, adjoint_importance);
-                $if(bs.valid) {
-                  next_d = bs.wo;
-                  vh.spec_eta = bs.eta;
-                  branch_ok = true;
-                };
-          });
-      $if(!branch_ok) { ok = false; $break; };
-      prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
-      ray_d = next_d;
-      ray_o = offset_ray_origin_dir(vh.p, vh.ng, ray_d);
-      skip_inst = hit.inst;
-      skip_prim = hit.prim;
+    $if(!!hit->miss()) {
+      ok = false;
     }
     $else {
-      $if(is_d) { ok = false; $break; };
-      prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
+      Bool is_d = false;
+      Float eta = 1.0f;
+      Var<VeachVertexGpu> vh = veach_vertex_from_hit(
+          scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
+          hit->committed_ray_t, is_d, eta);
+
+      $if(vi_idx < cast<int>(len) - 2) {
+        $if(!is_d) {
+          ok = false;
+        }
+        $else {
+          const auto cur_vi = cur_verts.read(cur_base + cast<luisa::uint>(vi_idx));
+          const Bool want_tr = veach_is_spec_transmission(cur_vi);
+          veach_set_flag(vh, kVeachFlagSpecTransmit, want_tr);
+
+          Bool branch_ok = false;
+          Float3 next_d = make_float3(0.0f);
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vh.p, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
+                  Bool) noexcept {
+                    const auto bs = bidir_bsdf_sample_specular_branch(
+                        surf_ctx, sd, pool, want_tr, adjoint_importance);
+                    $if(bs.valid) {
+                      next_d = bs.wo;
+                      vh.spec_eta = bs.eta;
+                      branch_ok = true;
+                    };
+              });
+          $if(!branch_ok) {
+            ok = false;
+          }
+          $else {
+            prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
+            ray_d = next_d;
+            ray_o = offset_ray_origin_dir(vh.p, vh.ng, ray_d);
+            skip_inst = hit.inst;
+            skip_prim = hit.prim;
+          };
+        };
+      }
+      $else {
+        $if(is_d) {
+          ok = false;
+        }
+        $else {
+          prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
+        };
+      };
+      $if(ok) {
+        vi_idx += 1;
+      };
     };
-    vi_idx += 1;
   };
 
   $if(ok) {
@@ -654,7 +694,7 @@ inline Float veach_mutate_caustic(
         $if(vis) {
           prop_hdr.pixel = cw.pixel;
           const Float3 S_unch = veach_eval_unchanged_spectrum(
-              scene, surf_ctx, light_meta, params, cam, prop_verts, prop_base, len, a, cast<int>(len));
+              scene, surf_ctx, light_meta, params, cam, prop_verts, prop_base, len, a, cast<int>(len), cuts);
           $if(!is_black(S_unch)) {
             Bool qy_ok = false, qx_ok = false;
             Float3 Q_y = make_float3(0.0f);
@@ -665,7 +705,7 @@ inline Float veach_mutate_caustic(
               Bool q_ok = false;
               const UInt q_base = select(cur_base, prop_base, pass == 0u);
               const Float3 q_val = veach_eval_caustic_Q(
-                  scene, surf_ctx, light_meta, params, cam, prop_verts, q_base, len, a, q_ok);
+                  scene, surf_ctx, light_meta, params, cam, prop_verts, q_base, len, a, q_ok, cuts);
               $if(pass == 0u) {
                 Q_y = q_val;
                 qy_ok = q_ok;
@@ -710,7 +750,8 @@ inline Float veach_mutate_caustic(
     UInt base,
     UInt len,
     Int b,
-    Bool &out_ok) noexcept {
+    Bool &out_ok,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   out_ok = false;
   Float3 Q = make_float3(1.0f);
   $if((b >= 0) & (b <= cast<int>(len) - 3)) {
@@ -720,6 +761,7 @@ inline Float veach_mutate_caustic(
       Bool ok = true;
       Int i = cast<int>(len) - 2;
       $while((i > b) & ok) {
+        maybe_suspend(cuts, "veach_multichain_q_step");
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
@@ -889,8 +931,9 @@ inline Float veach_mutate_multichain(
         prop_verts.write(prop_base + len - 1u, vcam);
 
         Bool ok = true;
+        Bool done = false;
         Int vi_idx = cast<int>(len) - 2;
-        $while((vi_idx >= b) & ok) {
+        $while((vi_idx >= b) & ok & !done) {
           maybe_suspend(cuts, path_transition::veach_multichain_ray);
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           const auto hit = bidir_trace_closest(
@@ -914,9 +957,9 @@ inline Float veach_mutate_multichain(
             $else {
               ok = false;
             };
-            $break;
-          };
-          $if(!!hit->miss()) {
+            done = true;
+          }
+          $elif(!!hit->miss()) {
             $if((vi_idx == 0) & (b == 0) & Bool{light_meta.has_background}) {
               Var<VeachVertexGpu> venv{};
               venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
@@ -932,80 +975,102 @@ inline Float veach_mutate_multichain(
             $else {
               ok = false;
             };
-            $break;
-          };
-
-          Bool is_d = false;
-          Float eta = 1.0f;
-          Bool holdout_term = false;
-          Var<VeachVertexGpu> vh = veach_vertex_from_hit(
-              scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
-              hit->committed_ray_t, cam_hist, is_d, eta, holdout_term);
-          $if(holdout_term) { ok = false; $break; };
-
-          $if(vi_idx > b) {
-            const auto cur_vi = cur_verts.read(cur_base + cast<luisa::uint>(vi_idx));
-            $if(veach_is_delta(cur_vi)) {
-              $if(!is_d) { ok = false; $break; };
-              const Bool want_tr = veach_is_spec_transmission(cur_vi);
-              veach_set_flag(vh, kVeachFlagSpecTransmit, want_tr);
-              Bool branch_ok = false;
-              Float3 next_d = make_float3(0.0f);
-              UInt next_label = 0u;
-              UInt next_flag = 0u;
-              visit_surface_hit(
-                  scene, surf_ctx, params, ray, vh.inst_id, vh.prim_id, vh.bary,
-                  hit->committed_ray_t, cam_hist,
-                  [&](shaders::ShaderData &sd,
-                      const shaders::ClosurePool &pool,
-                      const shaders::TransformState &,
-                      const shaders::TriangleVertices &,
-                      const shaders::TriangleNormals &,
-                      Bool) noexcept {
-                    const auto bs = bidir_bsdf_sample_specular_branch(
-                        surf_ctx, sd, pool, want_tr, physical_radiance);
-                    $if(bs.valid) {
-                      next_d = bs.wo;
-                      vh.spec_eta = bs.eta;
-                      next_label = bs.label;
-                      next_flag = sd.flag;
-                      branch_ok = true;
-                    };
-                  });
-              $if(!branch_ok) { ok = false; $break; };
-              prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
-              cam_hist = cam_hist.scatter(next_label, next_flag);
-              ray_d = next_d;
-              ray_o = offset_ray_origin_dir(vh.p, vh.ng, ray_d);
-              skip_inst = hit.inst;
-              skip_prim = hit.prim;
-            }
-            $else {
-              $if(is_d) { ok = false; $break; };
-              const Float3 old_out = veach_dir_between(
-                  cur_vi, cur_verts.read(cur_base + cast<luisa::uint>(vi_idx - 1)));
-              const Float3 w_out = veach_perturb_direction(
-                  old_out, cam, cfg, rng, cfg.veach_lens_r1, cfg.veach_lens_r2);
-              const Bool is_tr_mc = dot(vh.ng, -ray_d) * dot(vh.ng, w_out) < 0.0f;
-              const UInt mc_lbl = select(
-                  UInt{shaders::closure::label_diffuse | shaders::closure::label_glossy |
-                       shaders::closure::label_reflect},
-                  UInt{shaders::closure::label_diffuse | shaders::closure::label_transmit},
-                  is_tr_mc);
-              prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
-              cam_hist = cam_hist.scatter(mc_lbl, UInt{0u});
-              ray_d = w_out;
-              ray_o = offset_ray_origin_dir(vh.p, vh.ng, ray_d);
-              skip_inst = hit.inst;
-              skip_prim = hit.prim;
-            };
+            done = true;
           }
           $else {
-            $if((b > 0) & is_d) { ok = false; $break; };
-            $if((b == 0) & !veach_has_flag(vh, kFlagEmissive)) { ok = false; $break; };
-            prop_verts.write(prop_base + cast<luisa::uint>(b), vh);
+            Bool is_d = false;
+            Float eta = 1.0f;
+            Bool holdout_term = false;
+            Var<VeachVertexGpu> vh = veach_vertex_from_hit(
+                scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
+                hit->committed_ray_t, cam_hist, is_d, eta, holdout_term);
+            $if(holdout_term) {
+              ok = false;
+            }
+            $elif(vi_idx > b) {
+              const auto cur_vi = cur_verts.read(cur_base + cast<luisa::uint>(vi_idx));
+              $if(veach_is_delta(cur_vi)) {
+                $if(!is_d) {
+                  ok = false;
+                }
+                $else {
+                  const Bool want_tr = veach_is_spec_transmission(cur_vi);
+                  veach_set_flag(vh, kVeachFlagSpecTransmit, want_tr);
+                  Bool branch_ok = false;
+                  Float3 next_d = make_float3(0.0f);
+                  UInt next_label = 0u;
+                  UInt next_flag = 0u;
+                  visit_surface_hit(
+                      scene, surf_ctx, params, ray, vh.inst_id, vh.prim_id, vh.bary,
+                      hit->committed_ray_t, cam_hist,
+                      [&](shaders::ShaderData &sd,
+                          const shaders::ClosurePool &pool,
+                          const shaders::TransformState &,
+                          const shaders::TriangleVertices &,
+                          const shaders::TriangleNormals &,
+                          Bool) noexcept {
+                        const auto bs = bidir_bsdf_sample_specular_branch(
+                            surf_ctx, sd, pool, want_tr, physical_radiance);
+                        $if(bs.valid) {
+                          next_d = bs.wo;
+                          vh.spec_eta = bs.eta;
+                          next_label = bs.label;
+                          next_flag = sd.flag;
+                          branch_ok = true;
+                        };
+                      });
+                  $if(!branch_ok) {
+                    ok = false;
+                  }
+                  $else {
+                    prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
+                    cam_hist = cam_hist.scatter(next_label, next_flag);
+                    ray_d = next_d;
+                    ray_o = offset_ray_origin_dir(vh.p, vh.ng, ray_d);
+                    skip_inst = hit.inst;
+                    skip_prim = hit.prim;
+                  };
+                };
+              }
+              $else {
+                $if(is_d) {
+                  ok = false;
+                }
+                $else {
+                  const Float3 old_out = veach_dir_between(
+                      cur_vi, cur_verts.read(cur_base + cast<luisa::uint>(vi_idx - 1)));
+                  const Float3 w_out = veach_perturb_direction(
+                      old_out, cam, cfg, rng, cfg.veach_lens_r1, cfg.veach_lens_r2);
+                  const Bool is_tr_mc = dot(vh.ng, -ray_d) * dot(vh.ng, w_out) < 0.0f;
+                  const UInt mc_lbl = select(
+                      UInt{shaders::closure::label_diffuse | shaders::closure::label_glossy |
+                           shaders::closure::label_reflect},
+                      UInt{shaders::closure::label_diffuse | shaders::closure::label_transmit},
+                      is_tr_mc);
+                  prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
+                  cam_hist = cam_hist.scatter(mc_lbl, UInt{0u});
+                  ray_d = w_out;
+                  ray_o = offset_ray_origin_dir(vh.p, vh.ng, ray_d);
+                  skip_inst = hit.inst;
+                  skip_prim = hit.prim;
+                };
+              };
+            }
+            $else {
+              $if((b > 0) & is_d) {
+                ok = false;
+              }
+              $elif((b == 0) & !veach_has_flag(vh, kFlagEmissive)) {
+                ok = false;
+              }
+              $else {
+                prop_verts.write(prop_base + cast<luisa::uint>(b), vh);
+              };
+            };
+            $if(ok) {
+              vi_idx -= 1;
+            };
           };
-          vi_idx -= 1;
         };
 
         $if(ok) {
@@ -1015,7 +1080,7 @@ inline Float veach_mutate_multichain(
             Float3 S_unch = make_float3(1.0f);
             $if(b > 0) {
               S_unch = veach_eval_unchanged_spectrum(
-                  scene, surf_ctx, light_meta, params, cam, prop_verts, prop_base, len, b - 1, cast<int>(len));
+                  scene, surf_ctx, light_meta, params, cam, prop_verts, prop_base, len, b - 1, cast<int>(len), cuts);
             };
             $if(!is_black(S_unch)) {
               Bool qy_ok = false, qx_ok = false;
@@ -1027,7 +1092,7 @@ inline Float veach_mutate_multichain(
                 Bool q_ok = false;
                 const UInt q_base = select(cur_base, prop_base, pass == 0u);
                 const Float3 q_val = veach_eval_multichain_Q(
-                    scene, surf_ctx, light_meta, params, cam, prop_verts, q_base, len, b, q_ok);
+                    scene, surf_ctx, light_meta, params, cam, prop_verts, q_base, len, b, q_ok, cuts);
                 $if(pass == 0u) {
                   Q_y = q_val;
                   qy_ok = q_ok;
@@ -1123,7 +1188,8 @@ inline Float veach_mutate_manifold(
 
       Bool fwd_ok = false;
       mf_walk(scene, surf_ctx, params, work_buf, work_base, um,
-              max_iters, conv_tol, step_scale, Bool{true}, verify_tol, fwd_ok);
+              max_iters, conv_tol, step_scale, Bool{true}, verify_tol, fwd_ok,
+              cuts, "veach_mf_fwd_iter", "veach_mf_fwd_sys", "veach_mf_fwd_proj");
 
       $if(fwd_ok) {
         UInt j = 1u;
@@ -1152,7 +1218,8 @@ inline Float veach_mutate_manifold(
 
           Bool rev_ok = false;
           mf_walk(scene, surf_ctx, params, work_buf, work_base, um,
-                  max_iters, conv_tol, step_scale, Bool{false}, verify_tol, rev_ok);
+                  max_iters, conv_tol, step_scale, Bool{false}, verify_tol, rev_ok,
+                  cuts, "veach_mf_rev_iter", "veach_mf_rev_sys", "veach_mf_rev_proj");
           $if(rev_ok) {
             j = 1u;
             $while(j <= um) {
@@ -1171,7 +1238,7 @@ inline Float veach_mutate_manifold(
             Float3 S_unch = make_float3(1.0f);
             $if(c > 0) {
               S_unch = veach_eval_unchanged_spectrum(scene, surf_ctx, light_meta, params, cam,
-                                                     prop_verts, prop_base, len, c, cast<int>(len));
+                                                     prop_verts, prop_base, len, c, cast<int>(len), cuts);
             };
             $if(!is_black(S_unch)) {
               Bool qy_ok = false, qx_ok = false;

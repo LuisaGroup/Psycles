@@ -1,10 +1,11 @@
 #pragma once
 
 #include "types.h"
+#include "../bidir/residency.h"
 
 namespace psycles::render::detail::nrc {
 
-using TraceTrainShader = Shader1D<
+using TraceTrainShader = bidir::ResidencyProgram1D<
     Buffer<NrcTrainVertexGpu>,
     Buffer<NrcTrainChainMetaGpu>,
     Buffer<NrcQueryRecordGpu>,
@@ -24,6 +25,7 @@ using TraceTrainShader = Shader1D<
 // Training targets and EMA publication are separate ordered dispatches.
 [[nodiscard]] TraceTrainShader compile_training(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
-    const BidirLightMeta &light_meta, const ShaderOption &option);
+    const BidirLightMeta &light_meta, const PathKernelExecutorConfig &exec_cfg,
+    const ShaderOption &option);
 
 } // namespace psycles::render::detail::nrc

@@ -1,10 +1,12 @@
 #include "light.h"
+#include "residency.h"
 #include "../shift/measure.h"
 
 #include "../../../shaders/context/evaluation.h"
 #include "../lighting/area.h"
 #include "../../../shaders/context/emission.h"
 #include "../../../shaders/context/kernel_globals.h"
+#include "../../../schedule/coro/residency.h"
 #include "../direct/emission.h"
 #include "../lighting/distribution.h"
 
@@ -140,6 +142,23 @@ struct SampleEmission {
     task.ray_maximum = distance;
     task.rng_hash = params.seed;
     const auto component = make_light_emission_component(scene, scene->camera.projection, true, true);
+    if (auto *res = current_coro_residency(); res != nullptr && res->stages.textures) {
+      const auto light_usage =
+          domain_entry_usage(*scene, PathShaderDomain::light_emission);
+      const bool light_may_use_vt =
+          light_usage.node_types_used[compiler::svm::NODE_TEX_IMAGE] ||
+          light_usage.node_types_used[compiler::svm::NODE_TEX_ENVIRONMENT];
+      if (light_may_use_vt) {
+        Float3 val = make_float3(0.0f);
+        $loop {
+          UInt vt_miss = vt_invalid_page;
+          val = max(component->evaluate(task, params, &vt_miss), make_float3(0.0f));
+          $if(vt_miss == vt_invalid_page) { $break; };
+          scheduler::wait_texture(vt_miss);
+        };
+        return val;
+      }
+    }
     return max(component->evaluate(task, params), make_float3(0.0f));
   }
 

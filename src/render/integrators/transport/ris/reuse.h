@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../../../samplers/pcg.h"
+#include "../../../schedule/coro/coro_transitions.h"
+#include "../bidir/residency.h"
 #include "shift.h"
 #include "../../../sensors/raster_layout.h"
 
@@ -8,7 +10,7 @@ namespace psycles::render::detail::ris {
 
 struct RestirReuseKernels {
   // Compacted SVM shift prep ONLY for non-Lambertian rough primary hits (nonlamb_queue).
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<luisa::uint>,   // nonlamb_queue
       Buffer<luisa::float4>, // prim_ng_depth
       Buffer<luisa::float4>, // prim_p_flags
@@ -30,6 +32,7 @@ struct RestirReuseKernels {
       float,
       float,
       std::uint32_t,         // w_mul
+      std::uint32_t,         // w_shift
       std::uint32_t>> spatial_prep_nonlamb_k;
 
   // Ultra-fast coalesced SoA float4 Pairwise MIS resample for BOTH DI and GI!
@@ -58,7 +61,7 @@ struct RestirReuseKernels {
       std::uint32_t,
       sensors::RasterLayout>> spatial_resample_k;
 
-  std::optional<Shader1D<
+  std::optional<bidir::ResidencyProgram1D<
       Buffer<luisa::float4>, // prim_ng_depth_dst
       Buffer<luisa::float4>, // prim_p_flags_dst
       Buffer<luisa::float4>, // prim_ns_scale_dst
@@ -120,6 +123,7 @@ inline void restir_compile_reuse_kernels(
     bool is_cpu,
     bool compile_temporal,
     bool has_non_lambertian,
+    const PathKernelExecutorConfig &exec_cfg,
     const ShaderOption &opt,
     RestirReuseKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
@@ -211,34 +215,39 @@ inline void restir_compile_reuse_kernels(
 
   // 1. Compacted SVM prep ONLY for non-Lambertian rough primary hits
   if (has_non_lambertian && !out.spatial_prep_nonlamb_k) {
-    Kernel1D k = [scene, proj, block_sz, emit_nonlamb_pair](
-                     BufferUInt nonlamb_queue,
-                     BufferFloat4 prim_ng_depth,
-                     BufferFloat4 prim_p_flags,
-                     BufferFloat4 prim_beta,
-                     BufferFloat4 prim_wi_bu,
-                     BufferUInt4 prim_ip_bv,
-                     BufferFloat4 di_fw,
-                     BufferVar<RestirDiGeomGpu> di_geom,
-                     BufferFloat4 gi_fw,
-                     BufferVar<RestirGiGeomGpu> gi_geom,
-                     BufferUInt prim_fb,
-                     BufferVar<RestirRcVisItemGpu> rc_vis_items,
-                     BufferUInt counters,
-                     UInt vis_cap,
-                     Var<RenderKernelParameters> params,
-                     UInt w,
-                     UInt h,
-                     Var<RestirSpatialOffsetsGpu> off,
-                     Float tau_r,
-                     Float d_min,
-                     UInt w_mul,
-                     UInt w_shift) noexcept {
-      set_block_size(block_sz);
+    out.spatial_prep_nonlamb_k.emplace().compile(
+        scene, exec_cfg, bidir::ResidencyDomain::shading_only,
+        "restir_pt_spatial_prep_nonlamb", block_sz,
+        [scene, proj, emit_nonlamb_pair](PathCoroutineCutPolicy cuts) {
+          return [scene, proj, emit_nonlamb_pair, cuts](
+              BufferUInt nonlamb_queue,
+              BufferFloat4 prim_ng_depth,
+              BufferFloat4 prim_p_flags,
+              BufferFloat4 prim_beta,
+              BufferFloat4 prim_wi_bu,
+              BufferUInt4 prim_ip_bv,
+              BufferFloat4 di_fw,
+              BufferVar<RestirDiGeomGpu> di_geom,
+              BufferFloat4 gi_fw,
+              BufferVar<RestirGiGeomGpu> gi_geom,
+              BufferUInt prim_fb,
+              BufferVar<RestirRcVisItemGpu> rc_vis_items,
+              BufferUInt counters,
+              UInt vis_cap,
+              Var<RenderKernelParameters> params,
+              UInt w,
+              UInt h,
+              Var<RestirSpatialOffsetsGpu> off,
+              Float tau_r,
+              Float d_min,
+              UInt w_mul,
+              UInt w_shift,
+              UInt grid_stride) noexcept {
       const UInt pixel_count = w * h;
       const UInt n = min(counters.read(2u), pixel_count);
       UInt tid = dispatch_x();
       $while(tid < n) {
+        maybe_suspend(cuts, "restir_nonlamb_step");
         const UInt pix = nonlamb_queue.read(tid);
         const UInt py = psycles::core::device::fast_div_u32(pix, w_mul, w_shift);
         const UInt px = pix - py * w;
@@ -301,11 +310,11 @@ inline void restir_compile_reuse_kernels(
                 };
               });
         };
-        tid += dispatch_size_x();
+        tid += grid_stride;
       };
-    };
-    k.function()->set_name("restir_pt_spatial_prep_nonlamb");
-    out.spatial_prep_nonlamb_k = scene->device.compile(k, opt);
+          };
+        },
+    65536u, opt);
   }
 
   // 2. Ultra-fast coalesced SoA float4 Pairwise MIS Resample (1 cold read per winner!)
@@ -526,32 +535,34 @@ inline void restir_compile_reuse_kernels(
 
   // 3. Optional temporal kernels (compiled ONLY when temporal reuse is requested!)
   if (compile_temporal && !out.temporal_prep_k) {
-    Kernel1D k = [scene, proj, block_sz, emit_nonlamb_pair](
-                     BufferFloat4 prim_ng_depth_dst,
-                     BufferFloat4 prim_p_flags_dst,
-                     BufferFloat4 prim_ns_scale_dst,
-                     BufferFloat4 prim_alb_dst,
-                     BufferFloat4 prim_beta_dst,
-                     BufferFloat4 prim_wi_bu_dst,
-                     BufferUInt4 prim_ip_bv_dst,
-                     BufferFloat4 prim_ng_depth_src,
-                     BufferUInt prim_fb_dst,
-                     BufferUInt prim_fb_src,
-                     BufferFloat4 di_fw_src,
-                     BufferVar<RestirDiGeomGpu> di_geom_src,
-                     BufferFloat4 gi_fw_src,
-                     BufferVar<RestirGiGeomGpu> gi_geom_src,
-                     BufferFloat4 shift_di,
-                     BufferFloat4 shift_gi,
-                     BufferVar<RestirRcVisItemGpu> rc_vis_items,
-                     BufferUInt counters,
-                     UInt vis_cap,
-                     UInt pixel_count,
-                     UInt slot_offset,
-                     Var<RenderKernelParameters> params,
-                     Float tau_r,
-                     Float d_min) noexcept {
-      set_block_size(block_sz);
+    out.temporal_prep_k.emplace().compile(
+        scene, exec_cfg, bidir::ResidencyDomain::shading_only,
+        "restir_pt_temporal_prep", block_sz,
+        [scene, proj, emit_nonlamb_pair](
+            BufferFloat4 prim_ng_depth_dst,
+            BufferFloat4 prim_p_flags_dst,
+            BufferFloat4 prim_ns_scale_dst,
+            BufferFloat4 prim_alb_dst,
+            BufferFloat4 prim_beta_dst,
+            BufferFloat4 prim_wi_bu_dst,
+            BufferUInt4 prim_ip_bv_dst,
+            BufferFloat4 prim_ng_depth_src,
+            BufferUInt prim_fb_dst,
+            BufferUInt prim_fb_src,
+            BufferFloat4 di_fw_src,
+            BufferVar<RestirDiGeomGpu> di_geom_src,
+            BufferFloat4 gi_fw_src,
+            BufferVar<RestirGiGeomGpu> gi_geom_src,
+            BufferFloat4 shift_di,
+            BufferFloat4 shift_gi,
+            BufferVar<RestirRcVisItemGpu> rc_vis_items,
+            BufferUInt counters,
+            UInt vis_cap,
+            UInt pixel_count,
+            UInt slot_offset,
+            Var<RenderKernelParameters> params,
+            Float tau_r,
+            Float d_min) noexcept {
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
         const UInt slot = pix * 2u + slot_offset;
@@ -609,9 +620,8 @@ inline void restir_compile_reuse_kernels(
           };
         };
       };
-    };
-    k.function()->set_name("restir_pt_temporal_prep");
-    out.temporal_prep_k = scene->device.compile(k, opt);
+    },
+    65536u, opt);
   }
 
   if (compile_temporal && !out.temporal_merge_k) {

@@ -17,6 +17,8 @@ public:
   CommandBatch(Stream &stream, List &&commands, bool batched = true) noexcept
       : _stream{stream}, _commands{std::move(commands)}, _batched{batched} {}
 
+  [[nodiscard]] Stream &stream() noexcept { return _stream; }
+
   template<typename Command>
   void push(Command &&command) {
     if (_batched) {

@@ -4,6 +4,7 @@
 #include "../transport/bidir/shadow.h"
 #include "../transport/bidir/traversal.h"
 #include "path.h"
+#include "../../schedule/coro/residency.h"
 #include "../../schedule/coro/subpath_walk.h"
 
 #include <algorithm>
@@ -21,7 +22,8 @@ inline Float3 veach_trace_direct_sample(
     const Var<BidirCameraParams> &cam,
     UInt px,
     UInt py,
-    UInt max_depth,
+    Bool allow_bounce1,
+    Bool opaque_bg,
     bool may_have_emissive_mesh,
     samplers::pcg::Stream &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float3 L = make_float3(0.0f);
@@ -45,7 +47,7 @@ inline Float3 veach_trace_direct_sample(
     }
     $elif(!!hit0->miss()) {
       if (light_meta.has_background) {
-        $if(params.transparent_background == 0u) {
+        $if(opaque_bg) {
           L += sanitize_radiance(bidir_eval_env_radiance(scene, light_meta, ray_d));
         };
       }
@@ -65,6 +67,11 @@ inline Float3 veach_trace_direct_sample(
       Bool do_bsdf_cont = false;
 
       SurfaceHistory bounce_history{0u};
+      Bool has_nee = false;
+      Var<BidirLightLiSample> nee_li{};
+      Float3 nee_f_cos = make_float3(0.0f);
+      Float nee_pdf_w = 0.0f;
+      Float3 nee_ng = make_float3(0.0f);
       visit_surface_hit(
           scene, surf_ctx, params, ray0, inst0, prim0, bary0, hit_t0, camera_history,
           [&](shaders::ShaderData &sd,
@@ -83,8 +90,8 @@ inline Float3 veach_trace_direct_sample(
               L += sanitize_radiance(em0);
             };
 
-            $if(max_depth >= 1u) {
-              // len == 3 (s == 1, t == 2): NEE direct lighting with MIS
+            $if(allow_bounce1) {
+              // len == 3 (s == 1, t == 2): NEE direct lighting with MIS (trace outside closure scope)
               if (light_meta.light_dist_count > 0u) {
                 $if(bidir_pool_has_connectable_bsdf(pool)) {
                   const Float u_l = rng.next_float();
@@ -93,15 +100,11 @@ inline Float3 veach_trace_direct_sample(
                   $if(li.valid & (li.pdf_solid > 0.0f)) {
                     const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
                     $if(!is_black(ev.f_cos)) {
-                      const auto weight = connection_transmittance(
-                          scene, params, hit_p0, dg.ng, inst0, prim0, li.light_p,
-                          li.shadow_inst, li.shadow_prim, li.is_infinite, camera_history);
-                      $if(!is_black(weight)) {
-                        const Float mis_w = select(
-                            li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
-                            1.0f, li.is_delta);
-                        L += sanitize_radiance(ev.f_cos * li.Le * (mis_w / li.pdf_solid) * weight);
-                      };
+                      has_nee = true;
+                      nee_li = li;
+                      nee_f_cos = ev.f_cos;
+                      nee_pdf_w = ev.pdf_w;
+                      nee_ng = dg.ng;
                     };
                   };
                 };
@@ -123,6 +126,18 @@ inline Float3 veach_trace_direct_sample(
             };
           });
 
+      $if(has_nee) {
+        const auto weight = connection_transmittance(
+            scene, params, hit_p0, nee_ng, inst0, prim0, nee_li.light_p,
+            nee_li.shadow_inst, nee_li.shadow_prim, nee_li.is_infinite, camera_history);
+        $if(!is_black(weight)) {
+          const Float mis_w = select(
+              nee_li.pdf_solid / max(nee_li.pdf_solid + nee_pdf_w, 1.0e-12f),
+              1.0f, nee_li.is_delta);
+          L += sanitize_radiance(nee_f_cos * nee_li.Le * (mis_w / nee_li.pdf_solid) * weight);
+        };
+      };
+
       $if(do_bsdf_cont) {
         const auto ray1 = make_ray(next_o, next_d, 0.0f, kInfDist);
         const auto hit1 = scheduler::record_intersection(
@@ -143,7 +158,7 @@ inline Float3 veach_trace_direct_sample(
         }
         $elif(!!hit1->miss()) {
           if (light_meta.has_background) {
-            $if((params.transparent_background == 0u) | !bounce_history.transparent_background()) {
+            $if(opaque_bg | !bounce_history.transparent_background()) {
               const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, next_d);
               Float mis_w = 1.0f;
               $if(!next_is_delta & (light_meta.has_env_in_dist != 0u)) {
@@ -202,6 +217,8 @@ inline void veach_direct_pixel(
   const UInt px = pix % cam.window_w;
   const UInt py = pix / cam.window_w;
   BidirSurfaceContext surf_ctx{scene, params, proj};
+  const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+  const Bool allow_bounce1 = scheduler::pin_coro_predicate(max_depth >= 1u);
   Float3 acc = make_float3(0.0f);
   UInt s_i = 0u;
   $while(s_i < total_samples) {
@@ -209,7 +226,7 @@ inline void veach_direct_pixel(
     samplers::pcg::Stream rng{samplers::pcg::mix(params.seed ^ (pix * 0x9e3779b9u + 31u), sample_id + 1u), pix + 3u};
     acc += veach_trace_direct_sample(
         scene, surf_ctx, light_meta, params, cam, px, py,
-        max_depth, may_have_emissive_mesh, rng, cuts);
+        allow_bounce1, opaque_bg, may_have_emissive_mesh, rng, cuts);
     s_i += 1u;
   };
   Float4 prev = combined.read(pix);

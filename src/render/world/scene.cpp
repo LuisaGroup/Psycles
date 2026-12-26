@@ -24,11 +24,14 @@
 #include "../integrators/transport/integrator_limits.h"
 #include "../integrators/transport/photon/memory.h"
 #include "../schedule/coro/subpath_mode.h"
+#include "../schedule/subpath_policy.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include <psycles/render/shaders/nodes/color_nodes.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/render/shaders/closures/closure.h>
 #include <psycles/scene/measured_brdf.h>
 #include <psycles/scene/optical_table.h>
 #include <psycles/scene/beam_diffusion.h>
@@ -478,7 +481,7 @@ CompiledSceneDataResult compile_scene_data(
             (snapshot.geometries.size() + snapshot.curve_geometries.size()) *
             geometry_bindless_stride,
     };
-    const auto pass_memory = plan_integrator_memory({
+    auto pass_memory = plan_integrator_memory({
         data->device, initial_render.integrator.integrator_config,
         static_cast<std::uint32_t>(film_pixels), options.scheduler,
         options.batch_film.samples,
@@ -486,6 +489,36 @@ CompiledSceneDataResult compile_scene_data(
             {.maximum = initial_render.integrator.max_bounces},
             initial_render.integrator.maximum_bounces_include_direct).maximum,
         data->has_subsurface, data->kernel_shader_count()});
+    const auto compute_stage0_aux =
+        [&](const scheduler::ReplayStages &replay) noexcept {
+          const bool pure_diff =
+              data->has_pure_diffuse_surfaces_only(!snapshot.curve_geometries.empty());
+          return planned_auxiliary_coro_frame_bytes(
+              AuxiliaryCoroFrameRequest{
+                  .memory = {data->device, initial_render.integrator.integrator_config,
+                             static_cast<std::uint32_t>(film_pixels), options.scheduler,
+                             options.batch_film.samples,
+                             kernel_bounce_limits(
+                                 {.maximum = initial_render.integrator.max_bounces},
+                                 initial_render.integrator.maximum_bounces_include_direct).maximum,
+                             data->has_subsurface, data->kernel_shader_count()},
+                  .primary_frame_capacity = frames,
+                  .frame_bytes = data->ooc_wavefront_frame_bytes,
+                  .replay = replay,
+                  .transparent_or_holdout =
+                      initial_render.transparent_background || data->may_have_holdout(),
+                  .has_non_lambertian = !pure_diff,
+                  .has_transparent_surfaces = data->may_have_transparent_surfaces()});
+        };
+    const scheduler::ReplayStages stage0_replay =
+        (!platform::execution_policy(data->device).is_scalar_cpu() &&
+         scheduler::uses_staged_subpath(options.scheduler))
+            ? scheduler::ReplayStages{
+                  .textures = options.virtual_texture_cache.enabled && !snapshot.images.empty(),
+                  .geometry = options.ooc_accel_cache.enabled && !snapshot.geometries.empty(),
+                  .partitions = options.ooc_instance_partition.enabled && ooc_partition_expected}
+            : scheduler::ReplayStages{};
+    pass_memory.request(0u, compute_stage0_aux(stage0_replay));
     data->vram_plan.stage_d_inputs = StageDLedgerInputs{
         .film_bytes = film_bytes,
         .sppm_bytes = sppm_bytes,
@@ -735,6 +768,32 @@ CompiledSceneDataResult compile_scene_data(
                 *data, initial_render.integrator.sppm, film_pixels,
                 want_sppm_pass, want_sppm_vol_pass, photon_capacity);
             data->vram_plan.stage_d_inputs.sppm_bytes = photon::plan(request).retained;
+        }
+        {
+            auto refreshed_pass = plan_integrator_memory({
+                data->device, initial_render.integrator.integrator_config,
+                static_cast<std::uint32_t>(film_pixels), options.scheduler,
+                options.batch_film.samples,
+                kernel_bounce_limits(
+                    {.maximum = initial_render.integrator.max_bounces},
+                    initial_render.integrator.maximum_bounces_include_direct).maximum,
+                data->has_subsurface, data->kernel_shader_count()});
+            const scheduler::ReplayStages uploaded_replay =
+                (!platform::execution_policy(data->device).is_scalar_cpu() &&
+                 scheduler::uses_staged_subpath(options.scheduler))
+                    ? scheduler::ReplayStages{
+                          .textures = options.virtual_texture_cache.enabled &&
+                                      data->virtual_texture_cache &&
+                                      data->virtual_texture_cache->has_virtual_images() &&
+                                      !data->virtual_texture_cache->eager_fallback_active(),
+                          .geometry = options.ooc_accel_cache.enabled &&
+                                      data->ooc_accel_cache &&
+                                      data->ooc_accel_cache->has_ooc_geometries(),
+                          .partitions = options.ooc_instance_partition.enabled &&
+                                        data->ooc_instance_partition_cache != nullptr}
+                    : scheduler::ReplayStages{};
+            refreshed_pass.request(0u, compute_stage0_aux(uploaded_replay));
+            data->vram_plan.stage_d_inputs.pass_memory = refreshed_pass;
         }
         data->vram_plan.initial_ledger = build_stage_lifetime_ledger(
             0ull, 0ull, 0ull, data->vram_plan.stage_c_inputs,

@@ -42,27 +42,27 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   if (commands.profile) timings.camera += t_cam - t0;
 
   // Primary trace, then the initial direct-light reservoir.
-  batch.push((*aux.trace_primary_k)(b.closest.trace_rays, b.closest.trace_hits, pixel_count)
-                 .dispatch(pixel_count));
+  aux.trace_primary_k->dispatch(
+      batch, pixel_count, b.closest.trace_rays, b.closest.trace_hits, pixel_count);
   const double t_tr1 = commands.profile ? commands.stamp() : 0.0;
   if (commands.profile) timings.primary_trace += t_tr1 - t_cam;
 
-  batch.push((*shading.primary)(b.closest.trace_rays, b.closest.trace_hits, b.init_walks,
-                                b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-                                b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
-                                b.primary.fb, b.current.m_pair, b.direct_emit, b.pass_transparency,
-                                b.closest.active_b,
-                                b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
-                                b.counters, pixel_count,
-                                parameters, max_depth, pass_id, tau_r)
-                 .dispatch(pixel_count));
+  shading.primary->dispatch(
+      batch, pixel_count, b.closest.trace_rays, b.closest.trace_hits, b.init_walks,
+      b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
+      b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+      b.primary.fb, b.current.m_pair, b.direct_emit, b.pass_transparency,
+      b.closest.active_b,
+      b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
+      b.counters, pixel_count,
+      parameters, max_depth, pass_id, tau_r);
   const double t_pr1 = commands.profile ? commands.stamp() : 0.0;
   if (commands.profile) timings.primary_shade += t_pr1 - t_tr1;
 
-  batch.push((*aux.init_di_vis_k)(b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
-                                  b.counters, 2u, di_cap,
-                                  b.direct_emit, b.current.di_fw, b.current.di_geom)
-                 .dispatch(di_disp));
+  aux.init_di_vis_k->dispatch(
+      batch, di_disp, b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
+      b.counters, 2u, di_cap,
+      b.direct_emit, b.current.di_fw, b.current.di_geom, di_disp);
   batch.flush(); // end of init primary+vis batch
   if (commands.profile) timings.primary_visibility += commands.stamp() - t_pr1;
 
@@ -122,11 +122,11 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
       if (commands.profile) timings.indirect_shade += td2 - td1;
 
       if (run_smooth_vis) {
-        batch.push((*aux.init_deep_vis_k)(b.init_smooth_rays, b.init_smooth_payloads,
-                                          b.counters, 2u, pixel_count,
-                                          b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-                                          b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
-                       .dispatch(init_gs));
+        aux.init_deep_vis_k->dispatch(
+            batch, init_gs, b.init_smooth_rays, b.init_smooth_payloads,
+            b.counters, 2u, pixel_count,
+            b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
+            b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee, init_gs);
         batch.flush(); // one submit per indirect bounce
         if (commands.profile) timings.indirect_visibility += commands.stamp() - td2;
       } else {
@@ -138,16 +138,16 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   // Drain reconnected and delayed direct visibility after all bounces.
   const double tvd0 = commands.profile ? commands.stamp() : 0.0;
   if (max_depth >= 2u) {
-    batch.push((*aux.init_deep_vis_k)(b.init_deep_rays, b.init_deep_payloads,
-                                      b.counters, 3u, deep_cap,
-                                      b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-                                      b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
-                   .dispatch(deep_disp));
+    aux.init_deep_vis_k->dispatch(
+        batch, deep_disp, b.init_deep_rays, b.init_deep_payloads,
+        b.counters, 3u, deep_cap,
+        b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
+        b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee, deep_disp);
     if (has_non_lambertian) {
-      batch.push((*aux.init_di_vis_k)(b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
-                                      b.counters, 4u, di_cap,
-                                      b.direct_emit, b.current.di_fw, b.current.di_geom)
-                     .dispatch(di_disp));
+      aux.init_di_vis_k->dispatch(
+          batch, di_disp, b.init_delayed_di_rays, b.init_delayed_di_fw_pl,
+          b.init_delayed_di_geom_pl, b.counters, 4u, di_cap,
+          b.direct_emit, b.current.di_fw, b.current.di_geom, di_disp);
     }
   }
   batch.flush();

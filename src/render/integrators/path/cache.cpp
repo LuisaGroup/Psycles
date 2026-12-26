@@ -2,8 +2,10 @@
 #include "../../samplers/pcg.h"
 
 #include "../../schedule/executor.h"
+#include "../../schedule/memory/geometry_replay.h"
 #include "../../schedule/stage_plan.h"
 #include "../../schedule/memory/buffer_plan.h"
+#include "../transport/bidir/residency.h"
 #include "../transport/nrc/budget.h"
 #include "../transport/nrc/online.h"
 #include "../transport/nrc/surface.h"
@@ -18,7 +20,8 @@ using namespace luisa::compute;
 // The canonical path program writes one prefix into private film views.
 // Always use the normal executor, including its scalar or coroutine sampler,
 // closure population, transport stages, direct-light tasks and film layout.
-class CachedPath final : public CustomIntegratorRunner, public RenderMemoryProvider {
+class CachedPath final : public CustomIntegratorRunner, public RenderMemoryProvider,
+                         public GeometryReplayRunner {
   std::shared_ptr<SceneData> _scene;
   CameraProjection _projection;
   nrc::OnlineCache _cache;
@@ -34,7 +37,7 @@ public:
              const scene::IntegratorConfig &config)
       : _scene{path.scene}, _projection{path.camera.projection},
         _cache{path.scene, _projection, bidir::build_bidir_light_meta(*path.scene),
-               config, execution.shader_option.enable_cache},
+               config, execution},
         _trained{config.nrc_warmup_steps != 0u || config.nrc_train_steps_per_pass != 0u} {
     auto &device = _scene->device;
     const auto pixels = execution.render_pixel_count;
@@ -56,10 +59,15 @@ public:
     _executor = build_path_kernel_executor(device, program, execution);
   }
 
+  [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
+    return intersect_replay_stages(_cache.bound_residency(), _executor.bound_residency());
+  }
+
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _cache.plan(request.pixels);
     scheduler::MeasureBuffers{plan}(_prefix_counts, request.pixels);
+    bidir::account_live_coro_program(plan, _executor.live_frame_bytes());
     return plan;
   }
 
@@ -104,9 +112,8 @@ std::shared_ptr<CustomIntegratorRunner> make_cached_path_runner(
     const PathKernelConfig &path, const PathKernelExecutorConfig &execution,
     const scene::IntegratorConfig &config) {
   if (!config.caches_path()) { return {}; }
-  // Training suffixes currently require resident bindings, even when
-  // camera paths can replay. Check before recording either program.
-  prepare_resident_subpath(path, execution);
+  const auto replay = custom_runner_replay_stages(path, execution);
+  prepare_resident_subpath(path, execution, replay);
   auto ready = execution;
   ready.on_before_register_extensions = {};
   return std::make_shared<CachedPath>(path, ready, config);
@@ -117,6 +124,13 @@ core::RenderMemoryPlan plan_cached_path(const RenderMemoryRequest &request) noex
   auto plan = nrc::cold_plan(request);
   plan.request(0u, std::uint64_t{request.pixels} * sizeof(luisa::uint));
   return plan;
+}
+
+std::uint64_t auxiliary_cached_path_frames(
+    const AuxiliaryWavefrontRequest &request) noexcept {
+  return request.memory.integrator.caches_path()
+             ? nrc::auxiliary_wavefront_frames(request)
+             : 0ull;
 }
 
 } // namespace psycles::render::detail

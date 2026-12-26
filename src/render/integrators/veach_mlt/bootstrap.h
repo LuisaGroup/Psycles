@@ -102,6 +102,7 @@ inline void veach_sample_bdpt_path(
   const UInt max_total = min(max_depth + 2u, UInt{kVeachMaxVerts});
   UInt t = 1u;
   $while(t <= cam_cnt) {
+    maybe_suspend(cuts, "veach_boot_connect_t");
     const auto pt = cam_verts[t - 1u];
     const Bool pt_connectable =
         (unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta);
@@ -119,6 +120,7 @@ inline void veach_sample_bdpt_path(
     $if(t == 1u) {
       UInt s = max(UInt{2u}, min_len - 1u);
       $while(s <= s_lim) {
+        maybe_suspend(cuts, "veach_boot_connect_cam");
         connect.camera(s, [&](const Contribution &value, const auto &cw) {
           consider_candidate(value.rgb, s, 1u, cw.pixel, Bool{false}, dummy_v0);
         });
@@ -132,6 +134,7 @@ inline void veach_sample_bdpt_path(
 
       // s == 1 (NEE), only if 1 + t >= min_len
       $if(1u + t >= min_len) {
+        maybe_suspend(cuts, "veach_boot_connect_light");
         connect.light(pt, pt_minus, dir_to_ptm, t, rng, [&](const Contribution &value, const auto &sampled_end) {
           consider_candidate(value.rgb, 1u, t, make_float2(fx, fy), Bool{true}, sampled_end);
         });
@@ -140,6 +143,7 @@ inline void veach_sample_bdpt_path(
       // s >= 2 (surface-to-surface)
       UInt s = max(UInt{2u}, select(min_len - t, UInt{2u}, t >= min_len));
       $while(s <= s_lim) {
+        maybe_suspend(cuts, "veach_boot_connect_surf");
         connect.surfaces(pt, pt_minus, dir_to_ptm, s, t, [&](const Contribution &value) {
           consider_candidate(value.rgb, s, t, make_float2(fx, fy), Bool{false}, dummy_v0);
         });

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../schedule/coro/residency.h"
 #include "film.h"
 
 namespace psycles::render::detail::nrc {
@@ -50,7 +51,7 @@ struct CachedPrefix {
       $if(condition) { yes(); }
       $else { no(); };
     };
-    visit_nrc_surface(mode, ready != 0u, feat.is_delta_only, spread, branch,
+    visit_nrc_surface(mode, scheduler::pin_coro_predicate(ready != 0u), feat.is_delta_only, spread, branch,
         [&] {
           query = nrc_pack_query(p, wi, ns, feat.roughness, feat.diffuse_albedo,
                                  feat.specular_albedo, sanitize_radiance(beta));
@@ -63,7 +64,7 @@ struct CachedPrefix {
               UInt write_aux) {
     queries.write(pid, query);
     prefix.write(pid, rad);
-    $if(write_aux != 0u) {
+    $if(scheduler::pin_coro_predicate(write_aux != 0u)) {
       normal.write(pid, n);
       albedo.write(pid, a);
     };

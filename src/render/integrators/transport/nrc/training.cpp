@@ -2,26 +2,36 @@
 #include "../../../samplers/pcg.h"
 #include "walk.h"
 
+#include <psycles/platform/device_execution.h>
+
 namespace psycles::render::detail::nrc {
 
 TraceTrainShader compile_training(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
-    const BidirLightMeta &light_meta, const ShaderOption &option) {
-  Kernel1D k = [scene, light_meta, proj](
-      BufferVar<NrcTrainVertexGpu> chains,
-      BufferVar<NrcTrainChainMetaGpu> metas,
-      BufferVar<NrcQueryRecordGpu> tail_queries,
-      BufferVar<luisa::uint> sample_counter,
-      BufferVar<float> filter_table,
-      UInt has_filter,
-      Var<RenderKernelParameters> params,
-      Var<BidirCameraParams> cam,
-      UInt num_train_rays,
-      UInt max_bounces,
-      UInt max_chain_verts,
-      UInt pass_seed,
-      Float tri_area_pdf,
-      Float light_sel_pdf) noexcept {
+    const BidirLightMeta &light_meta, const PathKernelExecutorConfig &exec_cfg,
+    const ShaderOption &option) {
+  const bool is_cpu = platform::execution_policy(scene->device).is_scalar_cpu();
+  const std::uint32_t block_sz = is_cpu ? 64u : 128u;
+  TraceTrainShader program;
+  program.compile(
+      scene, exec_cfg, bidir::ResidencyDomain::rays_and_shading,
+      "nrc_trace_train_paths", block_sz,
+      [scene, light_meta, proj](PathCoroutineCutPolicy cuts) {
+        return [scene, light_meta, proj, cuts](
+            BufferVar<NrcTrainVertexGpu> chains,
+            BufferVar<NrcTrainChainMetaGpu> metas,
+            BufferVar<NrcQueryRecordGpu> tail_queries,
+            BufferVar<luisa::uint> sample_counter,
+            BufferVar<float> filter_table,
+            UInt has_filter,
+            Var<RenderKernelParameters> params,
+            Var<BidirCameraParams> cam,
+            UInt num_train_rays,
+            UInt max_bounces,
+            UInt max_chain_verts,
+            UInt pass_seed,
+            Float tri_area_pdf,
+            Float light_sel_pdf) noexcept {
     const UInt tid = dispatch_id().x;
     $if(tid == 0u) { sample_counter.write(0u, 0u); };
     $if(tid >= num_train_rays) { $return(); };
@@ -76,58 +86,66 @@ TraceTrainShader compile_training(
       };
     };
 
-    walk.trace(cr, rng, PathCoroutineCutPolicy::none, nullptr, [&](RadianceHit &hit) {
-      const auto feat = nrc_extract_surface_features(hit.pool);
-      $if(feat.has_bsdf & (walk.bounce < max_bounces)) {
-        $if(!feat.is_delta_only) {
-          close_edge(walk.beta);
-          $if(chain_len >= max_chain_verts) {
-            tq = nrc_pack_query(hit.dg.p, hit.wi, hit.dg.ns, feat.roughness,
-                                feat.diffuse_albedo, feat.specular_albedo, make_float3(1.0f));
-            meta.has_tail_query = 1u;
-          }
-          $else {
-            Var<NrcTrainVertexGpu> vertex{};
-            vertex.pos = hit.dg.p;
-            vertex.roughness = feat.roughness;
-            vertex.wo = hit.wi;
-            vertex.valid = 1u;
-            vertex.normal = hit.dg.ns;
-            vertex.diffuse_albedo = feat.diffuse_albedo;
-            vertex.specular_albedo = feat.specular_albedo;
-            vertex.direct_rad = hit.direct();
-            vertex.edge_emit = make_float3(0.0f);
-            vertex.edge_beta = make_float3(0.0f);
-            chains.write(chain_base + chain_len, vertex);
-            cur_vert_idx = chain_len;
-            chain_len += 1u;
-            walk.radiance = make_float3(0.0f);
+    walk.trace(
+        cr, rng, cuts, nullptr,
+        [&](RadianceHit &hit) {
+          const auto feat = nrc_extract_surface_features(hit.pool);
+          $if(feat.has_bsdf & (walk.bounce < max_bounces)) {
+            $if(!feat.is_delta_only) {
+              close_edge(walk.beta);
+              $if(chain_len >= max_chain_verts) {
+                tq = nrc_pack_query(hit.dg.p, hit.wi, hit.dg.ns, feat.roughness,
+                                    feat.diffuse_albedo, feat.specular_albedo, make_float3(1.0f));
+                meta.has_tail_query = 1u;
+              }
+              $else {
+                Var<NrcTrainVertexGpu> vertex{};
+                vertex.pos = hit.dg.p;
+                vertex.roughness = feat.roughness;
+                vertex.wo = hit.wi;
+                vertex.valid = 1u;
+                vertex.normal = hit.dg.ns;
+                vertex.diffuse_albedo = feat.diffuse_albedo;
+                vertex.specular_albedo = feat.specular_albedo;
+                vertex.direct_rad = make_float3(0.0f);
+                hit.queue_direct_training(chain_base + chain_len);
+                vertex.edge_emit = make_float3(0.0f);
+                vertex.edge_beta = make_float3(0.0f);
+                chains.write(chain_base + chain_len, vertex);
+                cur_vert_idx = chain_len;
+                chain_len += 1u;
+                walk.radiance = make_float3(0.0f);
 
-            // A training target measures a local edge. Its roulette policy
-            // uses the rough chain length and this event's sample weight.
-            const auto bs = hit.sample();
-            $if(bs.valid & !is_black(bs.weight)) {
-              Float rr_prob = 1.0f;
-              $if(chain_len >= 3u) {
-                rr_prob = clamp(max(max(bs.weight.x, bs.weight.y), bs.weight.z), 0.1f, 0.95f);
+                // A training target measures a local edge. Its roulette policy
+                // uses the rough chain length and this event's sample weight.
+                const auto bs = hit.sample();
+                $if(bs.valid & !is_black(bs.weight)) {
+                  Float rr_prob = 1.0f;
+                  $if(chain_len >= 3u) {
+                    rr_prob = clamp(max(max(bs.weight.x, bs.weight.y), bs.weight.z), 0.1f, 0.95f);
+                  };
+                  $if(rng() < rr_prob) {
+                    walk.beta = sanitize_radiance(bs.weight / rr_prob);
+                    hit.advance(bs, bs.is_delta);
+                  };
+                };
               };
-              $if(rng() < rr_prob) {
-                walk.beta = sanitize_radiance(bs.weight / rr_prob);
-                hit.advance(bs, bs.is_delta);
+            }
+            $else {
+              // A specular edge continues the existing training vertex.
+              const auto bs = hit.sample();
+              $if(bs.valid & !is_black(bs.weight)) {
+                walk.beta = sanitize_radiance(walk.beta * bs.weight);
+                hit.advance(bs, Bool{true});
               };
             };
           };
-        }
-        $else {
-          // A specular edge continues the existing training vertex.
-          const auto bs = hit.sample();
-          $if(bs.valid & !is_black(bs.weight)) {
-            walk.beta = sanitize_radiance(walk.beta * bs.weight);
-            hit.advance(bs, Bool{true});
-          };
-        };
-      };
-    });
+        },
+        [&](const UInt &slot, const Float3 &L_nee) noexcept {
+          auto v = chains.read(slot);
+          v.direct_rad = L_nee;
+          chains.write(slot, v);
+        });
     // Miss, emitter, failed scatter or depth limit. A tail query already
     // closed its edge and therefore cannot contribute a second time here.
     close_edge(make_float3(0.0f));
@@ -135,9 +153,9 @@ TraceTrainShader compile_training(
     meta.vert_count = chain_len;
     metas.write(tid, meta);
     tail_queries.write(tid, tq);
-  };
-  k.function()->set_name("nrc_trace_train_paths");
-  return scene->device.compile(k, option);
+        };
+      }, kMaxTrainRays, option);
+  return program;
 }
 
 } // namespace psycles::render::detail::nrc

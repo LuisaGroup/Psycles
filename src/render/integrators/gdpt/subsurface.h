@@ -263,17 +263,22 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
       scene->traversal_object_instance_buffer.has_value();
   const UInt entry_primary_inst = it.entry_inst;
   const UInt entry_prim = it.entry_prim;
+  const Bool entry_is_part =
+      (entry_primary_inst == kInvalidId) |
+      ((entry_primary_inst & ooc_part_source_object_bit) != 0u);
+  walk_active &= !entry_is_part;
+  const UInt safe_entry_inst = select(0u, entry_primary_inst, !entry_is_part);
   UInt entry_local_inst = kInvalidId;
   if (can_use_local_id) {
     const auto table_sz = static_cast<std::uint32_t>(
         scene->primary_to_subsurface_local_host.size());
-    $if(entry_primary_inst < table_sz) {
+    $if(walk_active & (safe_entry_inst < table_sz)) {
       entry_local_inst =
-          (*scene->primary_to_subsurface_local_buffer)->read(entry_primary_inst);
+          (*scene->primary_to_subsurface_local_buffer)->read(safe_entry_inst);
     };
     walk_active &= (entry_local_inst != kInvalidId);
   }
-  const auto entry_obj_inst = scene->instance_buffer->read(entry_primary_inst);
+  const auto entry_obj_inst = scene->instance_buffer->read(safe_entry_inst);
   const UInt entry_obj = select(
       entry_primary_inst, entry_obj_inst.source_object_index,
       entry_obj_inst.source_object_index != kInvalidId);

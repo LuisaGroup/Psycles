@@ -98,7 +98,8 @@ void check_gdpt(Device &device) {
   require(warm.current == cold.retained && !warm.additional && !storage.reconstruction.wp,
           "GDPT live bytes or unexpected L1 weights");
   if (first.scalar) {
-    require(warm.current == 7u * rgb_bytes && !storage.base_walks && !storage.closest.active_a,
+    require(warm.current == 7u * rgb_bytes + 13u * sizeof(float) &&
+                !storage.base_walks && !storage.closest.active_a,
             "scalar GDPT reserved GPU queues");
   } else {
     require(storage.base_recs.size() == 130u && storage.base_sss_nee_rgb.size() == 3u &&

@@ -6,6 +6,7 @@
 #include "../transport/mlt/metropolis.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
+#include "../../schedule/memory/geometry_replay.h"
 
 #include "../registry/mlt.h"
 
@@ -24,9 +25,17 @@ using luisa::compute::isnan;
 using pssmlt::PssmltChainStateGpu;
 using pssmlt::PssmltWalkStateGpu;
 
-class PssmltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
+class PssmltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
+                           public GeometryReplayRunner {
 public:
   static constexpr std::string_view key{"pssmlt"};
+
+  [[nodiscard]] static std::uint64_t auxiliary_wavefront_frames(
+      const AuxiliaryWavefrontRequest &request) noexcept {
+    return (request.transparent_or_holdout && request.residency.active())
+               ? request.bounded_frames(65536u)
+               : 0ull;
+  }
 
   PssmltRunner(const PathKernelConfig &config,
                const PathKernelExecutorConfig &exec_cfg,
@@ -34,6 +43,7 @@ public:
       : _scene{config.scene},
         _camera_projection{config.camera.projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
+        _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
     _buffers.splat.compile(_scene->device, _enable_cache);
@@ -48,13 +58,25 @@ public:
     }
     compile_kernels(platform::execution_policy(_scene->device).is_scalar_cpu());
     if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
-      _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
+      _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg);
     }
+  }
+
+  [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
+    if (!_program) { return {}; }
+    auto stages = _program->bound_residency();
+    if (_transparency.is_compiled()) {
+      stages = intersect_replay_stages(stages, _transparency.bound_residency());
+    }
+    return stages;
   }
 
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return _buffers.plan(mlt::planned_batch(request), !_program);
+    auto plan = _buffers.plan(mlt::planned_batch(request), !_program);
+    account_live_coro_program(plan, _program ? _program->live_frame_bytes() : 0ull);
+    account_live_coro_program(plan, _transparency.live_frame_bytes());
+    return plan;
   }
 
   void render(Stream &stream,
@@ -126,7 +148,7 @@ public:
       _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, dispatch.samples, 0.0f, true);
       _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
-                               dispatch, cam_params, _enable_cache);
+                               dispatch, cam_params, _exec_cfg);
       return;
     }
 
@@ -157,7 +179,7 @@ public:
     _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, dispatch.samples, batch.splat_scale(dispatch.samples), true);
     _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
-                             dispatch, cam_params, _enable_cache);
+                             dispatch, cam_params, _exec_cfg);
   }
 
 private:
@@ -288,6 +310,7 @@ private:
   std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
   bool _enable_cache{true};
+  PathKernelExecutorConfig _exec_cfg{};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   pssmlt::Storage _buffers;

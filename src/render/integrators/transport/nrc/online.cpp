@@ -30,11 +30,14 @@ struct OnlineCache::Impl {
   bool pending{};
 
   Impl(const std::shared_ptr<SceneData> &scene, CameraProjection projection,
-       const BidirLightMeta &lights, const scene::IntegratorConfig &config, bool cache)
+       const BidirLightMeta &lights, const scene::IntegratorConfig &config,
+       const PathKernelExecutorConfig &exec_cfg)
       : device{scene->device},
-        model{device, lights, config.nrc_hash_table_log2, config.nrc_mode, cache},
-        trace{compile_training(scene, projection, lights,
-            ShaderOption{.enable_cache = cache, .enable_fast_math = true,
+        model{device, lights, config.nrc_hash_table_log2, config.nrc_mode,
+              exec_cfg.shader_option.enable_cache},
+        trace{compile_training(scene, projection, lights, exec_cfg,
+            ShaderOption{.enable_cache = exec_cfg.shader_option.enable_cache,
+                         .enable_fast_math = true,
                          .name = "nrc_trace_train_paths"})},
         scalar{platform::execution_policy(scene->device).is_scalar_cpu()},
         requested_batch{config.nrc_train_batch_size},
@@ -49,19 +52,40 @@ struct OnlineCache::Impl {
 
 OnlineCache::OnlineCache(const std::shared_ptr<SceneData> &scene,
                          CameraProjection projection, const BidirLightMeta &lights,
+                         const scene::IntegratorConfig &config,
+                         const PathKernelExecutorConfig &exec_cfg)
+    : _impl{std::make_unique<Impl>(scene, projection, lights, config, exec_cfg)} {}
+
+OnlineCache::OnlineCache(const std::shared_ptr<SceneData> &scene,
+                         CameraProjection projection, const BidirLightMeta &lights,
                          const scene::IntegratorConfig &config, bool enable_shader_cache)
-    : _impl{std::make_unique<Impl>(scene, projection, lights, config, enable_shader_cache)} {}
+    : OnlineCache{scene, projection, lights, config, [&] {
+        PathKernelExecutorConfig cfg{};
+        cfg.scheduler = PathScheduler::megakernel;
+        cfg.shader_option.enable_cache = enable_shader_cache;
+        return cfg;
+      }()} {}
 
 OnlineCache::~OnlineCache() noexcept = default;
 
 core::RenderMemoryPlan OnlineCache::plan(std::uint32_t pixels) const noexcept {
   if (!pixels) { return {}; }
   const auto shape = nrc_training_shape(pixels, _impl->requested_batch, _impl->scalar);
-  return _impl->model.plan(pixels, shape.rays, shape.batch_size);
+  auto out = _impl->model.plan(pixels, shape.rays, shape.batch_size);
+  bidir::account_live_coro_program(out, _impl->trace.live_frame_bytes());
+  return out;
 }
 
 bool OnlineCache::uses_cooperative_vectors() const noexcept {
   return _impl->model.uses_cooperative_vectors();
+}
+
+scheduler::ReplayStages OnlineCache::bound_residency() const noexcept {
+  return _impl->trace.bound_residency();
+}
+
+std::uint64_t OnlineCache::live_frame_bytes() const noexcept {
+  return _impl->trace.live_frame_bytes();
 }
 
 BufferView<NrcQueryRecordGpu> OnlineCache::bind_queries(std::uint32_t capacity) {
@@ -108,12 +132,12 @@ void OnlineCache::train(Stream &stream, const TrainingInputs &input, std::uint32
     const auto seed = samplers::pcg::hash(pass_seed ^ (round * 0x517cc1b7u));
     const double begin = profile ? stamp() : 0.;
     auto &records = model.records;
-    stream << state.trace(records.train_chains, records.chain_metas,
-                          records.tail_queries, records.sample_counter,
-                          input.filter, input.has_filter ? 1u : 0u,
-                          input.parameters, input.camera, rays, input.max_bounces,
-                          state.suffix_bounces, seed, input.triangle_area_pdf,
-                          input.light_selection_pdf).dispatch(rays);
+    state.trace.dispatch(stream, rays, records.train_chains, records.chain_metas,
+                         records.tail_queries, records.sample_counter,
+                         input.filter, input.has_filter ? 1u : 0u,
+                         input.parameters, input.camera, rays, input.max_bounces,
+                         state.suffix_bounces, seed, input.triangle_area_pdf,
+                         input.light_selection_pdf);
     const double traced = profile ? stamp() : 0.;
     model.finalize_targets(stream, rays, state.self_training);
     if (profile) {

@@ -214,7 +214,14 @@ public:
       luisa::compute::Float4 &o2w_r1,
       luisa::compute::Float4 &o2w_r2,
       const std::function<void(luisa::compute::Expr<luisa::uint>)>
-          &part_wait_resident) const noexcept;
+          &part_wait_resident,
+      luisa::compute::UInt *out_placement_id = nullptr) const noexcept;
+
+  void emit_resolve_placement(
+      luisa::compute::Expr<luisa::uint> placement_id,
+      luisa::compute::UInt &template_inst_id,
+      luisa::compute::UInt &source_prim_offset,
+      PartitionHitPayload &payload) const noexcept;
 
   [[nodiscard]] bool has_caustics_receiver_templates(
       const struct SceneData &scene) const noexcept;
@@ -245,7 +252,9 @@ public:
       luisa::compute::Expr<luisa::uint> source_primitive,
       luisa::compute::UInt4 &tested_lo,
       luisa::compute::UInt4 &tested_hi,
-      luisa::compute::Expr<luisa::uint> light_object = ~0u) const noexcept;
+      luisa::compute::Expr<luisa::uint> light_object = ~0u,
+      luisa::compute::Expr<luisa::uint> target_object = ~0u,
+      luisa::compute::Expr<luisa::uint> target_primitive = ~0u) const noexcept;
 
   void emit_trace_shadow_any_blocking(
       const luisa::compute::Var<luisa::compute::Ray> &ray,
@@ -255,7 +264,9 @@ public:
       luisa::compute::Bool &occluded,
       const std::function<void(luisa::compute::Expr<luisa::uint>)>
           &part_wait_resident,
-      luisa::compute::Expr<luisa::uint> light_object = ~0u) const noexcept;
+      luisa::compute::Expr<luisa::uint> light_object = ~0u,
+      luisa::compute::Expr<luisa::uint> target_object = ~0u,
+      luisa::compute::Expr<luisa::uint> target_primitive = ~0u) const noexcept;
 
   [[nodiscard]] std::function<luisa::unique_ptr<
       luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>(

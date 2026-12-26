@@ -3,6 +3,7 @@
 #include <psycles/render/schedule/engine_config.h>
 #include <psycles/render/sensors/pixel_filter.h>
 
+#include "coro/residency.h"
 #include "../world/types.h"
 
 #include <cstdint>
@@ -112,15 +113,22 @@ public:
 
     [[nodiscard]] explicit operator bool() const noexcept;
     [[nodiscard]] PathScheduler scheduler() const noexcept;
+    [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept;
+    [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept;
 
   void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) const noexcept;
 };
 
-// Before recording a raw traversal with no replay extensions, use the same
-// eager bindings and partition checks as the serial path executor.
+[[nodiscard]] scheduler::ReplayStages custom_runner_replay_stages(
+    const PathKernelConfig &path,
+    const PathKernelExecutorConfig &config) noexcept;
+
+// Before recording a traversal, validate non-replay memory budgets and prepare
+// any eager bindings that are not covered by the requested replay stages.
 void prepare_resident_subpath(const PathKernelConfig &path,
-                              const PathKernelExecutorConfig &config);
+                              const PathKernelExecutorConfig &config,
+                              scheduler::ReplayStages replay = {});
 
 [[nodiscard]] PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
