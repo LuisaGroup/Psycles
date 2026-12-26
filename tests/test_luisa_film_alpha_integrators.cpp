@@ -58,6 +58,21 @@ using psycles::test_support::cornell::make_quad;
   return graph;
 }
 
+[[nodiscard]] c::ShaderGraph emissive_transparent_graph(psycles::Vec3f emit_rgb) {
+  c::ShaderGraph graph;
+  const auto trans = graph.add_node(nc::transparent_bsdf, "trans");
+  static_cast<void>(
+      graph.set_input(trans, "Color", c::SocketValue::color({1.0f, 1.0f, 1.0f})));
+  const auto em = graph.add_node(nc::emission, "em");
+  static_cast<void>(graph.set_input(em, "Color", c::SocketValue::color(emit_rgb)));
+  static_cast<void>(graph.set_input(em, "Strength", c::SocketValue::floating(1.0f)));
+  const auto add = graph.add_node(nc::add_closure, "add");
+  static_cast<void>(graph.connect(c::OutputRef{trans, "Closure"}, add, "A"));
+  static_cast<void>(graph.connect(c::OutputRef{em, "Closure"}, add, "B"));
+  graph.set_root(c::ShaderDomain::surface, c::OutputRef{add, "Closure"});
+  return graph;
+}
+
 enum class RightHalfKind { empty_sky, transparent_05, mixed_50 };
 
 [[nodiscard]] c::SceneSnapshot make_alpha_scene(RightHalfKind right_kind) {
@@ -1417,6 +1432,240 @@ struct RenderedFrame {
   return ok;
 }
 
+[[nodiscard]] c::SceneSnapshot make_emissive_transparent_right_half_scene() {
+  auto scene = make_alpha_scene(RightHalfKind::empty_sky);
+  scene.materials.emplace(
+      c::MaterialId{3u},
+      c::MaterialDesc{
+          .name = "EmissiveTransparent",
+          .shader = emissive_transparent_graph({0.42f, 0.24f, 0.12f}),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 3u}});
+  // Right quad covering x >= +0.30 (columns px >= 11, separated from LeftOpaque by an empty sky gap at x=8..9):
+  // Alpha == 0.0 via transparent_bsdf(1,1,1), with real additive emission (0.42, 0.24, 0.12).
+  scene.geometries.emplace(
+      c::GeometryId{10u},
+      make_quad({{{0.30f, -3.0f, 0.0f}, {4.0f, -3.0f, 0.0f},
+                  {4.0f, 3.0f, 0.0f}, {0.30f, 3.0f, 0.0f}}},
+                c::MaterialId{3u}));
+  scene.instances.emplace(
+      c::InstanceId{10u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{10u},
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 9u}});
+  return scene;
+}
+
+[[nodiscard]] bool verify_gdpt_poisson_transparent_boundary(
+    b::Engine &engine,
+    const c::CompiledScene &c_empty,
+    const c::CompiledScene &c_holdout,
+    const c::CompiledScene &c_mix,
+    const c::CompiledScene &c_emissive_trans,
+    std::string_view suite_label) {
+  constexpr std::uint32_t W = 16u;
+  constexpr std::uint32_t H = 12u;
+  constexpr c::PixelWindow kFull{0u, 0u, W, H};
+  constexpr std::uint32_t kSpp = 16u;
+
+  struct ReconMode {
+    const char *name;
+    std::uint32_t mode;
+  };
+  const std::array<ReconMode, 2u> modes{{
+      {"L2", 0u},
+      {"L1", 1u},
+  }};
+
+  const c::IntegratorConfig path_cfg{.plugin_name = "path"};
+  RenderedFrame path_mix;
+  RenderedFrame path_et;
+  if (!run_render(engine, c_mix, make_settings(path_cfg, W, H, kFull, true), kSpp, 0u, path_mix) ||
+      !run_render(engine, c_emissive_trans, make_settings(path_cfg, W, H, kFull, true),
+                  kSpp, 0u, path_et)) {
+    std::cerr << "FAIL [gdpt_poisson/" << suite_label << "] path reference render failed\n";
+    return false;
+  }
+
+  double path_mix_right_rgb = 0.0;
+  for (std::uint32_t y = 0u; y < H; ++y) {
+    for (std::uint32_t x = 11u; x < W; ++x) {
+      const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+      path_mix_right_rgb += static_cast<double>(path_mix.rgba[idx * 4u + 0u]) +
+                            path_mix.rgba[idx * 4u + 1u] +
+                            path_mix.rgba[idx * 4u + 2u];
+    }
+  }
+  path_mix_right_rgb /= static_cast<double>(H * (W - 11u));
+
+  bool ok = true;
+  for (const auto &rm : modes) {
+    const c::IntegratorConfig gdpt_cfg{.plugin_name = "gdpt",
+                                       .gdpt_reconstruct_mode = rm.mode,
+                                       .gdpt_reconstruct_iters = 120u};
+    const std::string tag =
+        std::string("gdpt_") + rm.name + " (" + std::string(suite_label) + ")";
+
+    // 1. Empty sky (transparent_background=true): right half x >= 8 must stay (0,0,0,0).
+    {
+      RenderedFrame f;
+      if (!run_render(engine, c_empty, make_settings(gdpt_cfg, W, H, kFull, true), kSpp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] c_empty render failed\n";
+        ok = false;
+      } else {
+        double left_rgb = 0.0;
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 0u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            const float a = f.rgba[idx * 4u + 3u];
+            if (x <= 4u) {
+              if (std::abs(a - 1.0f) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] empty left alpha=" << a << '\n';
+                sub_ok = false;
+                break;
+              }
+              left_rgb += r + g + bch;
+            } else if (x >= 8u) {
+              if (std::abs(a) > 1.0e-5f || std::abs(r) > 1.0e-6f ||
+                  std::abs(g) > 1.0e-6f || std::abs(bch) > 1.0e-6f) {
+                std::cerr << "FAIL [" << tag << "] empty right bleed at (" << x << ',' << y
+                          << ") rgba=(" << r << ',' << g << ',' << bch << ',' << a
+                          << ") expected (0,0,0,0)\n";
+                sub_ok = false;
+                break;
+              }
+            }
+          }
+        }
+        if (sub_ok && left_rgb <= 1.0e-2) {
+          std::cerr << "FAIL [" << tag << "] empty left_rgb=" << left_rgb << '\n';
+          sub_ok = false;
+        }
+        ok = sub_ok && ok;
+      }
+    }
+
+    // 2. Holdout right half (transparent_background=false): right x >= 9 must stay (0,0,0,0).
+    {
+      RenderedFrame f;
+      if (!run_render(engine, c_holdout, make_settings(gdpt_cfg, W, H, kFull, false),
+                      kSpp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] c_holdout render failed\n";
+        ok = false;
+      } else {
+        double left_rgb = 0.0;
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 0u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            const float a = f.rgba[idx * 4u + 3u];
+            if (x <= 4u) {
+              if (std::abs(a - 1.0f) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] holdout left alpha=" << a << '\n';
+                sub_ok = false;
+                break;
+              }
+              left_rgb += r + g + bch;
+            } else if (x >= 9u) {
+              if (std::abs(a) > 1.0e-5f || std::abs(r) > 1.0e-6f ||
+                  std::abs(g) > 1.0e-6f || std::abs(bch) > 1.0e-6f) {
+                std::cerr << "FAIL [" << tag << "] holdout right bleed at (" << x << ',' << y
+                          << ") rgba=(" << r << ',' << g << ',' << bch << ',' << a
+                          << ") expected (0,0,0,0)\n";
+                sub_ok = false;
+                break;
+              }
+            }
+          }
+        }
+        if (sub_ok && left_rgb <= 1.0e-2) {
+          std::cerr << "FAIL [" << tag << "] holdout left_rgb=" << left_rgb << '\n';
+          sub_ok = false;
+        }
+        ok = sub_ok && ok;
+      }
+    }
+
+    // 3. Partial alpha Mix(Diffuse, Transparent) (0 < A < 1): must keep pre-weighted RGB vs path.
+    {
+      RenderedFrame f;
+      if (!run_render(engine, c_mix, make_settings(gdpt_cfg, W, H, kFull, true), kSpp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] c_mix render failed\n";
+        ok = false;
+      } else {
+        double sum_a = 0.0;
+        double sum_rgb = 0.0;
+        std::size_t cnt = 0u;
+        for (std::uint32_t y = 0u; y < H; ++y) {
+          for (std::uint32_t x = 11u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            sum_rgb += static_cast<double>(f.rgba[idx * 4u + 0u]) +
+                       f.rgba[idx * 4u + 1u] +
+                       f.rgba[idx * 4u + 2u];
+            sum_a += f.rgba[idx * 4u + 3u];
+            ++cnt;
+          }
+        }
+        const double mean_a = sum_a / static_cast<double>(cnt);
+        const double mean_rgb = sum_rgb / static_cast<double>(cnt);
+        const double rel_diff =
+            std::abs(mean_rgb - path_mix_right_rgb) / std::max(path_mix_right_rgb, 1.0e-6);
+        if (std::abs(mean_a - 0.5) > 0.15 || !(path_mix_right_rgb > 0.05) || rel_diff > 0.15) {
+          std::cerr << "FAIL [" << tag << "] mix right mean_a=" << mean_a
+                    << " mean_rgb=" << mean_rgb << " path_rgb=" << path_mix_right_rgb
+                    << " rel_diff=" << rel_diff << '\n';
+          ok = false;
+        }
+      }
+    }
+
+    // 4. Emissive+Transparent (Alpha == 0 with real additive RGB): must preserve RGB != 0!
+    {
+      RenderedFrame f;
+      if (!run_render(engine, c_emissive_trans, make_settings(gdpt_cfg, W, H, kFull, true),
+                      kSpp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] c_emissive_trans render failed\n";
+        ok = false;
+      } else {
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 11u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float a = f.rgba[idx * 4u + 3u];
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            const float pr = path_et.rgba[idx * 4u + 0u];
+            const float pg = path_et.rgba[idx * 4u + 1u];
+            const float pb = path_et.rgba[idx * 4u + 2u];
+            if (std::abs(a) > 1.0e-4f || std::abs(r - 0.42f) > 2.0e-2f ||
+                std::abs(g - 0.24f) > 2.0e-2f || std::abs(bch - 0.12f) > 2.0e-2f ||
+                std::abs(r - pr) > 2.0e-2f || std::abs(g - pg) > 2.0e-2f ||
+                std::abs(bch - pb) > 2.0e-2f) {
+              std::cerr << "FAIL [" << tag << "] emissive_trans right (" << x << ',' << y
+                        << ") rgba=(" << r << ',' << g << ',' << bch << ',' << a
+                        << ") path_rgb=(" << pr << ',' << pg << ',' << pb << ")\n";
+              sub_ok = false;
+              break;
+            }
+          }
+        }
+        ok = sub_ok && ok;
+      }
+    }
+  }
+  if (ok) {
+    std::cout << "[PASS] GDPT Poisson transparent boundary suite: " << suite_label << '\n';
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1446,9 +1695,12 @@ int main(int argc, char **argv) {
   const auto c_holdout_indirect = engine.compile_scene(make_holdout_indirect_scene());
   const auto c_cam_hidden_diff = engine.compile_scene(make_camera_hidden_diffuse_scene());
   const auto c_cam_shield = engine.compile_scene(make_camera_segment_shield_scene());
+  const auto c_emissive_trans =
+      engine.compile_scene(make_emissive_transparent_right_half_scene());
   if (!c_empty.ok() || !c_trans.ok() || !c_mix.ok() ||
       !c_portal.ok() || !c_sec_only.ok() || !c_glass.ok() || !c_holdout.ok() ||
-      !c_holdout_indirect.ok() || !c_cam_hidden_diff.ok() || !c_cam_shield.ok()) {
+      !c_holdout_indirect.ok() || !c_cam_hidden_diff.ok() || !c_cam_shield.ok() ||
+      !c_emissive_trans.ok()) {
     std::cerr << "FAIL scene compilation failed\n";
     return 2;
   }
@@ -1511,6 +1763,15 @@ int main(int argc, char **argv) {
                               .restir_temporal_reuse = true});
   all_ok = verify_non_nee_reconnection_lobe_visibility(
                queued_engine, queued_lobe_cfgs, "wavefront_queued") &&
+           all_ok;
+
+  all_ok = verify_gdpt_poisson_transparent_boundary(
+               engine, *c_empty.scene, *c_holdout.scene, *c_mix.scene, *c_emissive_trans.scene,
+               "wavefront_staged") &&
+           all_ok;
+  all_ok = verify_gdpt_poisson_transparent_boundary(
+               queued_engine, *c_empty.scene, *c_holdout.scene, *c_mix.scene,
+               *c_emissive_trans.scene, "wavefront_queued") &&
            all_ok;
 
   if (!all_ok) {

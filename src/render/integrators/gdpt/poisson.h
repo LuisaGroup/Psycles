@@ -44,17 +44,18 @@ private:
 
   std::optional<Shader2D<
       Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
-      std::uint32_t, std::uint32_t, float, float, std::uint32_t>> _l2_rbsor_k;
+      Buffer<float>,
+      std::uint32_t, std::uint32_t, float, float, float, std::uint32_t>> _l2_rbsor_k;
 
   std::optional<Shader2D<
       Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
-      Buffer<float>, Buffer<float>, Buffer<float>,
-      std::uint32_t, std::uint32_t, float, float>> _l1_weights_k;
+      Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
+      std::uint32_t, std::uint32_t, float, float, float>> _l1_weights_k;
 
   std::optional<Shader2D<
       Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
-      Buffer<float>, Buffer<float>, Buffer<float>,
-      std::uint32_t, std::uint32_t, float, std::uint32_t>> _l1_rbsor_k;
+      Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
+      std::uint32_t, std::uint32_t, float, float, std::uint32_t>> _l1_rbsor_k;
 
   std::optional<Shader1D<
       Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,

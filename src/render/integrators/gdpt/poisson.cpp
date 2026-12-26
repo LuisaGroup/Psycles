@@ -56,39 +56,58 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
                           BufferFloat P_avg,
                           BufferFloat Gx_avg,
                           BufferFloat Gy_avg,
+                          BufferFloat accum_transparency,
                           UInt width,
                           UInt height,
                           Float alpha2,
                           Float omega,
+                          Float full_trans_thresh,
                           UInt parity) noexcept {
       set_block_size(bx, by);
       const UInt x = dispatch_x();
       const UInt y = dispatch_y();
+      // Empty exterior Omega^c: Alpha == 0 across all samples AND zero primal radiance.
+      // Partially transparent pixels and transparent pixels with real emitted/volume
+      // radiance stay inside the active Poisson domain; output RGB is never multiplied by Alpha.
+      const auto is_empty_bg = [&](UInt idx) noexcept -> Bool {
+        return (accum_transparency.read(idx) >= full_trans_thresh) &
+               bidir::is_black(gdpt_read_rgb3(P_avg, idx));
+      };
       $if((x < width) & (y < height) & (((x + y) & 1u) == parity)) {
         const UInt pix = y * width + x;
-        Float3 rhs = gdpt_read_rgb3(P_avg, pix) * alpha2;
-        Float diag = alpha2;
-        $if(x + 1u < width) {
-          rhs += gdpt_read_rgb3(I_buf, pix + 1u) - gdpt_read_rgb3(Gx_avg, pix);
-          diag += 1.0f;
+        $if(!is_empty_bg(pix)) {
+          Float3 rhs = gdpt_read_rgb3(P_avg, pix) * alpha2;
+          Float diag = alpha2;
+          $if(x + 1u < width) {
+            $if(!is_empty_bg(pix + 1u)) {
+              rhs += gdpt_read_rgb3(I_buf, pix + 1u) - gdpt_read_rgb3(Gx_avg, pix);
+              diag += 1.0f;
+            };
+          };
+          $if(x > 0u) {
+            $if(!is_empty_bg(pix - 1u)) {
+              rhs += gdpt_read_rgb3(I_buf, pix - 1u) + gdpt_read_rgb3(Gx_avg, pix - 1u);
+              diag += 1.0f;
+            };
+          };
+          $if(y + 1u < height) {
+            $if(!is_empty_bg(pix + width)) {
+              rhs += gdpt_read_rgb3(I_buf, pix + width) - gdpt_read_rgb3(Gy_avg, pix);
+              diag += 1.0f;
+            };
+          };
+          $if(y > 0u) {
+            $if(!is_empty_bg(pix - width)) {
+              rhs += gdpt_read_rgb3(I_buf, pix - width) + gdpt_read_rgb3(Gy_avg, pix - width);
+              diag += 1.0f;
+            };
+          };
+          const Float3 I_old = gdpt_read_rgb3(I_buf, pix);
+          const Float3 I_gs = rhs / max(diag, 1.0e-12f);
+          const Float3 I_new = (1.0f - omega) * I_old + omega * I_gs;
+          // Strictly unbiased L2: sanitize NaN/Inf only, do NOT clamp negative values.
+          gdpt_write_rgb3(I_buf, pix, select(I_old, I_new, bidir::is_finite3(I_new)));
         };
-        $if(x > 0u) {
-          rhs += gdpt_read_rgb3(I_buf, pix - 1u) + gdpt_read_rgb3(Gx_avg, pix - 1u);
-          diag += 1.0f;
-        };
-        $if(y + 1u < height) {
-          rhs += gdpt_read_rgb3(I_buf, pix + width) - gdpt_read_rgb3(Gy_avg, pix);
-          diag += 1.0f;
-        };
-        $if(y > 0u) {
-          rhs += gdpt_read_rgb3(I_buf, pix - width) + gdpt_read_rgb3(Gy_avg, pix - width);
-          diag += 1.0f;
-        };
-        const Float3 I_old = gdpt_read_rgb3(I_buf, pix);
-        const Float3 I_gs = rhs / max(diag, 1.0e-12f);
-        const Float3 I_new = (1.0f - omega) * I_old + omega * I_gs;
-        // Strictly unbiased L2: sanitize NaN/Inf only, do NOT clamp negative values.
-        gdpt_write_rgb3(I_buf, pix, select(I_old, I_new, bidir::is_finite3(I_new)));
       };
     };
     k.function()->set_name("gdpt_poisson_l2_rbsor");
@@ -103,31 +122,46 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
                           BufferFloat wp_buf,
                           BufferFloat wx_buf,
                           BufferFloat wy_buf,
+                          BufferFloat accum_transparency,
                           UInt width,
                           UInt height,
                           Float alpha,
-                          Float eps2) noexcept {
+                          Float eps2,
+                          Float full_trans_thresh) noexcept {
       set_block_size(bx, by);
       const UInt x = dispatch_x();
       const UInt y = dispatch_y();
+      const auto is_empty_bg = [&](UInt idx) noexcept -> Bool {
+        return (accum_transparency.read(idx) >= full_trans_thresh) &
+               bidir::is_black(gdpt_read_rgb3(P_avg, idx));
+      };
       $if((x < width) & (y < height)) {
         const UInt pix = y * width + x;
-        const Float3 I_c = gdpt_read_rgb3(I_buf, pix);
-        const Float3 dp = I_c - gdpt_read_rgb3(P_avg, pix);
-        wp_buf.write(pix, alpha * rsqrt(dot(dp, dp) + eps2));
-        $if(x + 1u < width) {
-          const Float3 dx = (gdpt_read_rgb3(I_buf, pix + 1u) - I_c) - gdpt_read_rgb3(Gx_avg, pix);
-          wx_buf.write(pix, rsqrt(dot(dx, dx) + eps2));
-        }
-        $else {
+        $if(is_empty_bg(pix)) {
+          wp_buf.write(pix, 0.0f);
           wx_buf.write(pix, 0.0f);
-        };
-        $if(y + 1u < height) {
-          const Float3 dy = (gdpt_read_rgb3(I_buf, pix + width) - I_c) - gdpt_read_rgb3(Gy_avg, pix);
-          wy_buf.write(pix, rsqrt(dot(dy, dy) + eps2));
+          wy_buf.write(pix, 0.0f);
         }
         $else {
-          wy_buf.write(pix, 0.0f);
+          const Float3 I_c = gdpt_read_rgb3(I_buf, pix);
+          const Float3 dp = I_c - gdpt_read_rgb3(P_avg, pix);
+          wp_buf.write(pix, alpha * rsqrt(dot(dp, dp) + eps2));
+          Float wx_val = 0.0f;
+          $if(x + 1u < width) {
+            $if(!is_empty_bg(pix + 1u)) {
+              const Float3 dx = (gdpt_read_rgb3(I_buf, pix + 1u) - I_c) - gdpt_read_rgb3(Gx_avg, pix);
+              wx_val = rsqrt(dot(dx, dx) + eps2);
+            };
+          };
+          wx_buf.write(pix, wx_val);
+          Float wy_val = 0.0f;
+          $if(y + 1u < height) {
+            $if(!is_empty_bg(pix + width)) {
+              const Float3 dy = (gdpt_read_rgb3(I_buf, pix + width) - I_c) - gdpt_read_rgb3(Gy_avg, pix);
+              wy_val = rsqrt(dot(dy, dy) + eps2);
+            };
+          };
+          wy_buf.write(pix, wy_val);
         };
       };
     };
@@ -143,42 +177,58 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
                           BufferFloat wp_buf,
                           BufferFloat wx_buf,
                           BufferFloat wy_buf,
+                          BufferFloat accum_transparency,
                           UInt width,
                           UInt height,
                           Float omega,
+                          Float full_trans_thresh,
                           UInt parity) noexcept {
       set_block_size(bx, by);
       const UInt x = dispatch_x();
       const UInt y = dispatch_y();
+      const auto is_empty_bg = [&](UInt idx) noexcept -> Bool {
+        return (accum_transparency.read(idx) >= full_trans_thresh) &
+               bidir::is_black(gdpt_read_rgb3(P_avg, idx));
+      };
       $if((x < width) & (y < height) & (((x + y) & 1u) == parity)) {
         const UInt pix = y * width + x;
-        const Float wp = wp_buf.read(pix);
-        Float3 rhs = gdpt_read_rgb3(P_avg, pix) * wp;
-        Float diag = wp;
-        $if(x + 1u < width) {
-          const Float w = wx_buf.read(pix);
-          rhs += w * (gdpt_read_rgb3(I_buf, pix + 1u) - gdpt_read_rgb3(Gx_avg, pix));
-          diag += w;
+        $if(!is_empty_bg(pix)) {
+          const Float wp = wp_buf.read(pix);
+          Float3 rhs = gdpt_read_rgb3(P_avg, pix) * wp;
+          Float diag = wp;
+          $if(x + 1u < width) {
+            $if(!is_empty_bg(pix + 1u)) {
+              const Float w = wx_buf.read(pix);
+              rhs += w * (gdpt_read_rgb3(I_buf, pix + 1u) - gdpt_read_rgb3(Gx_avg, pix));
+              diag += w;
+            };
+          };
+          $if(x > 0u) {
+            $if(!is_empty_bg(pix - 1u)) {
+              const Float w = wx_buf.read(pix - 1u);
+              rhs += w * (gdpt_read_rgb3(I_buf, pix - 1u) + gdpt_read_rgb3(Gx_avg, pix - 1u));
+              diag += w;
+            };
+          };
+          $if(y + 1u < height) {
+            $if(!is_empty_bg(pix + width)) {
+              const Float w = wy_buf.read(pix);
+              rhs += w * (gdpt_read_rgb3(I_buf, pix + width) - gdpt_read_rgb3(Gy_avg, pix));
+              diag += w;
+            };
+          };
+          $if(y > 0u) {
+            $if(!is_empty_bg(pix - width)) {
+              const Float w = wy_buf.read(pix - width);
+              rhs += w * (gdpt_read_rgb3(I_buf, pix - width) + gdpt_read_rgb3(Gy_avg, pix - width));
+              diag += w;
+            };
+          };
+          const Float3 I_old = gdpt_read_rgb3(I_buf, pix);
+          const Float3 I_gs = rhs / max(diag, 1.0e-12f);
+          const Float3 I_new = (1.0f - omega) * I_old + omega * I_gs;
+          gdpt_write_rgb3(I_buf, pix, select(I_old, I_new, bidir::is_finite3(I_new)));
         };
-        $if(x > 0u) {
-          const Float w = wx_buf.read(pix - 1u);
-          rhs += w * (gdpt_read_rgb3(I_buf, pix - 1u) + gdpt_read_rgb3(Gx_avg, pix - 1u));
-          diag += w;
-        };
-        $if(y + 1u < height) {
-          const Float w = wy_buf.read(pix);
-          rhs += w * (gdpt_read_rgb3(I_buf, pix + width) - gdpt_read_rgb3(Gy_avg, pix));
-          diag += w;
-        };
-        $if(y > 0u) {
-          const Float w = wy_buf.read(pix - width);
-          rhs += w * (gdpt_read_rgb3(I_buf, pix - width) + gdpt_read_rgb3(Gy_avg, pix - width));
-          diag += w;
-        };
-        const Float3 I_old = gdpt_read_rgb3(I_buf, pix);
-        const Float3 I_gs = rhs / max(diag, 1.0e-12f);
-        const Float3 I_new = (1.0f - omega) * I_old + omega * I_gs;
-        gdpt_write_rgb3(I_buf, pix, select(I_old, I_new, bidir::is_finite3(I_new)));
       };
     };
     k.function()->set_name("gdpt_poisson_l1_rbsor");
@@ -231,6 +281,9 @@ void GdptPoissonSolver::solve(Stream &stream,
 
   const bool run_poisson = (mode == kGdptReconL2) || (mode == kGdptReconL1);
   if (run_poisson) {
+    const float s_f = static_cast<float>(samples);
+    const float full_trans_thresh =
+        std::max(s_f - 1.0e-3f, s_f * (1.0f - 1.0e-5f));
     const float alpha = std::max(cfg.gdpt_alpha, 1.0e-3f);
     const float alpha2 = alpha * alpha;
     const float rho_j = 4.0f / (4.0f + alpha2);
@@ -242,10 +295,12 @@ void GdptPoissonSolver::solve(Stream &stream,
 
     for (std::uint32_t it = 0u; it < l2_iters; ++it) {
       stream << (*_l2_rbsor_k)(storage.image, storage.primal, storage.gx, storage.gy,
-                               width, height, alpha2, omega, 0u)
+                               accum_transparency, width, height, alpha2, omega,
+                               full_trans_thresh, 0u)
                     .dispatch(width, height);
       stream << (*_l2_rbsor_k)(storage.image, storage.primal, storage.gx, storage.gy,
-                               width, height, alpha2, omega, 1u)
+                               accum_transparency, width, height, alpha2, omega,
+                               full_trans_thresh, 1u)
                     .dispatch(width, height);
     }
 
@@ -258,16 +313,19 @@ void GdptPoissonSolver::solve(Stream &stream,
       for (std::uint32_t outer = 0u; outer < n_outer; ++outer) {
         stream << (*_l1_weights_k)(storage.image, storage.primal, storage.gx, storage.gy,
                                    storage.wp, storage.wx, storage.wy,
-                                   width, height, alpha, eps2)
+                                   accum_transparency, width, height, alpha, eps2,
+                                   full_trans_thresh)
                       .dispatch(width, height);
         for (std::uint32_t inner = 0u; inner < n_inner; ++inner) {
           stream << (*_l1_rbsor_k)(storage.image, storage.primal, storage.gx, storage.gy,
                                    storage.wp, storage.wx, storage.wy,
-                                   width, height, omega_l1, 0u)
+                                   accum_transparency, width, height, omega_l1,
+                                   full_trans_thresh, 0u)
                         .dispatch(width, height);
           stream << (*_l1_rbsor_k)(storage.image, storage.primal, storage.gx, storage.gy,
                                    storage.wp, storage.wx, storage.wy,
-                                   width, height, omega_l1, 1u)
+                                   accum_transparency, width, height, omega_l1,
+                                   full_trans_thresh, 1u)
                         .dispatch(width, height);
         }
       }
