@@ -7,12 +7,31 @@ Exit codes match lc_prof_common: 0 ok, 2 missing tool/exe, 3 failure.
 """
 from __future__ import annotations
 
-import argparse, json, math, os, platform, re, shutil, statistics, subprocess, sys
+import argparse, json, math, os, platform, re, shutil, sqlite3, statistics, subprocess, sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-LC_ROOT = Path(os.environ.get("PSYCLES_LUISA_DIR", REPO_ROOT / "third_party" / "LuisaCompute"))
+
+def luisa_checkout() -> Path:
+    if os.environ.get("PSYCLES_LUISA_DIR"):
+        return Path(os.environ["PSYCLES_LUISA_DIR"]).resolve()
+    # Use the same external checkout as the producer, including for --help.
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--build-dir", default="build")
+    args, _ = parser.parse_known_args()
+    cache = REPO_ROOT / args.build_dir / "CMakeCache.txt"
+    if cache.is_file():
+        for line in cache.read_text(encoding="utf-8").splitlines():
+            if line.startswith("PSYCLES_LUISA_DIR:") and line.partition("=")[2]:
+                return Path(line.partition("=")[2]).resolve()
+    for root in (REPO_ROOT / "third_party" / "LuisaCompute", REPO_ROOT / "LuisaCompute"):
+        if (root / "scripts/profiling/lc_prof_common.py").is_file():
+            return root.resolve()
+    raise SystemExit("Set PSYCLES_LUISA_DIR to a LuisaCompute checkout with scripts/profiling")
+
+
+LC_ROOT = luisa_checkout()
 LC_SCRIPTS = LC_ROOT / "scripts"
 LC_PROFILING = LC_SCRIPTS / "profiling"
 sys.path.insert(0, str(LC_PROFILING))
@@ -72,12 +91,18 @@ def parse_cmake_cache(build_dir: Path) -> Dict[str, str]:
 def check_cmake(build_dir: Path, require_cost: Optional[bool] = None) -> Dict[str, Any]:
     cache, present = parse_cmake_cache(build_dir), (Path(build_dir) / "CMakeCache.txt").is_file()
     cost_on = cache.get("PSYCLES_COST_MODEL_ENABLE", "").upper() in ("ON", "1", "TRUE", "YES")
-    checks = {k: cache.get(k) == v for k, v in EXPECTED_CMAKE.items()}
+    required = dict(EXPECTED_CMAKE)
+    if cache.get("LUISA_COMPUTE_ENABLE_VULKAN") == "OFF":
+        required.pop("LUISA_COMPUTE_ENABLE_VK_XIR_SPIRV")
+        required.pop("LUISA_COMPUTE_ENABLE_VK_AST_LLVM_SPIRV")
+    if cache.get("LUISA_COMPUTE_ENABLE_DX") == "OFF":
+        required.pop("LUISA_COMPUTE_ENABLE_DXIL_BUILDER")
+    checks = {k: cache.get(k) == v for k, v in required.items()}
     checks["cost_model_matches"] = present and (require_cost is None or cost_on == require_cost)
     if not present: print(f"warning: {build_dir}/CMakeCache.txt not found", file=sys.stderr)
     for key, ok in checks.items():
         if not ok: print(f"warning: CMake check {key} failed in {build_dir} (value={cache.get(key, 'missing')})", file=sys.stderr)
-    keys = list(EXPECTED_CMAKE) + ["PSYCLES_COST_MODEL_ENABLE", "CMAKE_BUILD_TYPE"]
+    keys = list(EXPECTED_CMAKE) + ["PSYCLES_COST_MODEL_ENABLE", "LUISA_COMPUTE_ENABLE_TRACY", "CMAKE_BUILD_TYPE"]
     return {"present": present, "flags": {k: cache.get(k) for k in keys}, "checks": checks, "cost_model_enabled": cost_on, "ok": all(checks.values())}
 
 def resolve_exe(build_dir: Path, target: str) -> Path:
@@ -379,7 +404,11 @@ def _ingest_bench_json(items: List[Dict[str, Any]], exe: Path, run_idx: int, rc:
 
 def cmd_bench(args: argparse.Namespace) -> int:
     run_dir, build_dir = prepare_run(args.run_dir), (REPO_ROOT / args.build_dir).resolve()
-    if check_cmake(build_dir, require_cost=False)["cost_model_enabled"]:
+    config = check_cmake(build_dir, require_cost=False)
+    if (config["flags"]["LUISA_COMPUTE_ENABLE_TRACY"] or "").upper() in ("1", "ON", "YES", "TRUE"):
+        print(f"error: {build_dir} has Tracy enabled; clean timings require OFF", file=sys.stderr)
+        return EXIT_FAILED
+    if config["cost_model_enabled"]:
         print(f"error: {build_dir} has PSYCLES_COST_MODEL_ENABLE=ON; clean timings require OFF", file=sys.stderr)
         return EXIT_FAILED
     backends = parse_backends(args.backends)
@@ -440,12 +469,91 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 # 4. capture
 def _fail(info: Dict[str, Any], res: common.CommandResult) -> Dict[str, Any]:
-    return {**info, "status": "failed", "exit_code": common.report_exit_code(res), "error": res.last_lines(10)}
+    return {**info, "status": "failed", "exit_code": common.report_exit_code(res) or EXIT_FAILED,
+            "error": res.last_lines(10)}
+
+
+CAPTURE_TOOLS = {"cuda": ("nsys", "ncu"), "vk": ("nsys", "ngfx", "renderdoc"),
+                 "dx": ("ngfx", "renderdoc", "pix")}
+
+
+def _cuda_capture(tool, tool_path, exe, args, slug, run_dir, env, bench_args):
+    """Use the test's DebugCaptureExt scope for one measured dispatch or render."""
+    reports = run_dir / "reports"
+    stem = run_dir / "captures" / f"{tool}_{slug}"
+    bench = reports / f"bench_{tool}_{slug}.json"
+    normalized = reports / f"{tool}_{slug}.json"
+    normalized.unlink(missing_ok=True)
+    # An earlier run in this directory must not satisfy a failed capture.
+    bench.unlink(missing_ok=True)
+    if tool == "nsys":
+        options = ["profile", "--trace=cuda,nvtx", "--capture-range=cudaProfilerApi",
+                   "--capture-range-end=stop", "--force-overwrite=true", "--output", str(stem)]
+        suffixes = (".nsys-rep",)
+    else:
+        options = ["--target-processes", "all", "--profile-from-start", "off",
+                   "--set", "detailed", "-c", "1", "-f", "-o", str(stem)]
+        suffixes = (".ncu-rep", ".ncu-repz")
+    paths = [Path(str(stem) + ext) for ext in suffixes]
+    for path in paths:
+        path.unlink(missing_ok=True)
+    cmd = [str(tool_path), *options, str(exe), *bench_args, "--profile-scope", "--json", str(bench)]
+    info = {"tool": tool, "command": cmd, "bench_json": str(bench), "status": "failed", "exit_code": EXIT_FAILED}
+    log = run_dir / "run.log"
+    res = common.run_logged(cmd, cwd=run_dir / "work", env=env, timeout=args.timeout, log_path=log)
+    capture = next((p for p in paths if p.is_file() and p.stat().st_size), None)
+    if not res.ok or not capture:
+        return _fail(info, res)
+    info["capture"] = str(capture)
+    data = common.load_json(bench)
+    rows = data.get("results", []) if isinstance(data, dict) else []
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+            or data.get("schema_version") != 2 or data.get("backend") != "cuda"
+            or rows[0].get("kernel") != args.kernel or not rows[0].get("verified")
+            or rows[0].get("correctness") != "PASS"):
+        return {**info, "error": "Expected exactly one verified benchmark matching --kernel"}
+    if tool == "nsys":
+        db = reports / f"nsys_{slug}.sqlite"
+        db.unlink(missing_ok=True)
+        export = common.run_logged([str(tool_path), "export", "--type", "sqlite", "--output", str(db),
+                                    "--force-overwrite=true", str(capture)], timeout=args.timeout, log_path=log)
+        if not export.ok or not db.is_file():
+            return _fail(info, export)
+        try:
+            report = common.parse_nsys_sqlite(db, kernel=args.kernel)
+        except (ValueError, RuntimeError, sqlite3.Error) as exc:
+            return {**info, "error": str(exc)}
+        if not report["kernel_count"]:
+            return {**info, "error": "No CUDA launches in the profiled range"}
+        # Generated CUDA symbols and OptiX entry points often omit the benchmark name.
+        # Keep all launches and identify the dominant symbol instead of the first clear.
+        if args.kernel.lower() not in report["kernel"].lower():
+            dominant = max(report["kernels"], key=lambda row: row["total_ms"])
+            report.update(kernel=dominant["name"], selected_kernel=dominant,
+                          selection="largest aggregate GPU time in scope")
+        report["nsys_report_path"] = str(capture)
+        info["kernel_launches"] = report["kernel_count"]
+    else:
+        raw = common.run_logged([str(tool_path), "--import", str(capture), "--page", "raw", "--csv"],
+                                timeout=args.timeout, log_path=log)
+        counters = common.parse_ncu_raw_csv(raw.output)
+        if not raw.ok or not counters:
+            return _fail(info, raw)
+        csv = write_text(reports / f"ncu_{slug}_raw.csv", raw.output)
+        report = common.normalize_ncu_report(counters, raw_csv_path=str(csv), ncu_report_path=str(capture))
+        report["selection"] = "first launch in scope"
+    info["measured_kernel"] = report["kernel"]
+    report.update(backend="cuda", requested_kernel=args.kernel)
+    common.write_json(normalized, report)
+    return {**info, "status": "ok", "exit_code": EXIT_OK}
+
 
 def _run_capture_tool(tool: str, tool_path: Path, exe: Path, args: argparse.Namespace, slug: str, run_dir: Path, env: Dict[str, str]) -> Dict[str, Any]:
     caps, reports, log, work = run_dir / "captures", run_dir / "reports", run_dir / "run.log", run_dir / "work"
     bench_args = [args.backend, "--benchmark", "--iterations", "1", "--warmup", "1", "--batch", "1", "--kernel", args.kernel]
     info: Dict[str, Any] = {"tool": tool}
+    if args.backend == "cuda":
+        return _cuda_capture(tool, tool_path, exe, args, slug, run_dir, env, bench_args)
     if tool == "ngfx":
         out_dir = common.ensure_dir(caps / f"ngfx_{slug}")
         env_vars = (["LUISA_VK_FRAME_BOUNDARY=1"] if args.backend == "vk" else []) + ["LUISA_PROFILE_MARKERS=1", "LUISA_CORO_SHADER_MAP=1"]
@@ -531,7 +639,10 @@ def cmd_capture(args: argparse.Namespace) -> int:
         return EXIT_TOOL_MISSING
     slug = common.safe_slug(f"{args.backend}_{args.kernel}")
     common.write_run_metadata(run_dir, args.backend, args.kernel, ["tools/diagnostics/profile_psycles_kernels.py"] + sys.argv[1:])
-    tools = (["nsys", "ngfx", "renderdoc"] if args.backend == "vk" else ["ngfx", "renderdoc", "pix"]) if args.tool == "all" else [args.tool]
+    if args.tool != "all" and args.tool not in CAPTURE_TOOLS[args.backend]:
+        print(f"error: {args.tool} does not support {args.backend} capture", file=sys.stderr)
+        return EXIT_FAILED
+    tools = CAPTURE_TOOLS[args.backend] if args.tool == "all" else [args.tool]
     env = {"LUISA_PROFILE_MARKERS": "1", "LUISA_CORO_SHADER_MAP": "1",
            "LUISA_SHADER_MANIFEST": str(common.ensure_dir(run_dir / "artifacts" / args.backend))}
     if args.backend == "vk":
@@ -557,6 +668,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
     if bot.returncode != EXIT_OK:
         print(f"warning: analyze_bottleneck.py exited {bot.returncode} (partial evidence tolerated)", file=sys.stderr)
     print(f"Bottleneck report: {run_dir / 'reports' / 'bottleneck.md'}")
+    if any(r["status"] == "failed" for r in results): return EXIT_FAILED
     if any(r["status"] == "ok" for r in results): return EXIT_OK
     return EXIT_TOOL_MISSING if results and all(r["status"] == "missing" for r in results) else EXIT_FAILED
 
@@ -714,11 +826,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--runs", type=int, default=3, help="independent processes per target (default: 3)")
     p.add_argument("--iterations", type=int, default=15, help="timed samples per process (default: 15)")
     p.add_argument("--warmup", type=int, default=3, help="warmup dispatches (default: 3)")
-    p = add_cmd("capture", "capture deep profiler traces for one kernel on dx or vk", cmd_capture, "build-cost")
-    p.add_argument("--backend", required=True, choices=["dx", "vk"], help="target backend")
+    p = add_cmd("capture", "capture a benchmark on CUDA, DX or Vulkan", cmd_capture, "build-cost")
+    p.add_argument("--backend", required=True, choices=list(CAPTURE_TOOLS), help="target backend")
     p.add_argument("--test", required=True, help="exact test target name or executable path")
     p.add_argument("--kernel", required=True, help="benchmark kernel name")
-    p.add_argument("--tool", default="all", choices=["ngfx", "renderdoc", "nsys", "pix", "all"], help="capture tool")
+    p.add_argument("--tool", default="all", choices=["ngfx", "renderdoc", "nsys", "ncu", "pix", "all"], help="capture tool")
     p = sub.add_parser("compare", help="variance-aware A/B comparison of two profiling run directories")
     p.add_argument("--baseline", required=True, help="baseline run directory")
     p.add_argument("--candidate", required=True, help="candidate run directory")
