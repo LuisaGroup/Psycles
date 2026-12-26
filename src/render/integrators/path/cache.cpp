@@ -36,7 +36,8 @@ public:
   CachedPath(const PathKernelConfig &path, const PathKernelExecutorConfig &execution,
              const scene::IntegratorConfig &config)
       : _scene{path.scene}, _projection{path.camera.projection},
-        _cache{path.scene, _projection, bidir::build_bidir_light_meta(*path.scene),
+        _cache{path.scene, _projection,
+               bidir::build_bidir_light_meta(*path.scene, path.background_sampling),
                config, execution},
         _trained{config.nrc_warmup_steps != 0u || config.nrc_train_steps_per_pass != 0u} {
     auto &device = _scene->device;

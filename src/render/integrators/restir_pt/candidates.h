@@ -12,6 +12,10 @@
 #include <memory>
 #include <optional>
 
+namespace psycles::render::detail {
+struct BackgroundSamplingDistribution;
+}
+
 namespace psycles::render::detail::restir_pt {
 
 using luisa::compute::Buffer;
@@ -21,7 +25,8 @@ using luisa::compute::Buffer;
 struct CandidateKernels {
   void compile(const std::shared_ptr<SceneData> &scene, scene::CameraProjection projection,
                bool is_cpu, bool has_non_lambertian,
-               const PathKernelExecutorConfig &execution);
+               const PathKernelExecutorConfig &execution,
+               std::shared_ptr<const BackgroundSamplingDistribution> background_sampling = {});
 
   std::optional<bidir::ResidencyProgram1D<
       Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, Buffer<ris::RestirInitWalkGpu>,

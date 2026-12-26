@@ -23,11 +23,13 @@ using namespace ris;
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 
-void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
-                               bool is_cpu, bool has_non_lambertian,
-                               const PathKernelExecutorConfig &execution) {
+void CandidateKernels::compile(
+    const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
+    bool is_cpu, bool has_non_lambertian,
+    const PathKernelExecutorConfig &execution,
+    std::shared_ptr<const BackgroundSamplingDistribution> background_sampling) {
   const ShaderOption opt{.enable_cache = execution.shader_option.enable_cache};
-  const auto light_meta = build_bidir_light_meta(*scene);
+  const auto light_meta = build_bidir_light_meta(*scene, std::move(background_sampling));
   const bool use_lt =
       (scene->light_tree_node_count > 0u) &&
       (scene->light_tree_emitter_count > 0u) &&
@@ -75,10 +77,11 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
       const Float u_l = restir_next_u(di_rng);
       const UInt raster = sensors::full_raster_pixel(params, pix);
       const Float2 u_2d = restir_r2_2d(params.seed, raster, pass_id, 0x2468ace0u);
-      auto li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d);
+      Float unif_ps = 0.0f;
+      auto li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d, &unif_ps);
       $if(li.valid & (li.pdf_solid > 0.0f)) {
         best_li = li;
-        best_unif_pdf_s = li.pdf_solid;
+        best_unif_pdf_s = unif_ps;
         best_q = 1.0f;
         di_wsum = 1.0f;
       };
@@ -93,8 +96,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
           const auto sel = lt_callables->surface_sample(u_l, sp, ns, 0.0f, !pure_diff_surface);
           li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
         } else {
-          li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d);
-          unif_ps = li.pdf_solid;
+          li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d, &unif_ps);
         }
         $if(li.valid & (li.pdf_solid > 0.0f)) {
           const Float ndl = dot(ns, li.wi);
@@ -254,6 +256,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
             UInt pass_id,
             Float tau_r) noexcept {
       const UInt pix = dispatch_x();
+      const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
       $if(pix < pixel_count) {
         const auto cr = cam_rays.read(pix);
         const auto hit = trace_hits.read(pix);
@@ -272,12 +275,14 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
             direct_emit.write(pix * 3u + 2u, c0.z);
           }
           $elif(hit.hit == 0u) {
-            $if(params.transparent_background != 0u) {
+            $if(!opaque_bg) {
               pass_transparency.write(pix, 1.0f);
             }
             $else {
               if (light_meta.has_background) {
-                const Float3 c0 = sanitize_radiance(bidir_eval_env_radiance(scene, light_meta, cr.dir));
+                const Float3 c0 = sanitize_radiance(bidir_eval_env_radiance(
+                    scene, light_meta, params, cr.origin, cr.dir,
+                    SurfaceHistory::camera(), BackgroundEvaluation::forward));
                 direct_emit.write(pix * 3u + 0u, c0.x);
                 direct_emit.write(pix * 3u + 1u, c0.y);
                 direct_emit.write(pix * 3u + 2u, c0.z);

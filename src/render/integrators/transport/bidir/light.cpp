@@ -7,11 +7,14 @@
 #include "../../../shaders/context/emission.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../schedule/coro/residency.h"
+#include "../../../world/lights/environment.h"
 #include "../direct/emission.h"
+#include "../events/environment_light.h"
 #include "../lighting/distribution.h"
 
 #include <psycles/compiler/svm/types.h>
 #include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
+#include <psycles/render/integrators/transport/lighting/background_sampling.h>
 #include <psycles/render/integrators/transport/lighting/limits.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/world/lights/distribution.h>
@@ -136,6 +139,30 @@ struct DistantConeParams {
 }
 
 
+template<typename EvalFn>
+[[nodiscard]] Float3 evaluate_domain_with_vt_retry(
+    const std::shared_ptr<SceneData> &scene,
+    PathShaderDomain domain,
+    EvalFn &&eval_fn) noexcept {
+  if (auto *res = current_coro_residency(); res != nullptr && res->stages.textures) {
+    const auto usage = domain_entry_usage(*scene, domain);
+    const bool may_use_vt =
+        usage.node_types_used[compiler::svm::NODE_TEX_IMAGE] ||
+        usage.node_types_used[compiler::svm::NODE_TEX_ENVIRONMENT];
+    if (may_use_vt) {
+      Float3 val = make_float3(0.0f);
+      $loop {
+        UInt vt_miss = vt_invalid_page;
+        val = max(eval_fn(&vt_miss), make_float3(0.0f));
+        $if(vt_miss == vt_invalid_page) { $break; };
+        scheduler::wait_texture(vt_miss);
+      };
+      return val;
+    }
+  }
+  return max(eval_fn(static_cast<UInt *>(nullptr)), make_float3(0.0f));
+}
+
 // Project an actual emitter sample into the same shader setup used by path
 // tracing. The shader supplies radiance, while the sampling strategy below
 // owns shape, normalization, PDF and MIS. Never bake a graph at a dummy point.
@@ -166,24 +193,10 @@ struct SampleEmission {
     task.ray_maximum = distance;
     task.rng_hash = params.seed;
     const auto component = make_light_emission_component(scene, scene->camera.projection, true, true);
-    if (auto *res = current_coro_residency(); res != nullptr && res->stages.textures) {
-      const auto light_usage =
-          domain_entry_usage(*scene, PathShaderDomain::light_emission);
-      const bool light_may_use_vt =
-          light_usage.node_types_used[compiler::svm::NODE_TEX_IMAGE] ||
-          light_usage.node_types_used[compiler::svm::NODE_TEX_ENVIRONMENT];
-      if (light_may_use_vt) {
-        Float3 val = make_float3(0.0f);
-        $loop {
-          UInt vt_miss = vt_invalid_page;
-          val = max(component->evaluate(task, params, &vt_miss), make_float3(0.0f));
-          $if(vt_miss == vt_invalid_page) { $break; };
-          scheduler::wait_texture(vt_miss);
-        };
-        return val;
-      }
-    }
-    return max(component->evaluate(task, params), make_float3(0.0f));
+    return evaluate_domain_with_vt_retry(
+        scene, PathShaderDomain::light_emission, [&](UInt *vt_miss) {
+          return component->evaluate(task, params, vt_miss);
+        });
   }
 
   template<typename Sample, typename Ray>
@@ -200,8 +213,9 @@ struct SampleEmission {
 
 BidirLightMeta build_bidir_light_meta(
     const SceneData &scene,
-    const Var<RenderKernelParameters> *) noexcept {
+    std::shared_ptr<const BackgroundSamplingDistribution> background_sampling) noexcept {
   BidirLightMeta meta{};
+  meta.background_sampling = std::move(background_sampling);
   if (scene.shader_runtime && (scene.emissive_triangle_count || scene.light_count)) {
     const auto mask = domain_shader_mask(scene, PathShaderDomain::light_emission);
     // With incomplete metadata the domain mask is empty. Keep the evaluator
@@ -227,9 +241,12 @@ BidirLightMeta build_bidir_light_meta(
       }
     }
   }
+  const bool zero_constant =
+      scene.environment_emission_is_constant && scene.environment_emission_is_zero;
   meta.has_background =
-      !scene.environment_emission_is_zero &&
-      (meta.background.x > 0.0f || meta.background.y > 0.0f ||
+      !zero_constant &&
+      (!scene.environment_emission_is_constant ||
+       meta.background.x > 0.0f || meta.background.y > 0.0f ||
        meta.background.z > 0.0f || scene.environment_in_light_distribution);
   // Conservative scene bounding sphere for infinite/distant lights.
   float radius = 20.0f;
@@ -410,22 +427,46 @@ Var<BidirLightLeSample> bidir_light_sample_le(
     // 3. Environment / background
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::environment)) {
       if (meta.has_background) {
-        const Float3 wi = sample_uniform_sphere(u_dir);
-        const Float3 dir = -wi;
-        Float3 s_tan = make_float3(1.0f, 0.0f, 0.0f);
-        Float3 t_tan = make_float3(0.0f, 1.0f, 0.0f);
-        build_onb(wi, s_tan, t_tan);
-        const Float2 disk = sample_uniform_disk_concentric(u_pos) * meta.scene_radius;
-        out.origin = meta.scene_center + s_tan * disk.x + t_tan * disk.y + wi * meta.scene_radius;
-        out.dir = dir;
-        out.ng = dir;
-        out.Le = max(make_float3(meta.background.x, meta.background.y, meta.background.z), make_float3(0.0f));
-        out.pdf_pos = 1.0f / meta.world_area;
-        out.pdf_dir = sel_pdf * kInv4Pi;
-        out.light_dist_idx = sel.emitter_id;
-        out.is_delta = false;
-        out.is_infinite = true;
-        out.valid = !is_black(out.Le);
+        Float3 wi = make_float3(0.0f, 0.0f, 1.0f);
+        Float cond_pdf = 0.0f;
+        if (meta.background_sampling != nullptr) {
+          const auto &dist = *meta.background_sampling;
+          const auto sampled =
+              scene->background_equal_area_frame
+                  ? lighting::background::sample_equal_area(
+                        dist.conditional, dist.marginal, scene->background_map_width,
+                        *scene->background_equal_area_frame, u_dir)
+                  : lighting::background::sample(
+                        dist.conditional, dist.marginal,
+                        scene->background_map_width, scene->background_map_height,
+                        scene->background_map_weight, scene->background_guided_sun_weight,
+                        params.background_guided_sun_axis,
+                        scene->background_guided_sun_radius, u_dir);
+          wi = safe_normalize(sampled.direction, make_float3(0.0f, 0.0f, 1.0f));
+          cond_pdf = sampled.pdf;
+        } else {
+          wi = sample_uniform_sphere(u_dir);
+          cond_pdf = kInv4Pi;
+        }
+        $if(cond_pdf > 0.0f) {
+          const Float3 dir = -wi;
+          Float3 s_tan = make_float3(1.0f, 0.0f, 0.0f);
+          Float3 t_tan = make_float3(0.0f, 1.0f, 0.0f);
+          build_onb(wi, s_tan, t_tan);
+          const Float2 disk = sample_uniform_disk_concentric(u_pos) * meta.scene_radius;
+          out.origin = meta.scene_center + s_tan * disk.x + t_tan * disk.y + wi * meta.scene_radius;
+          out.dir = dir;
+          out.ng = dir;
+          out.Le = bidir_eval_env_radiance(
+              scene, meta, params, out.origin, wi,
+              SurfaceHistory::emitter(), BackgroundEvaluation::light);
+          out.pdf_pos = 1.0f / meta.world_area;
+          out.pdf_dir = sel_pdf * cond_pdf;
+          out.light_dist_idx = sel.emitter_id;
+          out.is_delta = false;
+          out.is_infinite = true;
+          out.valid = !is_black(out.Le) & (out.pdf_dir > 0.0f);
+        };
       }
     };
   };
@@ -597,20 +638,40 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     }
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::environment)) {
       if (meta.has_background) {
-        const Float3 wi = sample_uniform_sphere(u_2d);
-        out.wi = wi;
-        out.light_p = ref_p + wi * (meta.scene_radius * 2.0f);
-        out.light_ng = -wi;
-        out.Le = max(make_float3(meta.background.x, meta.background.y, meta.background.z), make_float3(0.0f));
-        out.dist = kInfDist;
-        out.pdf_solid = sel_pdf * kInv4Pi;
-        out.pdf_pos = 1.0f / meta.world_area;
-        out.pdf_dir = sel_pdf * kInv4Pi;
-        unif_pdf_solid = std::max(meta.light_selection_pdf, 0.0f) * kInv4Pi;
-        out.light_dist_idx = sel.emitter_id;
-        out.is_delta = false;
-        out.is_infinite = true;
-        out.valid = !is_black(out.Le);
+        Float3 wi = make_float3(0.0f, 0.0f, 1.0f);
+        Float cond_pdf = 0.0f;
+        if (meta.background_sampling != nullptr) {
+          const auto env = make_environment_light_component();
+          const auto prop = env->from_position(
+              scene, *meta.background_sampling, ref_p, u_2d, 1.0f, params);
+          wi = safe_normalize(prop.direction, make_float3(0.0f, 0.0f, 1.0f));
+          cond_pdf = select(0.0f, prop.pdf, prop.valid);
+        } else {
+          wi = sample_uniform_sphere(u_2d);
+          cond_pdf = kInv4Pi;
+        }
+        $if(cond_pdf > 0.0f) {
+          const Float base_sel = std::max(meta.light_selection_pdf, 0.0f);
+          out.wi = wi;
+          out.light_p = ref_p + wi * (meta.scene_radius * 2.0f);
+          out.light_ng = -wi;
+          out.Le = bidir_eval_env_radiance(
+              scene, meta, params, ref_p, wi,
+              SurfaceHistory::emitter(), BackgroundEvaluation::light);
+          out.dist = kInfDist;
+          out.pdf_solid = sel_pdf * cond_pdf;
+          out.pdf_pos = 1.0f / meta.world_area;
+          out.pdf_dir = sel_pdf * cond_pdf;
+          // Canonical position-independent MIS measure for ReSTIR spatial shifts
+          // matches bidir_env_pdf_dir_infinite when portals make NEE position-dependent.
+          unif_pdf_solid = (scene->background_portal_weight > 0.0f)
+                               ? bidir_env_pdf_dir_infinite(scene, meta, params, wi, base_sel)
+                               : (base_sel * cond_pdf);
+          out.light_dist_idx = sel.emitter_id;
+          out.is_delta = false;
+          out.is_infinite = true;
+          out.valid = !is_black(out.Le) & (out.pdf_solid > 0.0f);
+        };
       }
     };
   };
@@ -627,17 +688,74 @@ Var<BidirLightLiSample> bidir_light_sample_li(
     const Var<RenderKernelParameters> &params,
     Float3 ref_p,
     Float u_light,
-    Float2 u_2d) noexcept {
+    Float2 u_2d,
+    Float *out_unif_pdf_solid) noexcept {
   Float unif_pdf_solid = 0.0f;
   const auto sel = sample_light_dist(scene, u_light);
-  return bidir_light_sample_li_selected(scene, meta, params, ref_p, sel, u_2d, unif_pdf_solid);
+  auto res = bidir_light_sample_li_selected(
+      scene, meta, params, ref_p, sel, u_2d, unif_pdf_solid);
+  if (out_unif_pdf_solid != nullptr) {
+    *out_unif_pdf_solid = unif_pdf_solid;
+  }
+  return res;
+}
+
+Float bidir_env_pdf_dir(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ref_p,
+    Float3 ray_dir,
+    Float selection_pdf) noexcept {
+  if (meta.has_env_in_dist == 0u) {
+    return Float{0.0f};
+  }
+  const Float3 dir = safe_normalize(ray_dir, make_float3(0.0f, 0.0f, 1.0f));
+  if (meta.background_sampling != nullptr) {
+    const auto env = make_environment_light_component();
+    return env->from_direction(
+        scene, *meta.background_sampling, ref_p, dir, selection_pdf, params);
+  }
+  return selection_pdf * kInv4Pi;
+}
+
+Float bidir_env_pdf_dir_infinite(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ray_dir,
+    Float selection_pdf) noexcept {
+  if (meta.has_env_in_dist == 0u) {
+    return Float{0.0f};
+  }
+  const Float3 dir = safe_normalize(ray_dir, make_float3(0.0f, 0.0f, 1.0f));
+  if (meta.background_sampling != nullptr) {
+    const auto &dist = *meta.background_sampling;
+    if (scene->background_equal_area_frame) {
+      return selection_pdf * lighting::background::equal_area_pdf(
+                                 dist.conditional, dist.marginal,
+                                 scene->background_map_width,
+                                 *scene->background_equal_area_frame, dir);
+    }
+    return selection_pdf * lighting::background::pdf(
+                               dist.conditional, dist.marginal,
+                               scene->background_map_width,
+                               scene->background_map_height,
+                               scene->background_map_weight,
+                               scene->background_guided_sun_weight,
+                               params.background_guided_sun_axis,
+                               scene->background_guided_sun_radius, dir);
+  }
+  return selection_pdf * kInv4Pi;
 }
 
 Var<BidirLightPdfPair> bidir_light_pdf_le(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     const Var<BidirVertexGpu> &v_light,
-    Float3 dir_out) noexcept {
+    Float3 dir_out,
+    const Float3 *ref_p) noexcept {
   Var<BidirLightPdfPair> out{};
   out.pdf_pos = 0.0f;
   out.pdf_dir = 0.0f;
@@ -677,9 +795,11 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
       out.pdf_dir = std::max(meta.light_selection_pdf, 0.0f);
     }
     $else {
-      out.pdf_dir = (meta.has_env_in_dist != 0u)
-                        ? (std::max(meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                        : 0.0f;
+      const Float3 sky_dir = -dir_out;
+      const Float sel_pdf = std::max(meta.light_selection_pdf, 0.0f);
+      out.pdf_dir = (ref_p != nullptr)
+                        ? bidir_env_pdf_dir(scene, meta, params, *ref_p, sky_dir, sel_pdf)
+                        : bidir_env_pdf_dir_infinite(scene, meta, params, sky_dir, sel_pdf);
     };
   }
   $elif(is_delta) {
@@ -716,23 +836,61 @@ Float3 bidir_eval_area_emission(
 }
 
 Float3 bidir_eval_env_radiance(
-    const std::shared_ptr<SceneData> &,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
-    Float3) noexcept {
+    const Var<RenderKernelParameters> &params,
+    Float3 origin,
+    Float3 ray_dir,
+    SurfaceHistory history,
+    BackgroundEvaluation evaluation) noexcept {
   if (!meta.has_background) {
     return make_float3(0.0f);
   }
-  return max(make_float3(meta.background.x, meta.background.y, meta.background.z), make_float3(0.0f));
+  const bool forward = evaluation == BackgroundEvaluation::forward;
+  if (forward && (scene->world_visibility_mask & scene::all_ray_visibility) == 0u) {
+    return make_float3(0.0f);
+  }
+  Bool world_visible = true;
+  if (forward &&
+      (scene->world_visibility_mask & scene::all_ray_visibility) !=
+          scene::all_ray_visibility) {
+    world_visible =
+        (UInt{scene->world_visibility_mask} & history.traversal_visibility()) != 0u;
+  }
+  if (scene->environment_emission_is_constant) {
+    const Float3 constant_em =
+        max(constant_environment_emission(*scene, params.background), make_float3(0.0f));
+    return select(make_float3(0.0f), constant_em, world_visible);
+  }
+
+  auto state = history.shader_state();
+  if (forward) {
+    state.flag |= path_flag::emission;
+  } else {
+    state.visibility = 0u;
+    state.flag = UInt{path_flag::emission};
+  }
+  const Float3 dir = safe_normalize(ray_dir, make_float3(0.0f, 0.0f, 1.0f));
+  const UInt lcg_state = params.seed ^ 0xb4bc3953u;
+  Float3 radiance = make_float3(0.0f);
+  $if(world_visible) {
+    radiance = evaluate_domain_with_vt_retry(
+        scene, PathShaderDomain::background, [&](UInt *vt_miss) {
+          return evaluate_environment_emission(
+              scene, params, origin, dir, 0.0f, 0.5f, state,
+              lcg_state, evaluation, vt_miss);
+        });
+  };
+  return radiance;
 }
 
-Float3 bidir_eval_vertex_emission(
+Float3 bidir_eval_finite_vertex_emission(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     UInt prim_id,
     UInt shader_id,
     Float3 ng,
     Float3 dir_out,
-    Bool is_infinite,
     Bool two_sided) noexcept {
   Float3 Le = make_float3(0.0f);
   const Bool is_analytic = (prim_id != kInvalidId) & ((prim_id & kAnalyticLightTag) != 0u);
@@ -763,11 +921,33 @@ Float3 bidir_eval_vertex_emission(
       };
     }
   }
-  $elif(is_infinite) {
-    Le = bidir_eval_env_radiance(scene, meta, -dir_out);
-  }
   $elif(shader_id != kInvalidId) {
     Le = bidir_eval_area_emission(scene, meta, shader_id, ng, dir_out, two_sided);
+  };
+  return Le;
+}
+
+Float3 bidir_eval_vertex_emission(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    UInt prim_id,
+    UInt shader_id,
+    Float3 ref_origin,
+    Float3 ng,
+    Float3 dir_out,
+    Bool is_infinite,
+    Bool two_sided) noexcept {
+  const Bool is_analytic = (prim_id != kInvalidId) & ((prim_id & kAnalyticLightTag) != 0u);
+  Float3 Le = make_float3(0.0f);
+  $if(is_infinite & !is_analytic) {
+    Le = bidir_eval_env_radiance(
+        scene, meta, params, ref_origin, -dir_out,
+        SurfaceHistory::emitter(), BackgroundEvaluation::light);
+  }
+  $else {
+    Le = bidir_eval_finite_vertex_emission(
+        scene, meta, prim_id, shader_id, ng, dir_out, two_sided);
   };
   return Le;
 }

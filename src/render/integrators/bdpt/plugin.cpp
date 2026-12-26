@@ -57,7 +57,7 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
-        _light_meta{build_bidir_light_meta(*config.scene)},
+        _light_meta{build_bidir_light_meta(*config.scene, config.background_sampling)},
         _execution{select_execution(_scene->device, exec_cfg.scheduler)} {
     _clear_values.compile(_scene->device, _enable_cache);
     if (_execution != bdpt::Execution::scalar) {
@@ -504,8 +504,8 @@ private:
               Float mis_w = 1.0f;
               if (!debug_mode) {
                 const auto pt_minus = camera[t - 2u];
-                const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, pt, pt_minus);
-                const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, pt, pt_minus);
+                const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_minus);
+                const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus);
                 Var<BidirVertexGpu> dummy_end{};
                 mis_w = connection_weight(
                     light_meta, light, camera, dummy_end, 0u, t,

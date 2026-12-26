@@ -48,7 +48,9 @@ inline Float3 veach_trace_direct_sample(
     $elif(!!hit0->miss()) {
       if (light_meta.has_background) {
         $if(opaque_bg) {
-          L += sanitize_radiance(bidir_eval_env_radiance(scene, light_meta, ray_d));
+          L += sanitize_radiance(bidir_eval_env_radiance(
+              scene, light_meta, params, ray_o, ray_d, camera_history,
+              BackgroundEvaluation::forward));
         };
       }
     }
@@ -168,10 +170,14 @@ inline Float3 veach_trace_direct_sample(
           };
           if (light_meta.has_background) {
             $if(opaque_bg | !bounce_history.transparent_background()) {
-              const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, next_d);
+              const Float3 env_L = bidir_eval_env_radiance(
+                  scene, light_meta, params, next_o, next_d, bounce_history,
+                  BackgroundEvaluation::forward);
               Float mis_w = 1.0f;
               $if(!next_is_delta & (light_meta.has_env_in_dist != 0u)) {
-                const Float l_pdf = std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi;
+                const Float l_pdf = bidir_env_pdf_dir(
+                    scene, light_meta, params, next_o, next_d,
+                    std::max(light_meta.light_selection_pdf, 0.0f));
                 mis_w = next_pdf / max(next_pdf + l_pdf, 1.0e-12f);
               };
               L += sanitize_radiance(next_beta * env_L * mis_w);

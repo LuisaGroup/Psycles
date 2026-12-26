@@ -4,6 +4,7 @@
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/endpoints.h"
 #include "state.h"
+#include "../../schedule/coro/residency.h"
 #include "../transport/bidir/step.h"
 
 namespace psycles::render::detail::mmlt {
@@ -213,6 +214,7 @@ struct Walk {
 
       const Float3 ray_o = ws.ray_o;
       const Float3 ray_d = ws.ray_d;
+      const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
       Var<BidirVertexGpu> prev = verts.read((cur_idx - 1u) * num_lanes + lane);
       const SubpathEdge edge{is_cam ? physical_radiance : adjoint_importance,
           is_cam ? (cam.is_ortho != 0u) : has_flag(prev, kFlagInfiniteLight),
@@ -239,7 +241,7 @@ struct Walk {
       BidirSurfaceContext surf_ctx{scene, params, proj};
       const Bool allow_env =
           Bool{is_cam && light_meta.has_background} &
-          ((params.transparent_background == 0u) | !SurfaceHistory{ws.history}.transparent_background());
+          (opaque_bg | !SurfaceHistory{ws.history}.transparent_background());
       $if(handled | (hit.hit != 0u) | dist_hit.valid | allow_env) {
         edge.complete(StridedVertices{verts, lane, num_lanes}, {scene, surf_ctx, params}, distance);
       };
@@ -253,8 +255,8 @@ struct Walk {
             }
             $else {
               if (light_meta.has_background) {
-                $if((params.transparent_background == 0u) | !SurfaceHistory{ws.history}.transparent_background()) {
-                  const auto venv = edge.environment(scene, light_meta);
+                $if(opaque_bg | !SurfaceHistory{ws.history}.transparent_background()) {
+                  const auto venv = edge.environment(scene, light_meta, params);
                   verts.write(cur_idx * num_lanes + lane, venv);
                   counts.write(lane, cur_idx + 1u);
                 };
@@ -267,6 +269,11 @@ struct Walk {
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, ws.max_verts,
                       [&] { return samplers::draw_zyx(next_rand); });
+          if (!is_cam) {
+            adjust_infinite_light_first_hit(
+                scene, light_meta, params, cur_idx, prev, ray_d, step.vertex,
+                [&](const auto &v0_adj) { verts.write(lane, v0_adj); });
+          }
 
           verts.write(cur_idx * num_lanes + lane, step.vertex);
           counts.write(lane, cur_idx + 1u);

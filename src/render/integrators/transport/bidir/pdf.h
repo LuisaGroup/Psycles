@@ -52,15 +52,25 @@ namespace psycles::render::detail::bidir {
 [[nodiscard]] inline Float bidir_eval_light_pdf_dir_area(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &light_meta,
+    const Var<RenderKernelParameters> &params,
     const Var<BidirVertexGpu> &v_light,
     const Var<BidirVertexGpu> &target) noexcept {
   Float pdf_area = 0.0f;
   const shift::Edge edge{v_light.p, target.p};
   $if(edge.distance_squared > 1.0e-12f) {
     const Float3 dir = edge.direction();
-    const auto lp = bidir_light_pdf_le(scene, light_meta, v_light, dir);
+    const auto lp = bidir_light_pdf_le(scene, light_meta, params, v_light, dir, nullptr);
     $if(has_flag(v_light, kFlagInfiniteLight)) {
       pdf_area = lp.pdf_pos * abs(dot(target.ng, dir));
+      if (scene->background_portal_weight > 0.0f && light_meta.has_env_in_dist != 0u) {
+        const Bool is_env = (v_light.prim_id == kInvalidId) & !has_flag(v_light, kFlagDelta);
+        $if(is_env) {
+          const Float p_pos = bidir_env_pdf_dir(
+              scene, light_meta, params, target.p, -dir,
+              std::max(light_meta.light_selection_pdf, 0.0f));
+          pdf_area = select(0.0f, pdf_area * (lp.pdf_dir / max(p_pos, 1.0e-20f)), p_pos > 0.0f);
+        };
+      }
     }
     $else {
       pdf_area = bidir_convert_pdf(lp.pdf_dir, v_light, target);
@@ -72,6 +82,7 @@ namespace psycles::render::detail::bidir {
 [[nodiscard]] inline Float bidir_eval_light_origin_pdf(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &light_meta,
+    const Var<RenderKernelParameters> &params,
     const Var<BidirVertexGpu> &v_light,
     const Var<BidirVertexGpu> &prev_on_cam) noexcept {
   Float3 dir = -prev_on_cam.wo;
@@ -79,7 +90,8 @@ namespace psycles::render::detail::bidir {
   $if(edge.distance_squared > 1.0e-12f) {
     dir = edge.direction();
   };
-  const auto lp = bidir_light_pdf_le(scene, light_meta, v_light, dir);
+  const auto lp = bidir_light_pdf_le(
+      scene, light_meta, params, v_light, dir, &prev_on_cam.p);
   return select(lp.pdf_pos, lp.pdf_dir, has_flag(v_light, kFlagInfiniteLight));
 }
 

@@ -191,7 +191,7 @@ inline void propose_bidir(
     const UInt &chains, const UInt &max_verts, const UInt &tid,
     PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   const UInt active_n = min(mut_counts.read(0u), chains);
-  $if(tid < active_n) {
+  $if(scheduler::pin_coro_predicate(tid < active_n)) {
     const UInt c = mut_queues.read(tid);
     BidirSurfaceContext surf_ctx{scene, params, proj};
     samplers::pcg::Stream rng{};

@@ -6,6 +6,7 @@
 #include "../transport/bidir/traversal.h"
 #include "../transport/bidir/walk.h"
 #include "path.h"
+#include "../../schedule/coro/residency.h"
 #include "../../schedule/coro/subpath_walk.h"
 
 namespace psycles::render::detail::bidir {
@@ -51,6 +52,7 @@ struct VeachFullSplitCache {
 [[nodiscard]] inline Float3 veach_eval_full_C_from_cache(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &light_meta,
+    const Var<RenderKernelParameters> &params,
     const BufferVar<VeachVertexGpu> &verts,
     UInt base,
     UInt len,
@@ -148,22 +150,19 @@ struct VeachFullSplitCache {
           const auto v1 = verts.read(base + 1u);
           const Float3 w_1_0 = veach_dir_between(v1, v0);
           const Float d2 = veach_dist2_between(v1, v0);
-          const auto lp = bidir_light_pdf_le(scene, light_meta, veach_to_bidir_light(v0), -w_1_0);
+          const auto lp = bidir_light_pdf_le(
+              scene, light_meta, params, veach_to_bidir_light(v0), -w_1_0, &v1.p);
           Float3 Le_over_pdf = make_float3(0.0f);
           Bool l_ok = false;
           $if(veach_is_infinite(v0)) {
             $if(lp.pdf_dir > 1.0e-12f) {
-              Le_over_pdf = bidir_eval_vertex_emission(
-                  scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, -w_1_0,
-                  Bool{true}, Bool{false}) / lp.pdf_dir;
+              Le_over_pdf = cache.Le_s0 / lp.pdf_dir;
               l_ok = !is_black(Le_over_pdf);
             };
           }
           $elif(veach_is_delta(v0)) {
             $if((lp.pdf_pos > 1.0e-12f) & (d2 > 1.0e-12f)) {
-              Le_over_pdf = bidir_eval_vertex_emission(
-                  scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, -w_1_0,
-                  Bool{false}, Bool{false}) / (d2 * lp.pdf_pos);
+              Le_over_pdf = cache.Le_s0 / (d2 * lp.pdf_pos);
               l_ok = !is_black(Le_over_pdf);
             };
           }
@@ -173,9 +172,7 @@ struct VeachFullSplitCache {
             $if((cos0 > 1.0e-8f) & (d2 > 1.0e-12f) & (lp.pdf_pos > 1.0e-18f)) {
               const Float pdf_solid = shift::solid_angle_pdf(lp.pdf_pos, cos0, d2);
               $if(pdf_solid > 1.0e-12f) {
-                Le_over_pdf = bidir_eval_vertex_emission(
-                    scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, -w_1_0,
-                    Bool{false}, veach_has_flag(v0, kFlagTwoSidedLight)) / pdf_solid;
+                Le_over_pdf = cache.Le_s0 / pdf_solid;
                 l_ok = !is_black(Le_over_pdf);
               };
             };
@@ -231,43 +228,36 @@ struct VeachFullSplitCache {
     VeachFullSplitCache cache{};
     cache.v0_emissive = veach_has_flag(verts.read(base + 0u), kFlagEmissive);
     const auto vcam = verts.read(base + len - 1u);
-    cache.cam_ok = bidir_camera_pdf_we_dir(cam, veach_dir_between(vcam, verts.read(base + len - 2u))) > 0.0f;
+    cache.cam_ok = veach_camera_edge_valid(cam, vcam, verts.read(base + len - 2u));
 
     {
       const auto v0 = verts.read(base + 0u);
-      const Float3 w0 = veach_dir_between(v0, verts.read(base + 1u));
+      const auto v1_0 = verts.read(base + 1u);
+      const Float3 w0 = veach_dir_between(v0, v1_0);
       cache.Le_s0 = bidir_eval_vertex_emission(
-          scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-          veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
+          scene, light_meta, params, v0.prim_id, v0.light_dist_idx,
+          v1_0.p, v0.ng, w0, veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
 
       cache.beta_L_base = make_float3(1.0f);
       cache.ok_l_base = true;
-      const auto lp = bidir_light_pdf_le(scene, light_meta, veach_to_bidir_light(v0), w0);
+      const auto lp = bidir_light_pdf_le(
+          scene, light_meta, params, veach_to_bidir_light(v0), w0, nullptr);
       $if((lp.pdf_pos <= 1.0e-18f) | (lp.pdf_dir <= 1.0e-18f)) {
         cache.ok_l_base = false;
       }
       $else {
         $if(veach_is_infinite(v0)) {
-          const Float3 Le = bidir_eval_vertex_emission(
-              scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-              Bool{true}, Bool{false});
-          cache.beta_L_base = Le / (lp.pdf_pos * lp.pdf_dir);
+          cache.beta_L_base = cache.Le_s0 / (lp.pdf_pos * lp.pdf_dir);
         }
         $elif(veach_is_delta(v0)) {
-          const Float3 Le = bidir_eval_vertex_emission(
-              scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-              Bool{false}, Bool{false});
-          cache.beta_L_base = Le / (lp.pdf_pos * lp.pdf_dir);
+          cache.beta_L_base = cache.Le_s0 / (lp.pdf_pos * lp.pdf_dir);
         }
         $else {
           const Float cos0 = select(max(0.0f, dot(v0.ng, w0)), abs(dot(v0.ng, w0)),
                                     veach_has_flag(v0, kFlagTwoSidedLight));
           $if(cos0 <= 1.0e-8f) { cache.ok_l_base = false; }
           $else {
-            const Float3 Le = bidir_eval_vertex_emission(
-                scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-                Bool{false}, veach_has_flag(v0, kFlagTwoSidedLight));
-            cache.beta_L_base = Le * (cos0 / (lp.pdf_pos * lp.pdf_dir));
+            cache.beta_L_base = cache.Le_s0 * (cos0 / (lp.pdf_pos * lp.pdf_dir));
           };
         };
         cache.beta_L_base = sanitize_radiance(cache.beta_L_base);
@@ -407,7 +397,7 @@ struct VeachFullSplitCache {
       $if(veach_bidir_split_allowed_full(len, sp)) {
         Bool pdf_pos = false;
         const Float3 C_s = veach_eval_full_C_from_cache(
-            scene, light_meta, verts, base, len, sp, cache, pdf_pos);
+            scene, light_meta, params, verts, base, len, sp, cache, pdf_pos);
         $if(pdf_pos) {
           const Float lum_s = luminance(C_s);
           $if((lum_s > 1.0e-30f) & !isnan(lum_s) & !isinf(lum_s)) {
@@ -460,7 +450,7 @@ inline Float veach_mutate_bidir_full(
   const UInt max_len = min(max_verts, UInt{kVeachMaxVerts});
   const UInt eff_min_len = max(min_len, UInt{2u});
   const UInt cur_len = cur_hdr.len;
-  $if((max_len >= eff_min_len) & (cur_len >= eff_min_len)) {
+  $if(scheduler::pin_coro_predicate((max_len >= eff_min_len) & (cur_len >= eff_min_len))) {
     const UInt len_cnt = max_len - eff_min_len + 1u;
     const UInt new_len = eff_min_len + min(cast<luisa::uint>(rng.next_float() * cast<float>(len_cnt)), len_cnt - 1u);
     const UInt s_add = select(

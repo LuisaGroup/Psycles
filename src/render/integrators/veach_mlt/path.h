@@ -60,6 +60,32 @@ inline void veach_set_flag(Var<VeachVertexGpu> &v,
   return shift::Edge{a.p, b.p}.distance_squared;
 }
 
+[[nodiscard]] inline Bool veach_camera_edge_valid(
+    const Var<BidirCameraParams> &cam,
+    const Var<VeachVertexGpu> &vcam,
+    const Var<VeachVertexGpu> &vprev) noexcept {
+  Bool ok = false;
+  const Float3 d = vprev.p - vcam.p;
+  const Float d2 = dot(d, d);
+  $if(d2 > 1.0e-12f) {
+    const Float3 w = d * rsqrt(d2);
+    $if(cam.is_ortho != 0u) {
+      const Float3 fwd = safe_normalize(cam.cam_forward, make_float3(0.0f, 0.0f, -1.0f));
+      $if(dot(w, fwd) > 0.9999f) {
+        const Float3 p_cam = core::transform::point(cam.world_to_cam, vcam.p);
+        const Float3 r = core::transform::perspective(
+            cam.cam_to_raster, make_float3(p_cam.x, p_cam.y, 0.0f));
+        ok = (r.x >= -1.0e-3f) & (r.x <= cast<float>(cam.full_width) + 1.0e-3f) &
+             (r.y >= -1.0e-3f) & (r.y <= cast<float>(cam.full_height) + 1.0e-3f);
+      };
+    }
+    $else {
+      ok = bidir_camera_pdf_we_dir(cam, w) > 0.0f;
+    };
+  };
+  return ok;
+}
+
 inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
                             const BufferVar<VeachVertexGpu> &src, UInt src_base,
                             UInt len) noexcept {
@@ -338,33 +364,23 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     const auto v0 = verts.read(base + 0u);
     const auto v1 = verts.read(base + 1u);
     const Float3 w0 = veach_dir_between(v0, v1);
+    const Float3 Le = bidir_eval_vertex_emission(
+        scene, light_meta, params, v0.prim_id, v0.light_dist_idx, v1.p,
+        v0.ng, w0, veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
     $if(veach_is_infinite(v0)) {
-      const Float3 Le = bidir_eval_vertex_emission(
-          scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-          Bool{true}, Bool{false});
       S *= Le;
     }
     $elif(veach_is_delta(v0)) {
       const Float d2 = veach_dist2_between(v0, v1);
       $if(d2 <= 1.0e-12f) { ok = false; }
-      $else {
-        const Float3 Le = bidir_eval_vertex_emission(
-            scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-            Bool{false}, Bool{false});
-        S *= Le / d2;
-      };
+      $else { S *= Le / d2; };
     }
     $else {
       const Float d2 = veach_dist2_between(v0, v1);
       const Float cos0 = select(max(0.0f, dot(v0.ng, w0)), abs(dot(v0.ng, w0)),
                                 veach_has_flag(v0, kFlagTwoSidedLight));
       $if((cos0 <= 1.0e-8f) | (d2 <= 1.0e-12f)) { ok = false; }
-      $else {
-        const Float3 Le = bidir_eval_vertex_emission(
-            scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-            Bool{false}, veach_has_flag(v0, kFlagTwoSidedLight));
-        S *= Le * (cos0 / d2);
-      };
+      $else { S *= Le * (cos0 / d2); };
     };
 
     Int i = 1;
@@ -482,11 +498,17 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     $if(ok) {
       const auto vcam = verts.read(base + len - 1u);
       const auto vprev = verts.read(base + len - 2u);
-      const Float3 w_c = veach_dir_between(vcam, vprev);
-      const Float d2 = veach_dist2_between(vcam, vprev);
-      const Float we = bidir_camera_pdf_we_dir(cam, w_c);
-      $if((we <= 0.0f) | (d2 <= 1.0e-12f)) { ok = false; }
-      $else { S *= (we / d2); };
+      $if(cam.is_ortho != 0u) {
+        $if(!veach_camera_edge_valid(cam, vcam, vprev)) { ok = false; }
+        $else { S *= 1.0f / max(cam.image_area, 1.0e-12f); };
+      }
+      $else {
+        const Float3 w_c = veach_dir_between(vcam, vprev);
+        const Float d2 = veach_dist2_between(vcam, vprev);
+        const Float we = bidir_camera_pdf_we_dir(cam, w_c);
+        $if((we <= 0.0f) | (d2 <= 1.0e-12f)) { ok = false; }
+        $else { S *= (we / d2); };
+      };
     };
   };
 

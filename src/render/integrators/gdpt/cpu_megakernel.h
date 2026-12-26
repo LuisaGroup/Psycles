@@ -201,10 +201,12 @@ using GdptCpuMegaShader = Shader1D<
               }
               $elif((params.transparent_background == 0u) | !prev_trans_bg) {
                 if (light_meta.has_background) {
-                  const Float3 env_L = bidir::bidir_eval_env_radiance(scene, light_meta, ray_d);
-                  const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                                            ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                                            : 0.0f;
+                  const Float3 env_L = bidir::bidir_eval_env_radiance(
+                      scene, light_meta, params, ray_o, ray_d, history,
+                      BackgroundEvaluation::forward);
+                  const Float l_pdf_w = bidir::bidir_env_pdf_dir(
+                      scene, light_meta, params, ray_o, ray_d,
+                      std::max(light_meta.light_selection_pdf, 0.0f));
                   handle_emission_hit(env_L, l_pdf_w, ray_o, -ray_d, kInfDist,
                                       kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
                                       0.0f);
@@ -653,10 +655,12 @@ using GdptCpuMegaShader = Shader1D<
                     if (light_meta.has_background) {
                       $if(!dist_hit.valid & !suppress_env) {
                         has_y_em = true;
-                        env_L = bidir::bidir_eval_env_radiance(scene, light_meta, sw_ray_d);
-                        l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                                      ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                                      : 0.0f;
+                        env_L = bidir::bidir_eval_env_radiance(
+                            scene, light_meta, params, sw_ray_o, sw_ray_d, sw_history,
+                            BackgroundEvaluation::forward);
+                        l_pdf_w = bidir::bidir_env_pdf_dir(
+                            scene, light_meta, params, sw_ray_o, sw_ray_d,
+                            std::max(light_meta.light_selection_pdf, 0.0f));
                       };
                     }
                     emit_em_replay_delta(has_y_em, env_L, l_pdf_w,

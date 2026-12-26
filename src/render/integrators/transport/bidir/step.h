@@ -86,11 +86,15 @@ struct SubpathEdge {
     return v;
   }
 
-  [[nodiscard]] Var<BidirVertexGpu> environment(const std::shared_ptr<SceneData> &scene,
-                                                const BidirLightMeta &meta) const noexcept {
+  [[nodiscard]] Var<BidirVertexGpu> environment(
+      const std::shared_ptr<SceneData> &scene,
+      const BidirLightMeta &meta,
+      const Var<RenderKernelParameters> &params) const noexcept {
     Var<BidirVertexGpu> v{};
     v.p = origin + direction * (meta.scene_radius * 2.0f);
-    v.emission = bidir_eval_env_radiance(scene, meta, direction);
+    v.emission = bidir_eval_env_radiance(
+        scene, meta, params, origin, direction,
+        SurfaceHistory{previous.scattered_history}, BackgroundEvaluation::forward);
     v.ng = -direction;
     v.ns = -direction;
     v.wo = -direction;
@@ -106,6 +110,34 @@ struct SubpathEdge {
     return v;
   }
 };
+
+// When portals weight s=1 NEE by local geometry, adjust v0/v1 forward PDFs so
+// ui=1 yields p_{s=1}/p_{s=2} while v0.pdf_fwd * v1.pdf_fwd stays p_inf*cos/world_area.
+template<typename WriteV0>
+inline void adjust_infinite_light_first_hit(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    const UInt &cur_idx,
+    const Var<BidirVertexGpu> &prev,
+    const Float3 &ray_d,
+    Var<BidirVertexGpu> &step_vertex,
+    WriteV0 &&write_v0) noexcept {
+  if (scene->background_portal_weight > 0.0f && meta.has_env_in_dist != 0u) {
+    $if((cur_idx == 1u) & has_flag(prev, kFlagInfiniteLight) &
+        (prev.prim_id == kInvalidId) & !has_flag(prev, kFlagDelta)) {
+      const Float p_pos = bidir_env_pdf_dir(
+          scene, meta, params, step_vertex.p, -ray_d,
+          std::max(meta.light_selection_pdf, 0.0f));
+      $if(p_pos > 0.0f) {
+        auto v0 = prev;
+        v0.pdf_fwd = p_pos;
+        write_v0(v0);
+        step_vertex.pdf_fwd *= prev.pdf_fwd / max(p_pos, 1.0e-20f);
+      };
+    };
+  }
+}
 
 // All entries are local DSL values. The caller chooses whether the next ray
 // is traced inline, placed in a queue or resumed from a coroutine frame.

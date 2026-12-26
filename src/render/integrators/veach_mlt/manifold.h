@@ -541,8 +541,7 @@ inline void mf_walk(
   $if((b >= 2u) & (b + 2u <= len) & (m_spec >= 1u) & (m_spec <= kMaxManifoldChain)) {
     const auto vcam = verts.read(base + len - 1u);
     const auto vprev = verts.read(base + len - 2u);
-    const Float3 w_cam = veach_dir_between(vcam, vprev);
-    $if(bidir_camera_pdf_we_dir(cam, w_cam) > 0.0f) {
+    $if(veach_camera_edge_valid(cam, vcam, vprev)) {
       Bool chain_ok = true;
 
       // Camera-side specular chain v[len-2] .. v[b+1]
@@ -629,24 +628,25 @@ inline void mf_walk(
       // Anchor vertex v[c] factor (without double-counting cos_0).
       $if(chain_ok) {
         const auto vc = verts.read(base + c);
-        const Float3 w_c_out = veach_dir_between(vc, verts.read(base + c + 1u));
+        const auto vc_next = verts.read(base + c + 1u);
+        const Float3 w_c_out = veach_dir_between(vc, vc_next);
         $if(c == 0u) {
           $if(veach_is_infinite(vc)) {
             chain_ok = false;
           }
           $elif(veach_is_delta(vc)) {
-            Q *= bidir_eval_vertex_emission(
-                scene, light_meta, vc.prim_id, vc.light_dist_idx, vc.ng, w_c_out,
-                Bool{false}, Bool{false});
+            Q *= bidir_eval_finite_vertex_emission(
+                scene, light_meta, vc.prim_id, vc.light_dist_idx,
+                vc.ng, w_c_out, Bool{false});
           }
           $else {
             $if(!veach_has_flag(vc, kFlagTwoSidedLight) & (dot(vc.ng, w_c_out) <= 1.0e-8f)) {
               chain_ok = false;
             }
             $else {
-              Q *= bidir_eval_vertex_emission(
-                  scene, light_meta, vc.prim_id, vc.light_dist_idx, vc.ng, w_c_out,
-                  Bool{false}, veach_has_flag(vc, kFlagTwoSidedLight));
+              Q *= bidir_eval_finite_vertex_emission(
+                  scene, light_meta, vc.prim_id, vc.light_dist_idx,
+                  vc.ng, w_c_out, veach_has_flag(vc, kFlagTwoSidedLight));
             };
           };
         }

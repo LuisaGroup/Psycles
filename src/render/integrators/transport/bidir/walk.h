@@ -5,6 +5,7 @@
 #include "endpoints.h"
 #include "step.h"
 #include "vertices.h"
+#include "../../../schedule/coro/residency.h"
 #include "../../../schedule/coro/subpath_walk.h"
 
 namespace psycles::render::detail::bidir {
@@ -47,6 +48,7 @@ struct SubpathRecorder {
       UInt skip_inst = kInvalidId;
       UInt skip_prim = kInvalidId;
       SurfaceHistory history{v0.scattered_history};
+      const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
 
       UInt cur_idx = 1u;
       Bool active = cur_idx < max_verts;
@@ -74,7 +76,7 @@ struct SubpathRecorder {
           edge.complete(cam_verts, {scene, surf_ctx, params}, distance);
         }
         $elif(Bool{light_meta.has_background} &
-              ((params.transparent_background == 0u) | !history.transparent_background())) {
+              (opaque_bg | !history.transparent_background())) {
           edge.complete(cam_verts, {scene, surf_ctx, params}, distance);
         };
         $if(al_hit.valid) {
@@ -84,7 +86,7 @@ struct SubpathRecorder {
           active = false;
         }
         $elif(!!hit->miss()) {
-          $if((params.transparent_background != 0u) & history.transparent_background()) {
+          $if(!opaque_bg & history.transparent_background()) {
             if (out_transparency != nullptr) {
               *out_transparency += average_transparency(beta);
             }
@@ -94,9 +96,9 @@ struct SubpathRecorder {
             cam_verts.write(cur_idx, vd);
             cam_cnt = cur_idx + 1u;
           }
-          $elif((params.transparent_background == 0u) | !history.transparent_background()) {
+          $elif(opaque_bg | !history.transparent_background()) {
             if (light_meta.has_background) {
-              const auto venv = edge.environment(scene, light_meta);
+              const auto venv = edge.environment(scene, light_meta, params);
               cam_verts.write(cur_idx, venv);
               cam_cnt = cur_idx + 1u;
             }
@@ -193,6 +195,9 @@ struct SubpathRecorder {
             SurfaceStep step;
             step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
                         [&] { return rng.next_float3(); });
+            adjust_infinite_light_first_hit(
+                scene, light_meta, params, cur_idx, prev, ray_d, step.vertex,
+                [&](const auto &v0_adj) { light_verts.write(0u, v0_adj); });
 
             light_verts.write(cur_idx, step.vertex);
             light_cnt = cur_idx + 1u;

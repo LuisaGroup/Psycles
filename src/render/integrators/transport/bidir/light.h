@@ -2,6 +2,11 @@
 
 #include "common.h"
 #include "history.h"
+#include "../../../shaders/context/environment.h"
+
+namespace psycles::render::detail {
+struct BackgroundSamplingDistribution;
+}
 
 namespace psycles::render::detail::bidir {
 
@@ -17,6 +22,7 @@ struct BidirLightMeta {
   luisa::float3 background{};
   bool has_background{false};
   bool needs_light_graph{false};
+  std::shared_ptr<const BackgroundSamplingDistribution> background_sampling{};
 };
 
 struct BidirLightLeSample {
@@ -107,7 +113,24 @@ namespace psycles::render::detail::bidir {
 
 [[nodiscard]] BidirLightMeta build_bidir_light_meta(
     const SceneData &scene,
-    const Var<RenderKernelParameters> * = nullptr) noexcept;
+    std::shared_ptr<const BackgroundSamplingDistribution> background_sampling = {}) noexcept;
+
+// Position-dependent directional environment sampling PDF (including portals).
+[[nodiscard]] Float bidir_env_pdf_dir(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ref_p,
+    Float3 ray_dir,
+    Float selection_pdf) noexcept;
+
+// Position-independent directional environment PDF (2D map + guided sun, no portals).
+[[nodiscard]] Float bidir_env_pdf_dir_infinite(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ray_dir,
+    Float selection_pdf) noexcept;
 
 // Evaluate constant emission for a scene light or emissive triangle shader.
 [[nodiscard]] Float3 bidir_eval_light_emission(
@@ -132,7 +155,8 @@ namespace psycles::render::detail::bidir {
     const Var<RenderKernelParameters> &params,
     Float3 ref_p,
     Float u_light,
-    Float2 u_2d) noexcept;
+    Float2 u_2d,
+    Float *out_unif_pdf_solid = nullptr) noexcept;
 
 // Sample a point on a pre-selected emitter (e.g. from Light Tree), also returning
 // canonical uniform-distribution solid-angle PDF for position-independent MIS.
@@ -146,11 +170,14 @@ namespace psycles::render::detail::bidir {
     Float &unif_pdf_solid) noexcept;
 
 // Evaluate emission PDFs (pdf_pos, pdf_dir) for a light vertex v_light emitting along dir_out.
+// Pass non-null `ref_p` when evaluating position-dependent s=1 NEE (e.g. portals).
 [[nodiscard]] Var<BidirLightPdfPair> bidir_light_pdf_le(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     const Var<BidirVertexGpu> &v_light,
-    Float3 dir_out) noexcept;
+    Float3 dir_out,
+    const Float3 *ref_p = nullptr) noexcept;
 
 // Evaluate direct radiance from an emissive surface vertex (s = 0) given outgoing direction toward camera.
 [[nodiscard]] Float3 bidir_eval_area_emission(
@@ -161,18 +188,34 @@ namespace psycles::render::detail::bidir {
     Float3 dir_out,
     Bool two_sided) noexcept;
 
-// Evaluate background/environment radiance along world direction ray_dir.
+// Evaluate background/environment radiance along world direction ray_dir from `origin`.
 [[nodiscard]] Float3 bidir_eval_env_radiance(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
-    Float3 ray_dir) noexcept;
+    const Var<RenderKernelParameters> &params,
+    Float3 origin,
+    Float3 ray_dir,
+    SurfaceHistory history = SurfaceHistory::camera(),
+    BackgroundEvaluation evaluation = BackgroundEvaluation::forward) noexcept;
+
+// Evaluate emission from non-infinite emitters (analytic lights or emissive triangles).
+[[nodiscard]] Float3 bidir_eval_finite_vertex_emission(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    UInt prim_id,
+    UInt shader_id,
+    Float3 ng,
+    Float3 dir_out,
+    Bool two_sided) noexcept;
 
 // Evaluate radiance emitted by any light vertex (analytic light, infinite environment, or emissive triangle).
 [[nodiscard]] Float3 bidir_eval_vertex_emission(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
     UInt prim_id,
     UInt shader_id,
+    Float3 ref_origin,
     Float3 ng,
     Float3 dir_out,
     Bool is_infinite,

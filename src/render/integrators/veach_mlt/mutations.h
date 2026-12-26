@@ -68,7 +68,7 @@ inline Float3 veach_perturb_direction(
   $if((a >= 0) & (a <= cast<int>(len) - 2)) {
     const auto vcam = verts.read(base + len - 1u);
     const auto vprev = verts.read(base + len - 2u);
-    $if(bidir_camera_pdf_we_dir(cam, veach_dir_between(vcam, vprev)) > 0.0f) {
+    $if(veach_camera_edge_valid(cam, vcam, vprev)) {
       Bool ok = true;
       Int i = cast<int>(len) - 2;
       $while((i > a) & ok) {
@@ -92,15 +92,20 @@ inline Float3 veach_perturb_direction(
         i -= 1;
       };
 
+      Float3 Le_v0 = make_float3(0.0f);
+      $if(ok & (a <= 1)) {
+        const auto v0 = verts.read(base + 0u);
+        const auto v1 = verts.read(base + 1u);
+        const Float3 w0 = veach_dir_between(v0, v1);
+        Le_v0 = bidir_eval_vertex_emission(
+            scene, light_meta, params, v0.prim_id, v0.light_dist_idx, v1.p,
+            v0.ng, w0, veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
+      };
+
       $if(ok) {
         $if(a == 0) {
-          const auto v0 = verts.read(base + 0u);
-          const Float3 w0 = veach_dir_between(v0, verts.read(base + 1u));
-          const Float3 Le = bidir_eval_vertex_emission(
-              scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-              veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
-          $if(is_black(Le)) { ok = false; }
-          $else { Q *= Le; };
+          $if(is_black(Le_v0)) { ok = false; }
+          $else { Q *= Le_v0; };
         }
         $else {
           const auto va = verts.read(base + cast<luisa::uint>(a));
@@ -130,15 +135,10 @@ inline Float3 veach_perturb_direction(
               Float3 conn_prev = make_float3(0.0f);
               $if(a == 1) {
                 $if(veach_is_infinite(vp)) {
-                  conn_prev = bidir_eval_vertex_emission(
-                      scene, light_meta, vp.prim_id, vp.light_dist_idx, vp.ng, -w_to_prev,
-                      Bool{true}, Bool{false});
+                  conn_prev = Le_v0;
                 }
                 $elif(veach_is_delta(vp)) {
-                  const Float3 Le = bidir_eval_vertex_emission(
-                      scene, light_meta, vp.prim_id, vp.light_dist_idx, vp.ng, -w_to_prev,
-                      Bool{false}, Bool{false});
-                  conn_prev = Le / d2;
+                  conn_prev = Le_v0 / d2;
                 }
                 $else {
                   const Float cos0 = select(max(0.0f, dot(vp.ng, -w_to_prev)),
@@ -146,10 +146,7 @@ inline Float3 veach_perturb_direction(
                                             veach_has_flag(vp, kFlagTwoSidedLight));
                   $if(cos0 <= 1.0e-8f) { ok = false; }
                   $else {
-                    const Float3 Le = bidir_eval_vertex_emission(
-                        scene, light_meta, vp.prim_id, vp.light_dist_idx, vp.ng, -w_to_prev,
-                        Bool{false}, veach_has_flag(vp, kFlagTwoSidedLight));
-                    conn_prev = Le * (cos0 / d2);
+                    conn_prev = Le_v0 * (cos0 / d2);
                   };
                 };
               }
@@ -201,23 +198,24 @@ inline Float3 veach_perturb_direction(
   $if((len >= 4u) & (a >= 0) & (a <= cast<int>(len) - 3)) {
     Bool ok = true;
     const auto va = verts.read(base + cast<luisa::uint>(a));
-    const Float3 w_a = veach_dir_between(va, verts.read(base + cast<luisa::uint>(a + 1)));
+    const auto va_next = verts.read(base + cast<luisa::uint>(a + 1));
+    const Float3 w_a = veach_dir_between(va, va_next);
 
     $if(a == 0) {
       $if(veach_is_infinite(va)) { ok = false; }
       $elif(veach_is_delta(va)) {
-        Q = bidir_eval_vertex_emission(
-            scene, light_meta, va.prim_id, va.light_dist_idx, va.ng, w_a,
-            Bool{false}, Bool{false});
+        Q = bidir_eval_finite_vertex_emission(
+            scene, light_meta, va.prim_id, va.light_dist_idx,
+            va.ng, w_a, Bool{false});
       }
       $else {
         const Float cos0 = select(max(0.0f, dot(va.ng, w_a)), abs(dot(va.ng, w_a)),
                                   veach_has_flag(va, kFlagTwoSidedLight));
         $if(cos0 <= 1.0e-8f) { ok = false; }
         $else {
-          const Float3 Le = bidir_eval_vertex_emission(
-              scene, light_meta, va.prim_id, va.light_dist_idx, va.ng, w_a,
-              Bool{false}, veach_has_flag(va, kFlagTwoSidedLight));
+          const Float3 Le = bidir_eval_finite_vertex_emission(
+              scene, light_meta, va.prim_id, va.light_dist_idx,
+              va.ng, w_a, veach_has_flag(va, kFlagTwoSidedLight));
           Q = Le * cos0;
         };
       };
@@ -771,7 +769,7 @@ inline Float veach_mutate_caustic(
   $if((b >= 0) & (b <= cast<int>(len) - 3)) {
     const auto vcam = verts.read(base + len - 1u);
     const auto vprev = verts.read(base + len - 2u);
-    $if(bidir_camera_pdf_we_dir(cam, veach_dir_between(vcam, vprev)) > 0.0f) {
+    $if(veach_camera_edge_valid(cam, vcam, vprev)) {
       Bool ok = true;
       Int i = cast<int>(len) - 2;
       $while((i > b) & ok) {
@@ -805,19 +803,27 @@ inline Float veach_mutate_caustic(
         i -= 1;
       };
 
+      Float3 Le_v0 = make_float3(0.0f);
+      $if(ok & (b <= 1)) {
+        const auto v0 = verts.read(base + 0u);
+        const auto v1 = verts.read(base + 1u);
+        const Float3 w0 = veach_dir_between(v0, v1);
+        Le_v0 = bidir_eval_vertex_emission(
+            scene, light_meta, params, v0.prim_id, v0.light_dist_idx, v1.p,
+            v0.ng, w0, veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
+      };
+
       $if(ok) {
         $if(b == 0) {
           const auto v0 = verts.read(base + 0u);
-          const Float3 w0 = veach_dir_between(v0, verts.read(base + 1u));
+          const auto v1 = verts.read(base + 1u);
+          const Float3 w0 = veach_dir_between(v0, v1);
           const Bool front_ok = veach_is_infinite(v0) | veach_has_flag(v0, kFlagTwoSidedLight) |
                                 (dot(v0.ng, w0) > 1.0e-8f);
           $if(!front_ok | veach_is_delta(v0)) { ok = false; }
           $else {
-            const Float3 Le = bidir_eval_vertex_emission(
-                scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-                veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
-            $if(is_black(Le)) { ok = false; }
-            $else { Q *= Le; };
+            $if(is_black(Le_v0)) { ok = false; }
+            $else { Q *= Le_v0; };
           };
         }
         $else {
@@ -847,14 +853,10 @@ inline Float veach_mutate_caustic(
               Float3 conn_prev = make_float3(0.0f);
               $if(b == 1) {
                 $if(veach_is_infinite(vp)) {
-                  conn_prev = bidir_eval_vertex_emission(
-                      scene, light_meta, vp.prim_id, vp.light_dist_idx, vp.ng, -w_to_prev,
-                      Bool{true}, Bool{false});
+                  conn_prev = Le_v0;
                 }
                 $elif(veach_is_delta(vp)) {
-                  conn_prev = bidir_eval_vertex_emission(
-                      scene, light_meta, vp.prim_id, vp.light_dist_idx, vp.ng, -w_to_prev,
-                      Bool{false}, Bool{false}) / d2;
+                  conn_prev = Le_v0 / d2;
                 }
                 $else {
                   const Float cos0 = select(max(0.0f, dot(vp.ng, -w_to_prev)),
@@ -862,9 +864,7 @@ inline Float veach_mutate_caustic(
                                             veach_has_flag(vp, kFlagTwoSidedLight));
                   $if(cos0 <= 1.0e-8f) { ok = false; }
                   $else {
-                    conn_prev = bidir_eval_vertex_emission(
-                        scene, light_meta, vp.prim_id, vp.light_dist_idx, vp.ng, -w_to_prev,
-                        Bool{false}, veach_has_flag(vp, kFlagTwoSidedLight)) * (cos0 / d2);
+                    conn_prev = Le_v0 * (cos0 / d2);
                   };
                 };
               }

@@ -168,10 +168,12 @@ inline void step_shift(
     if (light_meta.has_background) {
       $if(!dist_hit.valid & !suppress_env) {
         has_y_em = true;
-        env_L = bidir_eval_env_radiance(scene, light_meta, sw.ray_d);
-        l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                      ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                      : 0.0f;
+        env_L = bidir_eval_env_radiance(
+            scene, light_meta, params, sw.ray_o, sw.ray_d, cur_history,
+            BackgroundEvaluation::forward);
+        l_pdf_w = bidir_env_pdf_dir(
+            scene, light_meta, params, sw.ray_o, sw.ray_d,
+            std::max(light_meta.light_selection_pdf, 0.0f));
       };
     }
     emit_em_replay_delta(has_y_em, env_L, l_pdf_w,

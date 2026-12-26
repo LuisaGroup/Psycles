@@ -3,6 +3,7 @@
 #include "../../samplers/dimensions.h"
 #include "../../samplers/pcg.h"
 #include "state.h"
+#include "../../schedule/coro/residency.h"
 #include "../transport/bidir/pdf.h"
 #include "../transport/bidir/contribution.h"
 
@@ -113,6 +114,7 @@ struct Walk {
     const Float3 beta = ws.beta;
     const Bool spec_bounce = ws.spec_bounce != 0u;
     const SurfaceHistory history{ws.history};
+    const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
     const auto hit_light = [&](const Float3 &value) {
       const auto contribution = Contribution::emission(value, history);
       wf_atomic_add_rgb3(prop_L, lane, contribution.resolve(params));
@@ -141,11 +143,15 @@ struct Walk {
         hit_light(beta * dist_hit.Le * mis_w);
       };
       if (light_meta.has_background) {
-        $if((params.transparent_background == 0u) | !history.transparent_background()) {
-          const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);
+        $if(opaque_bg | !history.transparent_background()) {
+          const Float3 env_L = bidir_eval_env_radiance(
+              scene, light_meta, params, ray_o, ray_d, history,
+              BackgroundEvaluation::forward);
           Float mis_w = 1.0f;
           $if(!spec_bounce & (light_meta.has_env_in_dist != 0u)) {
-            const Float l_pdf = std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi;
+            const Float l_pdf = bidir_env_pdf_dir(
+                scene, light_meta, params, ray_o, ray_d,
+                std::max(light_meta.light_selection_pdf, 0.0f));
             mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf, 1.0e-12f);
           };
           hit_light(beta * env_L * mis_w);

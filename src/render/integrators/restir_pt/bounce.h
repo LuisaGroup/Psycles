@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../samplers/pcg.h"
+#include "../../schedule/coro/residency.h"
 #include "../transport/lighting/tree.h"
 #include "../transport/ris/candidate.h"
 #include "../transport/ris/shift.h"
@@ -73,6 +74,7 @@ struct IndirectBounce {
     const Bool prev_is_delta = (prev_flags & kWalkPrevDelta) != 0u;
     const Bool prev_is_rough = (prev_flags & kWalkPrevRough) != 0u;
     const Bool prev_trans_bg = cur_hist.transparent_background();
+    const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
 
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
@@ -187,7 +189,7 @@ struct IndirectBounce {
                     kInvalidId, kInvalidId, Bool{false}, Bool{false}, al_hit.pdf_pos);
     }
     $elif(hit.hit == 0u) {
-      $if((params.transparent_background != 0u) & prev_trans_bg) {
+      $if(!opaque_bg & prev_trans_bg) {
         pass_transparency.write(
             pix, pass_transparency.read(pix) + average_transparency(ws.beta_skip_prim.xyz()));
       };
@@ -198,12 +200,23 @@ struct IndirectBounce {
                       -ws.ray_d_skip_inst.xyz(), kInfDist,
                       kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f);
       }
-      $elif((params.transparent_background == 0u) | !prev_trans_bg) {
+      $elif(opaque_bg | !prev_trans_bg) {
         if (light_meta.has_background) {
-          const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ws.ray_d_skip_inst.xyz());
-          const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                                    ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                                    : 0.0f;
+          const Float3 env_L = bidir_eval_env_radiance(
+              scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(),
+              cur_hist, BackgroundEvaluation::forward);
+          const Float env_sel = std::max(light_meta.light_selection_pdf, 0.0f);
+          // Match NEE `unif_pdf_solid` canonical measure on position-independent shifts
+          // whenever portals make NEE position-dependent.
+          const Float pos_pdf = bidir_env_pdf_dir(
+              scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), env_sel);
+          const Float l_pdf_w =
+              (scene->background_portal_weight > 0.0f)
+                  ? select(0.0f,
+                           bidir_env_pdf_dir_infinite(scene, light_meta, params,
+                                                      ws.ray_d_skip_inst.xyz(), env_sel),
+                           pos_pdf > 0.0f)
+                  : pos_pdf;
           handle_em_hit(env_L, l_pdf_w, ws.ray_o_pdf.xyz(), -ws.ray_d_skip_inst.xyz(), kInfDist,
                         kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f);
         }
@@ -334,8 +347,7 @@ struct IndirectBounce {
                       const auto sel = lt_callables->surface_sample(u_l, sp, dg.ns, 0.0f, !is_pure_lambert);
                       li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
                     } else {
-                      li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d);
-                      unif_ps = li.pdf_solid;
+                      li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d, &unif_ps);
                     }
                     $if(li.valid & (li.pdf_solid > 0.0f)) {
                       best_li = li;
@@ -355,8 +367,7 @@ struct IndirectBounce {
                         const auto sel = lt_callables->surface_sample(u_l, sp, dg.ns, 0.0f, !is_pure_lambert);
                         li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
                       } else {
-                        li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d);
-                        unif_ps = li.pdf_solid;
+                        li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d, &unif_ps);
                       }
                       $if(li.valid & (li.pdf_solid > 0.0f)) {
                         const Float ndl = dot(dg.ns, li.wi);

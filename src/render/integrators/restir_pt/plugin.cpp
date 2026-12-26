@@ -122,6 +122,7 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
+        _background_sampling{config.background_sampling},
         _has_non_lambertian{!_scene->has_pure_diffuse_surfaces_only()} {
     const char *prof_env = std::getenv("PSYCLES_RESTIR_PROFILE");
     _profile = (prof_env != nullptr && prof_env[0] == '1');
@@ -445,7 +446,8 @@ private:
                                  execution, opt, _shift_kernels);
     restir_compile_reuse_kernels(scene, proj, is_cpu, _int_cfg.restir_temporal_reuse,
                                  _has_non_lambertian, execution, opt, _reuse_kernels);
-    _candidates.compile(scene, proj, is_cpu, _has_non_lambertian, execution);
+    _candidates.compile(scene, proj, is_cpu, _has_non_lambertian, execution,
+                        _background_sampling);
   }
 
   std::shared_ptr<SceneData> _scene;
@@ -454,6 +456,7 @@ private:
   bool _enable_cache{true};
   PathKernelExecutorConfig _exec_cfg{};
   scene::IntegratorConfig _int_cfg;
+  std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;
   restir_pt::CandidateKernels _candidates;
   scheduler::BufferClear<luisa::uint> _clear_counts;
   scheduler::BufferClear<float> _clear_values;

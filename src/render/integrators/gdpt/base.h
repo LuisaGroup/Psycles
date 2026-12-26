@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../../sensors/pixel_index.h"
+#include "../../schedule/coro/residency.h"
 #include "../transport/bidir/traversal.h"
 #include "../transport/bidir/wavefront.h"
 #include "subsurface.h"
@@ -91,6 +92,7 @@ inline void step_base(
   const SurfaceHistory cur_history{ws.history};
   const Bool prev_trans_bg = cur_history.transparent_background();
   const UInt rc_state = ws.rc_state;
+  const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
 
   $if(rc_state == 0u) {
     auto rc = rc_recs.read(b);
@@ -161,7 +163,7 @@ inline void step_base(
                         al_hit.pdf_pos);
   }
   $elif(hit.hit == 0u) {
-    $if((params.transparent_background != 0u) & prev_trans_bg) {
+    $if(!opaque_bg & prev_trans_bg) {
       accum_transparency.atomic(ws.pixel_idx).fetch_add(average_transparency(beta));
     };
     const auto dist_hit = bidir_intersect_distant_light(
@@ -171,12 +173,14 @@ inline void step_base(
                           kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
                           0.0f);
     }
-    $elif((params.transparent_background == 0u) | !prev_trans_bg) {
+    $elif(opaque_bg | !prev_trans_bg) {
       if (light_meta.has_background) {
-        const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);
-        const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                                  ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                                  : 0.0f;
+        const Float3 env_L = bidir_eval_env_radiance(
+            scene, light_meta, params, ray_o, ray_d, cur_history,
+            BackgroundEvaluation::forward);
+        const Float l_pdf_w = bidir_env_pdf_dir(
+            scene, light_meta, params, ray_o, ray_d,
+            std::max(light_meta.light_selection_pdf, 0.0f));
         handle_emission_hit(env_L, l_pdf_w, ray_o, -ray_d, kInfDist,
                             kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
                             0.0f);

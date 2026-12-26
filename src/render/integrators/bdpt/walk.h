@@ -6,6 +6,7 @@
 #include "sampling.h"
 #include "../../sensors/pixel_index.h"
 #include "../../sensors/raster_layout.h"
+#include "../../schedule/coro/residency.h"
 #include "../transport/bidir/step.h"
 
 namespace psycles::render::detail::bdpt {
@@ -73,6 +74,7 @@ struct Walk {
     rng.inc = ws.rng_inc;
     const Float3 ray_o = ws.ray_o;
     const Float3 ray_d = ws.ray_d;
+    const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
         scene, light_meta, params, ray_o, ray_d, tri_t);
@@ -90,7 +92,7 @@ struct Walk {
                                   al_hit.t, al_hit.valid);
     const Bool trans_bg_miss =
         (hit.hit == 0u) & !al_hit.valid & !dist_hit.valid &
-        (params.transparent_background != 0u) &
+        !opaque_bg &
         SurfaceHistory{ws.history}.transparent_background();
     $if(al_hit.valid | (hit.hit != 0u) | dist_hit.valid |
         (Bool{light_meta.has_background} & !trans_bg_miss)) {
@@ -102,7 +104,7 @@ struct Walk {
       counts.write(lane, cur_idx + 1u);
     }
     $elif(hit.hit == 0u) {
-      $if((params.transparent_background != 0u) &
+      $if(!opaque_bg &
           SurfaceHistory{ws.history}.transparent_background()) {
         if (cam_transparency != nullptr) {
           static_cast<void>(
@@ -114,10 +116,10 @@ struct Walk {
         vertices.write(cur_idx * num_lanes + lane, vd);
         counts.write(lane, cur_idx + 1u);
       }
-      $elif((params.transparent_background == 0u) |
+      $elif(opaque_bg |
             !SurfaceHistory{ws.history}.transparent_background()) {
         if (light_meta.has_background) {
-          const auto venv = edge.environment(scene, light_meta);
+          const auto venv = edge.environment(scene, light_meta, params);
           vertices.write(cur_idx * num_lanes + lane, venv);
           counts.write(lane, cur_idx + 1u);
         }
@@ -209,6 +211,9 @@ struct Walk {
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
                   [&] { return rng.next_float3(); });
+      adjust_infinite_light_first_hit(
+          scene, light_meta, params, cur_idx, prev, ws.ray_d, step.vertex,
+          [&](const auto &v0_adj) { vertices.write(lane, v0_adj); });
       if (cam_transparency != nullptr) {
         $if(step.transparency_add > 0.0f) {
           static_cast<void>(

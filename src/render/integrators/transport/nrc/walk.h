@@ -5,6 +5,7 @@
 #include "../bidir/common.h"
 #include "../bidir/history.h"
 #include "../../../schedule/coro/coro_transitions.h"
+#include "../../../schedule/coro/residency.h"
 
 namespace psycles::render::detail::nrc {
 
@@ -126,12 +127,16 @@ struct RadianceWalk {
     return weight;
   }
 
-  void environment(const Float3 &ray_d) noexcept {
+  void environment(const Float3 &ray_o, const Float3 &ray_d,
+                   const bidir::SurfaceHistory &history) noexcept {
     if (lights.has_background) {
-      const Float3 env = bidir_eval_env_radiance(scene, lights, ray_d);
+      const Float3 env = bidir_eval_env_radiance(
+          scene, lights, params, ray_o, ray_d, history,
+          BackgroundEvaluation::forward);
       Float weight = 1.0f;
       $if(!prev_delta & (bounce > 0u) & (lights.has_env_in_dist != 0u)) {
-        const Float pdf = max(light_sel_pdf, 0.0f) * kInv4Pi;
+        const Float pdf = bidir_env_pdf_dir(
+            scene, lights, params, ray_o, ray_d, max(light_sel_pdf, 0.0f));
         weight = select(1.0f, nrc_mis_weight(prev_pdf, pdf), pdf > 0.0f);
       };
       radiance += sanitize_radiance(beta * env * weight);
@@ -147,6 +152,7 @@ struct RadianceWalk {
     UInt prev_inst = kInvalidId;
     UInt prev_prim = kInvalidId;
     bidir::SurfaceHistory history = bidir::SurfaceHistory::camera();
+    const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
     Bool active = bounce <= max_bounces;
     $while(active) {
       maybe_suspend(cuts, path_transition::intersect_closest);
@@ -172,14 +178,14 @@ struct RadianceWalk {
           radiance += sanitize_radiance(beta * dist_hit.Le * weight);
         };
         if (background_alpha) {
-          $if((params.transparent_background != 0u) & history.transparent_background()) {
+          $if(!opaque_bg & history.transparent_background()) {
             *background_alpha += bidir::average_transparency(beta);
           }
           $else {
-            environment(ray_d);
+            environment(ray_o, ray_d, history);
           };
         } else {
-          environment(ray_d);
+          environment(ray_o, ray_d, history);
         }
         active = false;
       }

@@ -77,8 +77,8 @@ struct ConnectionRecorder {
       Float mis_w = 1.0f;
       if (apply_mis) {
         const auto pt_minus = cam_verts[t - 2u];
-        const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, pt, pt_minus);
-        const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, pt, pt_minus);
+        const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_minus);
+        const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus);
         Var<BidirVertexGpu> dummy_end{};
         mis_w = connection_weight(
             light_meta, light_verts, cam_verts, dummy_end, 0u, t,
@@ -183,7 +183,7 @@ struct ConnectionRecorder {
                   SurfaceHistory{pt.incident_history}.bounce()}, [&] {
             Float mis_w = 1.0f;
             if (apply_mis) {
-              const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, sampled_end, pt);
+              const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, sampled_end, pt);
               mis_w = connection_weight(
                   light_meta, light_verts, cam_verts, sampled_end, 1u, t,
                   pt_rev, at_pt.previous_pdf, at_pt.target_pdf, 0.0f,

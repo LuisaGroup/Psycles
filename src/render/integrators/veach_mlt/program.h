@@ -81,26 +81,32 @@ class Traversal {
 
     {
       auto &program = _bootstrap.emplace();
-      bidir::compile_staged_subpath(
-          program, _scene, exec, "veach_bootstrap",
-          [this](PathCoroutineCutPolicy cuts) {
-            return [scene = _scene, proj = _projection, lights = _lights, cuts](
-                       BufferFloat weights, BufferVar<VeachPathHeaderGpu> headers,
-                       BufferVar<VeachVertexGpu> vertices,
-                       BufferVar<BidirVertexGpu> camera_scratch,
-                       BufferVar<BidirVertexGpu> light_scratch,
-                       Var<RenderKernelParameters> params, Var<BidirCameraParams> cam,
-                       UInt count, UInt depth, UInt offset, UInt seed) noexcept {
-              const UInt lane = dispatch_x();
-              $if(lane >= count) { $return(); };
-              const UInt max_vertices = depth + 2u;
-              const UInt base = lane * max_vertices;
-              BufferedVertices camera{camera_scratch, base}, light{light_scratch, base};
-              veach_bootstrap_sample(camera, light, scene, proj, lights, weights, headers, vertices,
-                                     params, cam, offset + lane, seed, depth, max_vertices, cuts);
-            };
-          },
-          {path_transition::intersect_camera_subpath, path_transition::intersect_light_subpath});
+      const auto record_boot = [this](PathCoroutineCutPolicy cuts) {
+        return [scene = _scene, proj = _projection, lights = _lights, cuts](
+                   BufferFloat weights, BufferVar<VeachPathHeaderGpu> headers,
+                   BufferVar<VeachVertexGpu> vertices,
+                   BufferVar<BidirVertexGpu> camera_scratch,
+                   BufferVar<BidirVertexGpu> light_scratch,
+                   Var<RenderKernelParameters> params, Var<BidirCameraParams> cam,
+                   UInt count, UInt depth, UInt offset, UInt seed) noexcept {
+          const UInt lane = dispatch_x();
+          $if(lane >= count) { $return(); };
+          const UInt max_vertices = depth + 2u;
+          const UInt base = lane * max_vertices;
+          BufferedVertices camera{camera_scratch, base}, light{light_scratch, base};
+          veach_bootstrap_sample(camera, light, scene, proj, lights, weights, headers, vertices,
+                                 params, cam, offset + lane, seed, depth, max_vertices, cuts);
+        };
+      };
+      if (_lights.light_dist_count > 0u) {
+        bidir::compile_staged_subpath(
+            program, _scene, exec, "veach_bootstrap", record_boot,
+            {path_transition::intersect_camera_subpath, path_transition::intersect_light_subpath});
+      } else {
+        bidir::compile_staged_subpath(
+            program, _scene, exec, "veach_bootstrap", record_boot,
+            {path_transition::intersect_camera_subpath});
+      }
     }
 
     const ShaderOption opt{.enable_cache = _execution.shader_option.enable_cache};
@@ -213,7 +219,7 @@ class Traversal {
               maybe_suspend(cuts, path_transition::residency_entry);
               const UInt tid = dispatch_x();
               const UInt active_n = min(mut_counts.read(kind), chains);
-              $if(tid < active_n) {
+              $if(scheduler::pin_coro_predicate(tid < active_n)) {
                 const UInt c = mut_queues.read(chains * kind + tid);
                 const auto info = mut_info.read(c);
                 BidirSurfaceContext surf_ctx{scene, params, proj};
