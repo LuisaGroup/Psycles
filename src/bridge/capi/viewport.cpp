@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "internal.h"
 
 #include <algorithm>
@@ -145,6 +146,7 @@ void viewport_worker_entry(std::shared_ptr<CoreViewportTaskImpl> task) noexcept 
             const auto count = std::min(step, target - rendered);
             session->cancelled.store(false, std::memory_order_release);
             session->sink.set_flip_y(flip_y);
+            [[maybe_unused]] auto render_zone = psycles::platform::host_profiler::zone("psycles.viewport.render");
             const bool ok = session->session->render_samples(
                 psycles::scene::SampleRange{.first = rendered,
                                                .count = count,
@@ -180,6 +182,7 @@ void viewport_worker_entry(std::shared_ptr<CoreViewportTaskImpl> task) noexcept 
             }
 
             rendered += count;
+            psycles::platform::host_profiler::frame_mark("psycles.viewport.frame");
             {
                 std::scoped_lock lock{task->state_mutex};
                 task->rendered_samples = rendered;

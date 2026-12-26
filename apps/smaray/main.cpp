@@ -1,4 +1,5 @@
 #include "../common/device.h"
+#include <psycles/platform/host_profiler.h>
 #include "../common/memory_telemetry.h"
 
 #include <psycles/bridge/smaray/scene_loader.h>
@@ -191,6 +192,7 @@ double elapsed(Clock::time_point from) {
 }
 
 void save(const Options &o, const io::MemoryOutputSink &sink) {
+    [[maybe_unused]] auto zone = psycles::platform::host_profiler::zone("psycles.app.write_output");
     const auto *image = sink.find(PassKind::combined);
     if (!image || image->channels < 3u) { throw std::runtime_error{"no combined pass"}; }
 #ifdef PSYCLES_WITH_OPENIMAGEIO
@@ -233,7 +235,10 @@ int main(int argc, char **argv) try {
         if (o.devices.list_devices) { return 0; }
     }
     SmaraySceneSession loader;
-    const auto result = loader.load_sms_file(o.input, o.load);
+    const auto result = [&] {
+        [[maybe_unused]] auto zone = psycles::platform::host_profiler::zone("psycles.app.load_smaray");
+        return loader.load_sms_file(o.input, o.load);
+    }();
     const auto &s = result.stats;
     for (const auto &d : result.diagnostics) { std::cerr << d << '\n'; }
     std::cout << "SMS v" << s.version << " bytes=" << s.parsed_bytes << "/" << s.file_bytes

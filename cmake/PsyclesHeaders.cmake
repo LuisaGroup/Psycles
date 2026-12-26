@@ -154,6 +154,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/device_features.h
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_math.h
+        include/psycles/platform/host_profiler.h
         include/psycles/render/integrators/integrator.h
         include/psycles/render/integrators/transport/lighting/analytic_intersection.h
         include/psycles/render/integrators/transport/lighting/analytic_sampling.h

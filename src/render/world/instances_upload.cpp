@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "instances_upload.h"
 #include <psycles/core/device/pack.h>
 #include "geometry/indexed_quads.h"
@@ -40,6 +41,7 @@ namespace {
 
 bool upload_scene_instances(SceneUploadBuildState &state,
                             const scene::SceneSnapshot &snapshot) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.upload_instances");
     static_assert((emissive_geom_shader_mask & emissive_geom_sampling_mask) == 0u);
     static_assert((emissive_geom_shader_mask & emissive_geom_constant_bit) == 0u);
     static_assert((emissive_geom_sampling_mask & emissive_geom_constant_bit) == 0u);

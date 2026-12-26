@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "instance_partition_impl.h"
 
 namespace psycles::render::detail {
@@ -290,12 +291,14 @@ void OocInstancePartitionCache::upload_device_tables(
 
 void OocInstancePartitionCache::service_demands(
     luisa::compute::Stream &stream) {
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.ooc.service_partitions");
   std::lock_guard lock{_impl->mutex};
   _impl->service_counts_locked(stream, _impl->demand_counts_gpu, false);
 }
 
 void OocInstancePartitionCache::service_aux_misses(
     luisa::compute::Stream &stream) {
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.ooc.service_aux_partitions");
   std::lock_guard lock{_impl->mutex};
   _impl->service_counts_locked(stream, _impl->aux_miss_counts_gpu, true);
 }

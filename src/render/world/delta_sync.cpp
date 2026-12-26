@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/core/device/pack.h>
 #include <psycles/scene/abi.h>
@@ -209,6 +210,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
     const scene::SceneSnapshot &snapshot,
     const scene::SceneDelta &delta,
     std::uint64_t change_mask) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.apply_delta");
     scene::SceneUpdateResult result;
     if (!_data || !_delta_state) {
         result.diagnostics.push_back(

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/platform/host_profiler.h>
 #include <psycles/platform/device_execution.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/device_features.h>
@@ -571,6 +572,7 @@ public:
                              const std::uint32_t &, const std::uint32_t &,
                              luisa::compute::BufferView<float>,
                              const RenderKernelParameters &parameters) noexcept override {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.queue.direct_light");
     if (_vt_cache && _host_counts[4u] != 0u &&
         (stage == 0u || stage == 2u)) {
       if (!commands.empty()) {

@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include <psycles/core/device/recording.h>
 #include "../sensors/film/light_pass.h"
 #include "executor.h"
@@ -459,6 +460,7 @@ public:
         _max_pixel_samples);
     LUISA_ASSERT(!tiles.empty(), "Invalid serial megakernel dispatch tile plan.");
     auto launch_tiles = [&](bool sync_final) noexcept {
+      [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.schedule.megakernel");
       for (std::size_t ti = 0u; ti < tiles.size(); ++ti) {
         const auto tile_dispatch =
             tiles.size() == 1u ? dispatch
@@ -595,6 +597,7 @@ public:
             dispatch.samples, _max_pixel_samples);
         LUISA_ASSERT(!tiles.empty(),
                      "Invalid per-sample megakernel dispatch tile plan.");
+        [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.schedule.megakernel_per_sample");
         for (std::size_t ti = 0u; ti < tiles.size(); ++ti) {
           const auto tile_dispatch =
               tiles.size() == 1u ? dispatch
@@ -691,6 +694,18 @@ private:
     std::shared_ptr<DirectLightQueueWork> _trace_queue;
     WavefrontPixelOrder _order;
 
+    [[nodiscard]] const char *dispatch_zone() const noexcept {
+      if constexpr (!platform::host_profiler::enabled) { return nullptr; }
+      switch (_scheduler_kind) {
+        case PathScheduler::wavefront_staged: return "psycles.schedule.wavefront_staged";
+        case PathScheduler::wavefront_graph: return "psycles.schedule.wavefront_graph";
+        case PathScheduler::persistent:
+          return dynamic_cast<RenderSchedulers::StateMachine *>(_scheduler.get())
+                     ? "psycles.schedule.state_machine" : "psycles.schedule.persistent";
+        default: return "psycles.schedule.wavefront";
+      }
+    }
+
 public:
   CoroutineExecutor(PathScheduler scheduler_kind,
                     std::unique_ptr<RenderSchedulers::Base> scheduler,
@@ -707,6 +722,7 @@ public:
   void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) noexcept override {
         auto run = [&](const PathKernelDispatch &tile_dispatch) {
+          [[maybe_unused]] auto zone = platform::host_profiler::zone(dispatch_zone());
           std::optional<WavefrontQueueTrace> trace;
           bool final_snapshot = false;
           if (_trace_queue) {
@@ -804,6 +820,7 @@ void PathKernelExecutor::dispatch(
     luisa::compute::Stream &stream,
     const PathKernelDispatch &dispatch) const noexcept {
   LUISA_ASSERT(_impl != nullptr, "Invalid path-kernel executor.");
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.schedule.dispatch");
     LUISA_ASSERT(dispatch.pixel_count != 0u,
                  "A path-kernel dispatch must contain pixels.");
     LUISA_ASSERT(dispatch.width != 0u && dispatch.height != 0u,
@@ -867,6 +884,7 @@ PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
     const PathKernelExecutorConfig &config) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.schedule.build");
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
     const bool vt_supported_scheduler =

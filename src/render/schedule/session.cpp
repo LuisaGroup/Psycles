@@ -41,6 +41,18 @@
 namespace psycles::render::detail {
 namespace {
 
+[[nodiscard]] const char *path_render_zone(const IntegratorInstance &integrator) noexcept {
+  if constexpr (platform::host_profiler::enabled) {
+    const auto name = integrator.name();
+    if (name == "direct_lighting") { return "psycles.direct_lighting.render"; }
+    if (name == "debug_albedo") { return "psycles.debug_albedo.render"; }
+    if (name == "debug_normal") { return "psycles.debug_normal.render"; }
+    if (name == "debug_ao") { return "psycles.debug_ao.render"; }
+    if (name != "path") { return "psycles.session.plugin_path"; }
+  }
+  return "psycles.path.render";
+}
+
 std::uint64_t curve_profile_sum(const std::vector<luisa::uint> &words,
                                 std::size_t domain, CurveRibbonProbe::Field field) {
   using C = CurveRibbonProbe;
@@ -399,7 +411,7 @@ void DeviceSession::prepare_pass_staging() {
 }
 
 bool DeviceSession::write_passes(scene::OutputSink &output) {
-  [[maybe_unused]] auto _hp_write = detail::host_profile_zone("psycles.session.write_passes");
+  [[maybe_unused]] auto _hp_write = host_profile_zone("psycles.session.write_passes");
   const auto count = pixel_count();
   if (count > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
     return false;
@@ -415,6 +427,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
                "Film pass accessor must be initialized before write_passes.");
 
   if (count > 0u) {
+    [[maybe_unused]] auto verify_sample_count_zone = host_profile_zone("psycles.film.verify_sample_count");
     const luisa::uint zero = 0u;
     luisa::uint mismatch = 0u;
     luisa::compute::CommandList verify_command_list;
@@ -441,6 +454,10 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
     }
   }
 
+  auto write_tile = [&](const PassTile &tile) {
+    [[maybe_unused]] auto zone = host_profile_zone("psycles.film.write_tile");
+    output.write(tile);
+  };
   output.begin(_settings);
   const auto exposure = _settings.integrator.film_exposure;
   // Consistent response resolves to scratch. The persistent film holds
@@ -473,7 +490,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
     if (count == 0u) {
       _resolved_pass_host.clear();
       for (const auto *pass : supported_passes) {
-        output.write(PassTile{.pass = *pass,
+        write_tile(PassTile{.pass = *pass,
                               .window = _window,
                               .full_extent = _settings.full_extent,
                               .pixels = std::span<const float>{_resolved_pass_host}});
@@ -569,6 +586,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
                             std::size_t chunk_serial,
                             std::vector<float> &host_buffer,
                             luisa::compute::Event *signal_event) {
+      [[maybe_unused]] auto resolve_download_zone = host_profile_zone("psycles.film.resolve_download");
       const auto channel_count = static_cast<std::size_t>(plan.channels);
       const auto floats = n * channel_count;
       const auto staging_slot =
@@ -612,7 +630,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
         auto &host = host_buffer_for_slot(0u);
         host.resize(plan.element_count);
         submit_chunk(plan, 0u, count, 0u, host, nullptr);
-        output.write(PassTile{.pass = *plan.pass,
+        write_tile(PassTile{.pass = *plan.pass,
                               .window = _window,
                               .full_extent = _settings.full_extent,
                               .pixels = std::span<const float>{host}});
@@ -651,7 +669,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
               auto &previous_plan = plans[previous.plan_index];
               auto &previous_host =
                   host_buffer_for_slot(previous_plan.host_slot);
-              output.write(PassTile{
+              write_tile(PassTile{
                   .pass = *previous_plan.pass,
                   .window = _window,
                   .full_extent = _settings.full_extent,
@@ -667,7 +685,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
         auto &previous_plan = plans[previous.plan_index];
         auto &previous_host =
             host_buffer_for_slot(previous_plan.host_slot);
-        output.write(PassTile{
+        write_tile(PassTile{
             .pass = *previous_plan.pass,
             .window = _window,
             .full_extent = _settings.full_extent,
@@ -697,7 +715,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
           ++chunk_serial;
         }
         chunk_events[(chunk_serial - 1u) & 1u].synchronize();
-        output.write(PassTile{.pass = *plan.pass,
+        write_tile(PassTile{.pass = *plan.pass,
                               .window = _window,
                               .full_extent = _settings.full_extent,
                               .pixels = std::span<const float>{host}});
@@ -718,6 +736,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
       output.end(true);
       return false;
     }
+    [[maybe_unused]] auto dstorage_download_zone = host_profile_zone("psycles.film.dstorage_download");
     const auto element_count = count * static_cast<std::size_t>(channels);
     _resolved_pass_host.resize(element_count);
     const auto chunk_pixels = _resolved_pass_staging.size() / channels;
@@ -827,7 +846,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
                 << synchronize();
       }
     }
-    output.write(
+    write_tile(
         PassTile{.pass = pass,
                  .window = _window,
                  .full_extent = _settings.full_extent,
@@ -849,6 +868,7 @@ DeviceSession::DeviceSession(
 }
 
 void DeviceSession::reset(const RenderSettings &settings) {
+  [[maybe_unused]] auto zone = host_profile_zone("psycles.session.reset");
   if (!valid_transport_settings(*_scene, settings)) {
     _cancelled.store(true);
     return;
@@ -860,8 +880,7 @@ void DeviceSession::reset(const RenderSettings &settings) {
 bool DeviceSession::render_samples(const SampleRange &samples,
                                         scene::OutputSink &output) {
   [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
-  maybe_register_host_profile_dump();
-  [[maybe_unused]] auto _hp_render = detail::host_profile_zone("psycles.session.render_samples");
+  [[maybe_unused]] auto _hp_render = host_profile_zone("psycles.session.render_samples");
   _last_render_timings.reset();
   const auto call_begin = std::chrono::steady_clock::now();
   if (_cancelled.load() || samples.count == 0u) {
@@ -893,6 +912,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
         _scene->device.impl()->query("timeline_mark:integration_begin"));
   }
   if (_scene && _scene->revision != _synced_scene_revision) {
+    [[maybe_unused]] auto sync_scene_zone = host_profile_zone("psycles.session.sync_scene");
     _camera = _scene->camera;
     const auto sig = update_kernel_parameters(_settings);
     // Scene deltas can replace the projection or its wavelength requirements.
@@ -921,6 +941,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
   }
   LUISA_ASSERT(_integrator != nullptr, "RenderSession requires an IntegratorInstance.");
   if (_kernel_signature.nee_ris_enabled && !_nee_ris_initialized_for_film) {
+    [[maybe_unused]] auto initialize_zone = host_profile_zone("psycles.ris.initialize");
     _kernel_parameters.nee_ris_max_candidates =
         _configured_nee_ris_max_candidates;
     const auto max_m = std::max(_kernel_parameters.nee_ris_max_candidates, 1u);
@@ -1022,7 +1043,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
   }
   const auto &limit = _settings.sample_limit;
   const auto apply_sample_response = [&](bool initialize, bool finish) {
-    [[maybe_unused]] auto _hp_response = detail::host_profile_zone("psycles.session.film_response");
+    [[maybe_unused]] auto _hp_response = host_profile_zone("psycles.session.film_response");
     const auto mode = limit->mode;
     if (!_sample_response || _sample_response_mode != mode) {
       Kernel1D kernel = [mode](BufferFloat4 film, BufferFloat4 single,
@@ -1194,7 +1215,9 @@ bool DeviceSession::render_samples(const SampleRange &samples,
       if (!stream_synced) { _stream << synchronize(); }
       return false;
     }
+    [[maybe_unused]] auto batch_zone = host_profile_zone("psycles.session.batch");
     const auto &batch = *next;
+    platform::host_profiler::plot_int("psycles.batch.samples", batch.count);
     std::chrono::steady_clock::time_point batch_begin;
     if (profile_partition) {
       partition->begin_dispatch_telemetry(_stream, batch.first, batch.count,
@@ -1233,6 +1256,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
         .height = _window.height,
         .pixel_count = static_cast<std::uint32_t>(total_pixels)};
     if (_custom_integrator_runner) {
+      [[maybe_unused]] auto custom_integrator_zone = host_profile_zone("psycles.session.custom_integrator");
       _custom_integrator_runner->render(
           _stream, dispatch,
           _rendered_samples == 0u && batch.first == sample_begin);
@@ -1240,6 +1264,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
       _photon_map->render(_render_executor, _stream, dispatch,
                     _rendered_samples == 0u && batch.first == sample_begin);
     } else {
+      [[maybe_unused]] auto render_zone = host_profile_zone(path_render_zone(*_integrator));
       _render_executor.dispatch(_stream, dispatch);
     }
     // One completed sample per pixel by construction. All surface, volume,
@@ -1278,6 +1303,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
     _rendered_samples += batch.count;
     if (_kernel_signature.nee_ris_enabled && _kernel_signature.nee_ris_adaptive &&
         !_nee_ris_table_frozen && _rendered_samples >= _nee_ris_probe_spp) {
+      [[maybe_unused]] auto adapt_zone = host_profile_zone("psycles.ris.adapt");
       const auto slots = nee_ris_slot_count(
           _settings.full_extent.width, _settings.full_extent.height);
       if (_rendered_samples < samples.total &&
@@ -1326,6 +1352,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
       stream_synced = false;
     }
     if (batch.filter_volume_guiding) {
+      [[maybe_unused]] auto volume_guiding_zone = host_profile_zone("psycles.session.volume_guiding");
       _volume_guiding_filter->dispatch(
           _stream, _volume_guiding_raw, _sample_count,
           _volume_guiding_intermediate, _volume_guiding_denoised,
@@ -1410,6 +1437,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
   if (_options.path_trace && !_path_trace_delivered &&
       static_cast<std::uint64_t>(_options.path_trace->sample) >= sample_begin &&
       static_cast<std::uint64_t>(_options.path_trace->sample) < sample_end) {
+    [[maybe_unused]] auto path_trace_zone = host_profile_zone("psycles.session.path_trace");
     deliver_path_trace();
   }
   if (_scene && _scene->virtual_texture_cache &&
@@ -1468,6 +1496,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
     LUISA_INFO("PSYCLES_OOC_PART_STATS_JSON={}",
                _scene->ooc_instance_partition_cache->stats_json());
   }
+  platform::host_profiler::frame_mark("psycles.session.samples_complete");
   return true;
 }
 

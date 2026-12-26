@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "options.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
@@ -558,13 +559,16 @@ int main(int argc, char **argv) {
     const auto cpu_load0 = process_cpu_ms();
     const auto t_load0 = std::chrono::steady_clock::now();
     UsdSceneSession usd_session;
+    const auto loaded = [&] {
+        [[maybe_unused]] auto zone = psycles::platform::host_profiler::zone("psycles.app.load_usd");
 #ifdef PSYCLES_HAS_OPENUSD
-    const auto loaded = usd_session.load_usd_file(args.usd_path, load_opts);
+        return usd_session.load_usd_file(args.usd_path, load_opts);
 #else
-    const auto loaded = (args.usd_path.extension() == ".usda")
+        return (args.usd_path.extension() == ".usda")
                             ? usd_session.load_usda_file(args.usd_path)
                             : usd_session.load_usd_file(args.usd_path, load_opts);
 #endif
+    }();
     for (const auto &d : loaded.diagnostics) {
         std::cerr << "usd diagnostic: " << d << '\n';
     }
@@ -1302,6 +1306,7 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
               << std::flush;
 
     const auto t_io0 = std::chrono::steady_clock::now();
+    [[maybe_unused]] auto output_zone = psycles::platform::host_profiler::zone("psycles.app.write_output");
     std::string io_err;
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
     if (!args.out_exr.empty()) {

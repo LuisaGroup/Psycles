@@ -3,6 +3,7 @@
 
 #if defined(PSYCLES_PBRT_RENDER)
 #include "../common/device.h"
+#include <psycles/platform/host_profiler.h>
 #include "../common/memory_telemetry.h"
 #include <psycles/io/post_process.h>
 #include <psycles/render/sensors/response.h>
@@ -770,6 +771,7 @@ void render_scene(const char *program,Options &o,const PbrtFilmSettings &f,
     }
     if (n!=std::uint64_t(settings.window.width)*settings.window.height) { throw std::runtime_error("incomplete pass"); }
     m.mean/=double(3u*n);
+    [[maybe_unused]] auto output_zone = psycles::platform::host_profiler::zone("psycles.app.write_output");
 #ifdef PSYCLES_WITH_OPENIMAGEIO
     std::string error;
     if (!io::write_multilayer_exr(images,o.exr,"ViewLayer",&error)) { throw std::runtime_error(error); }
@@ -814,7 +816,12 @@ int main(int argc,char **argv) try {
     PbrtSceneSession frontend;
     Measurements m;
     o.load.bump_samples=o.samples.value_or(0u);
-    auto result=frontend.load_pbrt_file(o.input,o.load);
+    auto result = [&] {
+#ifdef PSYCLES_PBRT_RENDER
+        [[maybe_unused]] auto zone = psycles::platform::host_profiler::zone("psycles.app.load_pbrt");
+#endif
+        return frontend.load_pbrt_file(o.input,o.load);
+    }();
     m.load=elapsed(start);
     for (const auto &msg:result.diagnostics) { std::cerr << msg << '\n'; }
     for (const auto &msg:result.approximations) { std::cerr << "Translation: " << msg << '\n'; }

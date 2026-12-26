@@ -162,6 +162,45 @@ tool needs a maintained use case, a documented invocation and a check
 using the real entry point. Take input and output paths from the caller.
 Keep captured artifacts and reference data separate from scripts.
 
+### Profile a render
+
+Configure a separate build with `-DLUISA_COMPUTE_ENABLE_TRACY=ON` and the
+device options from [BUILD.md](BUILD.md). The platform target builds the
+matching Luisa Tracy client. For CUDA, exercise the path benchmark and the
+full film workflow with the following commands.
+
+```sh
+cmake --build build-tracy --config Release --target psycles_luisa_sample_dispatch_film_tests
+ctest --test-dir build-tracy -C Release -R 'psycles\.(host_profile|luisa_sample_dispatch_film)_cuda$' --output-on-failure -j 1
+```
+
+Start the capture utility from the pinned Tracy revision before running a
+render to save a live timeline. Set `PSYCLES_HOST_PROFILE_JSON` to a unique
+writable file per process for a Chrome trace and zone summary at normal exit.
+Check `tracy_available`, `dropped_events` and the completed zone counts.
+The same benchmark test in a Tracy-off build checks that no file is written.
+On Windows, if Tracy reports a DbgHelp `SymInitialize` failure, set
+`TRACY_SYMBOL_OFFLINE_RESOLVE=1` for the profiled process to defer call stack
+symbol resolution. Named zones and frame marks remain available.
+
+A persistent path request on CUDA uses the same stage coroutine with the
+per-thread state machine. OptiX ray programs cannot use the block barriers
+required by persistent workers. The trace reports `psycles.schedule.state_machine`
+and the renderer warns that worker and fetch limits do not apply.
+
+Use a separate build with Tracy and the cost model off for timings. The
+profiler reads `PSYCLES_LUISA_DIR` from the environment or the build cache.
+
+```sh
+python -B tools/diagnostics/profile_psycles_kernels.py bench --build-dir build-gpu --run-dir profiling_runs/bench --backends cuda --tests psycles_luisa_sample_dispatch_film_tests
+python -B tools/diagnostics/profile_psycles_kernels.py capture --build-dir build-gpu --run-dir profiling_runs/film --backend cuda --test psycles_luisa_sample_dispatch_film_tests --kernel film_clear --tool all
+```
+
+Use an exact benchmark name. Nsight Systems records all launches in the
+marked range. Nsight Compute collects counters for the first launch only.
+For a multi-launch render such as `path_wavefront_staged`, inspect the
+`--tool nsys` timeline before attributing counters to a particular shader.
+
 ## Verification
 
 Run the checks from the repository root.

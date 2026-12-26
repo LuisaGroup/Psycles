@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include <psycles/core/device/vector_math.h>
 #include <psycles/platform/device_execution.h>
 #include "preflight.h"
@@ -732,6 +733,7 @@ void PreflightOverlapHandle::join() noexcept {
     return;
   }
   if (_state->worker.joinable()) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.vt.join");
     _state->worker.join();
   }
   const auto fallback_end_ns = VtProfileRecorder::steady_ns();
@@ -755,6 +757,7 @@ PreflightOverlapHandle start_vt_preflight(
     const RenderKernelParameters &parameters,
     const VtPreflightConfig &config) noexcept {
   PreflightOverlapHandle handle;
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.vt.preflight");
   if (!scene || !scene->virtual_texture_cache ||
       !scene->virtual_texture_cache->has_virtual_images() ||
       scene->virtual_texture_cache->eager_fallback_active() ||
@@ -858,6 +861,7 @@ PreflightOverlapHandle start_vt_preflight(
   st->compile_ms = compile_ms;
 
   auto run_sync_and_service = [st, directory = platform::CostModelScope::capture()]() noexcept {
+    [[maybe_unused]] auto worker_zone = platform::host_profiler::zone("psycles.vt.sync_and_service");
     [[maybe_unused]] const platform::CostModelScope cost_output{directory};
     auto &stream = st->scene->vt_preflight_cache->stream;
     auto &vtc = *st->scene->virtual_texture_cache;
@@ -949,6 +953,7 @@ void VirtualTextureCache::Impl::set_pso_compile_ms(double ms) noexcept {
 void VirtualTextureCache::Impl::service_preflight_misses(
     luisa::compute::Stream &stream,
     bool readback_already_synced) noexcept {
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.vt.service_preflight");
   if (_pages.empty()) {
     return;
   }
