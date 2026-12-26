@@ -22,7 +22,7 @@ struct QueuedSuccessor {
     walks.write(lane, state);
     const UInt slot = counters.atomic(index).fetch_add(1u);
     active.write(slot, lane);
-    rays.write(slot, bidir::walk_ray(state, 0u));
+    rays.write(slot, bidir::walk_ray(state));
   }
 };
 

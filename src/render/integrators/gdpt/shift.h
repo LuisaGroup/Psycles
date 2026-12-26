@@ -80,6 +80,7 @@ inline void start_shift(
         sw.grad_axis_and_sign = axis_and_sign;
         sw.prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
         sw.path_seed = seed;
+        sw.history = SurfaceHistory::camera().bits;
         emit(sw);
       };
     };
@@ -104,7 +105,8 @@ inline void step_shift(
   const UInt base_max_d = rc_meta.base_max_d;
   const Bool prev_is_delta_y = (sw.prev_flags & kGdptPrevDelta) != 0u;
   const Bool prev_is_rough_y = (sw.prev_flags & kGdptPrevRough) != 0u;
-  const Bool prev_trans_bg_y = (sw.prev_flags & kGdptPrevTransBg) != 0u;
+  const SurfaceHistory cur_history{sw.history};
+  const Bool prev_trans_bg_y = cur_history.transparent_background();
 
   auto flush_failed_from = [&](UInt start_d, Bool inc_em_replay_start,
                                Bool inc_nee_replay_start,
@@ -181,14 +183,19 @@ inline void step_shift(
     Var<GdptShiftWalkGpu> next_sw = sw;
 
     BidirSurfaceContext surf_ctx{scene, params, proj};
-    bidir_with_ray_hit_svm(
-        scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
+    visit_surface_hit(
+        scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t, cur_history,
         [&](shaders::ShaderData &sd,
             const shaders::ClosurePool &pool,
             const shaders::TransformState &transforms,
             const shaders::TriangleVertices &verts,
             const shaders::TriangleNormals &norms,
             Bool backfacing) noexcept {
+          const auto holdout = bidir_apply_surface_holdout(*scene, sd, cur_history, sw.beta);
+          $if(holdout.terminated) {
+            flush_failed_from(depth, Bool{true}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
+          }
+          $else {
           const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
           y_p = dg.p;
           const Bool y_is_curve =
@@ -252,6 +259,7 @@ inline void step_shift(
                       gi.grad_idx = sw.grad_idx;
                       gi.grad_axis_and_sign = sw.grad_axis_and_sign;
                       gi.shift_w = 0.5f;
+                      gi.vis_mask = kGdptShadowVisibility;
                       shadow(gi);
                       enqueued = true;
                     };
@@ -304,6 +312,7 @@ inline void step_shift(
                       gi.grad_idx = sw.grad_idx;
                       gi.grad_axis_and_sign = sw.grad_axis_and_sign;
                       gi.shift_w = w;
+                      gi.vis_mask = kGdptRoughScatterVisibility;
                       shadow(gi);
                       enqueued = true;
                     };
@@ -375,7 +384,7 @@ inline void step_shift(
                               y_p, hit.inst, dg.ng, hit.prim, wi, bs,
                               cb, make_float3(0.0f),
                               s_lane, b, 0u, depth, sw.path_seed, 0u,
-                              sw.grad_idx, sw.grad_axis_and_sign));
+                              sw.grad_idx, sw.grad_axis_and_sign, cur_history.bits));
                           replayed = true;
                         };
                       };
@@ -390,10 +399,11 @@ inline void step_shift(
                         next_sw.prev_p = y_p;
                         next_sw.skip_inst = hit.inst;
                         next_sw.skip_prim = hit.prim;
+                        const auto nh = cur_history.scatter(bs.label, sd.flag);
                         next_sw.prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                              select(0u, kGdptPrevRough, bs.is_rough) |
-                                             select(0u, kGdptPrevTransBg,
-                                                    prev_trans_bg_y & bs.preserves_transparent_bg);
+                                             select(0u, kGdptPrevTransBg, nh.transparent_background());
+                        next_sw.history = nh.bits;
                         advance = true;
                         replayed = true;
                       };
@@ -409,10 +419,11 @@ inline void step_shift(
                         next_sw.prev_p = y_p;
                         next_sw.skip_inst = hit.inst;
                         next_sw.skip_prim = hit.prim;
+                        const auto nh = cur_history.scatter(bs.label, sd.flag);
                         next_sw.prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                              select(0u, kGdptPrevRough, bs.is_rough) |
-                                             select(0u, kGdptPrevTransBg,
-                                                    prev_trans_bg_y & bs.preserves_transparent_bg);
+                                             select(0u, kGdptPrevTransBg, nh.transparent_background());
+                        next_sw.history = nh.bits;
                         advance = true;
                         replayed = true;
                       };
@@ -433,6 +444,7 @@ inline void step_shift(
               };
             };
           };
+          };
         });
 
     $if(advance) {
@@ -446,7 +458,8 @@ inline void resolve_shift_shadow(
     const BufferFloat &accum_gx, const BufferFloat &accum_gy) noexcept {
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   const Bool missed = bidir::segment_visible(
-      scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
+      scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
+      it.vis_mask);
   const Float3 delta = select(
       -it.C_base,
       it.shift_w * (it.C_off - it.C_base),
@@ -462,7 +475,8 @@ inline void check_reconnection(
     const BufferFloat &accum_gy, Visible visible) noexcept {
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   const Bool missed = bidir::segment_visible(
-      scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
+      scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
+      UInt{kGdptRoughScatterVisibility});
   $if(missed) {
     visible();
   }

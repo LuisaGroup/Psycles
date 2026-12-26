@@ -29,6 +29,7 @@ using namespace luisa::compute;
 using psycles::test_support::cornell::background_graph;
 using psycles::test_support::cornell::diffuse_graph;
 using psycles::test_support::cornell::emission_graph;
+using psycles::test_support::cornell::glass_graph;
 using psycles::test_support::cornell::make_quad;
 
 [[nodiscard]] c::ShaderGraph transparent_graph(psycles::Vec3f color) {
@@ -541,6 +542,600 @@ struct RenderedFrame {
   return ok;
 }
 
+[[nodiscard]] c::SceneSnapshot make_camera_hidden_portal_scene() {
+  auto scene = make_alpha_scene(RightHalfKind::empty_sky);
+  scene.materials.emplace(
+      c::MaterialId{4u},
+      c::MaterialDesc{
+          .name = "PortalEmit",
+          .shader = emission_graph({0.9f, 0.9f, 1.0f}, 24.0f),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 4u}});
+  scene.materials.emplace(
+      c::MaterialId{5u},
+      c::MaterialDesc{
+          .name = "SecondaryOnlyDark",
+          .shader = diffuse_graph({0.0f, 0.0f, 0.0f}),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 5u}});
+
+  const std::uint32_t secondary_no_shadow =
+      c::visibility_bit(c::RayVisibility::diffuse) |
+      c::visibility_bit(c::RayVisibility::glossy) |
+      c::visibility_bit(c::RayVisibility::transmission);
+
+  // Camera=false, shadow=false emissive portal in front of the right sky half, angled toward -X,+Z.
+  scene.geometries.emplace(
+      c::GeometryId{10u},
+      make_quad({{{0.08f, -3.0f, 0.0f}, {3.0f, -3.0f, 1.8f},
+                  {3.0f, 3.0f, 1.8f}, {0.08f, 3.0f, 0.0f}}},
+                c::MaterialId{4u}));
+  scene.instances.emplace(
+      c::InstanceId{10u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{10u},
+          .visibility_mask = secondary_no_shadow,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 9u}});
+
+  // Camera=false, shadow=false blocker placed strictly between the overhead light (y~2) and left quad (z=0).
+  scene.geometries.emplace(
+      c::GeometryId{11u},
+      make_quad({{{-3.0f, 1.0f, 1.6f}, {-3.0f, 1.0f, -0.2f},
+                  {3.0f, 1.0f, -0.2f}, {3.0f, 1.0f, 1.6f}}},
+                c::MaterialId{5u}));
+  scene.instances.emplace(
+      c::InstanceId{11u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{11u},
+          .visibility_mask = secondary_no_shadow,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 10u}});
+  return scene;
+}
+
+[[nodiscard]] c::SceneSnapshot make_glass_right_half_scene() {
+  auto scene = make_alpha_scene(RightHalfKind::empty_sky);
+  scene.materials.emplace(
+      c::MaterialId{4u},
+      c::MaterialDesc{
+          .name = "Glass",
+          .shader = glass_graph({0.95f, 0.95f, 0.95f}, 1.5f, 0.0f),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 4u}});
+  scene.geometries.emplace(
+      c::GeometryId{10u},
+      make_quad({{{0.08f, -3.0f, 0.0f}, {4.0f, -3.0f, 0.0f},
+                  {4.0f, 3.0f, 0.0f}, {0.08f, 3.0f, 0.0f}}},
+                c::MaterialId{4u}));
+  scene.instances.emplace(
+      c::InstanceId{10u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{10u},
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 9u}});
+  return scene;
+}
+
+[[nodiscard]] c::SceneSnapshot make_holdout_right_half_scene() {
+  auto scene = make_alpha_scene(RightHalfKind::empty_sky);
+  scene.geometries.emplace(
+      c::GeometryId{10u},
+      make_quad({{{0.08f, -3.0f, 0.0f}, {4.0f, -3.0f, 0.0f},
+                  {4.0f, 3.0f, 0.0f}, {0.08f, 3.0f, 0.0f}}},
+                c::MaterialId{1u}));
+  // Case (d): DarkSky holdout right quad bounces indirect light to LeftOpaque,
+  // while right pixels stay completely transparent/black (A==0, RGB==0).
+  scene.instances.emplace(
+      c::InstanceId{10u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{10u},
+          .use_holdout = true,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 9u}});
+  return scene;
+}
+
+[[nodiscard]] c::SceneSnapshot make_holdout_indirect_scene() {
+  c::SceneSnapshot scene;
+  scene.materials.emplace(
+      c::MaterialId{10u},
+      c::MaterialDesc{
+          .name = "DarkSky",
+          .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
+  scene.world_shader = c::MaterialId{10u};
+  scene.world_sampling = c::WorldSampling::automatic;
+  scene.materials.emplace(
+      c::MaterialId{1u},
+      c::MaterialDesc{
+          .name = "WhiteDiffuse",
+          .shader = diffuse_graph({0.85f, 0.85f, 0.85f}),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
+  scene.materials.emplace(
+      c::MaterialId{2u},
+      c::MaterialDesc{
+          .name = "BackEmitter",
+          .shader = emission_graph({1.0f, 0.95f, 0.90f}, 48.0f),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
+
+  // LeftOpaque at z=0 facing +Z (covering full left half of camera frustum up to x=-1.06).
+  scene.geometries.emplace(
+      c::GeometryId{1u},
+      make_quad({{{-1.12f, -3.0f, 0.0f}, {-0.08f, -3.0f, 0.0f},
+                  {-0.08f, 3.0f, 0.0f}, {-1.12f, 3.0f, 0.0f}}},
+                c::MaterialId{1u}));
+  scene.instances.emplace(
+      c::InstanceId{1u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{1u},
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
+
+  // Emitter strictly behind z=0 (z < 0, outside left camera frustum) facing +X, +Z
+  // past LeftOpaque's left edge toward the holdout quad so LeftOpaque gets zero direct light.
+  scene.geometries.emplace(
+      c::GeometryId{2u},
+      make_quad({{{-2.8f, -2.5f, -0.10f}, {-1.8f, -2.5f, -0.60f},
+                  {-1.8f, 2.5f, -0.60f}, {-2.8f, 2.5f, -0.10f}}},
+                c::MaterialId{2u}));
+  scene.instances.emplace(
+      c::InstanceId{2u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{2u},
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 1u}});
+
+  // Angled Holdout right quad covering x >= +0.08, facing -X, +Z (toward camera, emitter & LeftOpaque).
+  scene.geometries.emplace(
+      c::GeometryId{10u},
+      make_quad({{{0.08f, -3.0f, 0.0f}, {1.2f, -3.0f, 2.4f},
+                  {1.2f, 3.0f, 2.4f}, {0.08f, 3.0f, 0.0f}}},
+                c::MaterialId{1u}));
+  scene.instances.emplace(
+      c::InstanceId{10u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{10u},
+          .use_holdout = true,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 9u}});
+
+  psycles::Mat4f cam_tfm;
+  cam_tfm.elements[12] = 0.0f;
+  cam_tfm.elements[13] = 0.0f;
+  cam_tfm.elements[14] = 3.0f;
+  scene.cameras.emplace(
+      c::CameraId{1u},
+      c::CameraDesc{
+          .projection = c::CameraProjection::perspective,
+          .transform = cam_tfm,
+          .field_of_view = 0.68f,
+          .horizontal_field_of_view = 0.68f,
+          .near_clip = 0.01f,
+          .far_clip = 100.0f});
+  scene.active_camera = c::CameraId{1u};
+  return scene;
+}
+
+[[nodiscard]] c::SceneSnapshot make_camera_hidden_diffuse_scene() {
+  auto scene = make_alpha_scene(RightHalfKind::empty_sky);
+  const std::uint32_t secondary_no_shadow =
+      c::visibility_bit(c::RayVisibility::diffuse) |
+      c::visibility_bit(c::RayVisibility::glossy) |
+      c::visibility_bit(c::RayVisibility::transmission);
+  scene.geometries.emplace(
+      c::GeometryId{10u},
+      make_quad({{{0.08f, -3.0f, 0.0f}, {4.0f, -3.0f, 0.0f},
+                  {4.0f, 3.0f, 0.0f}, {0.08f, 3.0f, 0.0f}}},
+                c::MaterialId{1u}));
+  scene.instances.emplace(
+      c::InstanceId{10u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{10u},
+          .visibility_mask = secondary_no_shadow,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 9u}});
+  return scene;
+}
+
+[[nodiscard]] c::SceneSnapshot make_camera_segment_shield_scene() {
+  auto scene = make_alpha_scene(RightHalfKind::empty_sky);
+  scene.materials.emplace(
+      c::MaterialId{5u},
+      c::MaterialDesc{
+          .name = "ShieldBlack",
+          .shader = diffuse_graph({0.0f, 0.0f, 0.0f}),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 5u}});
+  // Back wall on right half visible to camera and shadows, illuminated by OverheadLight.
+  scene.geometries.emplace(
+      c::GeometryId{10u},
+      make_quad({{{0.08f, -3.0f, -0.3f}, {4.0f, -3.0f, -0.3f},
+                  {4.0f, 3.0f, -0.3f}, {0.08f, 3.0f, -0.3f}}},
+                c::MaterialId{1u}));
+  scene.instances.emplace(
+      c::InstanceId{10u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{10u},
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 9u}});
+  // Opaque black shield in front of the back wall: camera=true, shadow=false!
+  // Light paths reaching the back wall must NOT leak through this shield to the camera via t=1.
+  const std::uint32_t cam_secondary_no_shadow =
+      c::visibility_bit(c::RayVisibility::camera) |
+      c::visibility_bit(c::RayVisibility::diffuse) |
+      c::visibility_bit(c::RayVisibility::glossy) |
+      c::visibility_bit(c::RayVisibility::transmission);
+  scene.geometries.emplace(
+      c::GeometryId{11u},
+      make_quad({{{0.08f, -3.0f, 0.2f}, {4.0f, -3.0f, 0.2f},
+                  {4.0f, 3.0f, 0.2f}, {0.08f, 3.0f, 0.2f}}},
+                c::MaterialId{5u}));
+  scene.instances.emplace(
+      c::InstanceId{11u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{11u},
+          .visibility_mask = cam_secondary_no_shadow,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 10u}});
+  return scene;
+}
+
+[[nodiscard]] c::SceneSnapshot make_secondary_portal_only_scene() {
+  c::SceneSnapshot scene;
+  scene.materials.emplace(
+      c::MaterialId{1u},
+      c::MaterialDesc{
+          .name = "LeftOpaque",
+          .shader = diffuse_graph({0.70f, 0.72f, 0.75f}),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
+  scene.materials.emplace(
+      c::MaterialId{4u},
+      c::MaterialDesc{
+          .name = "PortalEmit",
+          .shader = emission_graph({0.9f, 0.9f, 1.0f}, 24.0f),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 4u}});
+  // Dark background so only indirect bounce from the camera=false portal illuminates LeftOpaque.
+  scene.materials.emplace(
+      c::MaterialId{10u},
+      c::MaterialDesc{
+          .name = "DarkSky",
+          .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
+  scene.world_shader = c::MaterialId{10u};
+  scene.world_sampling = c::WorldSampling::automatic;
+
+  scene.geometries.emplace(
+      c::GeometryId{1u},
+      make_quad({{{-4.0f, -3.0f, 0.0f}, {-0.08f, -3.0f, 0.0f},
+                  {-0.08f, 3.0f, 0.0f}, {-4.0f, 3.0f, 0.0f}}},
+                c::MaterialId{1u}));
+  scene.instances.emplace(
+      c::InstanceId{1u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{1u},
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
+
+  const std::uint32_t secondary_no_shadow =
+      c::visibility_bit(c::RayVisibility::diffuse) |
+      c::visibility_bit(c::RayVisibility::glossy) |
+      c::visibility_bit(c::RayVisibility::transmission);
+  scene.geometries.emplace(
+      c::GeometryId{10u},
+      make_quad({{{0.08f, -3.0f, 0.0f}, {3.0f, -3.0f, 1.8f},
+                  {3.0f, 3.0f, 1.8f}, {0.08f, 3.0f, 0.0f}}},
+                c::MaterialId{4u}));
+  scene.instances.emplace(
+      c::InstanceId{10u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{10u},
+          .visibility_mask = secondary_no_shadow,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 9u}});
+
+  psycles::Mat4f cam_tfm;
+  cam_tfm.elements[12] = 0.0f;
+  cam_tfm.elements[13] = 0.0f;
+  cam_tfm.elements[14] = 3.0f;
+  scene.cameras.emplace(
+      c::CameraId{1u},
+      c::CameraDesc{
+          .projection = c::CameraProjection::perspective,
+          .transform = cam_tfm,
+          .field_of_view = 0.68f,
+          .horizontal_field_of_view = 0.68f,
+          .near_clip = 0.01f,
+          .far_clip = 100.0f});
+  scene.active_camera = c::CameraId{1u};
+  return scene;
+}
+
+[[nodiscard]] bool verify_visibility_glass_and_holdout_for_suite(
+    b::Engine &engine,
+    const c::CompiledScene &c_portal,
+    const c::CompiledScene &c_sec_only,
+    const c::CompiledScene &c_glass,
+    const c::CompiledScene &c_holdout,
+    const c::CompiledScene &c_holdout_indirect,
+    const c::CompiledScene &c_cam_hidden_diff,
+    const c::CompiledScene &c_cam_shield,
+    const std::vector<c::IntegratorConfig> &configs,
+    std::string_view suite_label) {
+  constexpr std::uint32_t W = 16u;
+  constexpr std::uint32_t H = 12u;
+  constexpr c::PixelWindow kFull{0u, 0u, W, H};
+  bool ok = true;
+
+  for (const auto &icfg : configs) {
+    const std::string tag = icfg.plugin_name + " (" + std::string(suite_label) + ")";
+    // 1. Camera-hidden, shadow-hidden portal: right sky has A==0, RGB==0; left stays illuminated.
+    {
+      RenderedFrame f;
+      constexpr std::uint32_t spp = 8u;
+      if (!run_render(engine, c_portal, make_settings(icfg, W, H, kFull, true), spp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] camera-hidden portal render failed\n";
+        ok = false;
+      } else {
+        double left_rgb = 0.0;
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 0u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float a = f.rgba[idx * 4u + 3u];
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            if (x <= 4u) {
+              if (std::abs(a - 1.0f) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] portal left alpha=" << a << '\n';
+                sub_ok = false;
+                break;
+              }
+              left_rgb += r + g + bch;
+            } else if (x >= 11u) {
+              if (std::abs(a) > 1.0e-4f || std::abs(r) > 1.0e-4f ||
+                  std::abs(g) > 1.0e-4f || std::abs(bch) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] portal leaked to camera at (" << x << ',' << y
+                          << ") rgba=(" << r << ',' << g << ',' << bch << ',' << a << ")\n";
+                sub_ok = false;
+                break;
+              }
+            }
+          }
+        }
+        if (sub_ok && left_rgb <= 1.0e-2) {
+          std::cerr << "FAIL [" << tag << "] shadow-hidden occluder blocked light: left_rgb="
+                    << left_rgb << '\n';
+          sub_ok = false;
+        }
+        ok = sub_ok && ok;
+      }
+    }
+
+    // 2. Transmissive glass on transparent background: glass stays opaque (A == 1).
+    {
+      RenderedFrame f;
+      constexpr std::uint32_t spp = 4u;
+      if (!run_render(engine, c_glass, make_settings(icfg, W, H, kFull, true), spp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] glass render failed\n";
+        ok = false;
+      } else {
+        for (std::uint32_t y = 0u; y < H; ++y) {
+          bool brk = false;
+          for (std::uint32_t x = 11u; x < W; ++x) {
+            const float a = f.rgba[(static_cast<std::size_t>(y) * W + x) * 4u + 3u];
+            if (std::abs(a - 1.0f) > 1.0e-3f) {
+              std::cerr << "FAIL [" << tag << "] glass alpha=" << a << " expected 1.0\n";
+              ok = false;
+              brk = true;
+              break;
+            }
+          }
+          if (brk) break;
+        }
+      }
+    }
+
+    // 3. Holdout object even when transparent_background == false: right A == 0 and RGB == 0.
+    {
+      RenderedFrame f;
+      constexpr std::uint32_t spp = 4u;
+      if (!run_render(engine, c_holdout, make_settings(icfg, W, H, kFull, false), spp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] holdout render failed\n";
+        ok = false;
+      } else {
+        double left_rgb = 0.0;
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 0u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float a = f.rgba[idx * 4u + 3u];
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            if (x <= 4u) {
+              if (std::abs(a - 1.0f) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] holdout left alpha=" << a << '\n';
+                sub_ok = false;
+                break;
+              }
+              left_rgb += r + g + bch;
+            } else if (x >= 11u) {
+              if (std::abs(a) > 1.0e-4f || std::abs(r) > 1.0e-4f ||
+                  std::abs(g) > 1.0e-4f || std::abs(bch) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] holdout right rgba=(" << r << ',' << g << ','
+                          << bch << ',' << a << ") expected (0,0,0,0)\n";
+                sub_ok = false;
+                break;
+              }
+            }
+          }
+        }
+        if (sub_ok && left_rgb <= 1.0e-2) {
+          std::cerr << "FAIL [" << tag << "] holdout left_rgb=" << left_rgb << '\n';
+          sub_ok = false;
+        }
+        ok = sub_ok && ok;
+      }
+    }
+
+    // 4. Secondary bounces still see camera=false, shadow=false, diffuse=true emissive portal.
+    if (icfg.plugin_name != "direct_lighting") {
+      RenderedFrame f;
+      constexpr std::uint32_t spp = 16u;
+      if (!run_render(engine, c_sec_only, make_settings(icfg, W, H, kFull, true), spp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] secondary portal render failed\n";
+        ok = false;
+      } else {
+        double left_rgb = 0.0;
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 0u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float a = f.rgba[idx * 4u + 3u];
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            if (x <= 4u) {
+              left_rgb += r + g + bch;
+            } else if (x >= 11u) {
+              if (std::abs(a) > 1.0e-4f || std::abs(r) > 1.0e-4f ||
+                  std::abs(g) > 1.0e-4f || std::abs(bch) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] sec-only portal leaked at (" << x << ',' << y
+                          << ") rgba=(" << r << ',' << g << ',' << bch << ',' << a << ")\n";
+                sub_ok = false;
+                break;
+              }
+            }
+          }
+        }
+        if (sub_ok && left_rgb <= 1.0e-2) {
+          std::cerr << "FAIL [" << tag << "] secondary bounce missed camera-hidden portal: left_rgb="
+                    << left_rgb << '\n';
+          sub_ok = false;
+        }
+        ok = sub_ok && ok;
+      }
+    }
+
+    // 5. Holdout object preserves indirect bounce onto LeftOpaque while staying (0,0,0,0) on right.
+    if (icfg.plugin_name != "direct_lighting") {
+      RenderedFrame f;
+      constexpr std::uint32_t spp = 16u;
+      if (!run_render(engine, c_holdout_indirect, make_settings(icfg, W, H, kFull, false), spp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] holdout_indirect render failed\n";
+        ok = false;
+      } else {
+        double left_rgb = 0.0;
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 0u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float a = f.rgba[idx * 4u + 3u];
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            if (x <= 4u) {
+              if (std::abs(a - 1.0f) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] holdout_indirect left alpha=" << a << '\n';
+                sub_ok = false;
+                break;
+              }
+              left_rgb += r + g + bch;
+            } else if (x >= 11u) {
+              if (std::abs(a) > 1.0e-4f || std::abs(r) > 1.0e-4f ||
+                  std::abs(g) > 1.0e-4f || std::abs(bch) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] holdout_indirect right rgba=(" << r << ',' << g
+                          << ',' << bch << ',' << a << ") expected (0,0,0,0)\n";
+                sub_ok = false;
+                break;
+              }
+            }
+          }
+        }
+        if (sub_ok && left_rgb <= 1.0e-2) {
+          std::cerr << "FAIL [" << tag << "] holdout indirect bounce lost: left_rgb="
+                    << left_rgb << '\n';
+          sub_ok = false;
+        }
+        ok = sub_ok && ok;
+      }
+    }
+
+    // 6. Camera-hidden diffuse surface (camera=false, diffuse=true): must NOT leak via t=1 camera splat!
+    {
+      RenderedFrame f;
+      constexpr std::uint32_t spp = 8u;
+      if (!run_render(engine, c_cam_hidden_diff, make_settings(icfg, W, H, kFull, true), spp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] cam_hidden_diff render failed\n";
+        ok = false;
+      } else {
+        double left_rgb = 0.0;
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 0u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float a = f.rgba[idx * 4u + 3u];
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            if (x <= 4u) {
+              if (std::abs(a - 1.0f) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] cam_hidden_diff left alpha=" << a << '\n';
+                sub_ok = false;
+                break;
+              }
+              left_rgb += r + g + bch;
+            } else if (x >= 11u) {
+              if (std::abs(a) > 1.0e-4f || std::abs(r) > 1.0e-4f ||
+                  std::abs(g) > 1.0e-4f || std::abs(bch) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] cam_hidden_diff right leaked rgba=("
+                          << r << ',' << g << ',' << bch << ',' << a << ") expected (0,0,0,0)\n";
+                sub_ok = false;
+                break;
+              }
+            }
+          }
+        }
+        if (sub_ok && left_rgb <= 1.0e-2) {
+          std::cerr << "FAIL [" << tag << "] cam_hidden_diff left_rgb=" << left_rgb << '\n';
+          sub_ok = false;
+        }
+        ok = sub_ok && ok;
+      }
+    }
+
+    // 7. Camera-segment shield (camera=true, shadow=false black quad in front of lit back wall):
+    // right half must remain (0,0,0,1), proving t=1 camera segment uses RayVisibility::camera.
+    {
+      RenderedFrame f;
+      constexpr std::uint32_t spp = 8u;
+      if (!run_render(engine, c_cam_shield, make_settings(icfg, W, H, kFull, false), spp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] cam_shield render failed\n";
+        ok = false;
+      } else {
+        double left_rgb = 0.0;
+        bool sub_ok = true;
+        for (std::uint32_t y = 0u; y < H && sub_ok; ++y) {
+          for (std::uint32_t x = 0u; x < W; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+            const float a = f.rgba[idx * 4u + 3u];
+            const float r = f.rgba[idx * 4u + 0u];
+            const float g = f.rgba[idx * 4u + 1u];
+            const float bch = f.rgba[idx * 4u + 2u];
+            if (x <= 4u) {
+              left_rgb += r + g + bch;
+            } else if (x >= 11u) {
+              if (std::abs(a - 1.0f) > 1.0e-4f || std::abs(r) > 1.0e-4f ||
+                  std::abs(g) > 1.0e-4f || std::abs(bch) > 1.0e-4f) {
+                std::cerr << "FAIL [" << tag << "] cam_shield right leaked rgba=("
+                          << r << ',' << g << ',' << bch << ',' << a << ") expected (0,0,0,1)\n";
+                sub_ok = false;
+                break;
+              }
+            }
+          }
+        }
+        if (sub_ok && left_rgb <= 1.0e-2) {
+          std::cerr << "FAIL [" << tag << "] cam_shield left_rgb=" << left_rgb << '\n';
+          sub_ok = false;
+        }
+        ok = sub_ok && ok;
+      }
+    }
+  }
+
+  if (ok) {
+    std::cout << "[PASS] Visibility, glass, and holdout suite: " << suite_label << '\n';
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -562,17 +1157,56 @@ int main(int argc, char **argv) {
   const auto c_empty = engine.compile_scene(make_alpha_scene(RightHalfKind::empty_sky));
   const auto c_trans = engine.compile_scene(make_alpha_scene(RightHalfKind::transparent_05));
   const auto c_mix = engine.compile_scene(make_alpha_scene(RightHalfKind::mixed_50));
-  if (!c_empty.ok() || !c_trans.ok() || !c_mix.ok()) {
+  const auto c_portal = engine.compile_scene(make_camera_hidden_portal_scene());
+  const auto c_sec_only = engine.compile_scene(make_secondary_portal_only_scene());
+  const auto c_glass = engine.compile_scene(make_glass_right_half_scene());
+  const auto c_holdout = engine.compile_scene(make_holdout_right_half_scene());
+  const auto c_holdout_indirect = engine.compile_scene(make_holdout_indirect_scene());
+  const auto c_cam_hidden_diff = engine.compile_scene(make_camera_hidden_diffuse_scene());
+  const auto c_cam_shield = engine.compile_scene(make_camera_segment_shield_scene());
+  if (!c_empty.ok() || !c_trans.ok() || !c_mix.ok() ||
+      !c_portal.ok() || !c_sec_only.ok() || !c_glass.ok() || !c_holdout.ok() ||
+      !c_holdout_indirect.ok() || !c_cam_hidden_diff.ok() || !c_cam_shield.ok()) {
     std::cerr << "FAIL scene compilation failed\n";
     return 2;
   }
 
+  auto cfgs = make_integrator_configs();
   bool all_ok = true;
-  for (const auto &icfg : make_integrator_configs()) {
+  for (const auto &icfg : cfgs) {
     all_ok = verify_integrator_film_alpha(
                  engine, *c_empty.scene, *c_trans.scene, *c_mix.scene, icfg) &&
              all_ok;
   }
+
+  cfgs.push_back({.plugin_name = "nrc",
+                  .nrc_train_batch_size = 512u,
+                  .nrc_train_steps_per_pass = 1u,
+                  .nrc_warmup_steps = 2u,
+                  .nrc_hash_table_log2 = 10u,
+                  .nrc_mode = 2u});
+  all_ok = verify_visibility_glass_and_holdout_for_suite(
+               engine, *c_portal.scene, *c_sec_only.scene, *c_glass.scene, *c_holdout.scene,
+               *c_holdout_indirect.scene, *c_cam_hidden_diff.scene, *c_cam_shield.scene,
+               cfgs, "wavefront_staged") &&
+           all_ok;
+
+  b::Engine queued_engine{
+      luisa::compute::Device{device.impl_shared()},
+      {.next_event_estimation = true,
+       .scheduler = b::PathScheduler::wavefront,
+       .wavefront_frame_capacity = 256u,
+       .wavefront_tail_megakernel_threshold = 0u}};
+  std::vector<c::IntegratorConfig> queued_cfgs;
+  queued_cfgs.push_back({.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u});
+  queued_cfgs.push_back({.plugin_name = "restir_pt",
+                         .restir_spatial_rounds = 1u,
+                         .restir_temporal_reuse = false});
+  all_ok = verify_visibility_glass_and_holdout_for_suite(
+               queued_engine, *c_portal.scene, *c_sec_only.scene, *c_glass.scene, *c_holdout.scene,
+               *c_holdout_indirect.scene, *c_cam_hidden_diff.scene, *c_cam_shield.scene,
+               queued_cfgs, "wavefront_queued") &&
+           all_ok;
 
   if (!all_ok) {
     return EXIT_FAILURE;

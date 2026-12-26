@@ -2,6 +2,8 @@
 
 #include "common.h"
 #include "history.h"
+#include "light.h"
+#include "traversal.h"
 #include "../surface/mixture.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
@@ -166,6 +168,59 @@ struct TriangleEmissionSides {
 // Extract emission radiance from evaluated ShaderData.
 [[nodiscard]] Float3 bidir_shader_emission_radiance(
     const shaders::ShaderData &sd) noexcept;
+
+struct BidirHoldoutResult {
+  Float transparency_add{0.0f};
+  Bool terminated{false};
+};
+
+// Host gate matching SurfaceShadingStage so scenes without holdout emit zero instructions.
+[[nodiscard]] bool bidir_scene_may_have_holdout(
+    const SceneData &scene) noexcept;
+
+// Host gate indicating whether any surface shader in the scene may emit transparent closures.
+[[nodiscard]] bool bidir_scene_may_have_transparent_surface(
+    const SceneData &scene, const BidirSurfaceContext &ctx) noexcept;
+
+// Check whether an instance is visible to primary camera rays.
+[[nodiscard]] Bool bidir_instance_camera_visible(
+    const std::shared_ptr<SceneData> &scene,
+    UInt inst_id) noexcept;
+
+// Test camera-side holdout / object holdout masking at a hit vertex evaluated with `camera_history`.
+[[nodiscard]] Bool bidir_vertex_is_camera_holdout(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &ctx,
+    const Var<RenderKernelParameters> &params,
+    Float3 cam_pos,
+    Float3 wi_from_cam,
+    Float cam_dist,
+    UInt inst_id,
+    UInt prim_id,
+    Float2 bary,
+    const SurfaceHistory &camera_history) noexcept;
+
+// Trace a camera segment from `cam_pos` along `wi_from_cam` to `(target_inst, target_prim)`
+// at distance `cam_dist` using `RayVisibility::camera`, honoring analytic area lights and
+// intermediate transparent/holdout surfaces.
+[[nodiscard]] Float3 bidir_camera_segment_transmittance(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &ctx,
+    const BidirLightMeta &light_meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 cam_pos,
+    Float3 wi_from_cam,
+    Float cam_dist,
+    UInt target_inst,
+    UInt target_prim,
+    SurfaceHistory &out_cam_history) noexcept;
+
+// Apply holdout closures or object holdout flags along a camera-transparent chain.
+[[nodiscard]] BidirHoldoutResult bidir_apply_surface_holdout(
+    const SceneData &scene,
+    shaders::ShaderData &sd,
+    const SurfaceHistory &history,
+    const Float3 &beta) noexcept;
 
 // Check if the ClosurePool is a pure specular dielectric interface (glass/refraction/mirror) and return eta.
 void bidir_pool_primary_specular_info(

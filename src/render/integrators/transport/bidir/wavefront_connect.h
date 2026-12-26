@@ -39,9 +39,11 @@ inline void bidir_connect_wf_enqueue(
   const auto enqueue = [&](const ConnectionSegment &edge, const Contribution &value,
                            const UInt &target, bool splat) {
     const auto &v = edge.source;
+    const UInt hist = select(v.incident_history, SurfaceHistory::camera().bits, edge.camera_segment);
     wf_enqueue_shadow(shadow_items, shadow_count, shadow_count_off, shadow_cap,
                       v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
-                      edge.primitive, edge.infinite, target, Bool{splat}, value, v.incident_history);
+                      edge.primitive, edge.infinite, target, Bool{splat}, value, hist,
+                      edge.camera_segment, edge.preverified);
   };
   out_is_splat = false;
   $if((t == 1u) & (s >= 2u)) {

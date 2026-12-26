@@ -12,6 +12,7 @@
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/compiler/translator.h>
 #include <psycles/core/device/transform.h>
+#include <psycles/compiler/svm/closure_usage.h>
 
 #include <algorithm>
 
@@ -397,6 +398,183 @@ Float3 bidir_shader_emission_radiance(const shaders::ShaderData &sd) noexcept {
   return select(make_float3(0.0f),
                 max(sd.closure_emission_background, make_float3(0.0f)),
                 (sd.flag & static_cast<unsigned>(abi::SD_EMISSION)) != 0u);
+}
+
+bool bidir_scene_may_have_holdout(const SceneData &scene) noexcept {
+  if (scene.shader_runtime == nullptr ||
+      scene.shader_runtime->objects == nullptr ||
+      !scene.shader_runtime->objects->image.valid) {
+    return true;
+  }
+  const bool any_shader_holdout =
+      !scene.shader_runtime->compilation.table.valid ||
+      scene.shader_runtime->compilation.table
+          .usage_for(abi::SHADER_TYPE_SURFACE)
+          .node_types_used[abi::NODE_CLOSURE_HOLDOUT];
+  const bool any_object_holdout = std::any_of(
+      scene.shader_runtime->objects->image.object_flags.begin(),
+      scene.shader_runtime->objects->image.object_flags.end(),
+      [](std::uint32_t f) noexcept {
+        return (f & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u;
+      });
+  return any_shader_holdout || any_object_holdout;
+}
+
+bool bidir_scene_may_have_transparent_surface(
+    const SceneData &scene, const BidirSurfaceContext &ctx) noexcept {
+  const auto cu = ctx.kg.closure_usage();
+  return scene.has_transparent_shadow_materials ||
+         (cu.surface_closure_mask &
+          abi::ClosureUsage::bit(abi::CLOSURE_BSDF_TRANSPARENT_ID)) != 0ull ||
+         (cu.principled_mask & abi::ClosureUsage::principled_alpha) != 0u;
+}
+
+Bool bidir_instance_camera_visible(const std::shared_ptr<SceneData> &scene,
+                                   UInt inst_id) noexcept {
+  Bool vis = false;
+  $if(inst_id != kInvalidId) {
+    const auto entry = scene->instance_buffer->read(inst_id);
+    vis = (entry.visibility_mask &
+           scene::visibility_bit(scene::RayVisibility::camera)) != 0u;
+  };
+  return vis;
+}
+
+Bool bidir_vertex_is_camera_holdout(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &ctx,
+    const Var<RenderKernelParameters> &params,
+    Float3 cam_pos,
+    Float3 wi_from_cam,
+    Float cam_dist,
+    UInt inst_id,
+    UInt prim_id,
+    Float2 bary,
+    const SurfaceHistory &camera_history) noexcept {
+  if (!bidir_scene_may_have_holdout(*scene)) {
+    return Bool{false};
+  }
+  Bool blocked = false;
+  const auto ray = make_ray(cam_pos, wi_from_cam, 0.0f, kInfDist);
+  visit_surface_hit(
+      scene, ctx, params, ray, inst_id, prim_id, bary, cam_dist, camera_history,
+      [&](shaders::ShaderData &sd, const shaders::ClosurePool &,
+          const shaders::TransformState &, const shaders::TriangleVertices &,
+          const shaders::TriangleNormals &, Bool) noexcept {
+        const auto h = bidir_apply_surface_holdout(
+            *scene, sd, camera_history, make_float3(1.0f));
+        blocked = h.terminated |
+                  (((sd.object_flag &
+                     unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u) &
+                   camera_history.transparent_background());
+      });
+  return blocked;
+}
+
+Float3 bidir_camera_segment_transmittance(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &ctx,
+    const BidirLightMeta &light_meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 cam_pos,
+    Float3 wi_from_cam,
+    Float cam_dist,
+    UInt target_inst,
+    UInt target_prim,
+    SurfaceHistory &out_cam_history) noexcept {
+  out_cam_history = SurfaceHistory::camera();
+  const auto al_hit = bidir_intersect_analytic_area_light(
+      scene, light_meta, params, cam_pos, wi_from_cam,
+      max(cam_dist - kRayEps, 0.0f));
+  Float3 throughput = select(make_float3(1.0f), make_float3(0.0f), al_hit.valid);
+  $if(!al_hit.valid) {
+    const UInt cam_vis = scene::visibility_bit(scene::RayVisibility::camera);
+    const Float t_seg = max(cam_dist - 2.0f * kRayEps, 0.0f);
+    if (!bidir_scene_may_have_transparent_surface(*scene, ctx)) {
+      $if(t_seg > 0.0f) {
+        const auto ray = make_ray(cam_pos + wi_from_cam * kRayEps, wi_from_cam, 0.0f, t_seg);
+        const Bool ok = segment_visible(
+            scene, ray, UInt{kInvalidId}, UInt{kInvalidId},
+            target_inst, target_prim, cam_vis);
+        throughput = select(make_float3(0.0f), make_float3(1.0f), ok);
+      };
+    } else {
+      Float3 cur_o = cam_pos + wi_from_cam * kRayEps;
+      Float rem_t = t_seg;
+      UInt skip_inst = kInvalidId;
+      UInt skip_prim = kInvalidId;
+      UInt steps = 0u;
+      $while((rem_t > 0.0f) & !is_black(throughput)) {
+        const auto step_ray = make_ray(cur_o, wi_from_cam, 0.0f, rem_t);
+        const auto hit = bidir_trace_closest(scene, step_ray, skip_inst, skip_prim, cam_vis);
+        $if(hit->miss() | ((hit.inst == target_inst) & (hit.prim == target_prim))) {
+          $break;
+        };
+        $if(steps >= params.transparent_max_bounces) {
+          throughput = make_float3(0.0f);
+          $break;
+        };
+        Float3 step_trans = make_float3(0.0f);
+        UInt sd_flag = 0u;
+        Bool term = false;
+        visit_surface_hit(
+            scene, ctx, params, step_ray, hit.inst, hit.prim, hit.bary,
+            hit->committed_ray_t, out_cam_history,
+            [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+                const shaders::TransformState &, const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &, Bool) noexcept {
+              const auto holdout = bidir_apply_surface_holdout(
+                  *scene, sd, out_cam_history, throughput);
+              term = holdout.terminated;
+              sd_flag = sd.flag;
+              $if(!term) {
+                UInt ci = 0u;
+                $while(ci < pool.count()) {
+                  const auto c = pool.common(ci);
+                  $if(c.type == cc::type_transparent) {
+                    step_trans += max(c.weight, make_float3(0.0f));
+                  };
+                  ci += 1u;
+                };
+              };
+            });
+        $if(term | is_black(step_trans)) {
+          throughput = make_float3(0.0f);
+          $break;
+        };
+        throughput = sanitize_radiance(throughput * step_trans);
+        out_cam_history = out_cam_history.scatter(UInt{cc::label_transparent}, sd_flag);
+        const Float adv = max(hit->committed_ray_t, 0.0f);
+        cur_o = cur_o + wi_from_cam * adv;
+        rem_t = max(rem_t - adv, 0.0f);
+        skip_inst = hit.inst;
+        skip_prim = hit.prim;
+        steps += 1u;
+      };
+    }
+  };
+  return throughput;
+}
+
+BidirHoldoutResult bidir_apply_surface_holdout(
+    const SceneData &scene,
+    shaders::ShaderData &sd,
+    const SurfaceHistory &history,
+    const Float3 &beta) noexcept {
+  BidirHoldoutResult res{};
+  if (!bidir_scene_may_have_holdout(scene)) {
+    return res;
+  }
+  $if((((sd.flag & unsigned(abi::SD_HOLDOUT)) != 0u) |
+       ((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u)) &
+      history.transparent_background()) {
+    const Float3 weight = shaders::closure::apply_holdout(sd);
+    res.transparency_add = average_transparency(weight * beta);
+    $if(all(weight == make_float3(1.0f))) {
+      res.terminated = true;
+    };
+  };
+  return res;
 }
 
 void bidir_pool_primary_specular_info(

@@ -49,7 +49,7 @@ public:
     _tracer.compile_shadow(_scene, _enable_cache);
     _clear_counts.compile(_scene->device, _enable_cache);
     _clear_values.compile(_scene->device, _enable_cache);
-    if (config.transparent_background) {
+    if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
       _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
     }
   }

@@ -139,6 +139,7 @@ inline void restir_compile_init_aux_kernels(
         tr.dir = cr.dir;
         tr.skip_inst = kInvalidId;
         tr.skip_prim = kInvalidId;
+        tr.history = bidir::SurfaceHistory::camera().bits;
         trace_rays.write(pix, tr);
         pass_transparency.write(pix, select(1.0f, 0.0f, cr.valid));
         $if(pix == 0u) {

@@ -42,7 +42,7 @@ public:
         scheduler::SubpathMode::staged) {
       _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg);
     }
-    if (config.transparent_background) {
+    if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
       _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
     }
   }

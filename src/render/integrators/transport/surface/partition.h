@@ -23,6 +23,7 @@ struct Sample {
   float bssrdf_roughness{0.0f};
   float bssrdf_anisotropy{0.0f};
   luisa::uint bssrdf_method{0u};
+  luisa::uint label{0u};
 };
 
 struct Evaluation {
@@ -38,7 +39,7 @@ LUISA_STRUCT(psycles::render::detail::partitioned_bsdf::Sample,
              wo, weight, f_cos, pdf_w, is_delta, is_rough, is_bssrdf,
              preserves_transparent_bg, valid,
              bssrdf_albedo, bssrdf_radius, bssrdf_normal, bssrdf_ior,
-             bssrdf_roughness, bssrdf_anisotropy, bssrdf_method){};
+             bssrdf_roughness, bssrdf_anisotropy, bssrdf_method, label){};
 
 LUISA_STRUCT(psycles::render::detail::partitioned_bsdf::Evaluation,
              f_rough, pdf_rough, f_smooth, pdf_smooth){};

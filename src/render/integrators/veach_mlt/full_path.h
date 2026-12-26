@@ -281,22 +281,32 @@ struct VeachFullSplitCache {
     $if(len >= 3u) {
       const auto qs = verts.read(base + len - 2u);
       const auto cw = bidir_camera_sample_wi(cam, qs.p);
-      $if(cw.valid & (cw.dist > 1.0e-5f)) {
-        const Float3 w_light_q = veach_dir_between(qs, verts.read(base + len - 3u));
-        const Float3 wi_to_cam = -cw.wi_from_cam;
-        bidir_with_surface_svm_at(
-            scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, w_light_q,
-            [&](shaders::ShaderData &sd,
-                const shaders::ClosurePool &pool,
-                const shaders::TransformState &,
-                const shaders::TriangleVertices &,
-                const shaders::TriangleNormals &,
-                Bool) noexcept {
-              cache.f_y_cos_t1 = bidir_bsdf_eval(surf_ctx, sd, pool, wi_to_cam, adjoint_importance).f_cos;
-            });
-        const Float d2 = cw.dist * cw.dist;
-        cache.t1_scale = cw.we_splat / d2;
-        cache.t1_cw_ok = true;
+      $if(cw.valid & (cw.dist > 1.0e-5f) & bidir_instance_camera_visible(scene, qs.inst_id)) {
+        const auto al_hit = bidir_intersect_analytic_area_light(
+            scene, light_meta, params, cw.cam_pos, cw.wi_from_cam,
+            max(cw.dist - kRayEps, 0.0f));
+        $if(!al_hit.valid) {
+          const Float3 w_light_q = veach_dir_between(qs, verts.read(base + len - 3u));
+          const Float3 wi_to_cam = -cw.wi_from_cam;
+          const auto cam_hist = SurfaceHistory::camera();
+          $if(!bidir_vertex_is_camera_holdout(
+                  scene, surf_ctx, params, cw.cam_pos, cw.wi_from_cam, cw.dist,
+                  qs.inst_id, qs.prim_id, qs.bary, cam_hist)) {
+            bidir_with_surface_svm_at(
+                scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, w_light_q,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
+                    Bool) noexcept {
+                  cache.f_y_cos_t1 = bidir_bsdf_eval(surf_ctx, sd, pool, wi_to_cam, adjoint_importance).f_cos;
+                });
+            const Float d2 = cw.dist * cw.dist;
+            cache.t1_scale = cw.we_splat / d2;
+            cache.t1_cw_ok = true;
+          };
+        };
       };
     };
 
@@ -313,27 +323,53 @@ struct VeachFullSplitCache {
       cache.step_C_w[u] = make_float3(1.0f);
       cache.step_C_ok[u] = 1u;
       cache.f_cam_cos[u] = make_float3(0.0f);
-      bidir_with_surface_svm_at(
-          scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_cam,
-          [&](shaders::ShaderData &sd,
-              const shaders::ClosurePool &pool,
-              const shaders::TransformState &,
-              const shaders::TriangleVertices &,
-              const shaders::TriangleNormals &,
-              Bool) noexcept {
-            $if(veach_is_delta(vi)) {
-              const auto sp = bidir_bsdf_eval_specular_existing(
-                  surf_ctx, sd, pool, w_light, physical_radiance);
-              $if(!sp.valid | (sp.pdf_w <= 1.0e-12f)) { cache.step_C_ok[u] = 0u; }
-              $else { cache.step_C_w[u] = sp.weight; };
-            }
-            $else {
-              const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_light, physical_radiance);
-              cache.f_cam_cos[u] = ev.f_cos;
-              $if((ev.pdf_w <= 1.0e-12f) | is_black(ev.f_cos)) { cache.step_C_ok[u] = 0u; }
-              $else { cache.step_C_w[u] = ev.f_cos / ev.pdf_w; };
-            };
-          });
+      const Bool is_cam_vertex = (u == len - 2u);
+      const Bool cam_vis_ok = !is_cam_vertex | bidir_instance_camera_visible(scene, vi.inst_id);
+      $if(!cam_vis_ok) {
+        cache.step_C_ok[u] = 0u;
+      }
+      $else {
+        const Float3 wc = safe_normalize(w_cam);
+        const Float c_dist = max(length(verts.read(base + u + 1u).p - vi.p), 1.0f);
+        const auto c_ray = make_ray(vi.p + wc * c_dist, -wc, 0.0f, kInfDist);
+        const SurfaceHistory c_hist{
+            select(UInt{0x100fu}, SurfaceHistory::camera().bits, is_cam_vertex)};
+        visit_surface_hit(
+            scene, surf_ctx, params, c_ray, vi.inst_id, vi.prim_id, vi.bary, c_dist, c_hist,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
+                Bool) noexcept {
+              Bool held_out = false;
+              if (bidir_scene_may_have_holdout(*scene)) {
+                $if(is_cam_vertex) {
+                  const auto h = bidir_apply_surface_holdout(
+                      *scene, sd, c_hist, make_float3(1.0f));
+                  held_out = h.terminated |
+                             (((sd.object_flag &
+                                unsigned(compiler::svm::SD_OBJECT_HOLDOUT_MASK)) != 0u) &
+                              c_hist.transparent_background());
+                };
+              }
+              $if(held_out) {
+                cache.step_C_ok[u] = 0u;
+              }
+              $elif(veach_is_delta(vi)) {
+                const auto sp = bidir_bsdf_eval_specular_existing(
+                    surf_ctx, sd, pool, w_light, physical_radiance);
+                $if(!sp.valid | (sp.pdf_w <= 1.0e-12f)) { cache.step_C_ok[u] = 0u; }
+                $else { cache.step_C_w[u] = sp.weight; };
+              }
+              $else {
+                const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_light, physical_radiance);
+                cache.f_cam_cos[u] = ev.f_cos;
+                $if((ev.pdf_w <= 1.0e-12f) | is_black(ev.f_cos)) { cache.step_C_ok[u] = 0u; }
+                $else { cache.step_C_w[u] = ev.f_cos / ev.pdf_w; };
+              };
+            });
+      };
 
       cache.step_L_w[u] = make_float3(1.0f);
       cache.step_L_ok[u] = 1u;
@@ -523,29 +559,42 @@ inline Float veach_mutate_bidir_full(
       }
       $elif(t_add == 1u) {
         const auto qs = prop_verts.read(prop_base + new_len - 2u);
-        $if((unpack_type(qs.packed_type_flags) != kVertSurface) | veach_is_delta(qs)) {
+        $if((unpack_type(qs.packed_type_flags) != kVertSurface) | veach_is_delta(qs) |
+            !bidir_instance_camera_visible(scene, qs.inst_id)) {
           ok = false;
         }
         $else {
           const auto cw = bidir_camera_sample_wi(cam, qs.p);
           $if(!cw.valid | (cw.dist <= 1.0e-5f)) { ok = false; }
           $else {
-            const Bool vis = bidir_test_visibility(
-                scene, qs.p, qs.ng, qs.inst_id, qs.prim_id,
-                cw.cam_pos, cam.cam_forward, kInvalidId, kInvalidId, false);
-            $if(!vis) { ok = false; }
+            const auto al_hit = bidir_intersect_analytic_area_light(
+                scene, light_meta, params, cw.cam_pos, cw.wi_from_cam,
+                max(cw.dist - kRayEps, 0.0f));
+            $if(al_hit.valid) { ok = false; }
             $else {
-              Var<VeachVertexGpu> vc{};
-              vc.p = cw.cam_pos;
-              vc.ng = cam.cam_forward;
-              vc.ns = cam.cam_forward;
-              vc.inst_id = kInvalidId;
-              vc.prim_id = kInvalidId;
-              vc.light_dist_idx = kInvalidId;
-              vc.spec_eta = 1.0f;
-              vc.packed_type_flags = pack_type_flags(kVertCamera, 0u);
-              prop_verts.write(prop_base + new_len - 1u, vc);
-              prop_hdr.pixel = cw.pixel;
+              const Bool vis = bidir_test_visibility(
+                  scene, qs.p, qs.ng, qs.inst_id, qs.prim_id,
+                  cw.cam_pos, cam.cam_forward, kInvalidId, kInvalidId, false,
+                  UInt{scene::visibility_bit(scene::RayVisibility::camera)});
+              $if(!vis | bidir_vertex_is_camera_holdout(
+                             scene, surf_ctx, params, cw.cam_pos, cw.wi_from_cam,
+                             cw.dist, qs.inst_id, qs.prim_id, qs.bary,
+                             SurfaceHistory::camera())) {
+                ok = false;
+              }
+              $else {
+                Var<VeachVertexGpu> vc{};
+                vc.p = cw.cam_pos;
+                vc.ng = cam.cam_forward;
+                vc.ns = cam.cam_forward;
+                vc.inst_id = kInvalidId;
+                vc.prim_id = kInvalidId;
+                vc.light_dist_idx = kInvalidId;
+                vc.spec_eta = 1.0f;
+                vc.packed_type_flags = pack_type_flags(kVertCamera, 0u);
+                prop_verts.write(prop_base + new_len - 1u, vc);
+                prop_hdr.pixel = cw.pixel;
+              };
             };
           };
         };

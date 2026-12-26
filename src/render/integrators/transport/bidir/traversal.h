@@ -13,7 +13,8 @@ namespace psycles::render::detail::bidir {
     UInt skip_inst0,
     UInt skip_prim0,
     UInt skip_inst1,
-    UInt skip_prim1, std::uint32_t visibility = 0xffu) noexcept;
+    UInt skip_prim1,
+    UInt visibility = 0xffu) noexcept;
 
 [[nodiscard]] Var<CommittedHit> bidir_trace_closest(
     const std::shared_ptr<SceneData> &scene,
@@ -33,6 +34,7 @@ namespace psycles::render::detail::bidir {
     const std::shared_ptr<SceneData> &scene,
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 p1, Float3 ng1, UInt inst1, UInt prim1,
-    Bool is_infinite_p1) noexcept;
+    Bool is_infinite_p1,
+    UInt visibility = 0xffu) noexcept;
 
 } // namespace psycles::render::detail::bidir

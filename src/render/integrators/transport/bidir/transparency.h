@@ -46,7 +46,8 @@ public:
     const bool window_outside =
         (cam_params.window_x + cam_params.window_w > cam_params.full_width) ||
         (cam_params.window_y + cam_params.window_h > cam_params.full_height);
-    if (!transparent_bg && !window_outside) {
+    const bool may_holdout = bidir_scene_may_have_holdout(*scene);
+    if (!transparent_bg && !window_outside && !may_holdout) {
       return;
     }
 
@@ -150,20 +151,27 @@ private:
                       const shaders::TriangleVertices &verts,
                       const shaders::TriangleNormals &norms,
                       Bool backfacing) noexcept {
-                    const auto dg = bidir_build_diff_geom(
-                        sd, transforms, verts, norms, backfacing);
-                    const auto bs = bidir_bsdf_sample(
-                        surf_ctx, sd, pool, rng.next_float3(), physical_radiance);
-                    $if(bs.valid & (bs.pdf_w > 0.0f)) {
-                      const auto nh = history.scatter(bs.label, sd.flag);
-                      $if(nh.transparent_background()) {
-                        const Float3 wb = sanitize_radiance(beta * bs.weight);
-                        $if(!is_black(wb)) {
-                          next_d = bs.wo;
-                          next_o = offset_ray_origin_dir(dg.p, dg.ng, next_d);
-                          next_beta = wb;
-                          next_history = nh;
-                          cont = true;
+                    const auto holdout =
+                        bidir_apply_surface_holdout(*scene, sd, history, beta);
+                    $if(holdout.transparency_add > 0.0f) {
+                      trans_acc += holdout.transparency_add;
+                    };
+                    $if(!holdout.terminated) {
+                      const auto dg = bidir_build_diff_geom(
+                          sd, transforms, verts, norms, backfacing);
+                      const auto bs = bidir_bsdf_sample(
+                          surf_ctx, sd, pool, rng.next_float3(), physical_radiance);
+                      $if(bs.valid & (bs.pdf_w > 0.0f)) {
+                        const auto nh = history.scatter(bs.label, sd.flag);
+                        $if(nh.transparent_background()) {
+                          const Float3 wb = sanitize_radiance(beta * bs.weight);
+                          $if(!is_black(wb)) {
+                            next_d = bs.wo;
+                            next_o = offset_ray_origin_dir(dg.p, dg.ng, next_d);
+                            next_beta = wb;
+                            next_history = nh;
+                            cont = true;
+                          };
                         };
                       };
                     };

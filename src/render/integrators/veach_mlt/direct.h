@@ -73,6 +73,9 @@ inline Float3 veach_trace_direct_sample(
               const shaders::TriangleVertices &verts,
               const shaders::TriangleNormals &norms,
               Bool backfacing) noexcept {
+            const auto holdout =
+                bidir_apply_surface_holdout(*scene, sd, camera_history, make_float3(1.0f));
+            $if(!holdout.terminated) {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
             // len == 2: directly visible emissive surface
             const Float3 em0 = bidir_shader_emission_radiance(sd);
@@ -116,6 +119,7 @@ inline Float3 veach_trace_direct_sample(
                 bounce_history = camera_history.scatter(bs.label, sd.flag);
                 do_bsdf_cont = true;
               };
+            };
             };
           });
 
@@ -161,6 +165,9 @@ inline Float3 veach_trace_direct_sample(
                     const shaders::TriangleVertices &verts,
                     const shaders::TriangleNormals &norms,
                     Bool backfacing) noexcept {
+                  const auto holdout1 = bidir_apply_surface_holdout(
+                      *scene, sd, bounce_history, next_beta);
+                  $if(!holdout1.terminated) {
                   const Float3 em1 = bidir_shader_emission_radiance(sd);
                   $if(!is_black(em1)) {
                     const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
@@ -172,6 +179,7 @@ inline Float3 veach_trace_direct_sample(
                       mis_w = next_pdf / max(next_pdf + l_pdf_w, 1.0e-12f);
                     };
                     L += sanitize_radiance(next_beta * em1 * mis_w);
+                  };
                   };
                 });
           }

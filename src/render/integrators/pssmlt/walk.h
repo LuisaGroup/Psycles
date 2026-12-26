@@ -179,6 +179,8 @@ struct Walk {
               const shaders::TriangleVertices &verts,
               const shaders::TriangleNormals &norms,
               Bool backfacing) noexcept {
+            const auto holdout = bidir_apply_surface_holdout(*scene, sd, history, beta);
+            $if(!holdout.terminated) {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
             const Float3 em = bidir_shader_emission_radiance(sd);
             $if(!is_black(em)) {
@@ -227,6 +229,7 @@ struct Walk {
                   keep_going = true;
                 };
               };
+            };
             };
           });
 

@@ -96,6 +96,7 @@ void classify(
   out.is_rough = false;
   out.is_bssrdf = false;
   out.preserves_transparent_bg = false;
+  out.label = 0u;
   out.pdf_w = 0.0f;
   out.f_cos = make_float3(0.0f);
   out.weight = make_float3(0.0f);
@@ -163,6 +164,7 @@ void classify(
             out.preserves_transparent_bg =
                 is_trans_pass |
                 (!is_refl & ((s.label & cc::label_transmit_transparent) != 0u));
+            out.label = s.label;
             out.valid = true;
           };
         };
@@ -192,6 +194,7 @@ void classify(
         out.bssrdf_roughness = bssrdf.param.alpha;
         out.bssrdf_anisotropy = bssrdf.param.anisotropy;
         out.bssrdf_method = method;
+        out.label = cc::label_diffuse | cc::label_reflect;
         out.valid = true;
       };
     };

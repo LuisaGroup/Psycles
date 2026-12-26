@@ -52,7 +52,8 @@ Bool segment_visible(
     UInt skip_inst0,
     UInt skip_prim0,
     UInt skip_inst1,
-    UInt skip_prim1, std::uint32_t visibility) noexcept {
+    UInt skip_prim1,
+    UInt visibility) noexcept {
   const auto on_surface = [&](auto &candidate) noexcept {
     const auto h = candidate.hit();
     $if(accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1)) {
@@ -148,11 +149,12 @@ Bool bidir_test_visibility(
     const std::shared_ptr<SceneData> &scene,
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 p1, Float3 ng1, UInt inst1, UInt prim1,
-    Bool is_infinite_p1) noexcept {
+    Bool is_infinite_p1,
+    UInt visibility) noexcept {
   (void)ng1;
   Bool vis = false;
   shift::trace_connection(p0, ng0, p1, is_infinite_p1, [&](const auto &ray) {
-    vis = segment_visible(scene, ray, inst0, prim0, inst1, prim1);
+    vis = segment_visible(scene, ray, inst0, prim0, inst1, prim1, visibility);
   });
   return vis;
 }

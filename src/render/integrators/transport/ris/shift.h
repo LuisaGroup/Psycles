@@ -8,10 +8,24 @@
 #include "types.h"
 
 #include <psycles/platform/device_execution.h>
+#include <psycles/render/integrators/transport/state.h>
+#include <psycles/scene/scene.h>
 
 #include <type_traits>
 
 namespace psycles::render::detail::ris {
+
+inline constexpr std::uint32_t kRestirShadowVisibility =
+    scene::visibility_bit(scene::RayVisibility::shadow);
+inline constexpr std::uint32_t kRestirRoughScatterVisibility =
+    scene::visibility_bit(scene::RayVisibility::diffuse) |
+    scene::visibility_bit(scene::RayVisibility::glossy) |
+    scene::visibility_bit(scene::RayVisibility::transmission);
+
+[[nodiscard]] inline UInt restir_reconnection_visibility(UInt rc_flags) noexcept {
+  return select(UInt{kRestirRoughScatterVisibility}, UInt{kRestirShadowVisibility},
+                (rc_flags & kRcFlagIsNee) != 0u);
+}
 
 namespace cc = shaders::closure;
 
@@ -130,12 +144,14 @@ inline void restir_xor_pair_pixel(
     UInt skip_inst0,
     UInt skip_prim0,
     UInt skip_inst1,
-    UInt skip_prim1) noexcept {
+    UInt skip_prim1,
+    UInt visibility = UInt{kRestirShadowVisibility}) noexcept {
   if (!scene->curve_geometries.empty() || platform::execution_policy(scene->device).is_scalar_cpu()) {
-    return bidir::segment_visible(scene, ray, skip_inst0, skip_prim0, skip_inst1, skip_prim1);
+    return bidir::segment_visible(
+        scene, ray, skip_inst0, skip_prim0, skip_inst1, skip_prim1, visibility);
   }
   // Both endpoints have already been offset for hardware intersection.
-  return !scene->accel->intersect_any(ray, {.visibility_mask = 0xffu});
+  return !scene->accel->intersect_any(ray, {.visibility_mask = visibility});
 }
 
 // A DI record always ends on a light. A GI record may instead reconnect to

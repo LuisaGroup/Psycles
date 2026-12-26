@@ -65,6 +65,7 @@ inline void start_base(
     ws.pixel_idx = pix;
     ws.rc_state = 0u;
     ws.prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
+    ws.history = SurfaceHistory::camera().bits;
     emit(ws);
   };
 }
@@ -87,7 +88,8 @@ inline void step_base(
   const Float3 beta_sub = ws.beta_sub;
   const Bool prev_is_delta = (ws.prev_flags & kGdptPrevDelta) != 0u;
   const Bool prev_is_rough = (ws.prev_flags & kGdptPrevRough) != 0u;
-  const Bool prev_trans_bg = (ws.prev_flags & kGdptPrevTransBg) != 0u;
+  const SurfaceHistory cur_history{ws.history};
+  const Bool prev_trans_bg = cur_history.transparent_background();
   const UInt rc_state = ws.rc_state;
 
   $if(rc_state == 0u) {
@@ -185,17 +187,23 @@ inline void step_base(
     Float next_pdf = 0.0f;
     UInt next_prev_flags = 0u;
     UInt next_rc_state = rc_state;
+    UInt next_history = ws.history;
     Bool keep_going = false;
 
     BidirSurfaceContext surf_ctx{scene, params, proj};
-    bidir_with_ray_hit_svm(
-        scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
+    visit_surface_hit(
+        scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t, cur_history,
         [&](shaders::ShaderData &sd,
             const shaders::ClosurePool &pool,
             const shaders::TransformState &transforms,
             const shaders::TriangleVertices &verts,
             const shaders::TriangleNormals &norms,
             Bool backfacing) noexcept {
+          const auto holdout = bidir_apply_surface_holdout(*scene, sd, cur_history, beta);
+          $if(holdout.transparency_add > 0.0f) {
+            accum_transparency.atomic(ws.pixel_idx).fetch_add(holdout.transparency_add);
+          };
+          $if(!holdout.terminated) {
           const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
           hit_p = dg.p;
           const Bool is_curve =
@@ -289,10 +297,11 @@ inline void step_base(
                   next_beta = cb;
                   next_beta_sub = make_float3(1.0f);
                   next_pdf = bs.pdf_w;
+                  const auto nh = cur_history.scatter(bs.label, sd.flag);
                   next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                     select(0u, kGdptPrevRough, bs.is_rough) |
-                                    select(0u, kGdptPrevTransBg,
-                                           prev_trans_bg & bs.preserves_transparent_bg);
+                                    select(0u, kGdptPrevTransBg, nh.transparent_background());
+                  next_history = nh.bits;
                   next_rc_state = 2u;
                   keep_going = true;
                 };
@@ -355,7 +364,8 @@ inline void step_base(
                     subsurface(make_path_sss_item(
                         hit_p, hit.inst, dg.ng, hit.prim, wi, bs,
                         cb, select(beta_sub, beta_sub * bs.weight, rc_state >= 2u),
-                        b, b, ws.pixel_idx, depth, ws.path_seed, rc_state, 0u, 0u));
+                        b, b, ws.pixel_idx, depth, ws.path_seed, rc_state, 0u, 0u,
+                        cur_history.bits));
                   };
                 }
                 $elif(bs.pdf_w > 0.0f) {
@@ -366,10 +376,11 @@ inline void step_base(
                     next_beta = cb;
                     next_beta_sub = select(beta_sub, beta_sub * bs.weight, rc_state >= 2u);
                     next_pdf = bs.pdf_w;
+                    const auto nh = cur_history.scatter(bs.label, sd.flag);
                     next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                       select(0u, kGdptPrevRough, bs.is_rough) |
-                                      select(0u, kGdptPrevTransBg,
-                                             prev_trans_bg & bs.preserves_transparent_bg);
+                                      select(0u, kGdptPrevTransBg, nh.transparent_background());
+                    next_history = nh.bits;
                     next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                     keep_going = true;
                   };
@@ -383,16 +394,18 @@ inline void step_base(
                     next_beta = cb;
                     next_beta_sub = select(beta_sub, beta_sub * bs.weight, rc_state >= 2u);
                     next_pdf = bs.pdf_w;
+                    const auto nh = cur_history.scatter(bs.label, sd.flag);
                     next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                       select(0u, kGdptPrevRough, bs.is_rough) |
-                                      select(0u, kGdptPrevTransBg,
-                                             prev_trans_bg & bs.preserves_transparent_bg);
+                                      select(0u, kGdptPrevTransBg, nh.transparent_background());
+                    next_history = nh.bits;
                     next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                     keep_going = true;
                   };
                 };
               }
             };
+          };
           };
         });
 
@@ -407,6 +420,7 @@ inline void step_base(
       ws.skip_prim = hit.prim;
       ws.rc_state = next_rc_state;
       ws.prev_flags = next_prev_flags;
+      ws.history = next_history;
       emit(ws);
     };
   };
@@ -419,7 +433,8 @@ inline void resolve_base_shadow(
     const BufferFloat &rc_L_deeper, const BufferFloat &rc_base_C_deeper, UInt s_d) noexcept {
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   const Bool missed = bidir::segment_visible(
-      scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
+      scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
+      UInt{kGdptShadowVisibility});
   $if(missed) {
     gdpt_atomic_add_signed_rgb3(accum_primal, it.pixel_idx, it.contrib_primal);
     $if(it.target_mode == 0u) {

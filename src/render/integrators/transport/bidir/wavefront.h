@@ -7,7 +7,8 @@
 namespace psycles::render::detail::bidir {
 
 inline constexpr std::uint32_t kWfSplatFlag = 0x80000000u;
-inline constexpr std::uint32_t kWfTargetMask = 0x7fffffffu;
+inline constexpr std::uint32_t kWfCameraSegmentFlag = 0x40000000u;
+inline constexpr std::uint32_t kWfTargetMask = 0x3fffffffu;
 
 // Luisa float3 has 16-byte alignment. Keep all vectors together so
 // the CPU layout, device record and queue memory plan have one stride.
@@ -128,10 +129,16 @@ inline void set_shadow_ray(Item &item, const Float3 &p0, const Float3 &ng0,
 [[nodiscard]] inline Var<WfShadowItemGpu> make_shadow_task(
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
-    UInt target_idx, Bool is_splat, const Contribution &contrib, UInt history) noexcept {
+    UInt target_idx, Bool is_splat, const Contribution &contrib, UInt history,
+    Bool camera_segment = false, Bool preverified = false) noexcept {
   Var<WfShadowItemGpu> item{};
   set_shadow_ray(item, p0, ng0, inst0, prim0, dir, dist, inst1, prim1, is_infinite_p1);
-  item.target_and_flag = (target_idx & kWfTargetMask) | select(0u, kWfSplatFlag, is_splat);
+  $if(preverified) {
+    item.t_max = 0.0f;
+  };
+  item.target_and_flag = (target_idx & kWfTargetMask) |
+                         select(0u, kWfSplatFlag, is_splat) |
+                         select(0u, kWfCameraSegmentFlag, camera_segment);
   item.contrib = max(contrib.rgb, make_float3(0.0f));
   item.depth = contrib.depth;
   item.history = history;
@@ -164,14 +171,16 @@ inline void wf_enqueue_shadow(
     UInt shadow_cap,
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 p1, UInt inst1, UInt prim1, Bool is_infinite_p1,
-    UInt target_idx, Bool is_splat, const Contribution &contrib, UInt history) noexcept {
+    UInt target_idx, Bool is_splat, const Contribution &contrib, UInt history,
+    Bool camera_segment = false, Bool preverified = false) noexcept {
   const Float3 d = p1 - p0;
   const Float d2 = dot(d, d);
-  $if((d2 > 1.0e-12f) & is_finite3(contrib.rgb) & !is_black(contrib.rgb)) {
-    const Float dist = sqrt(d2);
+  $if((preverified | (d2 > 1.0e-12f)) & is_finite3(contrib.rgb) & !is_black(contrib.rgb)) {
+    const Float dist = sqrt(max(d2, 1.0e-12f));
     const Float3 dir = d / dist;
     const auto item = make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
-                                       is_infinite_p1, target_idx, is_splat, contrib, history);
+                                       is_infinite_p1, target_idx, is_splat, contrib, history,
+                                       camera_segment, preverified);
     enqueue_shadow_task(shadow_items, shadow_count, shadow_count_off, shadow_cap, item);
   };
 }

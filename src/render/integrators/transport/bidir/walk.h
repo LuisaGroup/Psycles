@@ -81,7 +81,7 @@ struct SubpathRecorder {
         $if(!!hit->miss()) {
           $if((params.transparent_background != 0u) & history.transparent_background()) {
             if (out_transparency != nullptr) {
-              *out_transparency = average_transparency(beta);
+              *out_transparency += average_transparency(beta);
             }
           }
           $else {
@@ -98,6 +98,11 @@ struct SubpathRecorder {
         SurfaceStep step;
         step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
                     [&] { return rng.next_float3(); });
+        if (out_transparency != nullptr) {
+          $if(step.transparency_add > 0.0f) {
+            *out_transparency += step.transparency_add;
+          };
+        }
 
         cam_verts.write(cur_idx, step.vertex);
         cam_cnt = cur_idx + 1u;

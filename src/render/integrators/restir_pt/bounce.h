@@ -68,10 +68,11 @@ struct IndirectBounce {
     const UInt prev_flags = ws.bounce_flags_pad.y;
     const UInt prim_bounce = ws.bounce_flags_pad.z;
     const UInt rc_bounce = ws.bounce_flags_pad.x;
+    const SurfaceHistory cur_hist{ws.bounce_flags_pad.w};
     const UInt path_seed = as<luisa::uint>(ws.beta_after_rc_seed.w);
     const Bool prev_is_delta = (prev_flags & kWalkPrevDelta) != 0u;
     const Bool prev_is_rough = (prev_flags & kWalkPrevRough) != 0u;
-    const Bool prev_trans_bg = (prev_flags & kWalkPrevTransBg) != 0u;
+    const Bool prev_trans_bg = cur_hist.transparent_background();
 
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
@@ -187,7 +188,8 @@ struct IndirectBounce {
     }
     $elif(hit.hit == 0u) {
       $if((params.transparent_background != 0u) & prev_trans_bg) {
-        pass_transparency.write(pix, average_transparency(ws.beta_skip_prim.xyz()));
+        pass_transparency.write(
+            pix, pass_transparency.read(pix) + average_transparency(ws.beta_skip_prim.xyz()));
       }
       $else {
         if (light_meta.has_background) {
@@ -201,17 +203,25 @@ struct IndirectBounce {
       };
     }
     $else {
-      const Float3 hit_p_est = ws.ray_o_pdf.xyz() + ws.ray_d_skip_inst.xyz() * hit.t;
       const Float3 wi = -ws.ray_d_skip_inst.xyz();
       BidirSurfaceContext surf_ctx{scene, params, proj};
-      bidir_with_surface_svm_at(
-          scene, surf_ctx, params, hit_p_est, hit.inst, hit.prim, hit.bary, wi,
+      visit_surface_hit(
+          scene, surf_ctx, params,
+          make_ray(ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), 0.0f, kInfDist),
+          hit.inst, hit.prim, hit.bary, hit.t, cur_hist,
           [&](shaders::ShaderData &sd,
               const shaders::ClosurePool &pool,
               const shaders::TransformState &transforms,
               const shaders::TriangleVertices &verts,
               const shaders::TriangleNormals &norms,
               Bool backfacing) noexcept {
+            const auto holdout =
+                bidir_apply_surface_holdout(*scene, sd, cur_hist, ws.beta_skip_prim.xyz());
+            $if(holdout.transparency_add > 0.0f) {
+              pass_transparency.write(
+                  pix, pass_transparency.read(pix) + holdout.transparency_add);
+            };
+            $if(!holdout.terminated) {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
             const Float3 sp = dg.p;
             const Bool is_curve =
@@ -587,17 +597,18 @@ struct IndirectBounce {
                     ws.rc_wo_prim = make_float4(next_rc_wo, as<float>(next_rc_prim));
                     ws.bary_flags_dist = make_float4(
                         next_rc_bary, as<float>(next_rc_flags), ws.bary_flags_dist.w + hit.t);
+                    const auto next_hist = cur_hist.scatter(bs.label, sd.flag);
                     ws.bounce_flags_pad = make_uint4(
                         next_rc_bounce,
                         select(0u, kWalkPrevDelta, bs.is_delta) |
                             select(0u, kWalkPrevRough, bs.is_rough) |
-                            select(0u, kWalkPrevTransBg,
-                                   prev_trans_bg & bs.preserves_transparent_bg),
-                        cur_prim_bounce, 0u);
+                            select(0u, kWalkPrevTransBg, next_hist.transparent_background()),
+                        cur_prim_bounce, next_hist.bits);
                     resume(ws);
                   };
                 };
               };
+            };
             };
           });
     };

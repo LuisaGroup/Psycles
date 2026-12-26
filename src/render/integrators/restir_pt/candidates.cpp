@@ -283,17 +283,25 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
             };
           }
           $else {
-          const Float3 hit_p_est = cr.origin + cr.dir * hit.t;
           const Float3 wi = -cr.dir;
+          const SurfaceHistory cam_hist = SurfaceHistory::camera();
           BidirSurfaceContext surf_ctx{scene, params, proj};
-          bidir_with_surface_svm_at(
-              scene, surf_ctx, params, hit_p_est, hit.inst, hit.prim, hit.bary, wi,
+          visit_surface_hit(
+              scene, surf_ctx, params, make_ray(cr.origin, cr.dir, 0.0f, kInfDist),
+              hit.inst, hit.prim, hit.bary, hit.t, cam_hist,
               [&](shaders::ShaderData &sd,
                   const shaders::ClosurePool &pool,
                   const shaders::TransformState &transforms,
                   const shaders::TriangleVertices &verts,
                   const shaders::TriangleNormals &norms,
                   Bool backfacing) noexcept {
+                const auto holdout =
+                    bidir_apply_surface_holdout(*scene, sd, cam_hist, make_float3(1.0f));
+                $if(holdout.transparency_add > 0.0f) {
+                  pass_transparency.write(
+                      pix, pass_transparency.read(pix) + holdout.transparency_add);
+                };
+                $if(!holdout.terminated) {
                 const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                 const Float3 sp = dg.p;
                 const Bool is_curve =
@@ -369,12 +377,13 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                       ws.rc_ng_inst = make_float4(make_float3(0.0f), as<float>(kInvalidId));
                       ws.rc_wo_prim = make_float4(make_float3(0.0f), as<float>(kInvalidId));
                       ws.bary_flags_dist = make_float4(0.0f, 0.0f, 0.0f, hit.t); // bary=0, rc_flags=0
+                      const auto next_hist = cam_hist.scatter(bs.label, sd.flag);
                       ws.bounce_flags_pad = make_uint4(
                           0u,
                           select(0u, kWalkPrevDelta, bs.is_delta) |
                               select(0u, kWalkPrevRough, bs.is_rough) |
-                              select(0u, kWalkPrevTransBg, bs.preserves_transparent_bg),
-                          prim_bounce, 0u);
+                              select(0u, kWalkPrevTransBg, next_hist.transparent_background()),
+                          prim_bounce, next_hist.bits);
                       walks.write(pix, ws);
 
                       const UInt oslot = counters.atomic(1u).fetch_add(1u);
@@ -383,6 +392,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                       };
                     };
                   };
+                };
                 };
               });
           };

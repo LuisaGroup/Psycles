@@ -56,4 +56,58 @@ ConnectionEvaluation ConnectionSurface::evaluate(
   return result;
 }
 
+ConnectionEvaluation ConnectionSurface::evaluate_camera(
+    const Var<BidirVertexGpu> &from,
+    const Var<BidirVertexGpu> &previous,
+    const Float3 &wi_to_cam,
+    const Float3 &to_previous,
+    const Float &cam_distance,
+    const SurfaceHistory &camera_history) const noexcept {
+  ConnectionEvaluation result;
+  const auto forward = evaluate_side(
+      *this, from, adjoint_importance, from.wo, wi_to_cam, from.incident_distance);
+  result.f_cos = forward.f_cos;
+  $if(!is_black(result.f_cos)) {
+    const bool may_holdout = bidir_scene_may_have_holdout(*scene);
+    if (compute_pdfs || may_holdout) {
+      Var<BidirBsdfEval> cam_eval{};
+      Bool blocked = false;
+      const auto ray = make_ray(
+          from.p + wi_to_cam * cam_distance, -wi_to_cam, 0.0f, kInfDist);
+      visit_surface_hit(
+          scene, context, params, ray, from.inst_id, from.prim_id, from.bary,
+          cam_distance, camera_history,
+          [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+              const shaders::TransformState &, const shaders::TriangleVertices &,
+              const shaders::TriangleNormals &, Bool) noexcept {
+            const auto holdout = bidir_apply_surface_holdout(
+                *scene, sd, camera_history, make_float3(1.0f));
+            $if(holdout.terminated) {
+              blocked = true;
+            }
+            $else {
+              if (may_holdout) {
+                blocked = ((sd.object_flag &
+                            unsigned(compiler::svm::SD_OBJECT_HOLDOUT_MASK)) != 0u) &
+                          camera_history.transparent_background();
+              }
+              if (compute_pdfs) {
+                cam_eval = bidir_bsdf_eval(
+                    context, sd, pool, to_previous, physical_radiance);
+              }
+            };
+          });
+      $if(blocked) {
+        result.f_cos = make_float3(0.0f);
+      }
+      $elif(unpack_type(previous.packed_type_flags) != kVertCamera) {
+        if (compute_pdfs) {
+          result.previous_pdf = bidir_convert_pdf(cam_eval.pdf_w, from, previous);
+        }
+      };
+    }
+  };
+  return result;
+}
+
 } // namespace psycles::render::detail::bidir

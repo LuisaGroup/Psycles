@@ -22,6 +22,7 @@ struct RadianceHit {
   const Float &distance;
   const UInt &inst;
   const UInt &prim;
+  const bidir::SurfaceHistory &history;
   NrcStream &rng;
 
   Bool continued = false;
@@ -33,7 +34,8 @@ struct RadianceHit {
   UInt next_shader_flags = 0u;
 
   [[nodiscard]] Float3 direct() const noexcept {
-    return nrc_eval_nee(scene, lights, params, surface, sd, pool, dg.p, dg.ng, inst, prim, rng);
+    return nrc_eval_nee(
+        scene, lights, params, surface, sd, pool, dg.p, dg.ng, inst, prim, history, rng);
   }
 
   [[nodiscard]] Var<BidirBsdfSample> sample() const noexcept {
@@ -110,7 +112,8 @@ struct RadianceWalk {
     $while(bounce <= max_bounces) {
       maybe_suspend(cuts, path_transition::intersect_closest);
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-      const auto hit = bidir_trace_closest(scene, ray, prev_inst, prev_prim);
+      const auto hit = bidir_trace_closest(
+          scene, ray, prev_inst, prev_prim, history.traversal_visibility());
       const Bool miss = hit->miss();
       const Float distance = select(hit->committed_ray_t, kInfDist, miss);
       const auto light = bidir_intersect_analytic_area_light(scene, lights, params, ray_o, ray_d, distance);
@@ -122,7 +125,7 @@ struct RadianceWalk {
       $if(miss) {
         if (background_alpha) {
           $if((params.transparent_background != 0u) & history.transparent_background()) {
-            *background_alpha = bidir::average_transparency(beta);
+            *background_alpha += bidir::average_transparency(beta);
           }
           $else {
             environment(ray_d);
@@ -134,31 +137,39 @@ struct RadianceWalk {
       };
 
       Bool continued = false;
-      bidir_with_ray_hit_svm(
-          scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance,
+      visit_surface_hit(
+          scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance, history,
           [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
               const shaders::TransformState &transforms,
               const shaders::TriangleVertices &verts,
               const shaders::TriangleNormals &norms, Bool backfacing) noexcept {
-            const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
-            const Float3 wi = -ray_d;
-            const Float3 em = bidir_shader_emission_radiance(sd);
-            $if(!is_black(em)) {
-              const Float weight = emission_weight(tri_area_pdf, distance, dg.ng, wi, true);
-              radiance += sanitize_radiance(beta * em * weight);
-            };
-            RadianceHit event{scene, lights, params, surface, sd, pool, dg, wi, distance,
-                              hit.inst, hit.prim, rng};
-            visit(event);
-            $if(event.continued) {
-              ray_o = event.origin;
-              ray_d = event.direction;
-              prev_inst = hit.inst;
-              prev_prim = hit.prim;
-              prev_pdf = event.pdf;
-              prev_delta = event.delta;
-              history = history.scatter(event.next_label, event.next_shader_flags);
-              continued = true;
+            const auto holdout = bidir_apply_surface_holdout(*scene, sd, history, beta);
+            if (background_alpha) {
+              $if(holdout.transparency_add > 0.0f) {
+                *background_alpha += holdout.transparency_add;
+              };
+            }
+            $if(!holdout.terminated) {
+              const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
+              const Float3 wi = -ray_d;
+              const Float3 em = bidir_shader_emission_radiance(sd);
+              $if(!is_black(em)) {
+                const Float weight = emission_weight(tri_area_pdf, distance, dg.ng, wi, true);
+                radiance += sanitize_radiance(beta * em * weight);
+              };
+              RadianceHit event{scene, lights, params, surface, sd, pool, dg, wi, distance,
+                                hit.inst, hit.prim, history, rng};
+              visit(event);
+              $if(event.continued) {
+                ray_o = event.origin;
+                ray_d = event.direction;
+                prev_inst = hit.inst;
+                prev_prim = hit.prim;
+                prev_pdf = event.pdf;
+                prev_delta = event.delta;
+                history = history.scatter(event.next_label, event.next_shader_flags);
+                continued = true;
+              };
             };
           });
       $if(!continued) { $break; };

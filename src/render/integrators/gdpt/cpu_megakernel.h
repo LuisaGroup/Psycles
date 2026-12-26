@@ -103,12 +103,13 @@ using GdptCpuMegaShader = Shader1D<
           UInt skip_prim = kInvalidId;
           UInt rc_state = 0u;
           UInt prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
+          bidir::SurfaceHistory history = bidir::SurfaceHistory::camera();
 
           UInt depth = 0u;
           $while(depth <= max_d) {
             const Bool prev_is_delta = (prev_flags & kGdptPrevDelta) != 0u;
             const Bool prev_is_rough = (prev_flags & kGdptPrevRough) != 0u;
-            const Bool prev_trans_bg = (prev_flags & kGdptPrevTransBg) != 0u;
+            const Bool prev_trans_bg = history.transparent_background();
 
             $if(rc_state == 0u) {
               rc.base_max_d = depth;
@@ -124,7 +125,8 @@ using GdptCpuMegaShader = Shader1D<
             };
 
             const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-            const auto hit = bidir::bidir_trace_closest(scene, ray, skip_inst, skip_prim);
+            const auto hit = bidir::bidir_trace_closest(
+                scene, ray, skip_inst, skip_prim, history.traversal_visibility());
             const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
             const auto al_hit = bidir::bidir_intersect_analytic_area_light(
                 scene, light_meta, params, ray_o, ray_d, tri_t);
@@ -221,19 +223,25 @@ using GdptCpuMegaShader = Shader1D<
             UInt next_skip_prim = hit_prim;
             UInt next_prev_flags = 0u;
             UInt next_rc_state = rc_state;
+            bidir::SurfaceHistory next_history = history;
             Bool keep_going = false;
 
             Bool do_sss_walk = false;
             Var<GdptSssWalkItemGpu> sss_item{};
 
-            bidir::bidir_with_ray_hit_svm(
-                scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t,
+            bidir::visit_surface_hit(
+                scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t, history,
                 [&](shaders::ShaderData &sd,
                     const shaders::ClosurePool &pool,
                     const shaders::TransformState &transforms,
                     const shaders::TriangleVertices &verts,
                     const shaders::TriangleNormals &norms,
                     Bool backfacing) noexcept {
+                  const auto holdout = bidir::bidir_apply_surface_holdout(*scene, sd, history, beta);
+                  $if(holdout.transparency_add > 0.0f) {
+                    acc_trans += holdout.transparency_add;
+                  };
+                  $if(!holdout.terminated) {
                   const auto dg = bidir::bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                   hit_p = dg.p;
                   next_prev_p = hit_p;
@@ -296,7 +304,8 @@ using GdptCpuMegaShader = Shader1D<
                               const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
                               const Bool missed = bidir::segment_visible(
                                   scene, make_ray(o, li.wi, 0.0f, tmax),
-                                  hit_inst, hit_prim, li.shadow_inst, li.shadow_prim);
+                                  hit_inst, hit_prim, li.shadow_inst, li.shadow_prim,
+                                  UInt{kGdptShadowVisibility});
                               $if(missed) {
                                 acc_p += contrib_p;
                                 base_rc_nee_vis = true;
@@ -321,10 +330,11 @@ using GdptCpuMegaShader = Shader1D<
                           next_beta = cb;
                           next_beta_sub = make_float3(1.0f);
                           next_pdf = bs.pdf_w;
+                          next_history = history.scatter(bs.label, sd.flag);
                           next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                             select(0u, kGdptPrevRough, bs.is_rough) |
                                             select(0u, kGdptPrevTransBg,
-                                                   prev_trans_bg & bs.preserves_transparent_bg);
+                                                   next_history.transparent_background());
                           next_rc_state = 2u;
                           keep_going = true;
                         };
@@ -353,7 +363,8 @@ using GdptCpuMegaShader = Shader1D<
                             const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
                             const Bool missed = bidir::segment_visible(
                                 scene, make_ray(o, li.wi, 0.0f, tmax),
-                                hit_inst, hit_prim, li.shadow_inst, li.shadow_prim);
+                                hit_inst, hit_prim, li.shadow_inst, li.shadow_prim,
+                                UInt{kGdptShadowVisibility});
                             $if(missed) {
                               acc_p += contrib_p;
                               $if(rc_state == 0u) {
@@ -384,7 +395,7 @@ using GdptCpuMegaShader = Shader1D<
                             sss_item = make_sss_item(
                                 hit_p, hit_inst, dg.ng, hit_prim, wi, bs,
                                 cb, select(beta_sub, beta_sub * bs.weight, rc_state >= 2u),
-                                depth, path_seed, rc_state);
+                                depth, path_seed, rc_state, history.bits);
                             do_sss_walk = true;
                           };
                         }
@@ -396,10 +407,11 @@ using GdptCpuMegaShader = Shader1D<
                             next_beta = cb;
                             next_beta_sub = select(beta_sub, beta_sub * bs.weight, rc_state >= 2u);
                             next_pdf = bs.pdf_w;
+                            next_history = history.scatter(bs.label, sd.flag);
                             next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                               select(0u, kGdptPrevRough, bs.is_rough) |
                                               select(0u, kGdptPrevTransBg,
-                                                     prev_trans_bg & bs.preserves_transparent_bg);
+                                                     next_history.transparent_background());
                             next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                             keep_going = true;
                           };
@@ -413,16 +425,18 @@ using GdptCpuMegaShader = Shader1D<
                             next_beta = cb;
                             next_beta_sub = select(beta_sub, beta_sub * bs.weight, rc_state >= 2u);
                             next_pdf = bs.pdf_w;
+                            next_history = history.scatter(bs.label, sd.flag);
                             next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                               select(0u, kGdptPrevRough, bs.is_rough) |
                                               select(0u, kGdptPrevTransBg,
-                                                     prev_trans_bg & bs.preserves_transparent_bg);
+                                                     next_history.transparent_background());
                             next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                             keep_going = true;
                           };
                         };
                       }
                     };
+                  };
                   };
                 });
 
@@ -465,6 +479,8 @@ using GdptCpuMegaShader = Shader1D<
                     next_skip_prim = res.exit_prim;
                     next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                     next_prev_flags = 0u;
+                    next_history = bidir::SurfaceHistory{sss_item.history}.scatter(
+                        UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u});
                     keep_going = true;
                   };
                 };
@@ -482,6 +498,7 @@ using GdptCpuMegaShader = Shader1D<
             skip_prim = next_skip_prim;
             rc_state = next_rc_state;
             prev_flags = next_prev_flags;
+            history = next_history;
             depth += 1u;
           };
         };
@@ -571,12 +588,13 @@ using GdptCpuMegaShader = Shader1D<
                 UInt sw_skip_inst = kInvalidId;
                 UInt sw_skip_prim = kInvalidId;
                 UInt sw_prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
+                bidir::SurfaceHistory sw_history = bidir::SurfaceHistory::camera();
 
                 UInt depth = 0u;
                 $while(depth <= max_d) {
                   const Bool prev_is_delta_y = (sw_prev_flags & kGdptPrevDelta) != 0u;
                   const Bool prev_is_rough_y = (sw_prev_flags & kGdptPrevRough) != 0u;
-                  const Bool prev_trans_bg_y = (sw_prev_flags & kGdptPrevTransBg) != 0u;
+                  const Bool prev_trans_bg_y = sw_history.transparent_background();
                   const Bool within_base = depth <= base_max_d;
                   Var<GdptBaseBounceRecGpu> rec_d{};
                   $if(within_base) { rec_d = base_recs[depth]; };
@@ -605,7 +623,8 @@ using GdptCpuMegaShader = Shader1D<
                   };
 
                   const auto ray = make_ray(sw_ray_o, sw_ray_d, 0.0f, kInfDist);
-                  const auto hit = bidir::bidir_trace_closest(scene, ray, sw_skip_inst, sw_skip_prim);
+                  const auto hit = bidir::bidir_trace_closest(
+                      scene, ray, sw_skip_inst, sw_skip_prim, sw_history.traversal_visibility());
                   const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
                   const auto al_hit = bidir::bidir_intersect_analytic_area_light(
                       scene, light_meta, params, sw_ray_o, sw_ray_d, tri_t);
@@ -652,6 +671,7 @@ using GdptCpuMegaShader = Shader1D<
                   UInt next_skip_inst = hit_inst;
                   UInt next_skip_prim = hit_prim;
                   UInt next_prev_flags = 0u;
+                  bidir::SurfaceHistory next_sw_history = sw_history;
 
                   Bool do_rc_eval_xk = false;
                   Float3 rc_y_prev_p = make_float3(0.0f);
@@ -661,14 +681,20 @@ using GdptCpuMegaShader = Shader1D<
                   Bool do_shift_sss = false;
                   Var<GdptSssWalkItemGpu> shift_sss_item{};
 
-                  bidir::bidir_with_ray_hit_svm(
-                      scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t,
+                  bidir::visit_surface_hit(
+                      scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t, sw_history,
                       [&](shaders::ShaderData &sd,
                           const shaders::ClosurePool &pool,
                           const shaders::TransformState &transforms,
                           const shaders::TriangleVertices &verts,
                           const shaders::TriangleNormals &norms,
                           Bool backfacing) noexcept {
+                        const auto holdout =
+                            bidir::bidir_apply_surface_holdout(*scene, sd, sw_history, sw_beta);
+                        $if(holdout.terminated) {
+                          flush_failed_from(depth, Bool{true}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
+                        }
+                        $else {
                         const auto dg = bidir::bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                         y_p = dg.p;
                         next_prev_p = y_p;
@@ -722,7 +748,8 @@ using GdptCpuMegaShader = Shader1D<
                                     const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
                                     const Bool missed = bidir::segment_visible(
                                         scene, make_ray(o, li.wi, 0.0f, tmax),
-                                        hit_inst, hit_prim, li.shadow_inst, li.shadow_prim);
+                                        hit_inst, hit_prim, li.shadow_inst, li.shadow_prim,
+                                        UInt{kGdptShadowVisibility});
                                     g_delta += select(-C_nee_x, 0.5f * (C_nee_y - C_nee_x), missed);
                                     handled = true;
                                   };
@@ -765,7 +792,8 @@ using GdptCpuMegaShader = Shader1D<
                                     const Float tmax = segment.maximum;
                                     const Bool missed = bidir::segment_visible(
                                         scene, make_ray(o, dir_y, 0.0f, tmax),
-                                        hit_inst, hit_prim, rec_p1.em_rc_inst, rec_p1.em_rc_prim);
+                                        hit_inst, hit_prim, rec_p1.em_rc_inst, rec_p1.em_rc_prim,
+                                        UInt{kGdptRoughScatterVisibility});
                                     g_delta += select(-rec_p1.em_rc_base_C, w * (C_off - rec_p1.em_rc_base_C), missed);
                                     handled = true;
                                   };
@@ -798,7 +826,8 @@ using GdptCpuMegaShader = Shader1D<
                                   const Float tmax = segment.maximum;
                                   const Bool missed = bidir::segment_visible(
                                       scene, make_ray(o, dir_y, 0.0f, tmax),
-                                      hit_inst, hit_prim, rc.x_k_inst, rc.x_k_prim);
+                                      hit_inst, hit_prim, rc.x_k_inst, rc.x_k_prim,
+                                      UInt{kGdptRoughScatterVisibility});
                                   $if(missed) {
                                     do_rc_eval_xk = true;
                                     rc_y_prev_p = y_p;
@@ -827,7 +856,7 @@ using GdptCpuMegaShader = Shader1D<
                                       $if(bidir::is_finite3(cb) & !bidir::is_black(cb)) {
                                         shift_sss_item = make_sss_item(
                                             y_p, hit_inst, dg.ng, hit_prim, wi, bs,
-                                            cb, make_float3(0.0f), depth, path_seed, 0u);
+                                            cb, make_float3(0.0f), depth, path_seed, 0u, sw_history.bits);
                                         do_shift_sss = true;
                                         replayed = true;
                                       };
@@ -840,10 +869,11 @@ using GdptCpuMegaShader = Shader1D<
                                       next_d = bs.wo;
                                       next_beta = cb;
                                       next_pdf = bs.pdf_w;
+                                      next_sw_history = sw_history.scatter(bs.label, sd.flag);
                                       next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                                         select(0u, kGdptPrevRough, bs.is_rough) |
                                                         select(0u, kGdptPrevTransBg,
-                                                               prev_trans_bg_y & bs.preserves_transparent_bg);
+                                                               next_sw_history.transparent_background());
                                       advance = true;
                                       replayed = true;
                                     };
@@ -856,10 +886,11 @@ using GdptCpuMegaShader = Shader1D<
                                       next_d = bs.wo;
                                       next_beta = cb;
                                       next_pdf = bs.pdf_w;
+                                      next_sw_history = sw_history.scatter(bs.label, sd.flag);
                                       next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                                         select(0u, kGdptPrevRough, bs.is_rough) |
                                                         select(0u, kGdptPrevTransBg,
-                                                               prev_trans_bg_y & bs.preserves_transparent_bg);
+                                                               next_sw_history.transparent_background());
                                       advance = true;
                                       replayed = true;
                                     };
@@ -876,6 +907,7 @@ using GdptCpuMegaShader = Shader1D<
                               flush_failed_from(depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, depth + 2u);
                             };
                           };
+                        };
                         };
                       });
 
@@ -987,6 +1019,8 @@ using GdptCpuMegaShader = Shader1D<
                             next_skip_inst = res.exit_inst;
                             next_skip_prim = res.exit_prim;
                             next_prev_flags = 0u;
+                            next_sw_history = bidir::SurfaceHistory{shift_sss_item.history}.scatter(
+                                UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u});
                             advance = true;
                           }
                           $else {
@@ -1006,6 +1040,7 @@ using GdptCpuMegaShader = Shader1D<
                   sw_skip_inst = next_skip_inst;
                   sw_skip_prim = next_skip_prim;
                   sw_prev_flags = next_prev_flags;
+                  sw_history = next_sw_history;
                   depth += 1u;
                 };
 

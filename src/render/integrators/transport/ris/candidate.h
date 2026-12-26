@@ -27,6 +27,7 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
   ray.dir = walk.ray_d_skip_inst.xyz();
   ray.skip_inst = as<luisa::uint>(walk.ray_d_skip_inst.w);
   ray.skip_prim = as<luisa::uint>(walk.beta_skip_prim.w);
+  ray.history = walk.bounce_flags_pad.w;
   return ray;
 }
 
@@ -42,12 +43,13 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
   ho.prim = kInvalidId;
   $if(r.t_max >= 0.0f) {
     const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
+    const UInt vis = bidir::SurfaceHistory{r.history}.traversal_visibility();
     if (scene->curve_geometries.empty() && !is_cpu) {
-      auto sh = scene->accel->intersect(ray, {.visibility_mask = 0xffu});
+      auto sh = scene->accel->intersect(ray, {.visibility_mask = vis});
       $if(!sh->miss() & (r.skip_inst != kInvalidId) &
           (sh.inst == r.skip_inst) & (sh.prim == r.skip_prim)) {
         const auto ray2 = make_ray(r.origin, r.dir, sh.committed_ray_t + kRayEps, r.t_max);
-        sh = scene->accel->intersect(ray2, {.visibility_mask = 0xffu});
+        sh = scene->accel->intersect(ray2, {.visibility_mask = vis});
       };
       $if(!sh->miss()) {
         ho.hit = 1u;
@@ -57,7 +59,7 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
         ho.prim = sh.prim;
       };
     } else {
-      const auto q = bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim);
+      const auto q = bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim, vis);
       $if(!q->miss()) {
         ho.hit = 1u;
         ho.t = q->committed_ray_t;
@@ -76,7 +78,7 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
   $if(sr.origin_tmax.w > 0.0f) {
     const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
     vis = restir_traverse_any_visible(
-        scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w);
+        scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w, UInt{kRestirShadowVisibility});
   };
   return vis;
 }

@@ -95,6 +95,7 @@ struct SurfaceStep {
   Float3 direction = make_float3(0.0f);
   Float3 beta = make_float3(0.0f);
   Float pdf = 0.0f;
+  Float transparency_add = 0.0f;
   Bool valid = false;
 
   template<typename Hit, typename Sample>
@@ -128,6 +129,13 @@ struct SurfaceStep {
           const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
           vertex.ng = dg.ng;
           vertex.ns = dg.ns;
+          const auto holdout = bidir_apply_surface_holdout(*scene, sd, history, edge.beta);
+          transparency_add = holdout.transparency_add;
+          $if(holdout.terminated) {
+            vertex.packed_type_flags = pack_type_flags(kVertSurface, kFlagDelta);
+            vertex.pdf_fwd = edge.forward_density(vertex);
+          }
+          $else {
           UInt flags = 0u;
           $if(backfacing) { flags |= kFlagBackfacing; };
           $if(dg.smooth) { flags |= kFlagSmooth; };
@@ -172,6 +180,7 @@ struct SurfaceStep {
                 valid = true;
               };
             };
+          };
           };
         });
   }

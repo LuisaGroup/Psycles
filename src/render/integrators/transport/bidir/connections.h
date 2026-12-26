@@ -8,6 +8,7 @@
 #include "endpoints.h"
 #include "pdf.h"
 #include "../shift/geometry.h"
+#include "../shift/visibility.h"
 #include "shadow.h"
 
 namespace psycles::render::detail::bidir {
@@ -19,6 +20,8 @@ struct ConnectionSegment {
   UInt primitive;
   Bool infinite;
   UInt depth;
+  Bool camera_segment{false};
+  Bool preverified{false};
 };
 
 // One definition of the four strategies, their sampling order and MIS.
@@ -41,12 +44,28 @@ struct ConnectionRecorder {
     if constexpr (deferred) {
       emit(edge, Contribution{sanitize_radiance(weighted()), edge.depth}, args...);
     } else {
-      const auto &v = edge.source;
-      const auto weight = connection_transmittance(
-          scene, params, v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
-          edge.primitive, edge.infinite, SurfaceHistory{v.incident_history});
-      $if(!is_black(weight)) {
-        emit(Contribution{weighted() * weight, edge.depth}, args...);
+      $if(edge.preverified) {
+        emit(Contribution{sanitize_radiance(weighted()), edge.depth}, args...);
+      }
+      $else {
+        const auto &v = edge.source;
+        Float3 weight = make_float3(0.0f);
+        $if(edge.camera_segment) {
+          shift::trace_connection(v.p, v.ng, edge.end, edge.infinite, [&](const auto &ray) {
+            const Bool vis = segment_visible(
+                scene, ray, v.inst_id, v.prim_id, edge.instance, edge.primitive,
+                UInt{scene::visibility_bit(scene::RayVisibility::camera)});
+            weight = select(make_float3(0.0f), make_float3(1.0f), vis);
+          });
+        }
+        $else {
+          weight = connection_transmittance(
+              scene, params, v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
+              edge.primitive, edge.infinite, SurfaceHistory{v.incident_history});
+        };
+        $if(!is_black(weight)) {
+          emit(Contribution{weighted() * weight, edge.depth}, args...);
+        };
       };
     }
   }
@@ -73,34 +92,74 @@ struct ConnectionRecorder {
   template<typename Emit>
   void camera(const UInt &s, Emit emit) const noexcept {
     const auto qs = light_verts[s - 1u];
-    $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta)) {
+    $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta) &
+        bidir_instance_camera_visible(scene, qs.inst_id)) {
       const auto cw = bidir_camera_sample_wi(cam, qs.p);
       $if(cw.valid & (cw.dist > 1.0e-5f)) {
         const Float3 wi_to_cam = -cw.wi_from_cam;
         const auto qs_minus = light_verts[s - 2u];
         const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
-        const auto at_qs = surface.evaluate(
-            adjoint_importance, qs, qs_minus, wi_to_cam, dir_to_qsm, cw.dist);
-        $if(!is_black(at_qs.f_cos)) {
-          const Float d2 = cw.dist * cw.dist;
-          const Float3 L_raw = sanitize_radiance(qs.beta * at_qs.f_cos * (cw.we_splat / d2));
-          $if(!is_black(L_raw)) {
-            submit({qs, cw.cam_pos, kInvalidId, kInvalidId, Bool{false},
-                    SurfaceHistory{qs.incident_history}.bounce()}, [&] {
-              Float mis_w = 1.0f;
-              if (apply_mis) {
-                Var<BidirVertexGpu> sampled_end{};
-                set_camera_endpoint(sampled_end, cam, cw.cam_pos);
-                const Float qs_rev = camera_pdf_area(cam, sampled_end, qs);
-                mis_w = connection_weight(
-                    light_meta, light_verts, cam_verts, sampled_end, s, 1u,
-                    0.0f, 0.0f, qs_rev, at_qs.previous_pdf,
-                    Bool{false}, Bool{false});
-              }
-              return L_raw * mis_w;
-            }, emit, cw);
+        const UInt depth = SurfaceHistory{qs.incident_history}.bounce();
+        if (bidir_scene_may_have_transparent_surface(*scene, surf_ctx)) {
+          SurfaceHistory cam_hist = SurfaceHistory::camera();
+          const Float3 seg_T = bidir_camera_segment_transmittance(
+              scene, surf_ctx, light_meta, params, cw.cam_pos, cw.wi_from_cam,
+              cw.dist, qs.inst_id, qs.prim_id, cam_hist);
+          $if(!is_black(seg_T)) {
+            const auto at_qs = surface.evaluate_camera(
+                qs, qs_minus, wi_to_cam, dir_to_qsm, cw.dist, cam_hist);
+            $if(!is_black(at_qs.f_cos)) {
+              const Float d2 = cw.dist * cw.dist;
+              const Float3 L_raw = sanitize_radiance(
+                  qs.beta * at_qs.f_cos * seg_T * (cw.we_splat / d2));
+              $if(!is_black(L_raw)) {
+                submit({qs, cw.cam_pos, kInvalidId, kInvalidId, Bool{false}, depth,
+                        Bool{true}, Bool{true}}, [&] {
+                  Float mis_w = 1.0f;
+                  if (apply_mis) {
+                    Var<BidirVertexGpu> sampled_end{};
+                    set_camera_endpoint(sampled_end, cam, cw.cam_pos);
+                    const Float qs_rev = camera_pdf_area(cam, sampled_end, qs);
+                    mis_w = connection_weight(
+                        light_meta, light_verts, cam_verts, sampled_end, s, 1u,
+                        0.0f, 0.0f, qs_rev, at_qs.previous_pdf,
+                        Bool{false}, Bool{false});
+                  }
+                  return L_raw * mis_w;
+                }, emit, cw);
+              };
+            };
           };
-        };
+        } else {
+          const auto al_hit = bidir_intersect_analytic_area_light(
+              scene, light_meta, params, cw.cam_pos, cw.wi_from_cam,
+              max(cw.dist - kRayEps, 0.0f));
+          $if(!al_hit.valid) {
+            const auto at_qs = surface.evaluate_camera(
+                qs, qs_minus, wi_to_cam, dir_to_qsm, cw.dist, SurfaceHistory::camera());
+            $if(!is_black(at_qs.f_cos)) {
+              const Float d2 = cw.dist * cw.dist;
+              const Float3 L_raw = sanitize_radiance(
+                  qs.beta * at_qs.f_cos * (cw.we_splat / d2));
+              $if(!is_black(L_raw)) {
+                submit({qs, cw.cam_pos, kInvalidId, kInvalidId, Bool{false}, depth,
+                        Bool{true}, Bool{false}}, [&] {
+                  Float mis_w = 1.0f;
+                  if (apply_mis) {
+                    Var<BidirVertexGpu> sampled_end{};
+                    set_camera_endpoint(sampled_end, cam, cw.cam_pos);
+                    const Float qs_rev = camera_pdf_area(cam, sampled_end, qs);
+                    mis_w = connection_weight(
+                        light_meta, light_verts, cam_verts, sampled_end, s, 1u,
+                        0.0f, 0.0f, qs_rev, at_qs.previous_pdf,
+                        Bool{false}, Bool{false});
+                  }
+                  return L_raw * mis_w;
+                }, emit, cw);
+              };
+            };
+          };
+        }
       };
     };
   }

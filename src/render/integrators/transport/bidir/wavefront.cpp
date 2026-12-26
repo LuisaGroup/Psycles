@@ -34,9 +34,19 @@ Bool resolve_shadow_task(
     Var<WfShadowItemGpu> &item) noexcept {
   $if(item.t_max > 0.0f) {
     const auto ray = make_ray(item.origin, item.dir, 0.0f, item.t_max);
-    item.contrib *= connection_transmittance(
-        scene, params, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1,
-        item.skip_prim1, SurfaceHistory{item.history});
+    $if((item.target_and_flag & kWfCameraSegmentFlag) != 0u) {
+      const Bool visible = segment_visible(
+          scene, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1, item.skip_prim1,
+          UInt{scene::visibility_bit(scene::RayVisibility::camera)});
+      $if(!visible) {
+        item.contrib = make_float3(0.0f);
+      };
+    }
+    $else {
+      item.contrib *= connection_transmittance(
+          scene, params, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1,
+          item.skip_prim1, SurfaceHistory{item.history});
+    };
   };
   item.contrib = Contribution{item.contrib, item.depth}.resolve(params);
   return !is_black(item.contrib);

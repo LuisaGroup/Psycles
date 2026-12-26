@@ -117,6 +117,12 @@ struct Walk {
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
                   [&] { return rng.next_float3(); });
+      if (cam_transparency != nullptr) {
+        $if(step.transparency_add > 0.0f) {
+          static_cast<void>(
+              cam_transparency->atomic(ws.pixel_idx).fetch_add(step.transparency_add));
+        };
+      }
 
       vertices.write(cur_idx * num_lanes + lane, step.vertex);
       counts.write(lane, cur_idx + 1u);
@@ -192,6 +198,12 @@ struct Walk {
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
                   [&] { return rng.next_float3(); });
+      if (cam_transparency != nullptr) {
+        $if(step.transparency_add > 0.0f) {
+          static_cast<void>(
+              cam_transparency->atomic(ws.pixel_idx).fetch_add(step.transparency_add));
+        };
+      }
 
       vertices.write(cur_idx * num_lanes + lane, step.vertex);
       counts.write(lane, cur_idx + 1u);

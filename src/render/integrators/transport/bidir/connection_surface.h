@@ -34,6 +34,16 @@ struct ConnectionSurface {
       const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
       const Float3 &to_previous, const Float &distance,
       const Var<BidirVertexGpu> *target = nullptr) const noexcept;
+
+  // Evaluate a camera-end connection at `from` (`t == 1`), validating camera-side
+  // holdout / mask rules with `camera_history` while keeping light-path indirects intact.
+  [[nodiscard]] ConnectionEvaluation evaluate_camera(
+      const Var<BidirVertexGpu> &from,
+      const Var<BidirVertexGpu> &previous,
+      const Float3 &wi_to_cam,
+      const Float3 &to_previous,
+      const Float &cam_distance,
+      const SurfaceHistory &camera_history) const noexcept;
 };
 
 } // namespace psycles::render::detail::bidir

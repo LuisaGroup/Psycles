@@ -47,7 +47,7 @@ public:
       _tracer.compile_shadow(_scene, _enable_cache);
     }
     compile_kernels(platform::execution_policy(_scene->device).is_scalar_cpu());
-    if (config.transparent_background) {
+    if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
       _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
     }
   }

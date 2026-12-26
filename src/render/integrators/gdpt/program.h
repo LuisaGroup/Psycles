@@ -54,7 +54,7 @@ inline void compile_walks(
                          lane, stride,
                          [&](const auto &start) { walk = start; emit(); });
             },
-            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, 0u)); },
+            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk)); },
             [&](UInt depth, const auto &hit, const auto &emit) {
               scheduler::LaneTasks shadows{base_shadows, lane, num_base, Shape::base_slots(has_sss)};
               const auto shadow = [&](const auto &item) { shadows.append(item); };
@@ -89,7 +89,7 @@ inline void compile_walks(
               start_shift(params, cam, p_off, p_cnt, sample_first, lane, num_base,
                           [&](const auto &start) { walk = start; emit(); });
             },
-            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, 0u)); },
+            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk)); },
             [&](UInt depth, const auto &hit, const auto &emit) {
               scheduler::LaneTasks shadows{gradient_shadows, lane, num_shift, Shape::shift_slots(has_sss)};
               const auto shadow = [&](const auto &item) { shadows.append(item); };

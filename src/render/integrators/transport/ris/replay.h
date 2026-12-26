@@ -179,7 +179,8 @@ inline void restir_compile_shift_kernels(
                       const auto ray = make_ray(ro, rd, 0.0f, rtmax);
                       vis = restir_traverse_any_visible(
                           scene, ray, ip_dst.x, ip_dst.y,
-                          as<luisa::uint>(sdi_g.rc_ng_inst.w), as<luisa::uint>(sdi_g.L_tail_prim.w));
+                          as<luisa::uint>(sdi_g.rc_ng_inst.w), as<luisa::uint>(sdi_g.L_tail_prim.w),
+                          restir_reconnection_visibility(sdi_g.flags_pad.x));
                     };
                     $if(vis) {
                       const Float3 F_sh = bidir::sanitize_radiance(A_val * sdi_g.L_tail_prim.xyz());
@@ -215,7 +216,8 @@ inline void restir_compile_shift_kernels(
                         const auto ray = make_ray(ro, rd, 0.0f, rtmax);
                         vis = restir_traverse_any_visible(
                             scene, ray, ip_dst.x, ip_dst.y,
-                            as<luisa::uint>(sgi_g.rc_ng_inst.w), as<luisa::uint>(sgi_g.rc_wo_prim.w));
+                            as<luisa::uint>(sgi_g.rc_ng_inst.w), as<luisa::uint>(sgi_g.rc_wo_prim.w),
+                            restir_reconnection_visibility(as<luisa::uint>(sgi_g.bary_flags_seed.z)));
                       };
                       $if(vis) {
                         const Bool is_lamb_x2 = (as<luisa::uint>(sgi_g.bary_flags_seed.z) & kRcFlagX2Lambert) != 0u;
@@ -276,24 +278,29 @@ inline void restir_compile_shift_kernels(
       $while(tid < n) {
         const auto it = items.read(tid);
         const UInt src_pix = restir_vis_src_pix(it.meta.w);
+        const UInt vis_mode = restir_vis_mode(it.meta.w);
+        const Bool is_di = vis_mode == kVisModeDiDirect;
+        const auto src_di = di_geom_src.read(src_pix);
+        const auto src_gi = gi_geom_src.read(src_pix);
         Bool vis = true;
         $if(it.origin_tmax.w > 0.0f) {
+          const UInt rc_flags = select(
+              as<luisa::uint>(src_gi.bary_flags_seed.z), src_di.flags_pad.x, is_di);
           const auto ray = make_ray(it.origin_tmax.xyz(), it.dir_skip_inst0.xyz(), 0.0f, it.origin_tmax.w);
           vis = restir_traverse_any_visible(
               scene, ray, as<luisa::uint>(it.dir_skip_inst0.w),
-              as<luisa::uint>(it.A_val_skip_prim0.w), it.meta.x, it.meta.y);
+              as<luisa::uint>(it.A_val_skip_prim0.w), it.meta.x, it.meta.y,
+              restir_reconnection_visibility(rc_flags));
         };
         $if(vis) {
-          $if(restir_vis_mode(it.meta.w) == kVisModeDiDirect) {
-            const auto src = di_geom_src.read(src_pix);
-            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src.L_tail_prim.xyz());
+          $if(is_di) {
+            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src_di.L_tail_prim.xyz());
             $if(!bidir::is_black(F_sh)) {
               shift_di_out.write(it.meta.z, make_float4(F_sh, 1.0f));
             };
           }
-          $elif(restir_vis_mode(it.meta.w) == kVisModeGiDirect) {
-            const auto src = gi_geom_src.read(src_pix);
-            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src.L_tail_meta.xyz());
+          $elif(vis_mode == kVisModeGiDirect) {
+            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src_gi.L_tail_meta.xyz());
             $if(!bidir::is_black(F_sh)) {
               shift_gi_out.write(it.meta.z, make_float4(F_sh, 1.0f));
             };

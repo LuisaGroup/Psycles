@@ -79,8 +79,10 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     UInt prim_id,
     Float2 bary,
     Float hit_t,
+    const SurfaceHistory &history,
     Bool &out_is_delta,
-    Float &out_eta) noexcept {
+    Float &out_eta,
+    Bool &out_holdout_terminated) noexcept {
   Var<VeachVertexGpu> v{};
   v.p = ray->origin() + ray->direction() * hit_t;
   v.inst_id = inst_id;
@@ -90,15 +92,21 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   v.spec_eta = 1.0f;
   out_is_delta = false;
   out_eta = 1.0f;
+  out_holdout_terminated = false;
 
-  bidir_with_ray_hit_svm(
-      scene, surf_ctx, params, ray, inst_id, prim_id, bary, hit_t,
+  visit_surface_hit(
+      scene, surf_ctx, params, ray, inst_id, prim_id, bary, hit_t, history,
       [&](shaders::ShaderData &sd,
           const shaders::ClosurePool &pool,
           const shaders::TransformState &transforms,
           const shaders::TriangleVertices &verts,
           const shaders::TriangleNormals &norms,
           Bool backfacing) noexcept {
+        const auto holdout = bidir_apply_surface_holdout(*scene, sd, history, make_float3(1.0f));
+        out_holdout_terminated =
+            holdout.terminated |
+            (((sd.object_flag & unsigned(compiler::svm::SD_OBJECT_HOLDOUT_MASK)) != 0u) &
+             history.transparent_background());
         const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
         v.ng = dg.ng;
         v.ns = dg.ns;
@@ -123,6 +131,23 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
         v.packed_type_flags = pack_type_flags(kVertSurface, flags);
       });
   return v;
+}
+
+[[nodiscard]] inline Var<VeachVertexGpu> veach_vertex_from_hit(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &surf_ctx,
+    const Var<RenderKernelParameters> &params,
+    const Var<luisa::compute::Ray> &ray,
+    UInt inst_id,
+    UInt prim_id,
+    Float2 bary,
+    Float hit_t,
+    Bool &out_is_delta,
+    Float &out_eta) noexcept {
+  Bool dummy_holdout = false;
+  return veach_vertex_from_hit(
+      scene, surf_ctx, params, ray, inst_id, prim_id, bary, hit_t,
+      SurfaceHistory{UInt{0x100fu}}, out_is_delta, out_eta, dummy_holdout);
 }
 
 // Re-analyze path vertices for applicable Veach perturbations (matching rrender/veach_mlt_core.hpp:331-454).

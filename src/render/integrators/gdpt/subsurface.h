@@ -24,7 +24,7 @@ namespace psycles::render::detail::gdpt {
     Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
     const Var<partitioned_bsdf::Sample> &bs,
     Float3 beta, Float3 beta_sub,
-    UInt depth, UInt path_seed, UInt rc_state) noexcept {
+    UInt depth, UInt path_seed, UInt rc_state, UInt history) noexcept {
   Var<GdptSssWalkItemGpu> swi{};
   swi.entry_p = entry_p;
   swi.entry_inst = entry_inst;
@@ -43,6 +43,7 @@ namespace psycles::render::detail::gdpt {
   swi.depth = depth;
   swi.path_seed = path_seed;
   swi.rc_state = rc_state;
+  swi.history = history;
   return swi;
 }
 
@@ -91,7 +92,8 @@ struct ExitLighting {
     Var<bidir::WfShadowItemGpu> ray{};
     set_ray(ray);
     return bidir::segment_visible(scene, make_ray(ray.origin, ray.dir, 0.0f, ray.t_max),
-                                  ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1);
+                                  ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1,
+                                  UInt{kGdptShadowVisibility});
   }
 };
 
@@ -566,9 +568,10 @@ inline void gdpt_flush_failed_from(
     const Var<partitioned_bsdf::Sample> &bs,
     Float3 beta, Float3 beta_sub,
     UInt lane_idx, UInt base_lane, UInt pixel_idx, UInt depth,
-    UInt path_seed, UInt rc_state, UInt grad_idx, UInt grad_axis_and_sign) noexcept {
+    UInt path_seed, UInt rc_state, UInt grad_idx, UInt grad_axis_and_sign,
+    UInt history) noexcept {
   auto swi = make_sss_item(entry_p, entry_inst, entry_ng, entry_prim, wi, bs,
-                           beta, beta_sub, depth, path_seed, rc_state);
+                           beta, beta_sub, depth, path_seed, rc_state, history);
   swi.lane_idx = lane_idx;
   swi.base_lane = base_lane;
   swi.pixel_idx = pixel_idx;
@@ -622,6 +625,9 @@ inline void scatter_base(
       nws.pixel_idx = it.pixel_idx;
       nws.rc_state = select(it.rc_state, UInt{3u}, it.rc_state == 2u);
       nws.prev_flags = 0u;
+      nws.history = bidir::SurfaceHistory{it.history}
+                        .scatter(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u})
+                        .bits;
       emit(nws);
     };
   };
@@ -669,6 +675,7 @@ inline void scatter_shift(
           gi.grad_idx = it.grad_idx;
           gi.grad_axis_and_sign = it.grad_axis_and_sign;
           gi.shift_w = 0.5f;
+          gi.vis_mask = kGdptShadowVisibility;
           shadow(gi);
           enqueued = true;
         };
@@ -698,6 +705,9 @@ inline void scatter_shift(
         nsw.grad_axis_and_sign = it.grad_axis_and_sign;
         nsw.prev_flags = 0u;
         nsw.path_seed = it.path_seed;
+        nsw.history = bidir::SurfaceHistory{it.history}
+                          .scatter(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u})
+                          .bits;
         emit(nsw);
         replayed = true;
       };
