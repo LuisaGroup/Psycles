@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/render/lenses/table.h>
 #include <psycles/render/schedule/renderer.h>
@@ -113,6 +114,8 @@ CompiledSceneDataResult compile_scene_data(
     const EngineConfig &options,
     const scene::SceneSnapshot &snapshot,
     const scene::RenderSettings &initial_render) {
+    platform::host_profiler::register_dump();
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.compile");
     const auto selection = IntegratorRegistry::instance().select(initial_render.integrator);
     CompiledSceneDataResult result;
     if (!device) {

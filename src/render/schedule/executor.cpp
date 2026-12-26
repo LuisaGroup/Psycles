@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include <psycles/core/device/recording.h>
 #include "../sensors/film/light_pass.h"
 #include "executor.h"
@@ -52,6 +53,7 @@
 #include <luisa/coro/coro_scheduler.h>
 #include <luisa/coro/schedulers/graph_wavefront.h>
 #include <luisa/coro/schedulers/persistent_threads.h>
+#include <luisa/coro/schedulers/state_machine.h>
 #include <luisa/coro/schedulers/wavefront.h>
 
 namespace psycles::render::detail {
@@ -70,6 +72,7 @@ template <typename... Args> struct RenderSchedulerTypes<void(Args...)> {
         luisa::compute::coro::GraphWavefrontCoroScheduler<Args...>;
     using Persistent =
         luisa::compute::coro::PersistentThreadsCoroScheduler<Args...>;
+    using StateMachine = luisa::compute::coro::StateMachineCoroScheduler<Args...>;
 };
 
 using RenderSchedulers = RenderSchedulerTypes<RenderKernelSignature>;
@@ -466,6 +469,7 @@ public:
         _max_pixel_samples);
     LUISA_ASSERT(!tiles.empty(), "Invalid serial megakernel dispatch tile plan.");
     auto launch_tiles = [&](bool sync_final) noexcept {
+      [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.schedule.megakernel");
       for (std::size_t ti = 0u; ti < tiles.size(); ++ti) {
         const auto tile_dispatch =
             tiles.size() == 1u ? dispatch
@@ -602,6 +606,7 @@ public:
             dispatch.samples, _max_pixel_samples);
         LUISA_ASSERT(!tiles.empty(),
                      "Invalid per-sample megakernel dispatch tile plan.");
+        [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.schedule.megakernel_per_sample");
         for (std::size_t ti = 0u; ti < tiles.size(); ++ti) {
           const auto tile_dispatch =
               tiles.size() == 1u ? dispatch
@@ -700,6 +705,18 @@ private:
     scheduler::ReplayStages _bound_residency{};
     std::uint64_t _live_frame_bytes{};
 
+    [[nodiscard]] const char *dispatch_zone() const noexcept {
+      if constexpr (!platform::host_profiler::enabled) { return nullptr; }
+      switch (_scheduler_kind) {
+        case PathScheduler::wavefront_staged: return "psycles.schedule.wavefront_staged";
+        case PathScheduler::wavefront_graph: return "psycles.schedule.wavefront_graph";
+        case PathScheduler::persistent:
+          return dynamic_cast<RenderSchedulers::StateMachine *>(_scheduler.get())
+                     ? "psycles.schedule.state_machine" : "psycles.schedule.persistent";
+        default: return "psycles.schedule.wavefront";
+      }
+    }
+
 public:
   CoroutineExecutor(PathScheduler scheduler_kind,
                     std::unique_ptr<RenderSchedulers::Base> scheduler,
@@ -727,6 +744,7 @@ public:
   void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) noexcept override {
         auto run = [&](const PathKernelDispatch &tile_dispatch) {
+          [[maybe_unused]] auto zone = platform::host_profiler::zone(dispatch_zone());
           std::optional<WavefrontQueueTrace> trace;
           bool final_snapshot = false;
           if (_trace_queue) {
@@ -832,6 +850,7 @@ void PathKernelExecutor::dispatch(
     luisa::compute::Stream &stream,
     const PathKernelDispatch &dispatch) const noexcept {
   LUISA_ASSERT(_impl != nullptr, "Invalid path-kernel executor.");
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.schedule.dispatch");
     LUISA_ASSERT(dispatch.pixel_count != 0u,
                  "A path-kernel dispatch must contain pixels.");
     LUISA_ASSERT(dispatch.width != 0u && dispatch.height != 0u,
@@ -989,6 +1008,7 @@ PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
     const PathKernelExecutorConfig &config) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.schedule.build");
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
     const bool vt_supported_scheduler =
@@ -1410,6 +1430,20 @@ build_path_kernel_executor(luisa::compute::Device &device,
     auto coroutine =
         build_stage_coroutine(shadow_path, config.scheduler);
     log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
+    // CUDA ray tracing may use OptiX, where lanes cannot share a block
+    // barrier. Even global-frame persistent scheduling uses shared counters.
+    // Keep the same staged coroutine and run each frame independently.
+    if (path.device_features.compute_capability != 0u) {
+      LUISA_WARNING("Persistent ray tracing needs block barriers unavailable in OptiX. "
+                    "Using a per-thread state machine without worker or fetch limits.");
+      luisa::compute::coro::StateMachineCoroSchedulerConfig local;
+      local.block_size = luisa::make_uint3(config.persistent_block_size, 1u, 1u);
+      local.shader_option = platform::with_cost_model_option(
+          device, config.shader_option, "path_state_machine");
+      return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
+          config.scheduler, std::make_unique<RenderSchedulers::StateMachine>(
+                                device, coroutine, local))};
+    }
     luisa::compute::coro::PersistentThreadsCoroSchedulerConfig scheduler_config;
     scheduler_config.thread_count = config.persistent_worker_count;
     scheduler_config.block_size = config.persistent_block_size;

@@ -1,3 +1,4 @@
+#include "vt_temp_dir.h"
 #include "../src/render/world/compiled_scene.h"
 #include <psycles/core/device/pack.h>
 #include "../src/render/schedule/kernel_signature.h"
@@ -39,6 +40,7 @@
 namespace {
 
 using namespace psycles;
+using psycles::test_support::vt_cache::TempDirGuard;
 using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
@@ -537,12 +539,9 @@ void test_preflight_tight_budget_cap_and_zero_eviction(Device &device) {
 
 void test_preflight_pso_overlap_and_profile_json(Device &device) {
   std::cout << "[Preflight Test 3] PSO overlap equivalence, cache reuse & profile JSON...\n";
-  const auto temp_dir =
-      std::filesystem::temp_directory_path() / "psycles_vt_preflight_profile_test";
-  std::error_code ec;
-  std::filesystem::create_directories(temp_dir, ec);
-  const auto prof_sync = (temp_dir / "vt_profile_sync.json").string();
-  const auto prof_ovl = (temp_dir / "vt_profile_ovl.json").string();
+  const TempDirGuard tmp{"psycles_vt_preflight_profile_test"};
+  const auto prof_sync = (tmp.dir / "vt_profile_sync.json").string();
+  const auto prof_ovl = (tmp.dir / "vt_profile_ovl.json").string();
 
   const auto bounce_scene = make_twobounce_scene();
   VirtualTextureCacheOptions opts{
@@ -599,7 +598,6 @@ void test_preflight_pso_overlap_and_profile_json(Device &device) {
     require(text.find("\"cat\": \"pso\"") != std::string::npos,
             "expected non-empty pso_compile_events entries");
   }
-  std::filesystem::remove_all(temp_dir, ec);
 }
 
 [[nodiscard]] std::vector<std::uint8_t>

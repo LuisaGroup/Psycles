@@ -75,19 +75,7 @@ void ref_pack_tile(
 
 void test_prepacked_pages_byte_for_byte() {
   std::cout << "[Test 0] Prepacked physical pages byte-for-byte & keys...\n";
-  struct DirCleanup {
-    std::filesystem::path dir;
-    explicit DirCleanup(std::filesystem::path p) : dir{std::move(p)} {
-      std::error_code ec;
-      std::filesystem::remove_all(dir, ec);
-    }
-    ~DirCleanup() {
-      std::error_code ec;
-      std::filesystem::remove_all(dir, ec);
-    }
-  };
-  const DirCleanup cleanup{
-      std::filesystem::temp_directory_path() / "psycles_vt_prepack_unit_test"};
+  const TempDirGuard cleanup{"psycles_vt_prepack_unit_test"};
   VtPrepackedDiskStore disk{cleanup.dir};
 
   // 1. Identity key stability and sensitivity checks.
@@ -343,20 +331,7 @@ void test_prepacked_pages_byte_for_byte() {
 void run_disk_layout_microbench(std::string_view out_json_path) {
   std::cout << "Running Psycles VT disk layout microbenchmark...\n";
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
-  struct BenchDirGuard {
-    std::filesystem::path dir;
-    explicit BenchDirGuard(std::filesystem::path d) : dir{std::move(d)} {
-      std::error_code ec;
-      std::filesystem::remove_all(dir, ec);
-      std::filesystem::create_directories(dir, ec);
-    }
-    ~BenchDirGuard() {
-      std::error_code ec;
-      std::filesystem::remove_all(dir, ec);
-    }
-  };
-  const BenchDirGuard tmp{
-      std::filesystem::temp_directory_path() / "psycles_vt_disk_bench"};
+  const TempDirGuard tmp{"psycles_vt_disk_bench"};
 
   auto percentile_us = [](std::vector<double> &v, double q) -> double {
     if (v.empty()) {
@@ -696,8 +671,7 @@ void test_dstorage_integration(Device &device) {
   scene.active_camera = CameraId{1u};
   scene.world_sampling = WorldSampling::none;
 
-  const TempDirGuard ds_guard{
-      std::filesystem::temp_directory_path() / "psycles_vt_dstorage_int_test"};
+  const TempDirGuard ds_guard{"psycles_vt_dstorage_int_test"};
 
   VirtualTextureCacheOptions base_opts{
       .enabled = true,
@@ -893,9 +867,7 @@ void test_dstorage_integration(Device &device) {
 
 void test_path_only_2d_disk_streaming(Device &device) {
   std::cout << "[VT Test 7] Path-only 2D image disk streaming (empty encoded_data)...\n";
-  const TempDirGuard tmp{
-      std::filesystem::temp_directory_path() / "psycles_vt_path_only_test"};
-  std::filesystem::create_directories(tmp.dir);
+  const TempDirGuard tmp{"psycles_vt_path_only_test"};
   constexpr std::uint32_t s = 128u;
   std::vector<std::uint8_t> rgba(static_cast<std::size_t>(s) * s * 4u);
   for (std::uint32_t y = 0u; y < s; ++y) {

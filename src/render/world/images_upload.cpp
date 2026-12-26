@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "images_upload.h"
 
 #include "image_decode.h"
@@ -39,6 +40,7 @@ namespace {
 
 bool upload_scene_images(SceneUploadBuildState &state,
                          const scene::SceneSnapshot &snapshot) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.upload_images");
     auto &data = state.data;
     auto &stream = *state.stream;
     const auto &options = state.options;

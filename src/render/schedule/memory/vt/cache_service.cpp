@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "cache.h"
 #include "cache_detail.h"
 
@@ -1055,6 +1056,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
     CommandList *wavefront_cmd,
     const ServiceProfileContext *prof_ctx,
     std::uint32_t demand_id_count) noexcept {
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.vt.service_misses");
   if (_pages.empty()) {
     if (wavefront_cmd != nullptr && !wavefront_cmd->empty()) {
       stream << wavefront_cmd->commit() << synchronize();

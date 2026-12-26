@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "caustics_queue.h"
 
 #include <psycles/platform/cost_model.h>
@@ -669,6 +670,7 @@ public:
       const std::uint32_t &samples,
       BufferView<float> filter_table,
       const RenderKernelParameters &parameters) noexcept override {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.queue.caustics");
     static_cast<void>(normal);
     static_cast<void>(albedo);
     static_cast<void>(sample_count);

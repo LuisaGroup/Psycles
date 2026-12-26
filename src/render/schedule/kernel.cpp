@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/spectra/cache.h>
@@ -86,6 +87,7 @@ void prepare_runner_depth(CustomIntegratorRunner *runner, std::uint32_t max_boun
 }// namespace
 
 void DeviceSession::clear_film_buffers(std::size_t count) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.film.clear");
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
     if (_off_camera_partition_witness) {
         static constexpr luisa::uint zero = 0u;
@@ -153,6 +155,7 @@ void DeviceSession::validate_camera_support(const SessionKernelSignature &signat
 }
 
 void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.session.prepare_camera");
     const auto lens = _camera.model.effective_kind() == scene::CameraModelKind::compound_lens
                           ? _camera.model.compound_lens : nullptr;
     const bool rebuild_filter =
@@ -195,6 +198,7 @@ void DeviceSession::prepare_film_buffers(
     std::size_t count,
     const RenderSettings &settings,
     bool clear_now) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.film.allocate");
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
     const bool optional_staged = _options.tuning.recording.optional_light_passes &&
         _options.scheduler == PathScheduler::wavefront_staged;
@@ -600,6 +604,7 @@ void DeviceSession::initialize_executor(
     std::size_t count,
     bool clear_film_on_build,
     bool skip_vt_preflight) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.session.initialize_executor");
     if (const char *enabled = std::getenv("PSYCLES_CURVE_PROFILE");
         enabled && std::string_view{enabled} == "1" && _scene &&
         !_scene->curve_geometries.empty() && !_scene->curve_profile) {
@@ -879,6 +884,7 @@ void DeviceSession::refresh_environment_and_volume_runtime() {
 
 void DeviceSession::initialize(const RenderSettings &settings,
                                     const CameraDesc *camera_override) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.session.initialize");
     [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     const bool tl_active =
         _scene && _scene->device &&
@@ -1152,6 +1158,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
 bool DeviceSession::update_camera(
     const CameraDesc &camera,
     const RenderSettings &settings) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.session.update_camera");
     [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     if (!valid_transport_settings(*_scene, settings)) { return false; }
     _camera = camera;

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools/diagnostics/profile_psycles_kernels.py"
@@ -79,6 +80,57 @@ class KernelProfile(unittest.TestCase):
             invalid = subprocess.run(cmd, capture_output=True, text=True)
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn("schema 2", invalid.stderr)
+
+    def test_cuda_cache_and_tracy_timing_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp)
+            (build / "CMakeCache.txt").write_text(
+                "LUISA_COMPUTE_ENABLE_DX:BOOL=OFF\n"
+                "LUISA_COMPUTE_ENABLE_VULKAN:BOOL=OFF\n"
+                "LUISA_COMPUTE_ENABLE_TRACY:BOOL=ON\n"
+                "PSYCLES_COST_MODEL_ENABLE:BOOL=OFF\n", encoding="utf-8")
+            self.assertTrue(profile.check_cmake(build, require_cost=False)["ok"])
+            result = subprocess.run(
+                [sys.executable, "-B", str(TOOL), "bench", "--build-dir", tmp,
+                 "--run-dir", tmp, "--backends", "cuda"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, profile.EXIT_FAILED)
+            self.assertIn("Tracy enabled", result.stderr)
+
+    def test_capture_rejects_wrong_backend_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for backend, tool in (("cuda", "pix"), ("vk", "ncu"), ("dx", "ncu")):
+                result = subprocess.run(
+                    [sys.executable, "-B", str(TOOL), "capture", "--run-dir", tmp, "--backend", backend,
+                     "--test", sys.executable, "--kernel", "film_clear", "--tool", tool],
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, profile.EXIT_FAILED)
+                self.assertIn(f"{tool} does not support {backend}", result.stderr)
+
+    def test_cuda_capture_requires_fresh_exact_verified_workload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = profile.prepare_run(tmp)
+            args = argparse.Namespace(backend="cuda", kernel="film_clear", timeout=10)
+            report = folder / "reports/nsys_cuda_film_clear.json"
+            report.write_text("{}", encoding="utf-8")
+            row = {"kernel": args.kernel, "verified": True, "correctness": "PASS"}
+
+            def capture(cmd, **kwargs):
+                self.assertIn("--profile-scope", cmd)
+                self.assertIn("--capture-range=cudaProfilerApi", cmd)
+                stem = cmd[cmd.index("--output") + 1]
+                Path(stem + ".nsys-rep").write_bytes(b"capture")
+                payload = {"schema_version": 2, "backend": "cuda", "results": rows}
+                Path(cmd[cmd.index("--json") + 1]).write_text(json.dumps(payload), encoding="utf-8")
+                return profile.common.CommandResult(cmd, 0, "")
+
+            with mock.patch.object(profile.common, "run_logged", side_effect=capture):
+                for rows in ([], [row, row], [dict(row, kernel="other")], [dict(row, verified=False)],
+                             [dict(row, correctness="FAIL")]):
+                    result = profile._run_capture_tool("nsys", Path("nsys"), Path("test"), args,
+                                                       "cuda_film_clear", folder, {})
+                    self.assertEqual(result["exit_code"], profile.EXIT_FAILED)
+                    self.assertIn("one verified benchmark", result["error"])
+                    self.assertFalse(report.exists())
 
     def test_missing_process_is_not_a_valid_timing(self):
         args = argparse.Namespace(runs=2, iterations=2, warmup=1)

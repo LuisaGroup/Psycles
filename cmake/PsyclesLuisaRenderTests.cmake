@@ -145,9 +145,11 @@ foreach(_backend IN LISTS _psycles_backends)
         set(_case "psycles.luisa_spectral_caustics_kitchen_sink_${_pair}_${_backend}")
         if(TEST "${_case}")
             set_tests_properties("${_case}" PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE)
-            if(_backend MATCHES "^(simd|dx)$")
+            # Cold spectral caustics pipelines can take several minutes to compile.
+            if(_backend MATCHES "^(simd|dx|cuda|vk)$")
                 set_tests_properties("${_case}" PROPERTIES TIMEOUT 900)
-            elseif(_backend STREQUAL "vk")
+            endif()
+            if(_backend STREQUAL "vk")
                 set_tests_properties("${_case}" PROPERTIES ENVIRONMENT
                     "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
             endif()
@@ -284,9 +286,13 @@ foreach(_backend IN LISTS _psycles_backends)
         add_test(NAME psycles.veach_proposals_${_backend}
                  COMMAND psycles_luisa_bidir_mlt_tests ${_backend} veach_proposals)
         set_tests_properties(psycles.veach_proposals_${_backend} PROPERTIES TIMEOUT 300)
-        set_tests_properties(
-            psycles.luisa_bidir_mlt_${_backend}
-            PROPERTIES TIMEOUT 300)
+        # Cold NVRTC and OptiX compilation of the two scenes and five
+        # integrators can consume the entire five-minute budget on CUDA.
+        if(_backend STREQUAL "cuda")
+            set_tests_properties(psycles.luisa_bidir_mlt_${_backend} PROPERTIES TIMEOUT 900)
+        else()
+            set_tests_properties(psycles.luisa_bidir_mlt_${_backend} PROPERTIES TIMEOUT 300)
+        endif()
     endif()
 endforeach()
 

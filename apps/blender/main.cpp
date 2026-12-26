@@ -28,6 +28,7 @@
 #include <luisa/luisa-compute.h>
 
 #include "../common/device.h"
+#include <psycles/platform/host_profiler.h>
 #include "../common/memory_telemetry.h"
 
 #ifdef _WIN32
@@ -197,7 +198,10 @@ int psycles::apps::blender::Command::run() {
 
     emit_phase("start", "backend=" + std::string{backend_name});
     const auto load_begin = std::chrono::steady_clock::now();
-    auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle);
+    auto imported = [&] {
+        [[maybe_unused]] auto zone = psycles::platform::host_profiler::zone("psycles.app.load_blender");
+        return psycles::adapter::blender::load_blender_scene_bundle(bundle);
+    }();
     const auto load_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                       load_begin)
@@ -755,6 +759,7 @@ int psycles::apps::blender::Command::run() {
         return EXIT_FAILURE;
     }
     const auto output_begin = std::chrono::steady_clock::now();
+    [[maybe_unused]] auto output_zone = psycles::platform::host_profiler::zone("psycles.app.write_output");
     if (!output.parent_path().empty()) {
         std::filesystem::create_directories(output.parent_path());
     }

@@ -194,8 +194,9 @@ void emit_vt_pool_hit_coords(
   const auto last = make_float2(make_uint2(valid_w, valid_h) + 2u * tile_border - 1u);
   const auto lo = make_uint2(clamp(local, make_float2(0.f), last));
   const auto hi = make_uint2(clamp(local + 1.f, make_float2(0.f), last));
-  // A two-by-two ramp uses the same native fraction rounding as an
-  // ordinary texture, including samplers with discrete subtexel precision.
+  // Each texel of the 2x2 basis occupies a separate channel. Ask the
+  // sampler for all four tap weights. Hardware can round the 2D products
+  // differently from a pair of independently rounded axis fractions.
   const auto t = atlas_heap.tex2d(vt_linear_weights_slot).sample(frac * 0.5f + 0.25f);
   const auto base = make_uint2(cast<uint>(ox_f), cast<uint>(oy_f));
   auto tile = atlas_heap.tex2d(bindless_base);
@@ -203,7 +204,48 @@ void emit_vt_pool_hit_coords(
   const auto c10 = tile.read(base + make_uint2(hi.x, lo.y));
   const auto c01 = tile.read(base + make_uint2(lo.x, hi.y));
   const auto c11 = tile.read(base + hi);
-  return lerp(lerp(c00, c10, t.x), lerp(c01, c11, t.x), t.y);
+  return (c00 * t.x + c10 * t.y) + (c01 * t.z + c11 * t.w);
+}
+
+[[nodiscard]] Float4 emit_vt_sample_cubic(
+    const BindlessVar &atlas_heap,
+    const UInt &bindless_base,
+    const Float &ox_f,
+    const Float &oy_f,
+    const Float &tex_x,
+    const Float &tex_y,
+    const UInt &tile_origin_x,
+    const UInt &tile_origin_y,
+    const UInt &valid_w,
+    const UInt &valid_h,
+    std::uint32_t tile_border) noexcept {
+  // Compute the four bilinear positions in image space so paging the
+  // same tile into another physical slot cannot change a cubic sample.
+  const auto cubic_axis = [](Float ax) noexcept {
+    const auto x = ax - 0.5f;
+    const auto px = floor(x);
+    const auto a = x - px;
+    const auto w0 =
+        (1.0f / 6.0f) * (a * (a * (-a + 3.0f) - 3.0f) + 1.0f);
+    const auto w1 =
+        (1.0f / 6.0f) * (a * a * (3.0f * a - 6.0f) + 4.0f);
+    const auto w2 =
+        (1.0f / 6.0f) * (a * (a * (-3.0f * a + 3.0f) + 3.0f) + 1.0f);
+    const auto w3 = (1.0f / 6.0f) * a * a * a;
+    const auto g0 = w0 + w1;
+    const auto g1 = w2 + w3;
+    const auto h0 = w1 / g0 - 1.0f;
+    const auto h1 = w3 / g1 + 1.0f;
+    return make_float4(px + h0 + 0.5f, px + h1 + 0.5f, g0, g1);
+  };
+  const auto cx = cubic_axis(tex_x);
+  const auto cy = cubic_axis(tex_y);
+  const auto tap = [&](Float x, Float y) {
+    return emit_vt_sample_linear(atlas_heap, bindless_base, ox_f, oy_f, x, y,
+                                 tile_origin_x, tile_origin_y, valid_w, valid_h, tile_border);
+  };
+  return cy.z * (cx.z * tap(cx.x, cy.x) + cx.w * tap(cx.y, cy.x)) +
+         cy.w * (cx.z * tap(cx.x, cy.y) + cx.w * tap(cx.y, cy.y));
 }
 
 void emit_vt_record_miss_bitset(const BufferUInt &miss_bitset,
@@ -460,47 +502,10 @@ VirtualTextureCache::Impl::record_general_sampler(
               };
 
               const auto sample_cubic = [&] {
-                auto cubic_axis = [&](Float ax, Float min_c, Float max_c,
-                                      Float inv_ext) noexcept {
-                  const auto x = ax - 0.5f;
-                  const auto px = floor(x);
-                  const auto a = x - px;
-                  const auto w0 =
-                      (1.0f / 6.0f) * (a * (a * (-a + 3.0f) - 3.0f) + 1.0f);
-                  const auto w1 =
-                      (1.0f / 6.0f) * (a * a * (3.0f * a - 6.0f) + 4.0f);
-                  const auto w2 =
-                      (1.0f / 6.0f) * (a * (a * (-3.0f * a + 3.0f) + 3.0f) + 1.0f);
-                  const auto w3 = (1.0f / 6.0f) * a * a * a;
-                  const auto g0 = w0 + w1;
-                  const auto g1 = w2 + w3;
-                  const auto h0 = w1 / g0 - 1.0f;
-                  const auto h1 = w3 / g1 + 1.0f;
-                  const auto c0 = clamp(px + h0 + 0.5f, min_c, max_c) * inv_ext;
-                  const auto c1 = clamp(px + h1 + 0.5f, min_c, max_c) * inv_ext;
-                  return make_float4(c0, c1, g0, g1);
-                };
-                const auto lx = tex_x - cast<float>(tile_origin_x);
-                const auto ly = tex_y - cast<float>(tile_origin_y);
-                const auto min_x = ox_f + 0.5f;
-                const auto max_x = ox_f + cast<float>(valid_w) +
-                                   static_cast<float>(2u * tile_border) - 0.5f;
-                const auto min_y = oy_f + 0.5f;
-                const auto max_y = oy_f + cast<float>(valid_h) +
-                                   static_cast<float>(2u * tile_border) - 0.5f;
-                const auto cx = cubic_axis(
-                    ox_f + static_cast<float>(tile_border) + lx, min_x, max_x,
-                    inv_w);
-                const auto cy = cubic_axis(
-                    oy_f + static_cast<float>(tile_border) + ly, min_y, max_y,
-                    inv_h);
-                auto tex = atlas_heap.tex2d(bindless_base);
-                const auto s00 = tex.sample(make_float2(cx.x, cy.x));
-                const auto s10 = tex.sample(make_float2(cx.y, cy.x));
-                const auto s01 = tex.sample(make_float2(cx.x, cy.y));
-                const auto s11 = tex.sample(make_float2(cx.y, cy.y));
-                return cy.z * (cx.z * s00 + cx.w * s10) +
-                       cy.w * (cx.z * s01 + cx.w * s11);
+                return emit_vt_sample_cubic(
+                    atlas_heap, bindless_base, ox_f, oy_f,
+                    tex_x, tex_y, tile_origin_x, tile_origin_y,
+                    valid_w, valid_h, tile_border);
               };
 
               $if(dyn_interp == 0u) {
@@ -828,49 +833,10 @@ VirtualTextureCache::Impl::record_mip_sampler(
                       .sample(make_float2(u_atlas, v_atlas));
                 };
                 auto sample_cubic = [&] {
-                  auto cubic_axis = [&](Float ax, Float min_c, Float max_c,
-                                        Float inv_ext) noexcept {
-                    const auto x = ax - 0.5f;
-                    const auto px = floor(x);
-                    const auto a = x - px;
-                    const auto w0 =
-                        (1.0f / 6.0f) * (a * (a * (-a + 3.0f) - 3.0f) + 1.0f);
-                    const auto w1 =
-                        (1.0f / 6.0f) * (a * a * (3.0f * a - 6.0f) + 4.0f);
-                    const auto w2 =
-                        (1.0f / 6.0f) * (a * (a * (-3.0f * a + 3.0f) + 3.0f) + 1.0f);
-                    const auto w3 = (1.0f / 6.0f) * a * a * a;
-                    const auto g0 = w0 + w1;
-                    const auto g1 = w2 + w3;
-                    const auto h0 = w1 / g0 - 1.0f;
-                    const auto h1 = w3 / g1 + 1.0f;
-                    const auto c0 = clamp(px + h0 + 0.5f, min_c, max_c) * inv_ext;
-                    const auto c1 = clamp(px + h1 + 0.5f, min_c, max_c) * inv_ext;
-                    return make_float4(c0, c1, g0, g1);
-                  };
-                  const auto lx =
-                      coords.tex_x - cast<float>(coords.tile_origin_x);
-                  const auto ly =
-                      coords.tex_y - cast<float>(coords.tile_origin_y);
-                  const auto min_x = ox_f + 0.5f;
-                  const auto max_x = ox_f + cast<float>(coords.valid_w) +
-                                     static_cast<float>(2u * tile_border) - 0.5f;
-                  const auto min_y = oy_f + 0.5f;
-                  const auto max_y = oy_f + cast<float>(coords.valid_h) +
-                                     static_cast<float>(2u * tile_border) - 0.5f;
-                  const auto cx = cubic_axis(
-                      ox_f + static_cast<float>(tile_border) + lx, min_x, max_x,
-                      inv_w);
-                  const auto cy = cubic_axis(
-                      oy_f + static_cast<float>(tile_border) + ly, min_y, max_y,
-                      inv_h);
-                  auto tex = atlas_heap.tex2d(bindless_base);
-                  const auto s00 = tex.sample(make_float2(cx.x, cy.x));
-                  const auto s10 = tex.sample(make_float2(cx.y, cy.x));
-                  const auto s01 = tex.sample(make_float2(cx.x, cy.y));
-                  const auto s11 = tex.sample(make_float2(cx.y, cy.y));
-                  return cy.z * (cx.z * s00 + cx.w * s10) +
-                         cy.w * (cx.z * s01 + cx.w * s11);
+                  return emit_vt_sample_cubic(
+                      atlas_heap, bindless_base, ox_f, oy_f,
+                      coords.tex_x, coords.tex_y, coords.tile_origin_x, coords.tile_origin_y,
+                      coords.valid_w, coords.valid_h, tile_border);
                 };
                 Float4 raw_col = make_float4(0.0f);
                 $if(dyn_interp == 0u) {

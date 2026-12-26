@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "upload.h"
 #include <psycles/core/device/pack.h>
 #include <psycles/scene/abi.h>
@@ -17,6 +18,7 @@ namespace psycles::render::detail {
 
 bool upload_scene_lights(SceneUploadBuildState &state,
                          const scene::SceneSnapshot &snapshot) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.upload_lights");
     auto &data = state.data;
     auto &stream = *state.stream;
     const auto &options = state.options;

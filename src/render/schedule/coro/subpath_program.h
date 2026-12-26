@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/platform/host_profiler.h>
 #include "../memory/subpath_frames.h"
 #include "../stage_policy.h"
 #include "../subpath_policy.h"
@@ -94,6 +95,8 @@ public:
 
   template<typename... Bound>
   void dispatch(luisa::compute::Stream &stream, std::uint32_t lanes, Bound &&...args) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone(
+        _staged ? "psycles.subpath.staged" : "psycles.subpath.scalar");
     if (_staged) {
       stream << (*_staged)(std::forward<Bound>(args)...).dispatch(lanes);
     } else {

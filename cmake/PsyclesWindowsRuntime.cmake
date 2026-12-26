@@ -33,6 +33,7 @@ function(psycles_windows_runtime)
     # resolve in the directory where the SDK was selected.
     set(consumers psycles_capi psycles_blender psycles_bridge_smaray psycles_bridge_usd_import
         psycles_render_sms_scene psycles_render_usd_scene psycles_usd_face_bindings_tests
+        psycles_public_headers_tests psycles_usd_adaptive_subdivision_tests
         ${_psycles_backend_targets})
     set(linked)
     foreach(target IN LISTS consumers)
@@ -98,6 +99,9 @@ set(dumpbin [==[@PSYCLES_DUMPBIN@]==])
         if(TARGET ZLIB::ZLIB)
             add_dependencies(psycles_bridge_pbrt psycles_windows_runtime)
         endif()
+        if(TARGET psycles_public_headers_tests AND TARGET psycles_bridge_hydra)
+            add_dependencies(psycles_public_headers_tests psycles_windows_runtime)
+        endif()
         foreach(target IN ITEMS psycles_engine psycles_bridge_usd_import psycles_bridge_smaray)
             if(TARGET ${target})
                 add_dependencies(${target} psycles_windows_runtime)
@@ -123,7 +127,8 @@ set(dumpbin [==[@PSYCLES_DUMPBIN@]==])
 
         # Exercise actual entry points without the developer's SDK PATH.
         foreach(test IN ITEMS psycles.linear_light psycles.openexr psycles.bridge_pbrt psycles.bridge_pbrt_materials
-                psycles.capi_exports psycles.python_direct_material_builder usd_face_bindings)
+                psycles.capi_exports psycles.python_direct_material_builder psycles.public_headers
+                usd_face_bindings usd_adaptive_subdivision)
             if(TEST ${test})
                 set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PATH=unset:")
             endif()

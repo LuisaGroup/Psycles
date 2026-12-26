@@ -57,8 +57,14 @@ precise_angle(luisa::compute::Float3 a,
 
 [[nodiscard]] inline luisa::compute::Float
 unit_cap_height(luisa::compute::Float angular_radius) noexcept {
+    // Fast device sine can round tiny arguments to zero. Evaluate
+    // 1 - cos(r) through r^4 where the omitted relative term r^4/360
+    // is below single-precision roundoff.
+    const auto r2 = angular_radius * angular_radius;
     const auto sine_half = sin(0.5f * angular_radius);
-    return 2.0f * sine_half * sine_half;
+    return select(2.0f * sine_half * sine_half,
+                  r2 * (0.5f - r2 / 24.0f),
+                  r2 < 1.0f / 256.0f);
 }
 
 // Exact solid angle of a cone/spherical cap with angular radius r:

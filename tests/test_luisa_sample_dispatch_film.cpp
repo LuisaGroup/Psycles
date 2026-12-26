@@ -876,6 +876,7 @@ void init_film_buffers(Device &device, Stream &stream,
   bool render_ok = true;
   bool consistent = true;
   auto render_once = [&]() noexcept {
+    if (!render_ok) { return; }
     session->reset(settings);
     sink = psycles::io::MemoryOutputSink{};
     render_ok = session->render_samples(
@@ -917,7 +918,7 @@ void init_film_buffers(Device &device, Stream &stream,
 
   const auto timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, render_once);
   if (!render_ok) { return false; }
-  psycles_bench::run_profile_scope(device, stream, bench_opt, name, render_once);
+  psycles_bench::run_profile_scope(device_copy, stream, bench_opt, name, render_once);
   if (!render_ok) { return false; }
 
   psycles_bench::BenchCaseResult result{};

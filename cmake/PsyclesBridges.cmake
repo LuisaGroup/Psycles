@@ -121,6 +121,8 @@ if(PSYCLES_SMS_OPENSUBDIV)
             target_link_libraries(psycles_bridge_smaray PRIVATE "$<LINK_ONLY:${_osd_cpu}>")
             set_property(SOURCE src/bridge/smaray/subdivision.cpp APPEND PROPERTY
                 INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_INCLUDE_DIRECTORIES>")
+            set_property(SOURCE src/bridge/smaray/subdivision.cpp APPEND PROPERTY
+                COMPILE_DEFINITIONS "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_COMPILE_DEFINITIONS>")
             target_compile_definitions(psycles_bridge_smaray PRIVATE PSYCLES_SMARAY_WITH_OPENSUBDIV)
             break()
         endif()

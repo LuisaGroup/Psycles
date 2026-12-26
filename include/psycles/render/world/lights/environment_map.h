@@ -36,11 +36,9 @@ map_coordinates(luisa::compute::Float3 direction) noexcept {
         (core::pi - core::spherical::canonical_direction_azimuth(direction)) /
         core::two_pi);
     // Near a pole, z can round to +/-1 even with a nonzero horizontal
-    // component. Keep the texture's latitude convention for CDF lookup,
-    // but compute the solid-angle Jacobian directly. Re-evaluating
-    // sin(pi * v) can even turn negative for v == 1.
+    // component. Use that component for both latitude and the Jacobian.
     const auto sine = length(direction.xy());
-    const auto v = 1.0f - acos(clamp(direction.z, -1.0f, 1.0f)) / core::pi;
+    const auto v = 1.0f - atan2(sine, direction.z) / core::pi;
     return {luisa::compute::make_float2(u, v), sine};
 }
 

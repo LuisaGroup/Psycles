@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "geometry_upload.h"
 #include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
@@ -34,6 +35,7 @@ namespace psycles::render::detail {
 
 bool upload_scene_geometry(SceneUploadBuildState &state,
                            const scene::SceneSnapshot &snapshot) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.upload_geometry");
     auto &data = state.data;
     auto reset_upload_stream = [&]() {
         if (state.stream) {

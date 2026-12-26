@@ -405,6 +405,17 @@ public:
     std::size_t best_slot = _slot_count;
     std::uint64_t best_seq = std::numeric_limits<std::uint64_t>::max();
     for (std::size_t s = 0u; s < _slot_count; ++s) {
+      // A stale generation can arrive while the current batch is still
+      // running. Inject it on the first poll, even if wait_any later
+      // consumes every real completion before another poll can see it.
+      if (_slots[s].active && _inject_stale_once && !_stale_injected) {
+        _stale_injected = true;
+        ++_stats->stale_ticket_injections;
+        out_ticket = WavefrontCoroAsyncBatchTicket{
+            .slot_index = static_cast<luisa::uint>(s),
+            .generation = _slots[s].generation + 777ull};
+        return true;
+      }
       if (_slots[s].active && _slots[s].ready &&
           _slots[s].submit_seq < best_seq) {
         best_seq = _slots[s].submit_seq;
@@ -413,14 +424,6 @@ public:
     }
     if (best_slot >= _slot_count) {
       return false;
-    }
-    if (_inject_stale_once && !_stale_injected) {
-      _stale_injected = true;
-      ++_stats->stale_ticket_injections;
-      out_ticket = WavefrontCoroAsyncBatchTicket{
-          .slot_index = static_cast<luisa::uint>(best_slot),
-          .generation = _slots[best_slot].generation + 777ull};
-      return true;
     }
     out_ticket = WavefrontCoroAsyncBatchTicket{
         .slot_index = static_cast<luisa::uint>(best_slot),

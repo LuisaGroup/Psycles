@@ -835,6 +835,7 @@ struct ConfigSpec {
     bool render_ok = true;
     bool verified_ok = true;
     auto render_once = [&]() noexcept {
+      if (!render_ok) { return; }
       // DeviceSession::reset() unconditionally rebuilds the volume
       // majorant and background-sampling runtimes even when the kernel
       // signature is unchanged, leaving the cached executor's captured

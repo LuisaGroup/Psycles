@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "../../world/geometry/indexed_quad_access.h"
 #include "surface_queue.h"
 
@@ -1181,6 +1182,7 @@ public:
   }
   [[nodiscard]] luisa::compute::BufferView<luisa::uint>
   dispatch_queue(const Dispatch &context) noexcept override {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.queue.surface_sort");
     if (!context.ungathered_scan &&
         (_fused_lds_bins > compact_fused_shader_range ||
          context.scan_count > single_block_max_scan) &&
@@ -1467,6 +1469,7 @@ public:
 
   [[nodiscard]] luisa::compute::BufferView<luisa::uint> dispatch_queue(
       const Dispatch &context) noexcept override {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.queue.ray_sort");
     LUISA_ASSERT(!context.ungathered_scan, "Main ray sort needs gathered resume indices.");
     if (context.frame_count < main_ray_sort_min_frames) {
       ++_skips;

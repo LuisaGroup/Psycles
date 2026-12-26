@@ -6,6 +6,7 @@
 
 // Header-only GPU benchmark support for Psycles Luisa tests (WP2A). No global state.
 
+#include <psycles/platform/host_profiler.h>
 #include <luisa/luisa-compute.h>
 #include <luisa/backends/ext/debug_capture_ext.hpp>
 #include <psycles/platform/cost_model.h>
@@ -150,6 +151,8 @@ inline void apply_bench_capture_env(const BenchOptions &opt) noexcept {
         else if (key == "--json") { opt.json_path.assign(value.data(), value.size()); }
     }
     apply_bench_capture_env(opt);
+    // Queue and cache correctness tests can run without creating a render session.
+    platform::host_profiler::register_dump();
     return opt;
 }
 
@@ -205,6 +208,7 @@ struct BenchCaseResult {
 template<typename DispatchFn>
 [[nodiscard]] TimingSummary measure_gpu_kernel(luisa::compute::Stream &stream, const BenchOptions &opt, DispatchFn &&dispatch_once) noexcept {
     TimingSummary out{};
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.bench.measure");
     for (uint32_t i = 0u; i < opt.warmup; ++i) { std::invoke(dispatch_once); }
     stream << luisa::compute::synchronize();
     const auto probe_t0 = std::chrono::steady_clock::now();
@@ -219,10 +223,12 @@ template<typename DispatchFn>
     std::vector<double> samples;
     samples.reserve(opt.iterations);
     for (uint32_t s = 0u; s < opt.iterations; ++s) {
+        [[maybe_unused]] auto iteration = platform::host_profiler::zone("psycles.bench.iteration");
         const auto t0 = std::chrono::steady_clock::now();
         for (uint32_t b = 0u; b < batch; ++b) { std::invoke(dispatch_once); }
         stream << luisa::compute::synchronize();
         samples.push_back(detail::elapsed_ms(t0) / static_cast<double>(batch));
+        platform::host_profiler::frame_mark("psycles.bench.iteration");
     }
     std::sort(samples.begin(), samples.end());
     out.min_ms = samples.front();
@@ -245,6 +251,7 @@ void run_profile_scope(luisa::compute::Device &device, luisa::compute::Stream &s
     auto *ext = device.extension<luisa::compute::DebugCaptureExt>();
     if (ext == nullptr) { LUISA_WARNING("Requested profile scope, but DebugCaptureExt is unavailable on this backend."); return; }
     auto capture = [&](const luisa::compute::DebugCaptureOption &option) noexcept {
+        [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.bench.capture");
         auto scope = ext->create_scope(luisa::string{label}, stream, option);
         ext->start_capture(scope);
         scope.mark_begin();

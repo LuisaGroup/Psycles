@@ -17,7 +17,7 @@ from .attributes import (
     resolved_material_slots,
 )
 from .manifest import MaterialNames
-from .mesh import TriangleMesh, triangulated_mesh
+from .mesh import TriangleMesh, render_uv_name, triangulated_mesh
 from .particle_hair import (
     cycles_particle_hair_color as _cycles_particle_hair_color,
     cycles_particle_hair_color_value as _cycles_particle_hair_color_value,
@@ -410,11 +410,7 @@ def extract_particle_hair_geometry(
             for index, name in enumerate(eligible_color_attributes)
             if name in requested_color_attributes
         ]
-        default_uv_layer = (
-            emitter_mesh.uv_layers.active_render.name
-            if emitter_mesh.uv_layers.active_render is not None
-            else None
-        )
+        default_uv_layer = render_uv_name(emitter_mesh)
     finally:
         evaluated.to_mesh_clear()
 

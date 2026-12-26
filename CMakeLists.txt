@@ -322,9 +322,9 @@ if(PSYCLES_ENABLE_LUISA)
         include(cmake/PsyclesRenderTargets.cmake)
 
         add_subdirectory(src/bridge/capi)
-        if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
+        if(PSYCLES_BUILD_TESTS AND TARGET Python3::Interpreter)
             add_test(NAME psycles.capi_exports
-                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
+                COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
                         "$<TARGET_FILE:psycles_capi>")
         endif()
         if(_psycles_backend_targets)
@@ -502,16 +502,30 @@ if(PSYCLES_ENABLE_LUISA)
                 PROPERTIES
                     RUNTIME_OUTPUT_DIRECTORY
                         "${CMAKE_BINARY_DIR}/bin")
-            if(TARGET luisa-compute-backend-fallback)
-                add_dependencies(
-                    psycles_luisa_sample_dispatch_film_tests
-                    luisa-compute-backend-fallback)
-                add_test(
-                    NAME psycles.luisa_sample_dispatch_film_fallback
-                    COMMAND
-                        psycles_luisa_sample_dispatch_film_tests
-                        fallback)
-            endif()
+            foreach(_backend IN LISTS _psycles_backends)
+                add_dependencies(psycles_luisa_sample_dispatch_film_tests
+                    luisa-compute-backend-${_backend})
+                if(_backend MATCHES "^(fallback|cuda|dx|vk)$")
+                    if(Python3_Interpreter_FOUND AND LUISA_COMPUTE_ENABLE_TRACY)
+                        # Verify the trace from the full scheduler test without a second run.
+                        add_test(NAME psycles.luisa_sample_dispatch_film_${_backend}
+                            COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_profile.py"
+                                "$<TARGET_FILE:psycles_luisa_sample_dispatch_film_tests>"
+                                ${_backend} 1 workflow)
+                    else()
+                        add_test(NAME psycles.luisa_sample_dispatch_film_${_backend}
+                            COMMAND psycles_luisa_sample_dispatch_film_tests ${_backend})
+                    endif()
+                endif()
+                if(Python3_Interpreter_FOUND)
+                    add_test(NAME psycles.host_profile_${_backend}
+                        COMMAND "${Python3_EXECUTABLE}" -B
+                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_profile.py"
+                            "$<TARGET_FILE:psycles_luisa_sample_dispatch_film_tests>"
+                            ${_backend} "$<BOOL:${LUISA_COMPUTE_ENABLE_TRACY}>")
+                endif()
+            endforeach()
 
             include(cmake/PsyclesLuisaVolumeTests.cmake)
 

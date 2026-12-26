@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/platform/host_profiler.h>
 #include "accel_cache_impl.h"
 
 namespace psycles::render::detail {
@@ -719,6 +720,7 @@ void OocAccelCache::Impl::service_demands_locked(
     luisa::compute::Stream &stream,
     std::vector<std::pair<std::uint32_t, std::uint32_t>> &demands,
     bool from_aux) noexcept {
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.ooc.service_geometry");
   if (scene == nullptr || geometries.empty() || demands.empty()) {
     return;
   }

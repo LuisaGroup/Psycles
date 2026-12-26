@@ -739,8 +739,7 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
   auto miss_count = device.create_buffer<luisa::uint>(1u);
   stream << uv_buf.copy_from(luisa::span{all_uvs}) << synchronize();
 
-  const TempDirGuard disk_guard{
-      std::filesystem::temp_directory_path() / "psycles_vt_npot_disk_test"};
+  const TempDirGuard disk_guard{"psycles_vt_npot_disk_test"};
 
   struct MatrixRunResult {
     VirtualTextureCacheStats stats{};

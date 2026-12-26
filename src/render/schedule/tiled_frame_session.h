@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <psycles/platform/host_profiler.h>
 #include "../sensors/film/grid.h"
 #include <algorithm>
 #include <atomic>
@@ -106,6 +107,7 @@ public:
   last_render_timings() const noexcept override { return _timings; }
 
   bool render_samples(const scene::SampleRange &samples, scene::OutputSink &out) override {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.session.tiled_frame");
     const auto window = _settings.window.width && _settings.window.height
         ? _settings.window : scene::PixelWindow{0u, 0u, _settings.full_extent.width, _settings.full_extent.height};
     const auto &w = _grid.window;
@@ -120,6 +122,7 @@ public:
     WindowSink sink{out};
     out.begin(_settings);
     for (std::uint64_t i = 0; i < _grid.count(); ++i) {
+      [[maybe_unused]] auto tile_zone = platform::host_profiler::zone("psycles.session.tile");
       if (i && !_cancelled.load()) _session->reset(window_settings(i));
       sink.core = _grid.tile(i).output;
       if (_cancelled.load() || !_session->render_samples(samples, sink) ||

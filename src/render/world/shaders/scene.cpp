@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include "scene.h"
 
 #include "../../shaders/context/scene_image.h"
@@ -359,6 +360,7 @@ build_shader_runtime(const std::shared_ptr<SceneData> &scene,
                          const scene::SceneSnapshot &snapshot,
                          std::string &diagnostic,
                          bool enable_texture_derivatives) {
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.build_shaders");
   diagnostic.clear();
   auto runtime = std::make_unique<ShaderRuntime>();
   runtime->object_identities =
@@ -601,6 +603,7 @@ build_shader_runtime(const std::shared_ptr<SceneData> &scene,
 
 void upload_shader_runtime(Stream &stream,
                                ShaderRuntime &runtime) noexcept {
+  [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.upload_shaders");
   if (runtime.word_buffer) {
     stream << runtime.word_buffer->copy_from(
         luisa::span{runtime.compilation.table.words});

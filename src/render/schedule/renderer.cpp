@@ -1,3 +1,4 @@
+#include <psycles/platform/host_profiler.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/render/schedule/renderer.h>
 #include "session.h"
@@ -113,6 +114,7 @@ std::unique_ptr<scene::RenderSession>
 Engine::create_session(
     const scene::CompiledScene &scene,
     const RenderSettings &settings) {
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.session.create");
     [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     const auto &compiled =
         static_cast<const DeviceScene &>(scene);

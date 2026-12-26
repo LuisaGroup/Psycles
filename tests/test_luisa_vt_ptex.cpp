@@ -73,9 +73,7 @@ void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path)
 
 void test_ptex_native_parity_and_eviction(Device &device) {
   std::cout << "[VT Test 8] Native Ptex multi-face/seam/tiled/gamma/sRGB + eviction test...\n";
-  const TempDirGuard tmp{
-      std::filesystem::temp_directory_path() / "psycles_vt_ptex_test"};
-  std::filesystem::create_directories(tmp.dir);
+  const TempDirGuard tmp{"psycles_vt_ptex_test"};
   const auto ptx_path = tmp.dir / "synthetic_multi.ptx";
 
   // 6 quad faces:
@@ -477,9 +475,7 @@ void test_ptex_native_parity_and_eviction(Device &device) {
 
 void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
   std::cout << "[VT Test 9] Analytic Ptex LOD + independent OpenPtex + mirror + subdiv + res doubling...\n";
-  const TempDirGuard tmp_guard{
-      std::filesystem::temp_directory_path() / "psycles_vt_ptex_analytic_lod_test"};
-  std::filesystem::create_directories(tmp_guard.dir);
+  const TempDirGuard tmp_guard{"psycles_vt_ptex_analytic_lod_test"};
   const std::filesystem::path ptx_path = tmp_guard.dir / "analytic_lod_test.ptx";
 
   // Author 5 Ptex faces with varied & rectangular dimensions + distinct patterns:
@@ -1012,9 +1008,7 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
 
 void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream) {
   std::cout << "[VT Test 10] Forced-miss strict parity (2D & Ptex+shadow NEE) + permanent load failures...\n";
-  const TempDirGuard tmp_guard{
-      std::filesystem::temp_directory_path() / "psycles_vt_forced_miss_fatal_test"};
-  std::filesystem::create_directories(tmp_guard.dir);
+  const TempDirGuard tmp_guard{"psycles_vt_forced_miss_fatal_test"};
 
   auto fill_distinct_mip_rgba = [](std::uint32_t w, std::uint32_t h) {
     std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * h * 4u);

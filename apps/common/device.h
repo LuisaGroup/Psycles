@@ -1,5 +1,7 @@
 #pragma once
 
+#include <psycles/platform/host_profiler.h>
+
 #include <luisa/runtime/context.h>
 #include <luisa/runtime/device.h>
 
@@ -77,6 +79,7 @@ struct RenderDeviceOptions {
     // Validate explicit indices before importing the scene. Do not enumerate
     // on the default path or while a Vulkan device is live.
     [[nodiscard]] bool prepare(const char *program) {
+        platform::host_profiler::register_dump();
         if (!list_devices && !index) return true;
         if (list_devices && index) {
             std::cerr << "Choose either --list-devices or --device-index.\n";
@@ -119,6 +122,7 @@ struct RenderDeviceOptions {
     }
 
     [[nodiscard]] luisa::compute::Device create_device(const char *program) {
+        [[maybe_unused]] auto zone = psycles::platform::host_profiler::zone("psycles.app.create_device");
         if (!_context) _context.emplace(program);
         if (!index) return _context->create_device(backend);
         luisa::compute::DeviceConfig config{};
