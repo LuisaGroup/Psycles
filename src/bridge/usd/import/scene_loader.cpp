@@ -569,10 +569,16 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
         if (prim.type_name == "Material") {
             graph::Network net;
             net.material_name = prim.name;
-            if (const auto *surf = prim.find_property("outputs:surface");
-                surf != nullptr && !surf->targets.empty()) {
-                net.surface_output = parse_connection_target(surf->targets.front());
-            }
+            // Match the OpenUSD importer's preference for connected RenderMan outputs.
+            const auto output = [&](std::string_view ri, std::string_view universal)
+                -> std::optional<graph::Connection> {
+                const auto *prop = prim.find_property(ri);
+                if (!prop || prop->targets.empty()) prop = prim.find_property(universal);
+                if (!prop || prop->targets.empty()) return std::nullopt;
+                return parse_connection_target(prop->targets.front());
+            };
+            net.surface_output = output("outputs:ri:surface", "outputs:surface");
+            net.volume_output = output("outputs:ri:volume", "outputs:volume");
             collect_shader_nodes_recursive(prim, net);
             auto lowered = material_builder.build(net, resolve_image_asset);
             if (!lowered.ok()) {

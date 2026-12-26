@@ -132,6 +132,25 @@ int main(int argc, char **argv) {
     using namespace psycles::test_support::usd_import;
     const std::string backend = argc > 1 ? argv[1] : "fallback";
 
+    UsdSceneSession ri;
+    const auto ri_result = ri.load_usda_string(R"usda(#usda 1.0
+def Material "Glass" {
+    token outputs:ri:surface.connect = </Glass/S.outputs:bxdf_out>
+    def Shader "S" {
+        uniform token info:id = "PxrSurface"
+    }
+}
+def Material "Mist" {
+    token outputs:ri:volume.connect = </Mist/V.outputs:bxdf_out>
+    def Shader "V" {
+        uniform token info:id = "PxrVolume"
+        float inputs:densityFloat = 0.5
+    }
+}
+)usda");
+    expect(ri_result.ok && ri.find_material("/Glass") && ri.find_material("/Mist"),
+           "USDA must resolve RenderMan surface and volume outputs");
+
     UsdSceneSession usd;
     const auto load_res = usd.load_usda_string(kTestUsdaScene);
     expect(load_res.ok, "load_usda_string failed");
