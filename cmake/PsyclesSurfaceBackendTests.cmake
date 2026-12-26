@@ -1432,6 +1432,18 @@ if(TEST psycles.luisa_bsdf_white_furnace_vk)
 endif()
 
 psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_surface_bucket_and_sort_tests
+    SOURCE tests/test_luisa_surface_bucket_and_sort.cpp
+    TEST_STEM luisa_surface_bucket_and_sort
+    LIBRARIES Psycles::engine)
+if(TEST psycles.luisa_surface_bucket_and_sort_vk)
+    set_tests_properties(
+        psycles.luisa_surface_bucket_and_sort_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()
+
+psycles_add_luisa_backend_test(
     TARGET psycles_luisa_film_alpha_integrators_tests
     SOURCE tests/test_luisa_film_alpha_integrators.cpp
     TEST_STEM luisa_film_alpha_integrators

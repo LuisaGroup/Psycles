@@ -252,11 +252,87 @@ std::vector<std::uint8_t> domain_shader_mask(
     return {};
   }
   const auto count = scene.shader_runtime->compilation.table.shader_count;
-  std::vector<std::uint8_t> mask(count, 0u);
+  std::vector<std::uint8_t> mask(count);
   for (std::uint32_t i = 0u; i < count; ++i) {
     mask[i] = shader_in_domain(scene, i, domain) ? 1u : 0u;
   }
   return mask;
+}
+
+std::optional<AggregatedShaderStaticMetadata>
+aggregate_shader_static_metadata(
+    const SceneData &scene, PathShaderDomain domain,
+    std::span<const std::uint8_t> explicit_shader_mask) noexcept {
+  if (!scene.shader_runtime) {
+    return std::nullopt;
+  }
+  const auto &compilation = scene.shader_runtime->compilation;
+  if (!compilation.table.valid ||
+      compilation.shader_metadata.size() != compilation.table.shader_count) {
+    return std::nullopt;
+  }
+  const bool has_explicit_mask =
+      has_domain_metadata(scene) &&
+      explicit_shader_mask.size() ==
+          static_cast<std::size_t>(compilation.table.shader_count);
+  const bool filter_domain =
+      has_explicit_mask ||
+      (has_domain_metadata(scene) && domain != PathShaderDomain::all_shaders);
+
+  AggregatedShaderStaticMetadata agg{};
+  auto &nm = agg.normal_map_usage;
+  auto &noise = agg.noise_static_options;
+  auto &mapping = agg.mapping_static_options;
+  auto &vor = agg.voronoi_static_options;
+  auto &wave = agg.wave_static_options;
+
+  const auto count = compilation.table.shader_count;
+  for (std::uint32_t i = 0u; i < count; ++i) {
+    if (has_explicit_mask) {
+      if (explicit_shader_mask[i] == 0u) {
+        continue;
+      }
+    } else if (filter_domain && !shader_in_domain(scene, i, domain)) {
+      continue;
+    }
+    const auto &meta = compilation.shader_metadata[i];
+    agg.may_have_thin_film = agg.may_have_thin_film || meta.may_have_thin_film;
+    agg.closure_usage.merge(meta.surface_closure_usage);
+    agg.mix_blend_mask |= meta.mix_blend_mask;
+    nm.space_mask |= meta.normal_map_space_mask;
+    nm.uses_original_base =
+        nm.uses_original_base || meta.normal_map_uses_original_base;
+    noise.may_have_distortion =
+        noise.may_have_distortion || meta.noise_may_have_distortion;
+    noise.may_need_color = noise.may_need_color || meta.noise_may_need_color;
+    agg.tex_coord_mask |= meta.tex_coord_mask;
+    agg.bump_uses_object_space =
+        agg.bump_uses_object_space || meta.bump_uses_object_space;
+    agg.curves_may_extrapolate =
+        agg.curves_may_extrapolate || meta.curves_may_extrapolate;
+    agg.math_type_mask |= meta.math_type_mask;
+    agg.vector_math_type_mask |= meta.vector_math_type_mask;
+    mapping.type_mask |= meta.mapping_type_mask;
+    mapping.may_rotate = mapping.may_rotate || meta.mapping_may_rotate;
+    agg.map_range_type_mask |= meta.map_range_type_mask;
+    vor.dimension_mask |= meta.voronoi_dimension_mask;
+    vor.feature_mask |= meta.voronoi_feature_mask;
+    vor.metric_mask |= meta.voronoi_metric_mask;
+    vor.may_have_detail = vor.may_have_detail || meta.voronoi_may_have_detail;
+    vor.may_normalize = vor.may_normalize || meta.voronoi_may_normalize;
+    vor.may_need_color = vor.may_need_color || meta.voronoi_may_need_color;
+    vor.may_need_position =
+        vor.may_need_position || meta.voronoi_may_need_position;
+    vor.may_need_radius = vor.may_need_radius || meta.voronoi_may_need_radius;
+    wave.type_mask |= meta.wave_type_mask;
+    wave.profile_mask |= meta.wave_profile_mask;
+    wave.may_have_distortion =
+        wave.may_have_distortion || meta.wave_may_have_distortion;
+  }
+  if (!filter_domain) {
+    agg.closure_usage = compilation.surface_closure_usage;
+  }
+  return agg;
 }
 
 SceneKernelGlobals::SceneKernelGlobals(
@@ -297,112 +373,9 @@ SceneKernelGlobals::SceneKernelGlobals(
   _has_shadow_terminator_shading_offset =
       _scene->shader_runtime->objects->image.has_shadow_terminator_shading_offset();
   _has_curves = !_scene->curve_geometries.empty();
-  const auto &compilation = _scene->shader_runtime->compilation;
-  if (compilation.table.valid &&
-      compilation.shader_metadata.size() == compilation.table.shader_count) {
-    const bool has_explicit_mask =
-        has_domain_metadata(*_scene) &&
-        explicit_shader_mask.size() ==
-            static_cast<std::size_t>(compilation.table.shader_count);
-    const bool filter_domain =
-        has_explicit_mask ||
-        (has_domain_metadata(*_scene) &&
-         domain != PathShaderDomain::all_shaders);
-    bool thin_film = false;
-    auto closure_u = abi::ClosureUsage::none();
-    std::uint32_t mix_mask = 0u;
-    std::uint32_t nm_space_mask = 0u;
-    bool nm_orig_base = false;
-    bool noise_dist = false;
-    bool noise_col = false;
-    std::uint32_t tc_mask = 0u;
-    bool bump_obj = false;
-    bool curves_extrap = false;
-    std::uint64_t math_mask = 0ull;
-    std::uint64_t vec_math_mask = 0ull;
-    std::uint32_t map_type_mask = 0u;
-    bool map_rot = false;
-    std::uint32_t mr_type_mask = 0u;
-    std::uint32_t vor_dim_mask = 0u;
-    std::uint32_t vor_feat_mask = 0u;
-    std::uint32_t vor_met_mask = 0u;
-    bool vor_detail = false;
-    bool vor_norm = false;
-    bool vor_color = false;
-    bool vor_pos = false;
-    bool vor_rad = false;
-    std::uint32_t wave_ty_mask = 0u;
-    std::uint32_t wave_prof_mask = 0u;
-    bool wave_dist = false;
-    const auto count = compilation.table.shader_count;
-    for (std::uint32_t i = 0u; i < count; ++i) {
-      if (has_explicit_mask) {
-        if (explicit_shader_mask[i] == 0u) {
-          continue;
-        }
-      } else if (filter_domain && !shader_in_domain(*_scene, i, domain)) {
-        continue;
-      }
-      const auto &meta = compilation.shader_metadata[i];
-      thin_film = thin_film || meta.may_have_thin_film;
-      closure_u.merge(meta.surface_closure_usage);
-      mix_mask |= meta.mix_blend_mask;
-      nm_space_mask |= meta.normal_map_space_mask;
-      nm_orig_base = nm_orig_base || meta.normal_map_uses_original_base;
-      noise_dist = noise_dist || meta.noise_may_have_distortion;
-      noise_col = noise_col || meta.noise_may_need_color;
-      tc_mask |= meta.tex_coord_mask;
-      bump_obj = bump_obj || meta.bump_uses_object_space;
-      curves_extrap = curves_extrap || meta.curves_may_extrapolate;
-      math_mask |= meta.math_type_mask;
-      vec_math_mask |= meta.vector_math_type_mask;
-      map_type_mask |= meta.mapping_type_mask;
-      map_rot = map_rot || meta.mapping_may_rotate;
-      mr_type_mask |= meta.map_range_type_mask;
-      vor_dim_mask |= meta.voronoi_dimension_mask;
-      vor_feat_mask |= meta.voronoi_feature_mask;
-      vor_met_mask |= meta.voronoi_metric_mask;
-      vor_detail = vor_detail || meta.voronoi_may_have_detail;
-      vor_norm = vor_norm || meta.voronoi_may_normalize;
-      vor_color = vor_color || meta.voronoi_may_need_color;
-      vor_pos = vor_pos || meta.voronoi_may_need_position;
-      vor_rad = vor_rad || meta.voronoi_may_need_radius;
-      wave_ty_mask |= meta.wave_type_mask;
-      wave_prof_mask |= meta.wave_profile_mask;
-      wave_dist = wave_dist || meta.wave_may_have_distortion;
-    }
-    _may_have_thin_film = thin_film;
-    _closure_usage = filter_domain ? closure_u : compilation.surface_closure_usage;
-    _mix_blend_mask = mix_mask;
-    _normal_map_usage = {
-        .space_mask = nm_space_mask,
-        .uses_original_base = nm_orig_base};
-    _noise_static_options = {
-        .may_have_distortion = noise_dist,
-        .may_need_color = noise_col};
-    _tex_coord_mask = tc_mask;
-    _bump_uses_object_space = bump_obj;
-    _curves_may_extrapolate = curves_extrap;
-    _math_type_mask = math_mask;
-    _vector_math_type_mask = vec_math_mask;
-    _mapping_static_options = {
-        .type_mask = map_type_mask,
-        .may_rotate = map_rot};
-    _map_range_type_mask = mr_type_mask;
-    _voronoi_static_options = {
-        .dimension_mask = vor_dim_mask,
-        .feature_mask = vor_feat_mask,
-        .metric_mask = vor_met_mask,
-        .may_have_detail = vor_detail,
-        .may_normalize = vor_norm,
-        .may_need_color = vor_color,
-        .may_need_position = vor_pos,
-        .may_need_radius = vor_rad};
-    _wave_static_options = {
-        .type_mask = wave_ty_mask,
-        .profile_mask = wave_prof_mask,
-        .may_have_distortion = wave_dist};
-  }
+  _static_metadata =
+      aggregate_shader_static_metadata(*_scene, domain, explicit_shader_mask)
+          .value_or(AggregatedShaderStaticMetadata::conservative_defaults());
   const auto &geom_img = _scene->shader_runtime->geometry->image;
   const bool has_curves = !geom_img.curves.empty();
   const bool has_points = !geom_img.attributes.points.empty();
@@ -516,7 +489,7 @@ bool SceneKernelGlobals::has_shadow_terminator_shading_offset() const noexcept {
 }
 
 bool SceneKernelGlobals::may_have_thin_film() const noexcept {
-  return _may_have_thin_film;
+  return _static_metadata.may_have_thin_film;
 }
 
 const SpectrumInstance *SceneKernelGlobals::spectrum() const noexcept {
@@ -548,7 +521,7 @@ Float SceneKernelGlobals::shader_dispersion_abbe(
 }
 
 abi::ClosureUsage SceneKernelGlobals::closure_usage() const noexcept {
-  return _closure_usage;
+  return _static_metadata.closure_usage;
 }
 
 shaders::SurfaceAttributeSummary
@@ -580,55 +553,55 @@ SceneKernelGlobals::attribute_summary_for_id(
 
 shaders::NormalMapUsage
 SceneKernelGlobals::normal_map_usage() const noexcept {
-  return _normal_map_usage;
+  return _static_metadata.normal_map_usage;
 }
 
 std::uint32_t SceneKernelGlobals::mix_blend_mask() const noexcept {
-  return _mix_blend_mask;
+  return _static_metadata.mix_blend_mask;
 }
 
 shaders::NoiseStaticOptions
 SceneKernelGlobals::noise_static_options() const noexcept {
-  return _noise_static_options;
+  return _static_metadata.noise_static_options;
 }
 
 std::uint32_t SceneKernelGlobals::tex_coord_mask() const noexcept {
-  return _tex_coord_mask;
+  return _static_metadata.tex_coord_mask;
 }
 
 bool SceneKernelGlobals::bump_uses_object_space() const noexcept {
-  return _bump_uses_object_space;
+  return _static_metadata.bump_uses_object_space;
 }
 
 bool SceneKernelGlobals::curves_may_extrapolate() const noexcept {
-  return _curves_may_extrapolate;
+  return _static_metadata.curves_may_extrapolate;
 }
 
 std::uint64_t SceneKernelGlobals::math_type_mask() const noexcept {
-  return _math_type_mask;
+  return _static_metadata.math_type_mask;
 }
 
 std::uint64_t SceneKernelGlobals::vector_math_type_mask() const noexcept {
-  return _vector_math_type_mask;
+  return _static_metadata.vector_math_type_mask;
 }
 
 shaders::MappingStaticOptions
 SceneKernelGlobals::mapping_static_options() const noexcept {
-  return _mapping_static_options;
+  return _static_metadata.mapping_static_options;
 }
 
 std::uint32_t SceneKernelGlobals::map_range_type_mask() const noexcept {
-  return _map_range_type_mask;
+  return _static_metadata.map_range_type_mask;
 }
 
 shaders::VoronoiStaticOptions
 SceneKernelGlobals::voronoi_static_options() const noexcept {
-  return _voronoi_static_options;
+  return _static_metadata.voronoi_static_options;
 }
 
 shaders::WaveStaticOptions
 SceneKernelGlobals::wave_static_options() const noexcept {
-  return _wave_static_options;
+  return _static_metadata.wave_static_options;
 }
 
 bool SceneKernelGlobals::has_curves() const noexcept {

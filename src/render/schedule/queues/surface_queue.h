@@ -46,6 +46,12 @@ make_main_ray_sort_handler(
     luisa::compute::coro::WavefrontCoroExtensionPrepareContext &context,
     const luisa::compute::coro::WavefrontCoroExtensionStage &stage) noexcept;
 
+[[nodiscard]] std::function<luisa::unique_ptr<
+    luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>(
+    luisa::compute::coro::WavefrontCoroExtensionPrepareContext &,
+    const luisa::compute::coro::WavefrontCoroExtensionStage &)>
+make_main_ray_sort_handler_factory() noexcept;
+
 // Cycles locality policy belongs to Psycles. The SDK sees only the generic
 // typed binding and the exact pre-resume queue handoff.
 [[nodiscard]] luisa::unique_ptr<

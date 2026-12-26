@@ -1300,7 +1300,8 @@ build_path_kernel_executor(luisa::compute::Device &device,
         ooc_part_active) {
       preparation_stream.emplace(device.create_stream());
       if (staged_path.staged_main_ray_order) {
-        scheduler->register_extension_handler(*preparation_stream, make_main_ray_sort_handler);
+        scheduler->register_extension_handler(
+            *preparation_stream, make_main_ray_sort_handler_factory());
       }
       if (caps.supports_surface_sorting) {
         scheduler->register_extension_handler(

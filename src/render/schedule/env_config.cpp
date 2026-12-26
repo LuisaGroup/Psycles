@@ -237,6 +237,8 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
       t.surface_bucket_mode = SurfaceBucketMode::large_only;
     } else if (v == "split_closures") {
       t.surface_bucket_mode = SurfaceBucketMode::split_closures;
+    } else if (v == "dedup_vm" || v == "dedup_bytecode_vm") {
+      t.surface_bucket_mode = SurfaceBucketMode::dedup_bytecode_vm;
     } else if (v == "auto") {
       t.surface_bucket_mode = SurfaceBucketMode::auto_select;
     }

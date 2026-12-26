@@ -389,16 +389,19 @@ struct SurfaceAttributeBuffers {
 struct NormalMapUsage {
   std::uint32_t space_mask{~0u};
   bool uses_original_base{true};
+  [[nodiscard]] constexpr bool operator==(const NormalMapUsage &) const noexcept = default;
 };
 
 struct NoiseStaticOptions {
   bool may_have_distortion{true};
   bool may_need_color{true};
+  [[nodiscard]] constexpr bool operator==(const NoiseStaticOptions &) const noexcept = default;
 };
 
 struct MappingStaticOptions {
   std::uint32_t type_mask{~0u};
   bool may_rotate{true};
+  [[nodiscard]] constexpr bool operator==(const MappingStaticOptions &) const noexcept = default;
 };
 
 struct VoronoiStaticOptions {
@@ -410,12 +413,14 @@ struct VoronoiStaticOptions {
   bool may_need_color{true};
   bool may_need_position{true};
   bool may_need_radius{true};
+  [[nodiscard]] constexpr bool operator==(const VoronoiStaticOptions &) const noexcept = default;
 };
 
 struct WaveStaticOptions {
   std::uint32_t type_mask{~0u};
   std::uint32_t profile_mask{~0u};
   bool may_have_distortion{true};
+  [[nodiscard]] constexpr bool operator==(const WaveStaticOptions &) const noexcept = default;
 };
 
   struct DirectImageSlotInfo {

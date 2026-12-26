@@ -74,18 +74,141 @@ struct SurfaceSortShaderCacheKey {
   bool operator==(const SurfaceSortShaderCacheKey &) const noexcept = default;
 };
 
+struct RadixStreamScratch {
+  luisa::compute::Buffer<luisa::uint> keys[2u];
+  luisa::compute::Buffer<luisa::uint> indices[2u];
+  luisa::compute::coro::radix_sort::temp_storage temporary;
+  luisa::compute::coro::radix_sort::instance<
+      luisa::compute::Buffer<luisa::uint>, luisa::compute::ByteBuffer,
+      luisa::uint, luisa::uint, luisa::uint>
+      sort;
+  std::uint64_t bound_stream_handle{0ull};
+  unsigned capacity{0u};
+};
+
+struct SharedRadixSortPool {
+  using KeyCallable = luisa::compute::Callable<luisa::uint(
+      luisa::uint, luisa::compute::Buffer<luisa::uint>,
+      luisa::compute::ByteBuffer, luisa::uint, luisa::uint, luisa::uint)>;
+  std::mutex mtx;
+  luisa::compute::Device *device{nullptr};
+  unsigned base_capacity{1u};
+  bool use_bucket{false};
+  bool needs_second_key{false};
+  unsigned digit{1u};
+  unsigned high_bit{0u};
+  const char *profile_label{""};
+  luisa::compute::ShaderOption shader_option{};
+  KeyCallable key_callable;
+  std::vector<std::shared_ptr<RadixStreamScratch>> slots;
+  std::vector<std::shared_ptr<RadixStreamScratch>> retired;
+
+  SharedRadixSortPool(luisa::compute::Device &dev, unsigned base_cap,
+                      bool bucket_mode, bool need_key1, unsigned digit_cnt,
+                      unsigned high_b, const char *profile,
+                      const luisa::compute::ShaderOption &opt,
+                      KeyCallable key_cb)
+      : device{&dev},
+        base_capacity{std::max(base_cap, 1u)},
+        use_bucket{bucket_mode},
+        needs_second_key{need_key1},
+        digit{digit_cnt},
+        high_bit{high_b},
+        profile_label{profile},
+        shader_option{opt},
+        key_callable{std::move(key_cb)} {}
+
+  [[nodiscard]] std::shared_ptr<RadixStreamScratch>
+  create_slot(unsigned cap, std::uint64_t stream_handle) {
+    using namespace luisa::compute;
+    namespace radix = luisa::compute::coro::radix_sort;
+    const unsigned safe_cap = std::max(cap, 1u);
+    auto slot = std::make_shared<RadixStreamScratch>();
+    slot->bound_stream_handle = stream_handle;
+    slot->capacity = safe_cap;
+    slot->indices[0u] = device->create_buffer<luisa::uint>(safe_cap);
+    slot->keys[0u] = device->create_buffer<luisa::uint>(safe_cap);
+    if (needs_second_key) {
+      slot->keys[1u] = device->create_buffer<luisa::uint>(safe_cap);
+    }
+    slot->temporary = radix::temp_storage{*device, safe_cap, digit};
+    Callable<luisa::uint(luisa::uint, Buffer<luisa::uint>, ByteBuffer,
+                         luisa::uint, luisa::uint, luisa::uint)>
+        index = [](UInt slot_idx, BufferUInt indices, ByteBufferVar, UInt, UInt,
+                   UInt) { return indices.read(slot_idx); };
+    slot->sort = radix::instance<Buffer<luisa::uint>, ByteBuffer, luisa::uint,
+                                 luisa::uint, luisa::uint>{
+        *device,
+        safe_cap,
+        slot->temporary,
+        &key_callable,
+        &index,
+        &key_callable,
+        use_bucket ? 1u : 0u,
+        digit,
+        0u,
+        high_bit,
+        profile_label,
+        false,
+        platform::with_cost_model_option(*device, shader_option,
+                                         "surface_sort_radix")};
+    return slot;
+  }
+
+  void prewarm_unbound(unsigned cap) {
+    std::lock_guard lock{mtx};
+    if (slots.empty()) {
+      slots.push_back(create_slot(std::max(base_capacity, cap), 0ull));
+    }
+  }
+
+  [[nodiscard]] std::shared_ptr<RadixStreamScratch>
+  acquire_scratch(std::uint64_t stream_handle, unsigned req_cap) {
+    const unsigned needed = std::max({base_capacity, req_cap, 1u});
+    std::lock_guard lock{mtx};
+    for (const auto &slot : slots) {
+      if (slot->bound_stream_handle == stream_handle &&
+          slot->capacity >= req_cap) {
+        return slot;
+      }
+    }
+    for (const auto &slot : slots) {
+      if (slot->bound_stream_handle == 0ull && slot->capacity >= req_cap) {
+        slot->bound_stream_handle = stream_handle;
+        return slot;
+      }
+    }
+    for (auto &slot : slots) {
+      if (slot->bound_stream_handle == stream_handle &&
+          slot->capacity < req_cap) {
+        retired.push_back(slot);
+        auto fresh = create_slot(needed, stream_handle);
+        slot = fresh;
+        return fresh;
+      }
+    }
+    auto fresh = create_slot(needed, stream_handle);
+    slots.push_back(fresh);
+    return fresh;
+  }
+};
+
 struct SurfaceSortShaderCache {
   std::mutex mtx;
   std::vector<std::pair<SurfaceSortShaderCacheKey,
                         std::shared_ptr<const FusedSurfaceSortShaders>>>
       entries;
+  std::vector<std::pair<SurfaceSortShaderCacheKey,
+                        std::shared_ptr<SharedRadixSortPool>>>
+      radix_entries;
 };
 
 [[nodiscard]] std::optional<SurfaceSortShaderCacheKey>
 make_fused_shader_cache_key(
     const luisa::compute::coro::WavefrontCoroExtensionPrepareContext &context,
     const luisa::compute::coro::CoroSlotAccess &binding,
-    luisa::span<const std::size_t> fields) noexcept {
+    luisa::span<const std::size_t> fields,
+    unsigned fused_lds_bins) noexcept {
   if (binding.pieces().empty()) {
     return std::nullopt;
   }
@@ -95,6 +218,7 @@ make_fused_shader_cache_key(
   auto &w = key.words;
   w.reserve(64u);
   w.push_back(reinterpret_cast<std::uintptr_t>(&context.device));
+  w.push_back(static_cast<std::uint64_t>(fused_lds_bins));
   // Warp-width specialization constants (warp_shift/warp_mask/num_warps)
   // differ per device, so a cached shader must not cross subgroup widths.
   w.push_back(static_cast<std::uint64_t>(context.device.compute_warp_size()));
@@ -182,14 +306,17 @@ class IndexedResumeSortHandler
   using Prepare = luisa::compute::coro::WavefrontCoroExtensionPrepareContext;
   using Stage = luisa::compute::coro::WavefrontCoroExtensionStage;
   using Dispatch = luisa::compute::coro::WavefrontCoroExtensionDispatchContext;
-  static constexpr unsigned max_fused_shader_range = 256u;
+  static constexpr unsigned compact_fused_shader_range = 256u;
+  static constexpr unsigned extended_fused_shader_range = 4096u;
   static constexpr unsigned max_fused_composite_range = 16384u;
   static constexpr unsigned single_block_max_scan = 4096u;
-  luisa::compute::Buffer<luisa::uint> _keys[2u];
+  luisa::compute::Buffer<luisa::uint> _keys[1u];
   luisa::compute::Buffer<luisa::uint> _indices;
   luisa::compute::Buffer<luisa::uint> _bucket_hist;
   luisa::compute::Buffer<luisa::uint> _bucket_offsets;
+  std::vector<luisa::compute::Buffer<luisa::uint>> _retired_fused_buffers;
   std::shared_ptr<const FusedSurfaceSortShaders> _fused_shaders;
+  std::shared_ptr<SharedRadixSortPool> _radix_pool;
   luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>, luisa::uint>
       _bucket_clear_shader;
   luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>,
@@ -203,14 +330,17 @@ class IndexedResumeSortHandler
                            luisa::compute::Buffer<luisa::uint>,
                            luisa::compute::Buffer<luisa::uint>, luisa::uint>
       _bucket_scatter_shader;
-  luisa::compute::coro::radix_sort::temp_storage _temporary;
   unsigned _range;
   unsigned _partition;
   unsigned _composite_range;
+  unsigned _fused_lds_bins{compact_fused_shader_range};
   unsigned _subblocks_per_partition{1u};
   unsigned _max_total_blocks{1u};
+  unsigned _indices_cap{0u};
+  unsigned _bucket_hist_cap{0u};
+  unsigned _bucket_offsets_cap{0u};
+  unsigned _keys_cap{0u};
   bool _use_fused_partition_sort{false};
-  bool _fused_buffers_allocated{false};
   bool _fallback_shaders_compiled{false};
   const ResumeSortDomain &_domain;
   unsigned _min_sort_frames{512u};
@@ -221,10 +351,6 @@ class IndexedResumeSortHandler
       luisa::uint, luisa::compute::Buffer<luisa::uint>,
       luisa::compute::ByteBuffer, luisa::uint, luisa::uint, luisa::uint)>>
       _key_callable;
-  luisa::compute::coro::radix_sort::instance<luisa::compute::Buffer<luisa::uint>,
-                                             luisa::compute::ByteBuffer, luisa::uint,
-                                             luisa::uint, luisa::uint>
-      _sort;
 
 public:
   IndexedResumeSortHandler(Prepare &context, const Stage &stage, unsigned range,
@@ -241,15 +367,21 @@ public:
     using namespace luisa::compute;
     using namespace luisa::compute::coro;
     const auto ws = context.device.compute_warp_size();
+    const auto max_shared = context.device.compute_max_shared_memory_size();
+    const unsigned max_fused_range =
+        max_shared >= 20480u ? extended_fused_shader_range
+                             : compact_fused_shader_range;
     _use_fused_partition_sort =
         ws >= 16u && ws <= 64u && (256u % ws) == 0u &&
-        _range <= max_fused_shader_range &&
+        _range <= max_fused_range &&
         _composite_range <= max_fused_composite_range;
+    _fused_lds_bins =
+        _range <= compact_fused_shader_range
+            ? compact_fused_shader_range
+            : std::min(extended_fused_shader_range,
+                       static_cast<unsigned>(std::bit_ceil(_range)));
     if (min_sort_frames.has_value()) {
       _min_sort_frames = *min_sort_frames;
-    }
-    if (!_use_fused_partition_sort) {
-      _indices = context.device.create_buffer<luisa::uint>(context.frame_capacity);
     }
     const auto *binding = &stage.binding(_domain.key);
     const auto *desc = &context.frame_desc;
@@ -291,9 +423,13 @@ public:
           (target_blocks + max_partitions - 1u) / max_partitions, 1u, 64u);
       _max_total_blocks = max_partitions * _subblocks_per_partition;
 
+      const unsigned fused_lds_bins = _fused_lds_bins;
+      const bool use_single_block_sort =
+          fused_lds_bins <= compact_fused_shader_range;
       std::optional<SurfaceSortShaderCacheKey> cache_key;
       if (shader_cache != nullptr) {
-        cache_key = make_fused_shader_cache_key(context, *binding, fields);
+        cache_key = make_fused_shader_cache_key(context, *binding, fields,
+                                                fused_lds_bins);
         if (cache_key.has_value()) {
           std::lock_guard lock{shader_cache->mtx};
           for (const auto &[k, cached] : shader_cache->entries) {
@@ -315,7 +451,7 @@ public:
                 UInt source_queue, UInt scan_count,
                 UInt shader_range) noexcept {
               set_block_size(256u);
-              Shared<uint> hist{max_fused_shader_range};
+              Shared<uint> hist{compact_fused_shader_range};
               Shared<uint> warp_sums{num_warps};
               const auto tid = thread_x();
               const auto warp_id = tid >> warp_shift;
@@ -403,15 +539,23 @@ public:
 
         Kernel2D fused_bucket_kernel =
             [read_shader, layout = context.frame_layout,
-             soa = context.global_memory_soa, ws](
+             soa = context.global_memory_soa, ws, fused_lds_bins](
                 ByteBufferVar storage, BufferUInt block_hist, UInt capacity,
                 UInt source_queue, UInt scan_count, UInt partition_eff,
                 UInt subblocks_per_part, UInt sub_size,
                 UInt shader_range) noexcept {
               set_block_size(256u, 1u, 1u);
-              Shared<uint> local_hist{max_fused_shader_range};
+              Shared<uint> local_hist{fused_lds_bins};
               const auto tid = thread_x();
-              $if(tid < shader_range) { local_hist[tid] = 0u; };
+              if (fused_lds_bins <= compact_fused_shader_range) {
+                $if(tid < shader_range) { local_hist[tid] = 0u; };
+              } else {
+                UInt bin = tid;
+                $while(bin < shader_range) {
+                  local_hist[bin] = 0u;
+                  bin += 256u;
+                };
+              }
               sync_block();
 
               const auto s = block_x();
@@ -463,11 +607,21 @@ public:
               };
               sync_block();
 
-              $if(tid < shader_range) {
-                const auto hist_idx =
-                    (p * shader_range + tid) * subblocks_per_part + s;
-                block_hist.write(hist_idx, local_hist[tid]);
-              };
+              if (fused_lds_bins <= compact_fused_shader_range) {
+                $if(tid < shader_range) {
+                  const auto hist_idx =
+                      (p * shader_range + tid) * subblocks_per_part + s;
+                  block_hist.write(hist_idx, local_hist[tid]);
+                };
+              } else {
+                UInt bin = tid;
+                $while(bin < shader_range) {
+                  const auto hist_idx =
+                      (p * shader_range + bin) * subblocks_per_part + s;
+                  block_hist.write(hist_idx, local_hist[bin]);
+                  bin += 256u;
+                };
+              }
             };
 
         // SPIR-V assigns a kernel-argument ByteBuffer a direct buffer bias
@@ -617,22 +771,32 @@ public:
 
         Kernel2D fused_scatter_kernel =
             [read_shader, layout = context.frame_layout,
-             soa = context.global_memory_soa, ws](
+             soa = context.global_memory_soa, ws, fused_lds_bins](
                 ByteBufferVar storage, BufferUInt block_offsets,
                 BufferUInt indices_out, UInt capacity, UInt source_queue,
                 UInt scan_count, UInt partition_eff,
                 UInt subblocks_per_part, UInt sub_size,
                 UInt shader_range) noexcept {
               set_block_size(256u, 1u, 1u);
-              Shared<uint> local_offsets{max_fused_shader_range};
+              Shared<uint> local_offsets{fused_lds_bins};
               const auto tid = thread_x();
               const auto s = block_x();
               const auto p = block_y();
-              $if(tid < shader_range) {
-                const auto hist_idx =
-                    (p * shader_range + tid) * subblocks_per_part + s;
-                local_offsets[tid] = block_offsets.read(hist_idx);
-              };
+              if (fused_lds_bins <= compact_fused_shader_range) {
+                $if(tid < shader_range) {
+                  const auto hist_idx =
+                      (p * shader_range + tid) * subblocks_per_part + s;
+                  local_offsets[tid] = block_offsets.read(hist_idx);
+                };
+              } else {
+                UInt bin = tid;
+                $while(bin < shader_range) {
+                  const auto hist_idx =
+                      (p * shader_range + bin) * subblocks_per_part + s;
+                  local_offsets[bin] = block_offsets.read(hist_idx);
+                  bin += 256u;
+                };
+              }
               sync_block();
 
               const auto part_begin = min(p * partition_eff, scan_count);
@@ -701,11 +865,12 @@ public:
         if (fused_scatter_kernel.function()->name().empty()) {
           fused_scatter_kernel.function()->set_name("surface_sort_fused_scatter");
         }
-        if (fused_single_block_sort_kernel.function()->name().empty()) {
+        if (use_single_block_sort &&
+            fused_single_block_sort_kernel.function()->name().empty()) {
           fused_single_block_sort_kernel.function()->set_name(
               "surface_sort_fused_single_block");
         }
-        psycles::parallel_for(4u, [&](std::size_t idx) {
+        psycles::parallel_for(use_single_block_sort ? 4u : 3u, [&](std::size_t idx) {
           switch (idx) {
             case 0u:
               compiled->bucket = context.device.compile(
@@ -740,8 +905,10 @@ public:
               break;
           }
         });
-        compiled->single_block_sort.set_name(
-            "psycles_fused_surface_single_block_sort");
+        if (use_single_block_sort) {
+          compiled->single_block_sort.set_name(
+              "psycles_fused_surface_single_block_sort");
+        }
         compiled->bucket.set_name("psycles_fused_surface_bucket");
         if (compiled->prefix_bytes.has_value()) {
           compiled->prefix_bytes->set_name("psycles_fused_surface_prefix");
@@ -757,69 +924,107 @@ public:
         }
       }
     } else {
-      _keys[0] =
-          context.device.create_buffer<luisa::uint>(context.frame_capacity);
-      auto high_bit = 0u;
-      while (_composite_range > (1u << (high_bit + 1u))) {
-        ++high_bit;
+      const unsigned safe_base_cap = std::max(context.frame_capacity, 1u);
+      std::optional<SurfaceSortShaderCacheKey> radix_key;
+      if (shader_cache != nullptr) {
+        radix_key = make_fused_shader_cache_key(context, *binding, fields, 0u);
+        if (radix_key.has_value()) {
+          auto &w = radix_key->words;
+          w.push_back(static_cast<std::uint64_t>(_range));
+          w.push_back(static_cast<std::uint64_t>(_partition));
+          w.push_back(static_cast<std::uint64_t>(_composite_range));
+          const std::string_view profile_sv{_domain.profile};
+          w.push_back(static_cast<std::uint64_t>(profile_sv.size()));
+          for (const unsigned char c : profile_sv) {
+            w.push_back(static_cast<std::uint64_t>(c));
+          }
+          std::lock_guard lock{shader_cache->mtx};
+          for (const auto &[k, cached] : shader_cache->radix_entries) {
+            if (k == *radix_key) {
+              _radix_pool = cached;
+              break;
+            }
+          }
+        }
       }
-      auto use_bucket = _composite_range <= radix_sort::hist_block_size;
-      const auto max_shared = context.device.compute_max_shared_memory_size();
-      const auto max_onesweep_warps =
-          radix_sort::onesweep_block_size / radix_sort::warp_size;
-      const auto max_single_pass_digit =
-          max_shared >= 4096u
-              ? static_cast<unsigned>((max_shared / sizeof(luisa::uint) - 1u) /
-                                      (max_onesweep_warps + 1u))
-              : 512u;
-      const auto single_pass_onesweep =
-          !use_bucket && _composite_range <= max_single_pass_digit;
-      auto digit = use_bucket
-                       ? _composite_range
-                       : (single_pass_onesweep ? _composite_range
-                                               : radix_sort::hist_block_size);
-      if (!use_bucket && !single_pass_onesweep) {
-        _keys[1] =
-            context.device.create_buffer<luisa::uint>(context.frame_capacity);
+      if (_radix_pool == nullptr) {
+        auto high_bit = 0u;
+        while (_composite_range > (1u << (high_bit + 1u))) {
+          ++high_bit;
+        }
+        auto use_bucket = _composite_range <= radix_sort::hist_block_size;
+        const auto max_shared_mem =
+            context.device.compute_max_shared_memory_size();
+        const auto max_onesweep_warps =
+            radix_sort::onesweep_block_size / radix_sort::warp_size;
+        const auto max_single_pass_digit =
+            max_shared_mem >= 4096u
+                ? static_cast<unsigned>(
+                      (max_shared_mem / sizeof(luisa::uint) - 1u) /
+                      (max_onesweep_warps + 1u))
+                : 512u;
+        const auto single_pass_onesweep =
+            !use_bucket && _composite_range <= max_single_pass_digit;
+        auto digit = use_bucket
+                         ? _composite_range
+                         : (single_pass_onesweep ? _composite_range
+                                                 : radix_sort::hist_block_size);
+        const unsigned radix_bits =
+            static_cast<unsigned>(std::countr_zero(radix_sort::hist_block_size));
+        // Bucket mode writes temp_key[1], and >2-pass onesweep ping-pongs
+        // between keys[0] and keys[1]; 2-pass emit_final_keys=false ends in
+        // onesweep_last without overwriting keys[0].
+        const bool needs_second_key =
+            !use_bucket && !single_pass_onesweep &&
+            (high_bit >= 2u * radix_bits);
+        auto pool = std::make_shared<SharedRadixSortPool>(
+            context.device, safe_base_cap, use_bucket, needs_second_key, digit,
+            high_bit, _domain.profile, context.shader_option, *_key_callable);
+        pool->prewarm_unbound(safe_base_cap);
+        _radix_pool = std::move(pool);
+        if (shader_cache != nullptr && radix_key.has_value()) {
+          std::lock_guard lock{shader_cache->mtx};
+          shader_cache->radix_entries.emplace_back(std::move(*radix_key),
+                                                   _radix_pool);
+        }
+      } else {
+        _radix_pool->prewarm_unbound(safe_base_cap);
       }
-      _temporary =
-          radix_sort::temp_storage{context.device, context.frame_capacity, digit};
-      Callable<luisa::uint(luisa::uint, Buffer<luisa::uint>, ByteBuffer,
-                           luisa::uint, luisa::uint, luisa::uint)>
-          index = [](UInt slot, BufferUInt indices, ByteBufferVar, UInt, UInt,
-                     UInt) { return indices.read(slot); };
-      _sort = radix_sort::instance<Buffer<luisa::uint>, ByteBuffer, luisa::uint,
-                                   luisa::uint, luisa::uint>{
-          context.device,
-          context.frame_capacity,
-          _temporary,
-          &*_key_callable,
-          &index,
-          &*_key_callable,
-          use_bucket ? 1u : 0u,
-          digit,
-          0u,
-          high_bit,
-          _domain.profile,
-          false,
-          platform::with_cost_model_option(context.device, context.shader_option,
-                                 "surface_sort_radix")};
     }
     LUISA_INFO("Psycles {} Handler: boundary={} keys={} "
-               "partition_size={} composite_keys={} fused_partition={}.",
-               _domain.schema, stage.boundary->index, range, partition, composite_range,
-               _use_fused_partition_sort);
+               "partition_size={} composite_keys={} fused_partition={} "
+               "lds_bins={}.",
+               _domain.schema, stage.boundary->index, range, partition,
+               composite_range, _use_fused_partition_sort,
+               _use_fused_partition_sort ? _fused_lds_bins : 0u);
   }
-  void _ensure_fused_buffers() noexcept {
-    if (_fused_buffers_allocated) {
-      return;
+  void _ensure_fused_buffers(luisa::uint required_frames,
+                             luisa::uint required_buckets) noexcept {
+    const unsigned req_idx = std::max({_frame_capacity, required_frames, 1u});
+    if (!_indices || _indices_cap < req_idx) {
+      if (_indices) {
+        _retired_fused_buffers.push_back(std::move(_indices));
+      }
+      _indices = _device->create_buffer<luisa::uint>(req_idx);
+      _indices_cap = req_idx;
     }
-    _indices = _device->create_buffer<luisa::uint>(_frame_capacity);
-    const auto max_total_buckets =
-        std::max(_max_total_blocks * _range, _composite_range);
-    _bucket_hist = _device->create_buffer<luisa::uint>(max_total_buckets);
-    _bucket_offsets = _device->create_buffer<luisa::uint>(_composite_range);
-    _fused_buffers_allocated = true;
+    const unsigned req_hist = std::max(
+        {_max_total_blocks * _range, _composite_range, required_buckets, 1u});
+    if (!_bucket_hist || _bucket_hist_cap < req_hist) {
+      if (_bucket_hist) {
+        _retired_fused_buffers.push_back(std::move(_bucket_hist));
+      }
+      _bucket_hist = _device->create_buffer<luisa::uint>(req_hist);
+      _bucket_hist_cap = req_hist;
+    }
+    const unsigned req_offsets = std::max(_composite_range, 1u);
+    if (!_bucket_offsets || _bucket_offsets_cap < req_offsets) {
+      if (_bucket_offsets) {
+        _retired_fused_buffers.push_back(std::move(_bucket_offsets));
+      }
+      _bucket_offsets = _device->create_buffer<luisa::uint>(req_offsets);
+      _bucket_offsets_cap = req_offsets;
+    }
   }
 
   void _ensure_fallback_shaders() noexcept {
@@ -967,7 +1172,9 @@ public:
     if (!_use_fused_partition_sort) {
       return false;
     }
-    if (frame_count <= _min_sort_frames && scan_count > single_block_max_scan) {
+    if (frame_count <= _min_sort_frames &&
+        (_fused_lds_bins > compact_fused_shader_range ||
+         scan_count > single_block_max_scan)) {
       return false;
     }
     return true;
@@ -975,7 +1182,8 @@ public:
   [[nodiscard]] luisa::compute::BufferView<luisa::uint>
   dispatch_queue(const Dispatch &context) noexcept override {
     if (!context.ungathered_scan &&
-        context.scan_count > single_block_max_scan &&
+        (_fused_lds_bins > compact_fused_shader_range ||
+         context.scan_count > single_block_max_scan) &&
         context.frame_count <= _min_sort_frames) {
       return context.frame_indices;
     }
@@ -984,14 +1192,23 @@ public:
         if (context.frame_count == 0u || context.scan_count == 0u) {
           return luisa::compute::BufferView<luisa::uint>{};
         }
-        _ensure_fused_buffers();
-        auto out_indices = _indices.view().subview(0u, context.frame_count);
         const auto scan_count = context.scan_count;
         const auto partition_eff =
             _partition == 0u ? scan_count : _partition;
         const auto active_partitions =
             std::max(1u, (scan_count + partition_eff - 1u) / partition_eff);
-        if (active_partitions == 1u && scan_count <= single_block_max_scan) {
+        const auto max_subblocks_by_buf =
+            std::max(1u, _max_total_blocks / active_partitions);
+        const auto max_subblocks_by_work =
+            std::max(1u, scan_count / (active_partitions * 2048u));
+        const auto subblocks = std::clamp(
+            std::min(max_subblocks_by_buf, max_subblocks_by_work), 1u, 64u);
+        const auto total_buckets = active_partitions * _range * subblocks;
+        _ensure_fused_buffers(context.frame_count, total_buckets);
+        auto out_indices = _indices.view().subview(0u, context.frame_count);
+        if (_fused_lds_bins <= compact_fused_shader_range &&
+            active_partitions == 1u &&
+            scan_count <= single_block_max_scan) {
           auto encode_single = [&](luisa::compute::CommandList &cmds) noexcept {
             cmds << _fused_shaders->single_block_sort(
                         context.frame_buffer, out_indices,
@@ -1008,14 +1225,6 @@ public:
           }
           return out_indices;
         }
-        const auto max_subblocks_by_buf =
-            std::max(1u, _max_total_blocks / active_partitions);
-        const auto max_subblocks_by_work =
-            std::max(1u, scan_count / (active_partitions * 2048u));
-        const auto subblocks = std::clamp(
-            std::min(max_subblocks_by_buf, max_subblocks_by_work), 1u, 64u);
-        const auto total_blocks = active_partitions * subblocks;
-        const auto total_buckets = active_partitions * _range * subblocks;
         const auto sub_size =
             (partition_eff + subblocks - 1u) / subblocks;
         auto encode = [&](luisa::compute::CommandList &cmds) noexcept {
@@ -1052,10 +1261,16 @@ public:
       if (context.frame_count <= 1u || _composite_range <= 1u) {
         return context.frame_indices;
       }
-      _ensure_fused_buffers();
+      _ensure_fused_buffers(context.frame_count, _composite_range);
       _ensure_fallback_shaders();
-      if (!_keys[0]) {
-        _keys[0] = _device->create_buffer<luisa::uint>(_frame_capacity);
+      const unsigned req_keys =
+          std::max({_frame_capacity, context.frame_count, 1u});
+      if (!_keys[0] || _keys_cap < req_keys) {
+        if (_keys[0]) {
+          _retired_fused_buffers.push_back(std::move(_keys[0]));
+        }
+        _keys[0] = _device->create_buffer<luisa::uint>(req_keys);
+        _keys_cap = req_keys;
       }
       auto out_indices = _indices.view().subview(0u, context.frame_count);
       auto hist_view = _bucket_offsets.view().subview(0u, _composite_range);
@@ -1098,16 +1313,33 @@ public:
     if (context.frame_count <= 1u || _composite_range <= 1u) {
       return context.frame_indices;
     }
+    auto scratch = _radix_pool->acquire_scratch(
+        context.stream.handle(), std::max(context.frame_count, 1u));
+    const std::size_t out_slot =
+        (scratch->indices[0u] &&
+         context.frame_indices.handle() == scratch->indices[0u].handle())
+            ? 1u
+            : 0u;
+    if (out_slot == 1u && !scratch->indices[1u]) {
+      std::lock_guard lock{_radix_pool->mtx};
+      if (!scratch->indices[1u]) {
+        scratch->indices[1u] =
+            _device->create_buffer<luisa::uint>(scratch->capacity);
+      }
+    }
     luisa::compute::BufferView<luisa::uint> keys[]{
-        _keys[0].view(), _keys[1] ? _keys[1].view() : _keys[0].view()};
+        scratch->keys[0u].view(),
+        scratch->keys[1u] ? scratch->keys[1u].view()
+                          : scratch->keys[0u].view()};
     luisa::compute::BufferView<luisa::uint> indices[]{
-        context.frame_indices, _indices.view().subview(0u, context.frame_count)};
+        context.frame_indices,
+        scratch->indices[out_slot].view().subview(0u, context.frame_count)};
     auto result = context.command_list != nullptr
-                      ? _sort.encode_sort_switch(
+                      ? scratch->sort.encode_sort_switch(
                             *context.command_list, keys, indices, context.frame_count,
                             context.frame_indices, context.frame_buffer,
                             context.frame_capacity, _range, _partition)
-                      : _sort.sort_switch(
+                      : scratch->sort.sort_switch(
                             context.stream, keys, indices, context.frame_count,
                             context.frame_indices, context.frame_buffer,
                             context.frame_capacity, _range, _partition);
@@ -1131,9 +1363,10 @@ class MainRaySortHandler final : public IndexedResumeSortHandler {
   Clock::duration _host_encode{};
 
 public:
-  MainRaySortHandler(Prepare &context, const Stage &stage)
+  MainRaySortHandler(Prepare &context, const Stage &stage,
+                     std::shared_ptr<SurfaceSortShaderCache> shader_cache = nullptr)
       : IndexedResumeSortHandler(context, stage, ray_spatial_key_count, 0u,
-                                ray_spatial_key_count, 0u, nullptr, main_ray_sort_domain),
+                                ray_spatial_key_count, 0u, std::move(shader_cache), main_ray_sort_domain),
         _boundary{stage.boundary->index} {
     using namespace luisa::compute;
     const auto *verify = std::getenv("PSYCLES_VERIFY_MAIN_RAY_ORDER");
@@ -1394,10 +1627,12 @@ luisa::compute::CoroSuspendExtensionPtr make_main_ray_sort_annotation(UInt spati
   return std::move(annotation).build();
 }
 
-luisa::unique_ptr<luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>
-make_main_ray_sort_handler(
+[[nodiscard]] luisa::unique_ptr<
+    luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>
+make_main_ray_sort_handler_with_cache(
     luisa::compute::coro::WavefrontCoroExtensionPrepareContext &context,
-    const luisa::compute::coro::WavefrontCoroExtensionStage &stage) noexcept {
+    const luisa::compute::coro::WavefrontCoroExtensionStage &stage,
+    std::shared_ptr<SurfaceSortShaderCache> shader_cache) noexcept {
   if (stage.extension->schema() != main_ray_sort_schema) { return nullptr; }
   if (!supports_main_ray_sort(context.device)) {
     LUISA_WARNING("Ignoring main spatial ray sort on an unsupported subgroup.");
@@ -1407,7 +1642,28 @@ make_main_ray_sort_handler(
   LUISA_ASSERT(stage.extension->version() == 1u &&
                    binding.type() == luisa::compute::Type::of<luisa::uint>() && binding.readable(),
                "Invalid main spatial ray sort extension binding.");
-  return luisa::make_unique<MainRaySortHandler>(context, stage);
+  return luisa::make_unique<MainRaySortHandler>(
+      context, stage, std::move(shader_cache));
+}
+
+luisa::unique_ptr<luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>
+make_main_ray_sort_handler(
+    luisa::compute::coro::WavefrontCoroExtensionPrepareContext &context,
+    const luisa::compute::coro::WavefrontCoroExtensionStage &stage) noexcept {
+  return make_main_ray_sort_handler_with_cache(context, stage, nullptr);
+}
+
+std::function<luisa::unique_ptr<
+    luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>(
+    luisa::compute::coro::WavefrontCoroExtensionPrepareContext &,
+    const luisa::compute::coro::WavefrontCoroExtensionStage &)>
+make_main_ray_sort_handler_factory() noexcept {
+  auto shader_cache = std::make_shared<SurfaceSortShaderCache>();
+  return [shader_cache = std::move(shader_cache)](
+             luisa::compute::coro::WavefrontCoroExtensionPrepareContext &context,
+             const luisa::compute::coro::WavefrontCoroExtensionStage &stage) noexcept {
+    return make_main_ray_sort_handler_with_cache(context, stage, shader_cache);
+  };
 }
 
 luisa::compute::CoroSuspendExtensionPtr

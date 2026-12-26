@@ -2,6 +2,7 @@
 #include "surface_buckets.h"
 
 #include "surface_queue.h"
+#include "../svm_compilation_policy.h"
 #include "../transitions.h"
 #include "../../shaders/context/kernel_globals.h"
 #include "../memory/vt/cache.h"
@@ -64,11 +65,48 @@ struct RoutineGroup {
   std::uint32_t max_closures{0u};
   std::size_t ir_ops{0u};
   std::size_t jit_weight{0u};
+  std::size_t raw_jit_weight{0u};
   bool has_bssrdf{false};
   bool is_heavy_closure_model{false};
   bool has_emission{false};
   bool has_holdout{false};
 };
+
+// Complete compile-time specialization signature of a BytecodeVm
+// `shade_surface` bucket. Every field is an idempotent semilattice join over
+// `spec.active_shader_mask`, so matching two BytecodeVm buckets guarantees
+// identical compiled kernel globals, ClosurePool options, and stage flags.
+struct BytecodeVmBucketSignature {
+  abi::ShaderEntryUsage entry_usage{};
+  std::uint32_t max_surface_closures{1u};
+  bool may_have_emission{false};
+  bool may_have_holdout{false};
+  bool may_have_bssrdf{false};
+  bool may_have_transparent{false};
+  bool may_have_ray_portal{false};
+  AggregatedShaderStaticMetadata static_metadata{};
+
+  [[nodiscard]] bool
+  operator==(const BytecodeVmBucketSignature &) const noexcept = default;
+};
+
+[[nodiscard]] BytecodeVmBucketSignature
+compute_bytecode_vm_bucket_signature(
+    const SceneData &scene, const PathSurfaceBucketSpec &spec) noexcept {
+  BytecodeVmBucketSignature sig{};
+  sig.entry_usage = spec.entry_usage;
+  sig.max_surface_closures = spec.max_surface_closures;
+  sig.may_have_emission = spec.may_have_emission;
+  sig.may_have_holdout = spec.may_have_holdout;
+  sig.may_have_bssrdf = spec.may_have_bssrdf;
+  sig.may_have_transparent = spec.may_have_transparent;
+  sig.may_have_ray_portal = spec.may_have_ray_portal;
+  sig.static_metadata =
+      aggregate_shader_static_metadata(scene, PathShaderDomain::surface_only,
+                                       spec.active_shader_mask)
+          .value_or(AggregatedShaderStaticMetadata{});
+  return sig;
+}
 
 void populate_bucket_bitmasks(PathSurfaceBucketSpec &spec,
                               std::uint32_t shader_count,
@@ -104,6 +142,46 @@ void populate_bucket_bitmasks(PathSurfaceBucketSpec &spec,
   const bool has_collapsed_empty = membership_running > sort_key_running;
   spec.key_count = std::max<std::uint32_t>(
       sort_key_running + (has_collapsed_empty ? 1u : 0u), 1u);
+}
+
+void finalize_bucket_metadata(const SceneData &scene,
+                              PathSurfaceBucketSpec &spec) noexcept;
+
+[[nodiscard]] PathSurfaceBucketPlan make_single_bucket_plan(
+    const SceneData &scene, const PathSurfaceBucketPlan &base_plan,
+    const std::vector<std::uint8_t> &domain_mask,
+    std::span<const RoutineGroup> groups, std::uint32_t shader_count,
+    std::size_t unique_jit_weight, bool log_summary) noexcept {
+  PathSurfaceBucketPlan plan = base_plan;
+  PathSurfaceBucketSpec single{};
+  single.continuation_name = path_transition::shade_surface;
+  single.active_shader_mask = domain_mask;
+  single.unique_routine_groups = static_cast<std::uint32_t>(groups.size());
+  single.jit_weight = static_cast<std::uint32_t>(unique_jit_weight);
+  finalize_bucket_metadata(scene, single);
+  // Reserve one trailing sentinel sort key whenever any shader ID in
+  // [0, shader_count) is inactive or has an empty surface routine, so
+  // emit_dense_sort_key never aliases inactive hits onto a real shader key.
+  single.key_count =
+      single.active_nonempty_shaders < shader_count
+          ? std::max<std::uint32_t>(single.active_nonempty_shaders + 1u, 1u)
+          : std::max<std::uint32_t>(shader_count, 1u);
+  if (log_summary) {
+    std::size_t bucket_ir_ops = 0u;
+    for (const auto &g : groups) {
+      bucket_ir_ops += g.ir_ops;
+    }
+    LUISA_INFO("Psycles surface bucket[0] '{}': active_nonempty={} "
+               "unique_groups={} ir_ops={} jit_weight={} sort_keys={} "
+               "max_closures={} emit={} holdout={} bssrdf={}.",
+               single.continuation_name, single.active_nonempty_shaders,
+               single.unique_routine_groups, bucket_ir_ops, unique_jit_weight,
+               single.key_count, single.max_surface_closures,
+               single.may_have_emission, single.may_have_holdout,
+               single.may_have_bssrdf);
+  }
+  plan.buckets.push_back(std::move(single));
+  return plan;
 }
 
 void finalize_bucket_metadata(const SceneData &scene,
@@ -239,11 +317,13 @@ UInt PathSurfaceBucketPlan::emit_dense_sort_key(
                "Surface bucket index {} out of range {}.", bucket_index,
                buckets.size());
   const auto &spec = buckets[bucket_index];
-  if (!native_specialized || buckets.size() <= 1u || shader_count == 0u) {
-    return shader_id;
-  }
   if (spec.key_count <= 1u) {
     return 0u;
+  }
+  if (!native_specialized ||
+      (buckets.size() <= 1u && spec.key_count >= shader_count) ||
+      shader_count == 0u) {
+    return shader_id;
   }
   const UInt s = min(UInt{shader_id}, UInt{shader_count - 1u});
   const UInt word_idx = s >> 5u;
@@ -404,6 +484,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       g.max_closures = meta.surface_num_closures;
       g.ir_ops = count_ir_ops(routine);
       g.jit_weight = std::max<std::size_t>(raw_weight, 1u);
+      g.raw_jit_weight = raw_weight;
       g.has_bssrdf = meta.has_surface_bssrdf;
       g.is_heavy_closure_model = heavy_model;
       g.has_emission = has_emit;
@@ -419,7 +500,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     bucket_weight_cap = std::min<std::size_t>(jit_weight_cap, 9000u);
   }
   const SurfaceBucketMode effective_mode = [&]() noexcept {
-    if (mode != SurfaceBucketMode::auto_select) {
+    if (mode != SurfaceBucketMode::auto_select &&
+        mode != SurfaceBucketMode::dedup_bytecode_vm) {
       return mode;
     }
     if (force_large_bucket_split) {
@@ -439,15 +521,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       effective_mode != SurfaceBucketMode::single_bucket && count > 1u;
 
   if (!allow_multi_bucket) {
-    PathSurfaceBucketSpec single{};
-    single.continuation_name = path_transition::shade_surface;
-    single.active_shader_mask = domain_mask;
-    single.unique_routine_groups = static_cast<std::uint32_t>(groups.size());
-    single.jit_weight = static_cast<std::uint32_t>(domain_unique_jit_weight);
-    finalize_bucket_metadata(scene, single);
-    single.key_count = std::max(count, 1u);
-    plan.buckets.push_back(std::move(single));
-    return plan;
+    return make_single_bucket_plan(scene, plan, domain_mask, groups, count,
+                                   domain_unique_jit_weight, true);
   }
 
   std::sort(groups.begin(), groups.end(),
@@ -554,15 +629,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   }
 
   if (bucket_count <= 1u) {
-    PathSurfaceBucketSpec single{};
-    single.continuation_name = path_transition::shade_surface;
-    single.active_shader_mask = domain_mask;
-    single.unique_routine_groups = static_cast<std::uint32_t>(groups.size());
-    single.jit_weight = static_cast<std::uint32_t>(total_jit_weight);
-    finalize_bucket_metadata(scene, single);
-    single.key_count = std::max(count, 1u);
-    plan.buckets.push_back(std::move(single));
-    return plan;
+    return make_single_bucket_plan(scene, plan, domain_mask, groups, count,
+                                   total_jit_weight, true);
   }
 
   // Partition sorted routine groups into `bucket_count` contiguous slices so
@@ -710,11 +778,12 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     group_cuts.push_back(groups.size());
   }
 
-  plan.buckets.resize(bucket_count);
+  std::vector<PathSurfaceBucketSpec> raw_buckets(bucket_count);
+  std::vector<std::size_t> raw_ir_ops(bucket_count, 0u);
+  std::vector<std::size_t> raw_jit_weights(bucket_count, 0u);
+  std::vector<bool> raw_is_bytecode_vm(bucket_count, false);
   for (std::size_t b = 0u; b < bucket_count; ++b) {
-    auto &spec = plan.buckets[b];
-    spec.continuation_name =
-        path_transition::shade_surface_bucket_name(static_cast<unsigned>(b));
+    auto &spec = raw_buckets[b];
     spec.active_shader_mask.assign(count, 0u);
     spec.unique_routine_groups =
         static_cast<std::uint32_t>(group_cuts[b + 1u] - group_cuts[b]);
@@ -736,17 +805,108 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     }
     std::size_t bucket_ir_ops = 0u;
     std::size_t bucket_jit_weight = 0u;
+    std::size_t bucket_nonempty_weight_groups = 0u;
     for (std::size_t gi = group_cuts[b]; gi < group_cuts[b + 1u]; ++gi) {
       bucket_ir_ops += groups[gi].ir_ops;
-      bucket_jit_weight += groups[gi].jit_weight;
+      bucket_jit_weight += groups[gi].raw_jit_weight;
+      if (groups[gi].raw_jit_weight > 0u) {
+        ++bucket_nonempty_weight_groups;
+      }
     }
+    raw_ir_ops[b] = bucket_ir_ops;
+    raw_jit_weights[b] = bucket_jit_weight;
+    raw_is_bytecode_vm[b] =
+        scene.tuning.svm_backend == SvmBackendMode::bytecode_vm ||
+        bucket_nonempty_weight_groups > jit_shader_cap ||
+        bucket_jit_weight > jit_weight_cap;
     spec.jit_weight = static_cast<std::uint32_t>(bucket_jit_weight);
     finalize_bucket_metadata(scene, spec);
+  }
+
+  const auto svm_policy = svm_compilation_policy(
+      scene.device, scene.tuning.simd_svm_chunk_groups,
+      scene.tuning.simd_svm_chunk_weight);
+  const bool can_dedup_bytecode_vm =
+      mode == SurfaceBucketMode::dedup_bytecode_vm &&
+      !force_large_bucket_split &&
+      execution.is_gpu() &&
+      scene.tuning.svm_backend != SvmBackendMode::direct_jit &&
+      svm_policy.chunk_groups == 0u;
+
+  if (can_dedup_bytecode_vm) {
+    const unsigned max_fused_range =
+        scene.device.compute_max_shared_memory_size() >= 20480u ? 4096u : 256u;
+    std::vector<BytecodeVmBucketSignature> final_sigs;
+    std::vector<bool> final_is_vm;
+    std::vector<std::size_t> final_ir_ops;
+    std::vector<std::size_t> final_jit_weights;
+    for (std::size_t b = 0u; b < bucket_count; ++b) {
+      const auto src_sig =
+          compute_bytecode_vm_bucket_signature(scene, raw_buckets[b]);
+      std::size_t merge_target = plan.buckets.size();
+      if (raw_is_bytecode_vm[b]) {
+        for (std::size_t k = 0u; k < plan.buckets.size(); ++k) {
+          if (final_is_vm[k] &&
+              final_sigs[k] == src_sig &&
+              plan.buckets[k].key_count + raw_buckets[b].key_count <=
+                  max_fused_range) {
+            merge_target = k;
+            break;
+          }
+        }
+      }
+      if (merge_target < plan.buckets.size()) {
+        auto &dst = plan.buckets[merge_target];
+        const auto &src = raw_buckets[b];
+        for (std::uint32_t sid = 0u; sid < count; ++sid) {
+          if (src.active_shader_mask[sid] != 0u) {
+            dst.active_shader_mask[sid] = 1u;
+          }
+        }
+        dst.unique_routine_groups += src.unique_routine_groups;
+        final_ir_ops[merge_target] += raw_ir_ops[b];
+        final_jit_weights[merge_target] += raw_jit_weights[b];
+        dst.jit_weight = static_cast<std::uint32_t>(final_jit_weights[merge_target]);
+        finalize_bucket_metadata(scene, dst);
+        LUISA_ASSERT(
+            compute_bytecode_vm_bucket_signature(scene, dst) == final_sigs[merge_target],
+            "Merged BytecodeVm bucket altered specialization signature.");
+      } else {
+        plan.buckets.push_back(std::move(raw_buckets[b]));
+        final_sigs.push_back(src_sig);
+        final_is_vm.push_back(raw_is_bytecode_vm[b]);
+        final_ir_ops.push_back(raw_ir_ops[b]);
+        final_jit_weights.push_back(raw_jit_weights[b]);
+      }
+    }
+    raw_ir_ops = std::move(final_ir_ops);
+    raw_jit_weights = std::move(final_jit_weights);
+    if (plan.buckets.size() == 1u &&
+        plan.buckets[0].active_nonempty_shaders < count) {
+      plan.buckets[0].key_count = std::max<std::uint32_t>(
+          plan.buckets[0].active_nonempty_shaders + 1u, 1u);
+    }
+    if (plan.buckets.size() < bucket_count) {
+      LUISA_INFO("Psycles deduplicated {} -> {} specialization-equivalent "
+                 "BytecodeVm surface buckets.",
+                 bucket_count, plan.buckets.size());
+    }
+  } else {
+    plan.buckets = std::move(raw_buckets);
+  }
+
+  for (std::size_t b = 0u; b < plan.buckets.size(); ++b) {
+    auto &spec = plan.buckets[b];
+    spec.continuation_name =
+        b == 0u
+            ? path_transition::shade_surface
+            : path_transition::shade_surface_bucket_name(
+                  static_cast<unsigned>(b));
     LUISA_INFO("Psycles surface bucket[{}] '{}': active_nonempty={} "
                "unique_groups={} ir_ops={} jit_weight={} sort_keys={} "
                "max_closures={} emit={} holdout={} bssrdf={}.",
                b, spec.continuation_name, spec.active_nonempty_shaders,
-               spec.unique_routine_groups, bucket_ir_ops, bucket_jit_weight,
+               spec.unique_routine_groups, raw_ir_ops[b], raw_jit_weights[b],
                spec.key_count, spec.max_surface_closures,
                spec.may_have_emission, spec.may_have_holdout,
                spec.may_have_bssrdf);

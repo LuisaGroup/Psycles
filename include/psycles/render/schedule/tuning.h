@@ -27,6 +27,7 @@ enum class SurfaceBucketMode : std::uint8_t {
   single_bucket = 1u,
   large_only = 3u,
   split_closures = 4u,
+  dedup_bytecode_vm = 5u,
 };
 
 // Explicit engine/scheduler/JIT tuning knobs consumed strictly inside a

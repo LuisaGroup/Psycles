@@ -39,6 +39,65 @@ masked_entry_usage(const SceneData &scene,
 domain_shader_mask(const SceneData &scene,
                               PathShaderDomain domain) noexcept;
 
+// Pure host join of all 26 per-shader compile-time specialization fields over a
+// filtered shader domain/mask. Shared between SceneKernelGlobals and surface
+// bucket equivalence classification so new fields cannot drift out of sync.
+struct AggregatedShaderStaticMetadata {
+  bool may_have_thin_film{false};
+  compiler::svm::ClosureUsage closure_usage{compiler::svm::ClosureUsage::none()};
+  std::uint32_t mix_blend_mask{0u};
+  shaders::NormalMapUsage normal_map_usage{
+      .space_mask = 0u, .uses_original_base = false};
+  shaders::NoiseStaticOptions noise_static_options{
+      .may_have_distortion = false, .may_need_color = false};
+  std::uint32_t tex_coord_mask{0u};
+  bool bump_uses_object_space{false};
+  bool curves_may_extrapolate{false};
+  std::uint64_t math_type_mask{0ull};
+  std::uint64_t vector_math_type_mask{0ull};
+  shaders::MappingStaticOptions mapping_static_options{
+      .type_mask = 0u, .may_rotate = false};
+  std::uint32_t map_range_type_mask{0u};
+  shaders::VoronoiStaticOptions voronoi_static_options{
+      .dimension_mask = 0u,
+      .feature_mask = 0u,
+      .metric_mask = 0u,
+      .may_have_detail = false,
+      .may_normalize = false,
+      .may_need_color = false,
+      .may_need_position = false,
+      .may_need_radius = false};
+  shaders::WaveStaticOptions wave_static_options{
+      .type_mask = 0u, .profile_mask = 0u, .may_have_distortion = false};
+
+  [[nodiscard]] static constexpr AggregatedShaderStaticMetadata
+  conservative_defaults() noexcept {
+    return {.may_have_thin_film = true,
+            .closure_usage = {},
+            .mix_blend_mask = ~0u,
+            .normal_map_usage = {},
+            .noise_static_options = {},
+            .tex_coord_mask = ~0u,
+            .bump_uses_object_space = true,
+            .curves_may_extrapolate = true,
+            .math_type_mask = ~0ull,
+            .vector_math_type_mask = ~0ull,
+            .mapping_static_options = {},
+            .map_range_type_mask = ~0u,
+            .voronoi_static_options = {},
+            .wave_static_options = {}};
+  }
+
+  [[nodiscard]] constexpr bool
+  operator==(const AggregatedShaderStaticMetadata &) const noexcept = default;
+};
+
+[[nodiscard]] std::optional<AggregatedShaderStaticMetadata>
+aggregate_shader_static_metadata(
+    const SceneData &scene,
+    PathShaderDomain domain = PathShaderDomain::all_shaders,
+    std::span<const std::uint8_t> explicit_shader_mask = {}) noexcept;
+
 // Host/JIT adapter from Psycles' uploaded scene resources to the exact
 // KernelGlobals services observed by the copied Cycles SVM handlers. Virtual
 // calls execute only while recording the shader AST; no vtable or provider
@@ -58,24 +117,12 @@ class SceneKernelGlobals final
     const Var<RenderKernelParameters> &_parameters;
     CameraProjection _camera_projection;
     bool _has_shadow_terminator_shading_offset{true};
-    bool _may_have_thin_film{true};
-    compiler::svm::ClosureUsage _closure_usage{};
+    AggregatedShaderStaticMetadata _static_metadata{
+        AggregatedShaderStaticMetadata::conservative_defaults()};
     shaders::SurfaceAttributeSummary _surface_attribute_summary{};
     std::unordered_map<std::uint64_t, shaders::SurfaceAttributeSummary>
         _attribute_summaries_by_id;
     bool _has_attribute_summary_table{false};
-    shaders::NormalMapUsage _normal_map_usage{};
-    std::uint32_t _mix_blend_mask{~0u};
-    shaders::NoiseStaticOptions _noise_static_options{};
-    std::uint32_t _tex_coord_mask{~0u};
-    bool _bump_uses_object_space{true};
-    bool _curves_may_extrapolate{true};
-    std::uint64_t _math_type_mask{~0ull};
-    std::uint64_t _vector_math_type_mask{~0ull};
-    shaders::MappingStaticOptions _mapping_static_options{};
-    std::uint32_t _map_range_type_mask{~0u};
-    shaders::VoronoiStaticOptions _voronoi_static_options{};
-    shaders::WaveStaticOptions _wave_static_options{};
     bool _has_curves{true};
     bool _has_bicubic_images{true};
     bool _has_failed_images{true};

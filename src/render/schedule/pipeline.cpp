@@ -733,9 +733,15 @@ void PathKernelPipeline::emit(
         if (_impl->surface_queue_key) {
           const auto surface_queue_key = emit_surface_shader_id();
           if (config.staged_surface_sort_annotation) {
+            const auto dense_key =
+                bucket_plan.emit_dense_sort_key(0u, surface_queue_key);
+            const auto key_range =
+                bucket_plan.native_specialized && !bucket_plan.buckets.empty()
+                    ? bucket_plan.buckets[0u].key_count
+                    : surface_queue_key_range(*scene);
             $suspend(path_transition::shade_surface,
                      make_surface_sort_annotation(
-                         surface_queue_key, surface_queue_key_range(*scene),
+                         dense_key, key_range,
                          true, config.tuning.surface_sort_min_frames));
           } else {
             $suspend(path_transition::shade_surface,
