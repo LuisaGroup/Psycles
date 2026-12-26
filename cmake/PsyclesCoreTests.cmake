@@ -934,44 +934,49 @@ if(PSYCLES_BUILD_TESTS)
                         "$<TARGET_FILE:psycles_render_usd_scene>")
         endif()
         if(TARGET psycles_render_usd_scene AND TARGET OpenImageIO::OpenImageIO
-                AND (TEST psycles.integrator_storage_vk OR TEST psycles.integrator_storage_fallback))
+                AND (TEST psycles.integrator_storage_vk OR TEST psycles.integrator_storage_fallback
+                     OR TEST psycles.integrator_storage_dx OR TEST psycles.integrator_storage_cuda))
             execute_process(COMMAND "${Python3_EXECUTABLE}" -B -c "import numpy, OpenImageIO"
                 RESULT_VARIABLE _psycles_exr_python ERROR_QUIET)
             if(_psycles_exr_python EQUAL 0)
-                foreach(_backend IN ITEMS fallback vk)
-                    if(TEST psycles.integrator_storage_${_backend})
-                        add_test(NAME psycles.resident_walks_${_backend}
-                            COMMAND "${Python3_EXECUTABLE}" -B
-                                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_resident_walks.py"
-                                    "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend})
-                        add_test(NAME psycles.path_frame_${_backend}
-                            COMMAND "${Python3_EXECUTABLE}" -B
-                                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_resident_walks.py"
-                                    "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend}
-                                    --integrators path)
-                        set_tests_properties(psycles.resident_walks_${_backend} psycles.path_frame_${_backend}
-                            PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                if(NOT TARGET usd)
+                    message(STATUS "USD sublayer and photon replay tests require OpenUSD")
+                endif()
+                foreach(_backend IN ITEMS fallback vk dx cuda)
+                    if(NOT TEST psycles.integrator_storage_${_backend})
+                        continue()
                     endif()
+                    if(NOT _backend STREQUAL "fallback")
+                        add_test(NAME psycles.bidir_emission_${_backend}
+                            COMMAND "${Python3_EXECUTABLE}" -B
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_bidir_emission.py"
+                                    "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend})
+                        set_tests_properties(psycles.bidir_emission_${_backend} PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                    endif()
+                    # Layer composition and photon-only light selection need the full stage importer.
+                    if(NOT TARGET usd)
+                        continue()
+                    endif()
+                    set(_sppm_args)
+                    if(_backend STREQUAL "fallback")
+                        set(_sppm_args --scheduler megakernel)
+                    endif()
+                    add_test(NAME psycles.sppm_replay_${_backend}
+                        COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_sppm_replay.py"
+                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend} ${_sppm_args})
+                    add_test(NAME psycles.resident_walks_${_backend}
+                        COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_resident_walks.py"
+                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend})
+                    add_test(NAME psycles.path_frame_${_backend}
+                        COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_resident_walks.py"
+                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend}
+                                --integrators path)
+                    set_tests_properties(psycles.resident_walks_${_backend} psycles.path_frame_${_backend}
+                        psycles.sppm_replay_${_backend} PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
                 endforeach()
-                if(TEST psycles.integrator_storage_fallback)
-                    add_test(NAME psycles.sppm_replay_fallback
-                        COMMAND "${Python3_EXECUTABLE}" -B
-                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_sppm_replay.py"
-                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend fallback --scheduler megakernel)
-                    set_tests_properties(psycles.sppm_replay_fallback PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
-                endif()
-                if(TEST psycles.integrator_storage_vk)
-                    add_test(NAME psycles.sppm_replay_vk
-                        COMMAND "${Python3_EXECUTABLE}" -B
-                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_sppm_replay.py"
-                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend vk)
-                    set_tests_properties(psycles.sppm_replay_vk PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
-                    add_test(NAME psycles.bidir_emission_vk
-                        COMMAND "${Python3_EXECUTABLE}" -B
-                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_bidir_emission.py"
-                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend vk)
-                    set_tests_properties(psycles.bidir_emission_vk PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
-                endif()
             else()
                 message(STATUS "USD transport EXR tests require Python NumPy and OpenImageIO")
             endif()

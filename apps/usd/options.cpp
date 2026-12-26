@@ -943,6 +943,13 @@ void print_usage(const char *argv0) {
         std::cerr << "--sppm-pass requires --integrator sppm\n";
         return false;
     }
+#ifndef PSYCLES_HAS_OPENUSD
+    if (photons || !args.caustics_casters.empty() || !args.caustics_receivers.empty() ||
+        !args.caustics_lights.empty() || !args.photon_only_lights.empty()) {
+        std::cerr << "SPPM and caustics selection require the OpenUSD stage importer\n";
+        return false;
+    }
+#endif
     if (args.spp == 0u || (args.checkpoint && (!args.progress_spp || args.out_exr.empty()))) {
         std::cerr << "Expected positive spp. Checkpoint output requires --progress-spp and --out-exr.\n";
         return false;
