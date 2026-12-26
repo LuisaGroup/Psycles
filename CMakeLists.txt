@@ -322,9 +322,9 @@ if(PSYCLES_ENABLE_LUISA)
         include(cmake/PsyclesRenderTargets.cmake)
 
         add_subdirectory(src/bridge/capi)
-        if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
+        if(PSYCLES_BUILD_TESTS AND TARGET Python3::Interpreter)
             add_test(NAME psycles.capi_exports
-                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
+                COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
                         "$<TARGET_FILE:psycles_capi>")
         endif()
         if(_psycles_backend_targets)

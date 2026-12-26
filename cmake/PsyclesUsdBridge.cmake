@@ -81,6 +81,8 @@ if(pxr_FOUND)
                 target_link_libraries(psycles_bridge_usd_import PRIVATE "$<LINK_ONLY:${_osd_cpu}>")
                 set_property(SOURCE src/bridge/usd/import/adaptive_subdivision.cpp APPEND PROPERTY
                     INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_INCLUDE_DIRECTORIES>")
+                set_property(SOURCE src/bridge/usd/import/adaptive_subdivision.cpp APPEND PROPERTY
+                    COMPILE_DEFINITIONS "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_COMPILE_DEFINITIONS>")
                 target_compile_definitions(psycles_bridge_usd_import PRIVATE PSYCLES_USD_WITH_OPENSUBDIV=1)
                 set(_psycles_usd_has_bfr TRUE)
                 if(PSYCLES_BUILD_TESTS)

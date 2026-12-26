@@ -111,7 +111,8 @@ def check(build, config, engine, headless, osl=True):
         verify(reader, compiler | usd_graph | lenses, usd)
         if "psycles_bridge_hydra" in by_name:
             verify("psycles_bridge_hydra", scene, scene)
-            verify("psycles_public_headers_tests", {"psycles_bridge_hydra"}, scene | {"psycles_bridge_hydra"})
+            hydra = {"psycles_bridge_hydra"} | utility
+            verify("psycles_public_headers_tests", hydra, scene | hydra)
     if engine:
         # Both consumers of the DSL archive must share one recording owner.
         device_core = {"psycles_device_core_objects"}
