@@ -1473,6 +1473,14 @@ if(PSYCLES_ENABLE_OPENIMAGEIO)
         psycles_luisa_custom_integrators_residency_replay_tests
         PRIVATE OpenImageIO::OpenImageIO)
 endif()
+# Cold multi-integrator and cached-path-NRC coroutine pipelines compile dozens
+# of specialized XIR/SPIR-V shaders; budget GPU backends explicitly and serialize.
+foreach(_backend IN LISTS _psycles_backends)
+    set(_replay_case "psycles.luisa_custom_integrators_residency_replay_${_backend}")
+    if(TEST "${_replay_case}" AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
+        set_tests_properties("${_replay_case}" PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
+    endif()
+endforeach()
 if(TEST psycles.luisa_custom_integrators_residency_replay_vk)
     set_tests_properties(
         psycles.luisa_custom_integrators_residency_replay_vk
