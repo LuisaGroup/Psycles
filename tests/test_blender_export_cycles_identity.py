@@ -71,7 +71,9 @@ def _main() -> None:
     scene.world.cycles_visibility.transmission = True
     scene.world.cycles_visibility.shadow = False
     scene.world.cycles_visibility.scatter = False
-    scene.world.cycles.use_shadows = False
+    has_world_shadows = hasattr(scene.world.cycles, "use_shadows")
+    if has_world_shadows:
+        scene.world.cycles.use_shadows = False
     scene.world.cycles.max_bounces = 17
     scene.world.cycles.volume_sampling = "DISTANCE"
     scene.world.cycles.volume_interpolation = "CUBIC"
@@ -435,7 +437,7 @@ def _main() -> None:
             "light_group": -1,
         }:
             raise AssertionError("world Cycles identity changed")
-        if payload["world"]["use_shadows"]:
+        if payload["world"]["use_shadows"] != (not has_world_shadows):
             raise AssertionError("world shadow policy changed")
         if payload["world"]["max_bounces"] != 17:
             raise AssertionError("world max-bounces policy changed")

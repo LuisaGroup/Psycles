@@ -206,7 +206,7 @@ def _cycles_expected_uv_layers(
     )
     try:
         names = [layer.name for layer in mesh.uv_layers]
-        default = mesh.uv_layers.active_render.name
+        default = next(layer.name for layer in mesh.uv_layers if layer.active_render)
     finally:
         evaluated.to_mesh_clear()
     expected = {name: [] for name in names}

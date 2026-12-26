@@ -188,11 +188,9 @@ def _main() -> None:
     # Cycles' default Texture Coordinate UV follows the render/default map,
     # not the UV layer selected for editing in Blender's UI.
     mesh.uv_layers.active = edit_uv
+    uv = mesh.uv_layers["Domain UV"]
     uv.active_render = True
-    if (
-        mesh.uv_layers.active != edit_uv
-        or mesh.uv_layers.active_render != uv
-    ):
+    if mesh.uv_layers.active != edit_uv or not uv.active_render:
         raise AssertionError(
             "multi-UV regression setup did not separate editing and "
             "render/default UV maps"
@@ -604,7 +602,8 @@ def _main() -> None:
                     raise AssertionError("invalid corner frame size")
                 layer["tangents"] = {"offset": stream.tell(), "bytes": len(frame)}
                 stream.write(frame)
-        geometry["uv_tangents"] = uv_layers[mesh.uv_layers.active_render.name]["tangents"]
+        render_uv = next(layer.name for layer in mesh.uv_layers if layer.active_render)
+        geometry["uv_tangents"] = uv_layers[render_uv]["tangents"]
         primary_tangents = _read_section(geometry_path, geometry["uv_tangents"])
         if primary_tangents != _read_section(geometry_path, uv_layers["Domain UV"]["tangents"]):
             raise AssertionError("primary tangent did not follow the render UV")

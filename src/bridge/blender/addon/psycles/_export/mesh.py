@@ -34,6 +34,10 @@ def _read(data: Any, field: str, width: int, dtype: Any) -> np.ndarray:
     return values
 
 
+def render_uv_name(mesh: Any) -> str | None:
+    return next((layer.name for layer in mesh.uv_layers if layer.active_render), None)
+
+
 class TriangleMesh:
     """Borrow the evaluated mesh until triangulated_mesh exits.
 
@@ -59,8 +63,7 @@ class TriangleMesh:
 
         # Cycles uses the render layer for ATTR_STD_UV. The layer selected
         # for editing can be different.
-        default_uv = mesh.uv_layers.active_render
-        self.default_uv_name = default_uv.name if default_uv is not None else None
+        self.default_uv_name = render_uv_name(mesh)
         self.color_layers = [
             a for a in mesh.color_attributes
             if a.data_type in {"BYTE_COLOR", "FLOAT_COLOR"} and a.domain in {"CORNER", "POINT"}
