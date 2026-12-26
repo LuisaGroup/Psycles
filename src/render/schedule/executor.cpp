@@ -49,6 +49,7 @@
 #include <luisa/coro/coro_scheduler.h>
 #include <luisa/coro/schedulers/graph_wavefront.h>
 #include <luisa/coro/schedulers/persistent_threads.h>
+#include <luisa/coro/schedulers/state_machine.h>
 #include <luisa/coro/schedulers/wavefront.h>
 
 namespace psycles::render::detail {
@@ -67,6 +68,7 @@ template <typename... Args> struct RenderSchedulerTypes<void(Args...)> {
         luisa::compute::coro::GraphWavefrontCoroScheduler<Args...>;
     using Persistent =
         luisa::compute::coro::PersistentThreadsCoroScheduler<Args...>;
+    using StateMachine = luisa::compute::coro::StateMachineCoroScheduler<Args...>;
 };
 
 using RenderSchedulers = RenderSchedulerTypes<RenderKernelSignature>;
@@ -1277,6 +1279,20 @@ build_path_kernel_executor(luisa::compute::Device &device,
     auto coroutine =
         build_stage_coroutine(shadow_path, config.scheduler);
     log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
+    // CUDA ray tracing may use OptiX, where lanes cannot share a block
+    // barrier. Even global-frame persistent scheduling uses shared counters.
+    // Keep the same staged coroutine and run each frame independently.
+    if (path.device_features.compute_capability != 0u) {
+      LUISA_WARNING("Persistent ray tracing needs block barriers unavailable in OptiX. "
+                    "Using a per-thread state machine without worker or fetch limits.");
+      luisa::compute::coro::StateMachineCoroSchedulerConfig local;
+      local.block_size = luisa::make_uint3(config.persistent_block_size, 1u, 1u);
+      local.shader_option = platform::with_cost_model_option(
+          device, config.shader_option, "path_state_machine");
+      return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
+          config.scheduler, std::make_unique<RenderSchedulers::StateMachine>(
+                                device, coroutine, local))};
+    }
     luisa::compute::coro::PersistentThreadsCoroSchedulerConfig scheduler_config;
     scheduler_config.thread_count = config.persistent_worker_count;
     scheduler_config.block_size = config.persistent_block_size;
