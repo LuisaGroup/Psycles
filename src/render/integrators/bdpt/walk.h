@@ -76,6 +76,11 @@ struct Walk {
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
         scene, light_meta, params, ray_o, ray_d, tri_t);
+    Var<BidirDistantLightHit> dist_hit{};
+    $if(!al_hit.valid & (hit.hit == 0u)) {
+      dist_hit = bidir_intersect_distant_light(
+          scene, light_meta, params, ray_o, ray_d, SurfaceHistory{ws.history});
+    };
     Var<BidirVertexGpu> prev = vertices.read((cur_idx - 1u) * num_lanes + lane);
     const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
         cur_idx, prev, ray_o, ray_d, ws.beta, ws.pdf_fwd};
@@ -84,10 +89,10 @@ struct Walk {
     const Float distance = select(select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u),
                                   al_hit.t, al_hit.valid);
     const Bool trans_bg_miss =
-        (hit.hit == 0u) & !al_hit.valid &
+        (hit.hit == 0u) & !al_hit.valid & !dist_hit.valid &
         (params.transparent_background != 0u) &
         SurfaceHistory{ws.history}.transparent_background();
-    $if(al_hit.valid | (hit.hit != 0u) |
+    $if(al_hit.valid | (hit.hit != 0u) | dist_hit.valid |
         (Bool{light_meta.has_background} & !trans_bg_miss)) {
       edge.complete(StridedVertices{vertices, lane, num_lanes}, {scene, surf_ctx, params}, distance);
     };
@@ -103,8 +108,14 @@ struct Walk {
           static_cast<void>(
               cam_transparency->atomic(ws.pixel_idx).fetch_add(average_transparency(ws.beta)));
         }
+      };
+      $if(dist_hit.valid) {
+        const auto vd = edge.distant_light(light_meta, dist_hit);
+        vertices.write(cur_idx * num_lanes + lane, vd);
+        counts.write(lane, cur_idx + 1u);
       }
-      $else {
+      $elif((params.transparent_background == 0u) |
+            !SurfaceHistory{ws.history}.transparent_background()) {
         if (light_meta.has_background) {
           const auto venv = edge.environment(scene, light_meta);
           vertices.write(cur_idx * num_lanes + lane, venv);

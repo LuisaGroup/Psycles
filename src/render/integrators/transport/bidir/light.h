@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.h"
+#include "history.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -74,6 +75,14 @@ struct BidirAnalyticAreaHit {
   bool valid{};
 };
 
+struct BidirDistantLightHit {
+  luisa::float3 Le{};
+  float pdf_dir{};
+  luisa::uint light_idx{kInvalidId};
+  luisa::uint shader_id{kInvalidId};
+  bool valid{};
+};
+
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLeSample,
@@ -90,6 +99,9 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirLightPdfPair,
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirAnalyticAreaHit,
              hit_p, ng, Le, t, pdf_pos, light_idx, shader_id, valid){};
+
+LUISA_STRUCT(psycles::render::detail::bidir::BidirDistantLightHit,
+             Le, pdf_dir, light_idx, shader_id, valid){};
 
 namespace psycles::render::detail::bidir {
 
@@ -174,5 +186,14 @@ namespace psycles::render::detail::bidir {
     Float3 ray_o,
     Float3 ray_d,
     Float max_t) noexcept;
+
+// Intersect a non-camera miss ray against MIS-enabled finite-angle distant lights.
+[[nodiscard]] Var<BidirDistantLightHit> bidir_intersect_distant_light(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ray_o,
+    Float3 ray_d,
+    const SurfaceHistory &history) noexcept;
 
 } // namespace psycles::render::detail::bidir

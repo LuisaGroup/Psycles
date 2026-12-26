@@ -191,8 +191,15 @@ using GdptCpuMegaShader = Shader1D<
             $if(!!hit->miss()) {
               $if((params.transparent_background != 0u) & prev_trans_bg) {
                 acc_trans += bidir::average_transparency(beta);
+              };
+              const auto dist_hit = bidir::bidir_intersect_distant_light(
+                  scene, light_meta, params, ray_o, ray_d, history);
+              $if(dist_hit.valid) {
+                handle_emission_hit(dist_hit.Le, dist_hit.pdf_dir, ray_o, -ray_d, kInfDist,
+                                    kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
+                                    0.0f);
               }
-              $else {
+              $elif((params.transparent_background == 0u) | !prev_trans_bg) {
                 if (light_meta.has_background) {
                   const Float3 env_L = bidir::bidir_eval_env_radiance(scene, light_meta, ray_d);
                   const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
@@ -638,17 +645,20 @@ using GdptCpuMegaShader = Shader1D<
                   };
                   $if(!!hit->miss()) {
                     const Bool suppress_env = (params.transparent_background != 0u) & prev_trans_bg_y;
-                    const Bool has_y_em = Bool{light_meta.has_background} & !suppress_env;
-                    Float3 env_L = make_float3(0.0f);
-                    Float l_pdf_w = 0.0f;
-                    $if(has_y_em) {
-                      if (light_meta.has_background) {
+                    const auto dist_hit = bidir::bidir_intersect_distant_light(
+                        scene, light_meta, params, sw_ray_o, sw_ray_d, sw_history);
+                    Bool has_y_em = dist_hit.valid;
+                    Float3 env_L = dist_hit.Le;
+                    Float l_pdf_w = dist_hit.pdf_dir;
+                    if (light_meta.has_background) {
+                      $if(!dist_hit.valid & !suppress_env) {
+                        has_y_em = true;
                         env_L = bidir::bidir_eval_env_radiance(scene, light_meta, sw_ray_d);
                         l_pdf_w = (light_meta.has_env_in_dist != 0u)
                                       ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
                                       : 0.0f;
-                      }
-                    };
+                      };
+                    }
                     emit_em_replay_delta(has_y_em, env_L, l_pdf_w,
                                          Bool{false}, kInfDist, -sw_ray_d);
                     flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);

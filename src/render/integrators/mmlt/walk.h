@@ -220,6 +220,7 @@ struct Walk {
       const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
       Float distance = select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u);
       Bool handled = false;
+      Var<BidirDistantLightHit> dist_hit{};
       if (is_cam) {
         const auto al_hit = bidir_intersect_analytic_area_light(scene, light_meta, params, ray_o, ray_d, tri_t);
         $if(al_hit.valid) {
@@ -229,22 +230,35 @@ struct Walk {
           distance = al_hit.t;
           handled = true;
         };
+        $if(!handled & (hit.hit == 0u)) {
+          dist_hit = bidir_intersect_distant_light(
+              scene, light_meta, params, ray_o, ray_d, SurfaceHistory{ws.history});
+        };
       }
 
       BidirSurfaceContext surf_ctx{scene, params, proj};
       const Bool allow_env =
           Bool{is_cam && light_meta.has_background} &
           ((params.transparent_background == 0u) | !SurfaceHistory{ws.history}.transparent_background());
-      $if(handled | (hit.hit != 0u) | allow_env) {
+      $if(handled | (hit.hit != 0u) | dist_hit.valid | allow_env) {
         edge.complete(StridedVertices{verts, lane, num_lanes}, {scene, surf_ctx, params}, distance);
       };
       $if(!handled) {
         $if(hit.hit == 0u) {
-          if (is_cam && light_meta.has_background) {
-            $if((params.transparent_background == 0u) | !SurfaceHistory{ws.history}.transparent_background()) {
-              const auto venv = edge.environment(scene, light_meta);
-              verts.write(cur_idx * num_lanes + lane, venv);
+          if (is_cam) {
+            $if(dist_hit.valid) {
+              const auto vd = edge.distant_light(light_meta, dist_hit);
+              verts.write(cur_idx * num_lanes + lane, vd);
               counts.write(lane, cur_idx + 1u);
+            }
+            $else {
+              if (light_meta.has_background) {
+                $if((params.transparent_background == 0u) | !SurfaceHistory{ws.history}.transparent_background()) {
+                  const auto venv = edge.environment(scene, light_meta);
+                  verts.write(cur_idx * num_lanes + lane, venv);
+                  counts.write(lane, cur_idx + 1u);
+                };
+              }
             };
           }
         }

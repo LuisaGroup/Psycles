@@ -162,6 +162,15 @@ struct RadianceWalk {
         active = false;
       }
       $elif(miss) {
+        const auto dist_hit = bidir::bidir_intersect_distant_light(
+            scene, lights, params, ray_o, ray_d, history);
+        $if(dist_hit.valid) {
+          Float weight = 1.0f;
+          $if(!prev_delta & (bounce > 0u) & (dist_hit.pdf_dir > 0.0f)) {
+            weight = nrc_mis_weight(prev_pdf, dist_hit.pdf_dir);
+          };
+          radiance += sanitize_radiance(beta * dist_hit.Le * weight);
+        };
         if (background_alpha) {
           $if((params.transparent_background != 0u) & history.transparent_background()) {
             *background_alpha += bidir::average_transparency(beta);

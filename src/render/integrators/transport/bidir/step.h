@@ -66,6 +66,26 @@ struct SubpathEdge {
     return v;
   }
 
+  [[nodiscard]] Var<BidirVertexGpu> distant_light(
+      const BidirLightMeta &meta, const Var<BidirDistantLightHit> &hit) const noexcept {
+    Var<BidirVertexGpu> v{};
+    v.p = origin + direction * (meta.scene_radius * 2.0f);
+    v.ng = -direction;
+    v.ns = -direction;
+    v.emission = hit.Le;
+    v.wo = -direction;
+    v.beta = beta;
+    v.incident_history = previous.scattered_history;
+    v.pdf_fwd = pdf;
+    v.pdf_rev = 0.0f;
+    v.spec_eta = 1.0f;
+    v.inst_id = kInvalidId;
+    v.prim_id = kAnalyticLightTag | hit.light_idx;
+    v.light_dist_idx = hit.shader_id;
+    v.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+    return v;
+  }
+
   [[nodiscard]] Var<BidirVertexGpu> environment(const std::shared_ptr<SceneData> &scene,
                                                 const BidirLightMeta &meta) const noexcept {
     Var<BidirVertexGpu> v{};

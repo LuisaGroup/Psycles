@@ -157,6 +157,15 @@ inline Float3 veach_trace_direct_sample(
           L += sanitize_radiance(next_beta * al_hit1.Le * mis_w);
         }
         $elif(!!hit1->miss()) {
+          const auto dist_hit1 = bidir_intersect_distant_light(
+              scene, light_meta, params, next_o, next_d, bounce_history);
+          $if(dist_hit1.valid) {
+            Float mis_w = 1.0f;
+            $if(!next_is_delta & (dist_hit1.pdf_dir > 0.0f)) {
+              mis_w = next_pdf / max(next_pdf + dist_hit1.pdf_dir, 1.0e-12f);
+            };
+            L += sanitize_radiance(next_beta * dist_hit1.Le * mis_w);
+          };
           if (light_meta.has_background) {
             $if(opaque_bg | !bounce_history.transparent_background()) {
               const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, next_d);

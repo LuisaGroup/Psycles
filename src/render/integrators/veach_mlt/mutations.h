@@ -379,7 +379,21 @@ inline void veach_retrace_camera_chain(
           done = true;
         }
         $elif(!!hit->miss()) {
-          $if((vi_idx == 0) & (target_idx == 0u) & Bool{light_meta.has_background}) {
+          const auto dist_hit = bidir_intersect_distant_light(
+              scene, light_meta, params, ray_o, ray_d, cam_hist);
+          $if((vi_idx == 0) & (target_idx == 0u) & dist_hit.valid) {
+            Var<VeachVertexGpu> vdist{};
+            vdist.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
+            vdist.ng = -ray_d;
+            vdist.ns = -ray_d;
+            vdist.inst_id = kInvalidId;
+            vdist.prim_id = kAnalyticLightTag | dist_hit.light_idx;
+            vdist.light_dist_idx = dist_hit.shader_id;
+            vdist.spec_eta = 1.0f;
+            vdist.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+            prop_verts.write(prop_base + 0u, vdist);
+          }
+          $elif((vi_idx == 0) & (target_idx == 0u) & Bool{light_meta.has_background}) {
             Var<VeachVertexGpu> venv{};
             venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
             venv.ng = -ray_d;
@@ -960,7 +974,21 @@ inline Float veach_mutate_multichain(
             done = true;
           }
           $elif(!!hit->miss()) {
-            $if((vi_idx == 0) & (b == 0) & Bool{light_meta.has_background}) {
+            const auto dist_hit = bidir_intersect_distant_light(
+                scene, light_meta, params, ray_o, ray_d, cam_hist);
+            $if((vi_idx == 0) & (b == 0) & dist_hit.valid) {
+              Var<VeachVertexGpu> vdist{};
+              vdist.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
+              vdist.ng = -ray_d;
+              vdist.ns = -ray_d;
+              vdist.inst_id = kInvalidId;
+              vdist.prim_id = kAnalyticLightTag | dist_hit.light_idx;
+              vdist.light_dist_idx = dist_hit.shader_id;
+              vdist.spec_eta = 1.0f;
+              vdist.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+              prop_verts.write(prop_base + 0u, vdist);
+            }
+            $elif((vi_idx == 0) & (b == 0) & Bool{light_meta.has_background}) {
               Var<VeachVertexGpu> venv{};
               venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
               venv.ng = -ray_d;

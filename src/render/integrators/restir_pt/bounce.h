@@ -190,8 +190,15 @@ struct IndirectBounce {
       $if((params.transparent_background != 0u) & prev_trans_bg) {
         pass_transparency.write(
             pix, pass_transparency.read(pix) + average_transparency(ws.beta_skip_prim.xyz()));
+      };
+      const auto dist_hit = bidir_intersect_distant_light(
+          scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), cur_hist);
+      $if(dist_hit.valid) {
+        handle_em_hit(dist_hit.Le, dist_hit.pdf_dir, ws.ray_o_pdf.xyz(),
+                      -ws.ray_d_skip_inst.xyz(), kInfDist,
+                      kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f);
       }
-      $else {
+      $elif((params.transparent_background == 0u) | !prev_trans_bg) {
         if (light_meta.has_background) {
           const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ws.ray_d_skip_inst.xyz());
           const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)

@@ -32,7 +32,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1443,6 +1445,271 @@ void test_direct_lighting_xyz3_residency_replay(Device &device, bool is_cpu) {
   assert_strict_match(albedo_ref, albedo_tight, "albedo_xyz3_parity");
 }
 
+void test_finite_angle_distant_light_mis(Device &device, bool) {
+  std::cout << "[Test 7] Finite-angle distant light cone sampling & forward MIS (7 custom integrators)...\n";
+  auto make_sun_scene = [](float sun_angle, bool use_mis) {
+    c::SceneSnapshot s;
+    s.world_sampling = c::WorldSampling::none;
+    s.materials.emplace(
+        c::MaterialId{1u},
+        c::MaterialDesc{.name = "MatteReceiver",
+                        .shader = make_solid_diffuse_shader({0.70f, 0.70f, 0.70f}),
+                        .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
+    s.materials.emplace(
+        c::MaterialId{2u},
+        c::MaterialDesc{.name = "DarkOccluder",
+                        .shader = make_solid_diffuse_shader({0.04f, 0.04f, 0.04f}),
+                        .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
+    {
+      c::ShaderGraph glossy;
+      const auto gnode = glossy.add_node(nc::glossy_bsdf, "G");
+      require(glossy.set_input(gnode, "Color", c::SocketValue::color({0.80f, 0.80f, 0.80f})) &&
+                  glossy.set_input(gnode, "Roughness", c::SocketValue::floating(0.12f)),
+              "glossy_sun_mat");
+      glossy.set_root(c::ShaderDomain::surface, c::OutputRef{gnode, "Closure"});
+      s.materials.emplace(
+          c::MaterialId{3u},
+          c::MaterialDesc{.name = "GlossyReceiver",
+                          .shader = std::move(glossy),
+                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
+    }
+    {
+      c::ShaderGraph dim_em;
+      const auto enode = dim_em.add_node(nc::emission, "DimEm");
+      require(dim_em.set_input(enode, "Color", c::SocketValue::color({1.0e-4f, 1.0e-4f, 1.0e-4f})) &&
+                  dim_em.set_input(enode, "Strength", c::SocketValue::floating(1.0f)),
+              "dim_em_mat");
+      dim_em.set_root(c::ShaderDomain::surface, c::OutputRef{enode, "Closure"});
+      s.materials.emplace(
+          c::MaterialId{4u},
+          c::MaterialDesc{.name = "DimHiddenEmitter",
+                          .shader = std::move(dim_em),
+                          .source_metadata = c::MaterialSourceMetadata{.shader_index = 3u}});
+    }
+
+    std::uint32_t obj_idx = 0u;
+    auto add_geo = [&](c::GeometryId gid, c::InstanceId iid, c::TriangleMeshDesc mesh,
+                       std::uint8_t vis = c::all_ray_visibility) {
+      s.geometries.emplace(gid, std::move(mesh));
+      s.instances.emplace(
+          iid,
+          c::InstanceDesc{.geometry = gid,
+                          .visibility_mask = vis,
+                          .source_metadata = c::InstanceSourceMetadata{.object_index = obj_idx++}});
+    };
+
+    // Diffuse receiver strip on the left + elevated occluder bar + glossy strip on the right.
+    add_geo(c::GeometryId{1u}, c::InstanceId{1u},
+            make_uv_grid_mesh(-0.76f, 0.0f, 0.0f, 0.68f, 1.40f, 4u, 4u, c::MaterialId{1u}));
+    add_geo(c::GeometryId{2u}, c::InstanceId{2u},
+            make_uv_grid_mesh(-0.76f, 0.25f, 2.20f, 0.48f, 0.16f, 2u, 2u, c::MaterialId{2u}));
+    add_geo(c::GeometryId{3u}, c::InstanceId{3u},
+            make_uv_grid_mesh(0.76f, 0.0f, 0.0f, 0.68f, 1.40f, 4u, 4u, c::MaterialId{3u}));
+    // 2 hidden dim quads (4 emissive triangles) below opaque floor to exercise selection PDF dilution.
+    add_geo(c::GeometryId{4u}, c::InstanceId{4u},
+            make_uv_grid_mesh(0.0f, 0.0f, -1.50f, 0.40f, 0.40f, 2u, 1u,
+                              c::MaterialId{4u}, 0.0f, true),
+            c::all_ray_visibility & ~c::visibility_bit(c::RayVisibility::camera));
+
+    // Sun axis_z = (0.0, 0.24, 0.970772888) (unit length, tilted slightly toward +Y/+Z).
+    psycles::Mat4f sun_tfm;
+    sun_tfm.elements[0] = 1.0f;
+    sun_tfm.elements[1] = 0.0f;
+    sun_tfm.elements[2] = 0.0f;
+    sun_tfm.elements[4] = 0.0f;
+    sun_tfm.elements[5] = 0.970772888f;
+    sun_tfm.elements[6] = -0.24f;
+    sun_tfm.elements[8] = 0.0f;
+    sun_tfm.elements[9] = 0.24f;
+    sun_tfm.elements[10] = 0.970772888f;
+    s.lights.emplace(
+        c::LightId{1u},
+        c::LightDesc{.name = "SoftSun",
+                     .type = c::LightType::distant,
+                     .transform = sun_tfm,
+                     .color = {1.0f, 0.95f, 0.88f},
+                     .power = 6.0f,
+                     .angle = sun_angle,
+                     .normalize = true,
+                     .use_mis = use_mis,
+                     .cast_shadow = true,
+                     .visibility_mask = c::all_ray_visibility &
+                                        ~c::visibility_bit(c::RayVisibility::camera)});
+
+    psycles::Mat4f cam_tfm;
+    cam_tfm.elements[14] = 5.0f;
+    s.cameras.emplace(
+        c::CameraId{1u},
+        c::CameraDesc{.projection = c::CameraProjection::orthographic,
+                      .transform = cam_tfm,
+                      .orthographic_scale = 3.6f});
+    s.active_camera = c::CameraId{1u};
+    return s;
+  };
+
+  const b::EngineConfig opts{
+      .next_event_estimation = true,
+      .scheduler = b::PathScheduler::wavefront_staged,
+      .wavefront_frame_capacity = 2048u};
+  auto render = [&](const c::SceneSnapshot &sc, std::string_view plugin,
+                    std::uint32_t spp, bool use_nrc = false,
+                    std::optional<std::uint32_t> gdpt_recon_mode = std::nullopt,
+                    std::optional<std::uint32_t> nrc_mode_override = std::nullopt) -> RenderedPixels {
+    auto s = make_render_settings(plugin, 3u, use_nrc, true, 2u, 1u);
+    s.integrator.integrator_config.mlt_bootstrap_samples = 512u;
+    s.integrator.integrator_config.mlt_num_chains = 64u;
+    if (gdpt_recon_mode.has_value()) {
+      s.integrator.integrator_config.gdpt_reconstruct_mode = *gdpt_recon_mode;
+    }
+    if (nrc_mode_override.has_value()) {
+      auto &ncfg = s.integrator.integrator_config;
+      ncfg.nrc_mode = *nrc_mode_override;
+      ncfg.nrc_train_batch_size = 512u;
+      ncfg.nrc_warmup_steps = 4u;
+      ncfg.nrc_train_steps_per_pass = 2u;
+      ncfg.nrc_hash_table_log2 = 12u;
+    }
+    s.integrator.nee_ris_candidates = 1u;
+    b::Engine eng{Device{device.impl_shared()}, opts};
+    const auto comp = eng.compile_scene(sc, s);
+    require(comp.ok(), std::string{plugin} + " sun test compile_scene failed");
+    auto sess = eng.create_session(*comp.scene, s);
+    require(sess != nullptr, std::string{plugin} + " sun test create_session failed");
+    psycles::io::MemoryOutputSink sink;
+    require(sess->render_samples({.first = 0u, .count = spp, .offset = 0u, .total = spp}, sink),
+            std::string{plugin} + " sun test render_samples failed");
+    return audit_sink_and_extract(sink, spp, std::string{"sun_"} + std::string{plugin}, false);
+  };
+
+  const auto soft_scene = make_sun_scene(0.14f, true);
+  const auto hard_scene = make_sun_scene(0.0f, false);
+
+  auto count_penumbra_pixels = [](const RenderedPixels &px) -> std::uint32_t {
+    auto lum_at = [&](std::uint32_t x, std::uint32_t y) -> double {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 32u + x) * 4u;
+      return 0.2126 * px.rgba[idx + 0u] + 0.7152 * px.rgba[idx + 1u] + 0.0722 * px.rgba[idx + 2u];
+    };
+    double lit_sum = 0.0;
+    std::uint32_t lit_cnt = 0u;
+    for (std::uint32_t y = 4u; y <= 8u; ++y) {
+      for (std::uint32_t x = 5u; x <= 12u; ++x) {
+        lit_sum += lum_at(x, y);
+        ++lit_cnt;
+      }
+    }
+    const double lit_lum = lit_sum / static_cast<double>(lit_cnt);
+    std::uint32_t penumbra = 0u;
+    for (std::uint32_t y = 9u; y <= 24u; ++y) {
+      for (std::uint32_t x = 5u; x <= 12u; ++x) {
+        const double l = lum_at(x, y);
+        if (l > 0.12 * lit_lum && l < 0.88 * lit_lum) {
+          ++penumbra;
+        }
+      }
+    }
+    return penumbra;
+  };
+
+  const auto bdpt_soft = render(soft_scene, "bdpt", 16u);
+  const auto bdpt_hard = render(hard_scene, "bdpt", 16u);
+  const std::uint32_t soft_pen = count_penumbra_pixels(bdpt_soft);
+  const std::uint32_t hard_pen = count_penumbra_pixels(bdpt_hard);
+  std::cout << "  [sun penumbra] bdpt_soft=" << soft_pen << " bdpt_hard=" << hard_pen << '\n';
+  require(soft_pen > hard_pen,
+          "finite-angle distant light did not produce a broader soft penumbra than angle=0 (soft=" +
+              std::to_string(soft_pen) + ", hard=" + std::to_string(hard_pen) + ")");
+
+  struct SunStats {
+    double signed_mean_lum{};
+    double min_lum{};
+    double max_lum{};
+    double sky_max{};
+    double sky_alpha_max{};
+  };
+  const auto path_ref = render(soft_scene, "path", 64u);
+  auto stats_of = [](const RenderedPixels &px, std::string_view tag,
+                     bool allow_poisson_ringing) -> SunStats {
+    SunStats st{};
+    st.min_lum = std::numeric_limits<double>::infinity();
+    st.max_lum = -std::numeric_limits<double>::infinity();
+    double lum_sum = 0.0;
+    for (std::uint32_t y = 0u; y < 32u; ++y) {
+      for (std::uint32_t x = 0u; x < 32u; ++x) {
+        const std::size_t idx = (static_cast<std::size_t>(y) * 32u + x) * 4u;
+        const float r = px.rgba[idx + 0u];
+        const float g = px.rgba[idx + 1u];
+        const float bl = px.rgba[idx + 2u];
+        const float a = px.rgba[idx + 3u];
+        const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+        lum_sum += lum;
+        st.min_lum = std::min(st.min_lum, lum);
+        st.max_lum = std::max(st.max_lum, lum);
+        if (x == 0u || x == 31u) {
+          st.sky_max = std::max(
+              st.sky_max, static_cast<double>(std::max({std::abs(r), std::abs(g), std::abs(bl)})));
+          st.sky_alpha_max = std::max(st.sky_alpha_max, static_cast<double>(std::abs(a)));
+        }
+      }
+    }
+    st.signed_mean_lum = lum_sum / (32.0 * 32.0);
+    const double min_floor = allow_poisson_ringing ? -0.25 : -1.0e-5;
+    require(st.min_lum >= min_floor,
+            std::string{tag} + ": sun test negative luminance at pixel (min_lum=" +
+                std::to_string(st.min_lum) + ")");
+    require(st.sky_max <= 1.0e-6,
+            std::string{tag} + ": camera ray must not draw distant sun onto open sky (sky_max=" +
+                std::to_string(st.sky_max) + ")");
+    require(st.sky_alpha_max <= 1.0e-5,
+            std::string{tag} + ": open sky alpha must stay transparent (sky_alpha_max=" +
+                std::to_string(st.sky_alpha_max) + ")");
+    return st;
+  };
+  const auto path_stats = stats_of(path_ref, "path", false);
+  std::cout << "  [sun ref path 64spp] signed_mean_lum=" << path_stats.signed_mean_lum
+            << " min_lum=" << path_stats.min_lum
+            << " max_lum=" << path_stats.max_lum
+            << " sky_max=" << path_stats.sky_max
+            << " sky_alpha_max=" << path_stats.sky_alpha_max << '\n';
+
+  struct SunCase {
+    std::string_view plugin;
+    std::string_view tag;
+    std::optional<std::uint32_t> gdpt_recon_mode;
+    std::optional<std::uint32_t> nrc_mode;
+    bool allow_poisson_ringing;
+  };
+  const std::array<SunCase, 9> sun_cases{{
+      {"bdpt", "bdpt", std::nullopt, std::nullopt, false},
+      {"pssmlt", "pssmlt", std::nullopt, std::nullopt, false},
+      {"mmlt", "mmlt", std::nullopt, std::nullopt, false},
+      {"veach_mlt", "veach_mlt", std::nullopt, std::nullopt, false},
+      {"gdpt", "gdpt_primal", 2u, std::nullopt, false},
+      {"gdpt", "gdpt", std::nullopt, std::nullopt, true},
+      {"restir_pt", "restir_pt", std::nullopt, std::nullopt, false},
+      {"nrc", "nrc_path_only", std::nullopt, 2u, false},
+      {"nrc", "nrc", std::nullopt, 0u, false},
+  }};
+  for (const auto &sc : sun_cases) {
+    const auto px =
+        (sc.plugin == "bdpt")
+            ? bdpt_soft
+            : render(soft_scene, sc.plugin, 16u, false, sc.gdpt_recon_mode, sc.nrc_mode);
+    const auto st = stats_of(px, sc.tag, sc.allow_poisson_ringing);
+    const double lum_ratio = st.signed_mean_lum / path_stats.signed_mean_lum;
+    std::cout << "  [sun " << sc.tag << " 16spp] signed_mean_lum=" << st.signed_mean_lum
+              << " ratio=" << lum_ratio << " min_lum=" << st.min_lum
+              << " max_lum=" << st.max_lum << " sky_max=" << st.sky_max
+              << " sky_alpha_max=" << st.sky_alpha_max << '\n';
+    require(lum_ratio >= 0.65 && lum_ratio <= 1.35,
+            std::string{sc.tag} + ": finite-angle sun energy ratio out of range (" +
+                std::to_string(lum_ratio) + ")");
+    require(st.max_lum <= 3.5 * path_stats.max_lum,
+            std::string{sc.tag} + ": extreme glossy sun firefly detected (max_lum=" +
+                std::to_string(st.max_lum) + " vs path_max=" +
+                std::to_string(path_stats.max_lum) + ")");
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -1459,6 +1726,7 @@ int main(int argc, char **argv) try {
   test_cross_batch_reuse_and_ooc_trim(device, is_cpu);
   test_recoverable_non_replay_guard(device, is_cpu);
   test_direct_lighting_xyz3_residency_replay(device, is_cpu);
+  test_finite_angle_distant_light_mis(device, is_cpu);
   std::cout << "ALL CUSTOM INTEGRATOR RESIDENCY REPLAY TESTS PASSED on " << backend << '\n';
   return EXIT_SUCCESS;
 } catch (const std::exception &e) {

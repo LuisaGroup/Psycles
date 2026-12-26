@@ -131,6 +131,15 @@ struct Walk {
       hit_light(beta * al_hit.Le * mis_w);
     }
     $elif(hit.hit == 0u) {
+      const auto dist_hit = bidir_intersect_distant_light(
+          scene, light_meta, params, ray_o, ray_d, history);
+      $if(dist_hit.valid) {
+        Float mis_w = 1.0f;
+        $if(!spec_bounce & (dist_hit.pdf_dir > 0.0f)) {
+          mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + dist_hit.pdf_dir, 1.0e-12f);
+        };
+        hit_light(beta * dist_hit.Le * mis_w);
+      };
       if (light_meta.has_background) {
         $if((params.transparent_background == 0u) | !history.transparent_background()) {
           const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);

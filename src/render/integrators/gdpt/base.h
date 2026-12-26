@@ -163,8 +163,15 @@ inline void step_base(
   $elif(hit.hit == 0u) {
     $if((params.transparent_background != 0u) & prev_trans_bg) {
       accum_transparency.atomic(ws.pixel_idx).fetch_add(average_transparency(beta));
+    };
+    const auto dist_hit = bidir_intersect_distant_light(
+        scene, light_meta, params, ray_o, ray_d, cur_history);
+    $if(dist_hit.valid) {
+      handle_emission_hit(dist_hit.Le, dist_hit.pdf_dir, ray_o, -ray_d, kInfDist,
+                          kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
+                          0.0f);
     }
-    $else {
+    $elif((params.transparent_background == 0u) | !prev_trans_bg) {
       if (light_meta.has_background) {
         const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);
         const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)

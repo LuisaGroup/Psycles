@@ -60,13 +60,17 @@ struct SubpathRecorder {
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
         const auto al_hit = bidir_intersect_analytic_area_light(
             scene, light_meta, params, ray_o, ray_d, tri_t);
+        Var<BidirDistantLightHit> dist_hit{};
+        $if(!al_hit.valid & !!hit->miss()) {
+          dist_hit = bidir_intersect_distant_light(scene, light_meta, params, ray_o, ray_d, history);
+        };
         Var<BidirVertexGpu> prev = cam_verts[cur_idx - 1u];
         const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
             cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
 
         const Float distance = select(select(light_meta.scene_radius * 2.0f, tri_t, !hit->miss()),
                                       al_hit.t, al_hit.valid);
-        $if(al_hit.valid | !hit->miss()) {
+        $if(al_hit.valid | !hit->miss() | dist_hit.valid) {
           edge.complete(cam_verts, {scene, surf_ctx, params}, distance);
         }
         $elif(Bool{light_meta.has_background} &
@@ -84,8 +88,13 @@ struct SubpathRecorder {
             if (out_transparency != nullptr) {
               *out_transparency += average_transparency(beta);
             }
+          };
+          $if(dist_hit.valid) {
+            const auto vd = edge.distant_light(light_meta, dist_hit);
+            cam_verts.write(cur_idx, vd);
+            cam_cnt = cur_idx + 1u;
           }
-          $else {
+          $elif((params.transparent_background == 0u) | !history.transparent_background()) {
             if (light_meta.has_background) {
               const auto venv = edge.environment(scene, light_meta);
               cam_verts.write(cur_idx, venv);
