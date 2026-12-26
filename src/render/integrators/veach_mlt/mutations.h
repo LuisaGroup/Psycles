@@ -495,6 +495,7 @@ inline Float veach_mutate_lens(
         Float3 Q_x = make_float3(0.0f);
         UInt pass = 0u;
         $while(pass < 2u) {
+          maybe_suspend(cuts, path_transition::veach_lens_eval);
           Bool q_ok = false;
           const UInt q_base = select(cur_base, prop_base, pass == 0u);
           const Float3 q_val = veach_eval_lens_Q(
@@ -629,6 +630,7 @@ inline Float veach_mutate_caustic(
           Float3 Q_x = make_float3(0.0f);
           UInt pass = 0u;
           $while(pass < 2u) {
+            maybe_suspend(cuts, path_transition::veach_caustic_eval);
             Bool q_ok = false;
             const UInt q_base = select(cur_base, prop_base, pass == 0u);
             const Float3 q_val = veach_eval_caustic_Q(
@@ -972,6 +974,7 @@ inline Float veach_mutate_multichain(
               Float3 Q_x = make_float3(0.0f);
               UInt pass = 0u;
               $while(pass < 2u) {
+                maybe_suspend(cuts, path_transition::veach_multichain_eval);
                 Bool q_ok = false;
                 const UInt q_base = select(cur_base, prop_base, pass == 0u);
                 const Float3 q_val = veach_eval_multichain_Q(
@@ -1115,6 +1118,7 @@ inline Float veach_mutate_manifold(
 
           // 5. Symmetric Metropolis acceptance ratio with analytical Jacobian determinant
           $if(rev_ok) {
+            maybe_suspend(cuts, path_transition::veach_manifold_unchanged);
             Float3 S_unch = make_float3(1.0f);
             $if(c > 0) {
               S_unch = veach_eval_unchanged_spectrum(scene, surf_ctx, light_meta, params, cam,
@@ -1126,11 +1130,12 @@ inline Float veach_mutate_manifold(
               Float3 Q_x = make_float3(0.0f);
               UInt pass = 0u;
               $while(pass < 2u) {
+                maybe_suspend(cuts, path_transition::veach_manifold_eval);
                 Bool q_ok = false;
                 const UInt q_base = select(cur_base, prop_base, pass == 0u);
                 const Float3 q_val = mf_eval_Q(
                     scene, surf_ctx, light_meta, params, cam,
-                    prop_verts, q_base, work_buf, work_base, len, uc, ub, q_ok);
+                    prop_verts, q_base, work_buf, work_base, len, uc, ub, q_ok, cuts);
                 $if(pass == 0u) {
                   Q_y = q_val;
                   qy_ok = q_ok;

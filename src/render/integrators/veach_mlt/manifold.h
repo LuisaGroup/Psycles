@@ -497,7 +497,8 @@ inline void mf_walk(
     UInt len,
     UInt c,
     UInt b,
-    Bool &out_ok) noexcept {
+    Bool &out_ok,
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   out_ok = false;
   Float3 Q = make_float3(1.0f);
   const UInt m_spec = b - c - 1u;
@@ -573,6 +574,7 @@ inline void mf_walk(
       };
 
       // Analytical manifold Jacobian dw_{b->b-1} / dA_c (includes cos_0!).
+      maybe_suspend(cuts, path_transition::veach_manifold_jacobian);
       $if(chain_ok) {
         UInt zi = 0u;
         $while(zi <= m_spec + 1u) {
