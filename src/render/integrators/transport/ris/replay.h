@@ -229,6 +229,8 @@ inline void restir_compile_shift_kernels(
                         }
                         $else {
                           // Visible non-Lambertian x2 -> store top-down in rc_vis_items (zero overlap with 0..vis_cnt)!
+                          // meta.x holds reconnection vis_mask; eval_x2_svm_k reads 30-bit src_pix via meta.w
+                          // and fetches x2 rc_ng_inst.w / rc_wo_prim.w directly from gi_geom_src[src_pix].
                           const UInt qslot = counters.atomic(1u).fetch_add(1u);
                           $if(qslot < vis_cap) {
                             const UInt vidx = vis_cap - 1u - qslot;
@@ -237,7 +239,9 @@ inline void restir_compile_shift_kernels(
                             vi.dir_skip_inst0 = make_float4(rd, 0.0f);
                             vi.A_val_skip_prim0 = make_float4(A_val, 0.0f);
                             vi.meta = make_uint4(
-                                0u, 0u, slot_base + ki,
+                                restir_lambert_reconnection_visibility(
+                                    as<luisa::uint>(sgi_g.bary_flags_seed.z)),
+                                0u, slot_base + ki,
                                 restir_vis_pack_src_mode(nbr, kVisModeGiX2Svm));
                             rc_vis_items.write(vidx, vi);
                             x2_svm_queue.write(qslot, vidx);
@@ -286,13 +290,16 @@ inline void restir_compile_shift_kernels(
         $if(it.origin_tmax.w > 0.0f) {
           const UInt rc_flags = select(
               as<luisa::uint>(src_gi.bary_flags_seed.z), src_di.flags_pad.x, is_di);
-          const UInt item_vis = restir_vis_mask(it.meta.w);
+          const UInt skip_inst1 = select(
+              as<luisa::uint>(src_gi.rc_ng_inst.w),
+              as<luisa::uint>(src_di.rc_ng_inst.w),
+              is_di);
           const UInt seg_vis = select(
-              item_vis, restir_reconnection_visibility(rc_flags), item_vis == 0u);
+              it.meta.x, restir_reconnection_visibility(rc_flags), it.meta.x == 0u);
           const auto ray = make_ray(it.origin_tmax.xyz(), it.dir_skip_inst0.xyz(), 0.0f, it.origin_tmax.w);
           vis = restir_traverse_any_visible(
               scene, ray, as<luisa::uint>(it.dir_skip_inst0.w),
-              as<luisa::uint>(it.A_val_skip_prim0.w), it.meta.x, it.meta.y,
+              as<luisa::uint>(it.A_val_skip_prim0.w), skip_inst1, it.meta.y,
               seg_vis);
         };
         $if(vis) {

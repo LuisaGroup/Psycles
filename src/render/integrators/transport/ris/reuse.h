@@ -161,10 +161,10 @@ inline void restir_compile_reuse_kernels(
           vi.dir_skip_inst0 = make_float4(rd, as<float>(y_inst));
           vi.A_val_skip_prim0 = make_float4(A_val, as<float>(y_prim));
           const UInt di_vis = restir_lobe_reconnection_visibility(sdi.flags_pad.x, vis_r);
-          vi.meta = make_uint4(as<luisa::uint>(sdi.rc_ng_inst.w),
+          vi.meta = make_uint4(di_vis,
                                as<luisa::uint>(sdi.L_tail_prim.w),
                                dst_slot,
-                               restir_vis_pack_src_mode(src_pix, kVisModeDiDirect, di_vis));
+                               restir_vis_pack_src_mode(src_pix, kVisModeDiDirect));
           rc_vis_items.write(vslot, vi);
         };
       };
@@ -198,10 +198,10 @@ inline void restir_compile_reuse_kernels(
                                          (rc_type == kRcDirectSurface) & !is_lamb_x2);
             const UInt gi_vis = restir_lobe_reconnection_visibility(
                 as<luisa::uint>(sgi.bary_flags_seed.z), vis_r);
-            vi.meta = make_uint4(as<luisa::uint>(sgi.rc_ng_inst.w),
+            vi.meta = make_uint4(gi_vis,
                                  as<luisa::uint>(sgi.rc_wo_prim.w),
                                  dst_slot,
-                                 restir_vis_pack_src_mode(src_pix, vis_mode, gi_vis));
+                                 restir_vis_pack_src_mode(src_pix, vis_mode));
             rc_vis_items.write(vslot, vi);
           };
         };

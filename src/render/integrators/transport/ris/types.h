@@ -130,14 +130,16 @@ struct RestirDeepNeePayloadGpu {
 };
 static_assert(sizeof(RestirDeepNeePayloadGpu) == 48u);
 
-// Packed 64-byte visibility queue item (ONLY used for non-Lambertian spatial shifts & x2_svm!).
-// meta.w packs (src_pix in bits 0..29, needs_x2_svm mode 0..3 in bits 30..31);
-// src_pix is a pixel index (< width * height << 2^30 for any realistic render).
+// Packed 64-byte visibility queue item (used for temporal shifts, non-Lambertian spatial shifts, and x2_svm).
+// meta = (vis_mask, skip_prim1, dst_slot, packed src_pix|mode); trace_rc_vis_k recovers skip_inst1
+// from already-loaded src_di/src_gi.rc_ng_inst.w based on is_di (and eval_x2_svm_k reads src_pix & dst_slot).
+// meta.w packs (src_pix in bits 0..29 up to 0x3fffffff, needs_x2_svm mode 0..3 in bits 30..31);
+// src_pix spans 1,073,741,823 pixels without 24-bit truncation.
 struct RestirRcVisItemGpu {
   luisa::float4 origin_tmax{};      // (origin.xyz, t_max)
   luisa::float4 dir_skip_inst0{};   // (dir.xyz, as<float>(skip_inst0))
   luisa::float4 A_val_skip_prim0{}; // (A_val.xyz, as<float>(skip_prim0))
-  luisa::uint4 meta{};              // (skip_inst1, skip_prim1, dst_slot, packed src_pix|mode)
+  luisa::uint4 meta{};              // (vis_mask, skip_prim1, dst_slot, packed src_pix|mode)
 };
 static_assert(sizeof(RestirRcVisItemGpu) == 64u);
 
@@ -204,16 +206,14 @@ namespace psycles::render::detail::ris {
   return (rc_type & 0xfu) | ((rc_bounce & 0xfu) << 4u) | ((target_bounce & 0xfu) << 8u);
 }
 
-// RestirRcVisItemGpu meta.w packing: bits 0..23 = src_pix, bits 24..29 = vis_mask, bits 30..31 = mode.
-[[nodiscard]] inline UInt restir_vis_pack_src_mode(
-    UInt src_pix, UInt mode, UInt vis_mask = 0u) noexcept {
-  return (src_pix & 0x00ffffffu) | ((vis_mask & 0x3fu) << 24u) | ((mode & 3u) << 30u);
+inline constexpr std::uint32_t kRestirVisMaxSrcPix = 0x3fffffffu;
+
+// RestirRcVisItemGpu meta.w packing: bits 0..29 = src_pix, bits 30..31 = needs_x2_svm mode.
+[[nodiscard]] inline UInt restir_vis_pack_src_mode(UInt src_pix, UInt mode) noexcept {
+  return (src_pix & kRestirVisMaxSrcPix) | ((mode & 3u) << 30u);
 }
 [[nodiscard]] inline UInt restir_vis_src_pix(UInt packed_src_mode) noexcept {
-  return packed_src_mode & 0x00ffffffu;
-}
-[[nodiscard]] inline UInt restir_vis_mask(UInt packed_src_mode) noexcept {
-  return (packed_src_mode >> 24u) & 0x3fu;
+  return packed_src_mode & kRestirVisMaxSrcPix;
 }
 [[nodiscard]] inline UInt restir_vis_mode(UInt packed_src_mode) noexcept {
   return packed_src_mode >> 30u;

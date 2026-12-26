@@ -34,6 +34,10 @@ inline constexpr std::uint32_t kRestirRoughScatterVisibility =
                 (rc_flags & kRcFlagIsNee) != 0u);
 }
 
+// Combined non-NEE reconnection visibility for a surface scatter.
+// Limitation: mixed diffuse+rough_glossy surfaces share a single reconnection ray and thus
+// conservatively OR their reflection bits (diffuse|glossy), whereas pure-class surfaces use
+// exact single-lobe visibility and reflective mixtures never include transmission.
 [[nodiscard]] inline UInt restir_lobe_reconnection_visibility(
     UInt rc_flags, UInt scatter_vis) noexcept {
   const UInt non_nee = select(

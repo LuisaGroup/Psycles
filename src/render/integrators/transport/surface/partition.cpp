@@ -236,9 +236,11 @@ void classify(
             const Float3 weighted_val = ev.value * cj.weight;
             f_cos += weighted_val;
             sum_pdf += ev.pdf * cj.sample_weight;
-            // Per Cycles to_contract_traversal_visibility (state.h), transmit clears diffuse|glossy;
-            // co-hemispherical folded mixtures (e.g. Diffuse+RoughGlossy) share one reconnection ray
-            // so their contributing lobe classes OR into vis_mask without pulling in transmission.
+            // Per Cycles to_contract_traversal_visibility (state.h), transmit clears diffuse|glossy.
+            // Limitation: evaluate_partition evaluates all rough closures toward wo over one shared
+            // reconnection ray, so co-hemispherical Mix(Diffuse,RoughGlossy) conservatively uses
+            // diffuse|glossy (occluders blocking either block the combined ray) rather than per-lobe rays,
+            // while reflection-only mixtures never pull in transmission.
             $if(!bidir::is_black(weighted_val)) {
               const UInt lbl = bsdf::bsdf_label(ctx.kg, pool, j, wo_n, mask);
               const Bool is_trans =
