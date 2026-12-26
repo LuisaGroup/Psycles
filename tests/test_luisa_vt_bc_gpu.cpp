@@ -12,6 +12,7 @@
 #include <luisa/runtime/buffer.h>
 #include <luisa/runtime/device.h>
 #include <luisa/runtime/image.h>
+#include <luisa/runtime/rhi/cuda_capabilities.h>
 #include <luisa/runtime/stream.h>
 
 #include <algorithm>
@@ -1023,7 +1024,23 @@ void test_bc_sampling_all_formats(Device &device, Stream &stream) {
     return out;
   };
 
-  auto decode_bc_u8_grid = [](VtTileFormat fmt, std::uint32_t W, std::uint32_t H,
+  // BC1/2/3 hardware can use 5/16 instead of 1/3 for the six-bit green
+  // lane. Identify that interpolation independently of the images under test.
+  constexpr std::uint8_t probe[8]{0xe0, 0x07, 0, 0, 0xe4, 0xe4, 0xe4, 0xe4};
+  const auto palette = hw_decode_image(device, stream, PixelStorage::BC1, 4u, 4u, probe);
+  const auto matches = [&](float g2, float g3) {
+    return std::abs(palette[2].y * 255.f - g2) <= 1.f &&
+           std::abs(palette[3].y * 255.f - g3) <= 1.f;
+  };
+  const bool fixed_green = matches(175.f, 80.f);
+  require(fixed_green || matches(170.f, 85.f), "unexpected BC green interpolation");
+  const auto green = [fixed_green](unsigned a, unsigned b, unsigned idx) {
+    if (idx < 2u) { return idx == 0u ? a : b; }
+    if (idx == 3u) { std::swap(a, b); }
+    return fixed_green ? (11u * a + 5u * b + 8u) / 16u : (2u * a + b + 1u) / 3u;
+  };
+
+  auto decode_bc_u8_grid = [&](VtTileFormat fmt, std::uint32_t W, std::uint32_t H,
                               const std::uint8_t *enc) {
     const std::uint32_t bpr = (W + 3u) / 4u;
     const std::uint32_t rows = (H + 3u) / 4u;
@@ -1042,6 +1059,18 @@ void test_bc_sampling_all_formats(Device &device, Stream &stream) {
           case VtTileFormat::bc5: vt_decode_bc5_block(sb, blk); break;
           case VtTileFormat::bc7: vt_decode_bc7_block(sb, blk); break;
           default: break;
+        }
+        if (fmt == VtTileFormat::bc1 || fmt == VtTileFormat::bc3) {
+          const auto *rgb = sb + (fmt == VtTileFormat::bc3 ? 8u : 0u);
+          const unsigned c0 = rgb[0] | (rgb[1] << 8u);
+          const unsigned c1 = rgb[2] | (rgb[3] << 8u);
+          if (fmt == VtTileFormat::bc3 || c0 > c1) {
+            const auto expand = [](unsigned c) { return ((c >> 3u) & 252u) | ((c >> 9u) & 3u); };
+            for (unsigned i = 0u; i < 16u; ++i) {
+              const auto idx = (rgb[4u + i / 4u] >> (2u * (i % 4u))) & 3u;
+              blk[4u * i + 1u] = static_cast<std::uint8_t>(green(expand(c0), expand(c1), idx));
+            }
+          }
         }
         for (std::uint32_t r = 0u; r < 4u; ++r) {
           const std::uint32_t py = by * 4u + r;
@@ -1114,6 +1143,14 @@ void test_bc_sampling_all_formats(Device &device, Stream &stream) {
   auto read_direct = [&](PixelStorage storage, std::uint32_t W, std::uint32_t H,
                          const void *enc) {
     auto tex = device.create_image<float>(storage, W, H);
+    if (device.query<CudaCapabilities>()) {
+      // CUDA BC arrays support texture fetches and copies but cannot be
+      // bound as surfaces. Check the direct readback before sampling.
+      std::vector<std::uint8_t> blocks(tex.view().size_bytes());
+      stream << tex.copy_from(enc) << tex.copy_to(blocks.data()) << synchronize();
+      require(std::memcmp(blocks.data(), enc, blocks.size()) == 0, "BC block readback changed bytes");
+      return hw_decode_image(device, stream, storage, W, H, blocks.data());
+    }
     auto out_buf = device.create_buffer<luisa::float4>(static_cast<std::size_t>(W) * H);
     auto k = device.compile<1>(
         [W, H](ImageVar<float> img, BufferVar<luisa::float4> dst) noexcept {
@@ -1214,7 +1251,7 @@ void test_bc_sampling_all_formats(Device &device, Stream &stream) {
             const std::uint8_t a4 = (blk[p >> 1u] >> ((p & 1u) * 4u)) & 0xfu;
             ref[static_cast<std::size_t>(py) * W + px] = luisa::make_float4(
                 static_cast<float>(interp(er0, er1)) / 255.0f,
-                static_cast<float>(interp(eg0, eg1)) / 255.0f,
+                static_cast<float>(green(eg0, eg1, idx)) / 255.0f,
                 static_cast<float>(interp(eb0, eb1)) / 255.0f,
                 static_cast<float>(a4) / 15.0f);
           }
