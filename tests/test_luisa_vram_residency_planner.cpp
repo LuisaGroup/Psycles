@@ -468,6 +468,31 @@ void test_global_vt_budget() {
   require(plan_vt_residency(d, 0, {}, ledger).budget == 256 * MiB,
           "Missing telemetry must not imply unbounded memory");
   require(plan_vt_residency({}, 0, {}, {}).budget == 0u, "No pages require no atlas");
+
+  // Per-pool simultaneous page floor must cover multi-tap shaders in one pool
+  // without inflating a separate 1-tap pool, even under an infeasible budget.
+  {
+    const std::array multi_tap_pools{
+        VtPoolDemand{64u, 16384u, 0u, 128u, 0u, 0u, 8u},
+        VtPoolDemand{64u, 65536u, 0u, 128u, 0u, 0u, 0u}};
+    const auto md = vt_residency_demand(multi_tap_pools, 1u, 0ull);
+    require(md.minimum == 8ull * 16384u + 65536u,
+            "Per-pool simultaneous_pages failed to raise minimum working set selectively");
+    const auto mp = vt_plan_pools({multi_tap_pools.begin(), multi_tap_pools.end()}, 16384u, 1u);
+    require(mp.slots == std::vector<std::uint32_t>{8u, 1u} && mp.resident_bytes == md.minimum,
+            "vt_plan_pools failed to protect per-pool simultaneous_pages under sampling floor");
+
+    const auto custom_wf = estimate_wavefront_bytes(WavefrontMemoryEstimateInput{
+        .enabled = true,
+        .frame_capacity = 1024u,
+        .known_coro_frame_bytes = 448ull,
+        .direct_light_and_shadow_queues = false,
+        .surface_sort_scratch = false});
+    require(custom_wf.frame_bytes == 512ull &&
+                custom_wf.steady_bytes == 1024ull * 512ull &&
+                custom_wf.transient_scratch_bytes == 0ull,
+            "Custom integrator wavefront estimator charged PathKernel queues or sort scratch");
+  }
 }
 
 void test_vt_budget_overrides() {

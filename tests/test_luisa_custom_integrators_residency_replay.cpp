@@ -1710,6 +1710,130 @@ void test_finite_angle_distant_light_mis(Device &device, bool) {
   }
 }
 
+void test_multi_texture_sampling_floor_no_livelock(Device &device, bool is_cpu) {
+  std::cout << "[Test 8] Multi-texture shader under 64 KiB VT sampling floor (no Coro livelock)...\n";
+  c::SceneSnapshot scene;
+  constexpr std::uint32_t kDim = 512u;
+  for (std::uint32_t i = 0u; i < 5u; ++i) {
+    scene.images.emplace(
+        c::ImageId{i + 1u},
+        make_vt_image("tex_" + std::to_string(i) + ".png", kDim, kDim, i));
+  }
+  c::ShaderGraph graph;
+  std::array<c::NodeId, 5u> tex{};
+  for (std::uint32_t i = 0u; i < 5u; ++i) {
+    tex[i] = vt_fix::add_uv_image_node(graph, c::ImageId{i + 1u});
+  }
+  const auto m01 = graph.add_node(nc::mix_color, "Mix01");
+  const auto m23 = graph.add_node(nc::mix_color, "Mix23");
+  const auto m0123 = graph.add_node(nc::mix_color, "Mix0123");
+  const auto mall = graph.add_node(nc::mix_color, "MixAll");
+  const auto diff = graph.add_node(nc::diffuse_bsdf, "Diff");
+  require(graph.set_input(m01, "Factor", c::SocketValue::floating(0.5f)) &&
+              graph.connect({tex[0], "Color"}, m01, "A") &&
+              graph.connect({tex[1], "Color"}, m01, "B") &&
+              graph.set_input(m23, "Factor", c::SocketValue::floating(0.5f)) &&
+              graph.connect({tex[2], "Color"}, m23, "A") &&
+              graph.connect({tex[3], "Color"}, m23, "B") &&
+              graph.set_input(m0123, "Factor", c::SocketValue::floating(0.5f)) &&
+              graph.connect({m01, "Color"}, m0123, "A") &&
+              graph.connect({m23, "Color"}, m0123, "B") &&
+              graph.set_input(mall, "Factor", c::SocketValue::floating(0.2f)) &&
+              graph.connect({m0123, "Color"}, mall, "A") &&
+              graph.connect({tex[4], "Color"}, mall, "B") &&
+              graph.connect({mall, "Color"}, diff, "Color") &&
+              graph.set_input(diff, "Roughness", c::SocketValue::floating(0.0f)),
+          "failed to build 5-texture shader graph");
+  graph.set_root(c::ShaderDomain::surface, c::OutputRef{diff, "Closure"});
+  scene.materials.emplace(
+      c::MaterialId{1u},
+      c::MaterialDesc{.name = "FiveTexMat",
+                      .shader = std::move(graph),
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
+  scene.geometries.emplace(
+      c::GeometryId{1u},
+      make_uv_grid_mesh(0.0f, 0.0f, 0.0f, 1.4f, 1.4f, 8u, 8u, c::MaterialId{1u}));
+  scene.instances.emplace(
+      c::InstanceId{1u},
+      c::InstanceDesc{.geometry = c::GeometryId{1u},
+                      .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
+  psycles::Mat4f sun_tfm;
+  scene.lights.emplace(
+      c::LightId{1u},
+      c::LightDesc{.name = "Sun",
+                   .type = c::LightType::distant,
+                   .transform = sun_tfm,
+                   .color = {1.0f, 0.98f, 0.95f},
+                   .power = 3.0f,
+                   .angle = 0.05f,
+                   .normalize = true,
+                   .use_mis = true,
+                   .cast_shadow = true,
+                   .visibility_mask = c::all_ray_visibility &
+                                      ~c::visibility_bit(c::RayVisibility::camera)});
+  psycles::Mat4f cam_tfm;
+  cam_tfm.elements[14] = 4.0f;
+  scene.cameras.emplace(
+      c::CameraId{1u},
+      c::CameraDesc{.projection = c::CameraProjection::orthographic,
+                    .transform = cam_tfm,
+                    .orthographic_scale = 3.2f});
+  scene.active_camera = c::CameraId{1u};
+  scene.world_sampling = c::WorldSampling::none;
+
+  auto run_budget = [&](std::string_view plugin, std::uint64_t vt_budget_bytes,
+                        bd::VirtualTextureCacheStats &out_vt) -> RenderedPixels {
+    const b::EngineConfig opts{
+        .next_event_estimation = true,
+        .scheduler = b::PathScheduler::wavefront_staged,
+        .wavefront_frame_capacity = 1024u,
+        .virtual_texture_cache = {.enabled = true,
+                                  .gpu_cache_budget_bytes = vt_budget_bytes,
+                                  .physical_tile_size = 64u,
+                                  .enable_preflight = false}};
+    auto settings = make_render_settings(plugin, 2u, false, true, 0u, 0u);
+    settings.integrator.nee_ris_candidates = 1u;
+    b::Engine eng{Device{device.impl_shared()}, opts};
+    const auto comp = eng.compile_scene(scene, settings);
+    require(comp.ok(), std::string{plugin} + ": Test 8 compile_scene failed");
+    auto sess = eng.create_session(*comp.scene, settings);
+    require(sess != nullptr, std::string{plugin} + ": Test 8 create_session failed");
+    psycles::io::MemoryOutputSink sink;
+    require(sess->render_samples({.first = 0u, .count = 4u, .offset = 0u, .total = 4u}, sink),
+            std::string{plugin} + ": Test 8 render_samples failed");
+    const auto *ds = dynamic_cast<const bd::DeviceScene *>(comp.scene.get());
+    require(ds && ds->data() && ds->data()->virtual_texture_cache,
+            std::string{plugin} + ": Test 8 missing VirtualTextureCache");
+    out_vt = ds->data()->virtual_texture_cache->stats();
+    return audit_sink_and_extract(sink, 4u, std::string{"floor5tex_"} + std::string{plugin}, false);
+  };
+
+  for (const char *plugin : {"path", "restir_pt"}) {
+    bd::VirtualTextureCacheStats ref_vt{};
+    const auto ref_px = run_budget(plugin, 64ull * 1024ull * 1024ull, ref_vt);
+    bd::VirtualTextureCacheStats floor_vt{};
+    const auto floor_px = run_budget(plugin, 64ull * 1024ull, floor_vt);
+    const auto d = compare_rendered_pixels(ref_px, floor_px, std::string{"floor5tex_"} + plugin);
+    std::cout << "  [floor5tex " << plugin << "] cap=" << floor_vt.byte4_cache_capacity
+              << " evicted=" << floor_vt.tiles_evicted
+              << " reloaded=" << floor_vt.tiles_reloaded
+              << " max_rgb=" << d.max_rgb_abs_diff
+              << " mixed=" << d.mixed_tol_outliers
+              << " max_alpha=" << d.max_alpha_abs_diff << '\n';
+    require(floor_vt.byte4_cache_capacity >= 10u,
+            std::string{plugin} + ": multi-texture sampling floor collapsed below 10 slots");
+    if (!is_cpu) {
+      require(floor_vt.tiles_evicted > 0u && floor_vt.tiles_reloaded > 0u,
+              std::string{plugin} + ": expected VT eviction/reload under sampling floor");
+      require(d.mixed_tol_outliers == 0u && d.alpha_1e5_outliers == 0u,
+              std::string{plugin} + ": 64 KiB floor diverged from 64 MiB reference");
+    } else {
+      require(d.max_rgb_abs_diff <= 1.0e-6f && d.alpha_1e5_outliers == 0u,
+              std::string{plugin} + ": CPU floor mismatch");
+    }
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -1727,6 +1851,7 @@ int main(int argc, char **argv) try {
   test_recoverable_non_replay_guard(device, is_cpu);
   test_direct_lighting_xyz3_residency_replay(device, is_cpu);
   test_finite_angle_distant_light_mis(device, is_cpu);
+  test_multi_texture_sampling_floor_no_livelock(device, is_cpu);
   std::cout << "ALL CUSTOM INTEGRATOR RESIDENCY REPLAY TESTS PASSED on " << backend << '\n';
   return EXIT_SUCCESS;
 } catch (const std::exception &e) {

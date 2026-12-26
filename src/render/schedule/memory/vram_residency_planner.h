@@ -322,6 +322,8 @@ struct WavefrontMemoryEstimateInput {
   bool has_fallback_light_shader{false};
   bool shadow_spatial_sort{true};
   std::uint64_t known_coro_frame_bytes{0ull};
+  bool direct_light_and_shadow_queues{true};
+  bool surface_sort_scratch{true};
 };
 
 struct WavefrontMemoryEstimate {
@@ -351,15 +353,18 @@ struct WavefrontMemoryEstimate {
   }
   const auto coro_and_sched = estimate_coro_frame_bytes(in);
   const std::uint64_t dl_and_shadow =
-      192ull +
-      (in.has_fallback_light_shader ? 16ull : 0ull) +
-      (in.spectral_enabled ? 48ull : 0ull) +
-      (in.shadow_spatial_sort ? 128ull : 0ull);
+      in.direct_light_and_shadow_queues
+          ? (192ull +
+             (in.has_fallback_light_shader ? 16ull : 0ull) +
+             (in.spectral_enabled ? 48ull : 0ull) +
+             (in.shadow_spatial_sort ? 128ull : 0ull))
+          : 0ull;
   const std::uint64_t frame_bytes = coro_and_sched + dl_and_shadow;
   return WavefrontMemoryEstimate{
       .frame_bytes = frame_bytes,
       .steady_bytes = static_cast<std::uint64_t>(in.frame_capacity) * frame_bytes,
-      .transient_scratch_bytes = 256ull << 20u,
+      .transient_scratch_bytes =
+          in.surface_sort_scratch ? (256ull << 20u) : 0ull,
   };
 }
 

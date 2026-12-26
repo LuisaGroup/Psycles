@@ -370,6 +370,13 @@ CompiledSceneDataResult compile_scene_data(
          (initial_render.integrator.reflective_caustics ||
           initial_render.integrator.refractive_caustics));
 
+    IntegratorCapabilities integrator_caps{};
+    if (selection.plugin) {
+        if (const auto inst =
+                selection.plugin->create(initial_render.integrator.integrator_config)) {
+            integrator_caps = inst->capabilities();
+        }
+    }
     const WavefrontMemoryEstimate wf_est = estimate_wavefront_bytes(
         WavefrontMemoryEstimateInput{
             .enabled = frames != 0u,
@@ -381,6 +388,14 @@ CompiledSceneDataResult compile_scene_data(
             .caustics_active = caustics_active,
             .has_fallback_light_shader = false,
             .shadow_spatial_sort = true,
+            .known_coro_frame_bytes =
+                integrator_caps.uses_path_stage_partition ? 0ull : 448ull,
+            .direct_light_and_shadow_queues =
+                integrator_caps.uses_path_stage_partition &&
+                integrator_caps.supports_direct_light_queue,
+            .surface_sort_scratch =
+                integrator_caps.uses_path_stage_partition &&
+                integrator_caps.supports_surface_sorting,
         });
     data->ooc_wavefront_frame_bytes =
         wf_est.frame_bytes != 0ull ? wf_est.frame_bytes : wavefront_reserve_per_frame;

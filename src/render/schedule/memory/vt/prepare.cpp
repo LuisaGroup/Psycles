@@ -903,19 +903,99 @@ VirtualTextureCache::Impl::Impl(
   _stats.logical_tile_size = _logical_tile_size;
   _stats.active_compression_mode = _compression_mode;
 
-  // Both mip levels can be sampled by one suspended path. Include atlas
-  // row padding and all per-slot range transforms in the same byte budget.
+  // Both mip levels and all texture nodes within one shader routine can be
+  // sampled by one suspended path before retrying. Bound per-pool simultaneous
+  // slots from each shader routine's SVM IR so tight sampling floors cannot livelock.
+  const std::uint32_t base_simultaneous =
+      _options.mip_mode == TextureMipMode::mip0 ? 1u : 2u;
+  std::vector<std::uint32_t> pool_simultaneous(_pools.size(), base_simultaneous);
+  if (compilation != nullptr && compilation->table.ir.valid && !_pools.empty()) {
+    std::vector<std::uint64_t> routine_pages(_pools.size(), 0ull);
+    std::vector<std::uint64_t> routine_ops(_pools.size(), 0ull);
+    const auto &words = compilation->table.words;
+    auto count_block = [&](auto &self, const compiler::svm::SvmBlockIr &block) -> void {
+      for (const auto &op : block) {
+        if (op.is_conditional) {
+          self(self, op.children);
+          continue;
+        }
+        const auto opcode = op.instruction.opcode;
+        std::uint64_t proj_taps = 0ull;
+        if (opcode == compiler::svm::NODE_TEX_IMAGE ||
+            opcode == compiler::svm::NODE_TEX_IMAGE_DERIVATIVE ||
+            opcode == compiler::svm::NODE_TEX_ENVIRONMENT ||
+            opcode == compiler::svm::NODE_TEX_ENVIRONMENT_DERIVATIVE) {
+          proj_taps = 1ull;
+        } else if (opcode == compiler::svm::NODE_TEX_IMAGE_BOX ||
+                   opcode == compiler::svm::NODE_TEX_IMAGE_BOX_DERIVATIVE) {
+          proj_taps = 3ull;
+        } else {
+          continue;
+        }
+        const auto offset = op.instruction.payload_offset;
+        if (offset >= words.size()) {
+          continue;
+        }
+        const auto binding_id = words[offset];
+        if (binding_id < _descs.size() &&
+            (_descs[binding_id].flags & vt_desc_flag_virtual) != 0u) {
+          const auto &desc = _descs[binding_id];
+          const auto p = desc.pool_index;
+          if (p < _pools.size()) {
+            const auto interp = desc.flags & vt_desc_interp_mask;
+            const std::uint64_t filter_taps = (interp == 2u) ? 4ull : 1ull;
+            routine_pages[p] += proj_taps * filter_taps * base_simultaneous;
+            ++routine_ops[p];
+          }
+        } else if (binding_id < svm_image_handles.size() &&
+                   binding_id < svm_image_bindings.size()) {
+          const auto &h = svm_image_handles[binding_id];
+          const auto sflags = svm_image_bindings[binding_id].sampler;
+          if (!h.nishita && h.resource_id != 0u &&
+              !_id_to_source.contains(h.resource_id) &&
+              (sflags & image_load_failed_flag) == 0u) {
+            const auto interp = sflags & image_interpolation_mask;
+            const std::uint64_t filter_taps = (interp == 2u) ? 4ull : 1ull;
+            const std::uint64_t taps = proj_taps * filter_taps * base_simultaneous;
+            for (std::size_t p = 0u; p < _pools.size(); ++p) {
+              routine_pages[p] += taps;
+              ++routine_ops[p];
+            }
+          }
+        }
+      }
+    };
+    for (const auto &shader : compilation->table.ir.shaders) {
+      for (const auto &routine : shader.routines) {
+        std::fill(routine_pages.begin(), routine_pages.end(), 0ull);
+        std::fill(routine_ops.begin(), routine_ops.end(), 0ull);
+        count_block(count_block, routine);
+        for (std::size_t p = 0u; p < _pools.size(); ++p) {
+          if (routine_pages[p] == 0ull) {
+            continue;
+          }
+          const std::uint64_t needed =
+              (routine_ops[p] >= 2ull || routine_pages[p] > base_simultaneous)
+                  ? std::max<std::uint64_t>(4ull, 2ull * routine_pages[p])
+                  : routine_pages[p];
+          const std::uint32_t clamped = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+              _pools[p].config.virtual_pages, needed));
+          pool_simultaneous[p] = std::max(pool_simultaneous[p], clamped);
+        }
+      }
+    }
+  }
   std::vector<VtPoolDemand> demands;
   demands.reserve(_pools.size());
-  for (const auto &pr : _pools) {
-    const auto &pc = pr.config;
+  for (std::size_t p = 0u; p < _pools.size(); ++p) {
+    const auto &pc = _pools[p].config;
     demands.push_back({pc.virtual_pages, pc.tile_bytes, pc.slot_bytes() - pc.tile_bytes,
                        atlas_axis_limit(pc.is_high_precision, _physical_tile_size), 0u,
-                       world_pages[pool_keys[demands.size()]]});
+                       world_pages[pool_keys[p]], pool_simultaneous[p]});
   }
   auto &prepared = *(_pending_storage = std::make_unique<PreparedStorage>());
   prepared.pools = std::move(demands);
-  prepared.simultaneous_pages = _options.mip_mode == TextureMipMode::mip0 ? 1u : 2u;
+  prepared.simultaneous_pages = base_simultaneous;
   prepared.parallel_probe = parallel_probe;
   prepared.profile_init = profile_init;
   prepared.probe_count = probe_count;

@@ -25,6 +25,7 @@ struct VtPoolDemand {
   std::uint32_t axis_limit;
   std::uint32_t minimum;
   std::uint32_t world_pages{};
+  std::uint32_t simultaneous_pages{};
 
   [[nodiscard]] constexpr std::uint64_t resident_bytes(std::uint32_t slots) const noexcept {
     const auto columns = vt_atlas_columns(slots, axis_limit);
@@ -144,7 +145,8 @@ struct VtPoolPlan {
   auto &slots = plan.slots;
   slots.reserve(pools.size());
   const auto required = [&](const VtPoolDemand &pool) {
-    return std::min(pool.pages, std::max(simultaneous_pages, 1u));
+    return std::min(pool.pages,
+                    std::max({simultaneous_pages, pool.simultaneous_pages, 1u}));
   };
   const auto slot_bytes = [](const VtPoolDemand &pool) {
     return std::uint64_t{pool.tile_bytes} + pool.metadata_bytes;

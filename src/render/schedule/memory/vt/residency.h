@@ -27,7 +27,8 @@ struct VtResidencyDemand {
   VtResidencyDemand d{};
   d.overhead = overhead;
   for (const auto &p : pools) {
-    const auto n = std::min(p.pages, std::max(1u, simultaneous_pages));
+    const auto n = std::min(p.pages,
+                            std::max({1u, simultaneous_pages, p.simultaneous_pages}));
     d.full = saturating_add_u64(d.full, p.resident_bytes(p.pages));
     d.minimum = saturating_add_u64(d.minimum, p.resident_bytes(n));
     d.world = saturating_add_u64(d.world,
