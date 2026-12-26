@@ -6,6 +6,7 @@
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/compiler/translator.h>
+#include <psycles/platform/device_execution.h>
 
 #include <luisa/coro/coro_frame_storage.h>
 #include <luisa/coro/schedulers/wavefront.h>
@@ -268,12 +269,14 @@ bool check_multi_bucket_surface_routing(Device &device, Stream &stream) {
   scene->shader_runtime->kernel_features =
       psycles::render::shaders::kernel_feature_subsurface;
 
-  if (std::getenv("PSYCLES_SURFACE_BUCKET_MODE") == nullptr) {
+  // This fixture uses default tuning. All GPU execution models can keep
+  // this small shader set together unless subsurface paths need a split.
+  {
     const auto backend = std::string_view{device.backend_name()};
     const auto auto_plan_no_sss =
         make_path_surface_bucket_plan(*scene, true, true, false, false);
     const std::size_t expected_no_sss_buckets =
-        (backend == "dx" || backend == "vk") ? 1u : 2u;
+        psycles::platform::execution_policy(device).is_gpu() ? 1u : 2u;
     if (auto_plan_no_sss.buckets.size() != expected_no_sss_buckets) {
       std::cerr << "Unexpected non-subsurface auto surface bucket count "
                 << auto_plan_no_sss.buckets.size() << " for backend " << backend

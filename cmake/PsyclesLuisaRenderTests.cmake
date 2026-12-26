@@ -284,9 +284,13 @@ foreach(_backend IN LISTS _psycles_backends)
         add_test(NAME psycles.veach_proposals_${_backend}
                  COMMAND psycles_luisa_bidir_mlt_tests ${_backend} veach_proposals)
         set_tests_properties(psycles.veach_proposals_${_backend} PROPERTIES TIMEOUT 300)
-        set_tests_properties(
-            psycles.luisa_bidir_mlt_${_backend}
-            PROPERTIES TIMEOUT 300)
+        # Cold NVRTC and OptiX compilation of the two scenes and five
+        # integrators can consume the entire five-minute budget on CUDA.
+        if(_backend STREQUAL "cuda")
+            set_tests_properties(psycles.luisa_bidir_mlt_${_backend} PROPERTIES TIMEOUT 900)
+        else()
+            set_tests_properties(psycles.luisa_bidir_mlt_${_backend} PROPERTIES TIMEOUT 300)
+        endif()
     endif()
 endforeach()
 
