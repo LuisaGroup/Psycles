@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vt_temp_dir.h"
+
 #include "../src/render/shaders/context/scene_image.h"
 #include "../src/render/shaders/context/texture_sampling.h"
 #include "../src/render/world/image_decode.h"
@@ -314,18 +316,6 @@ struct SampleQuery {
   luisa::float2 uv;
   std::uint32_t binding_id{};
   std::uint32_t pad{};
-};
-
-struct TempDirGuard {
-  std::filesystem::path dir;
-  explicit TempDirGuard(std::filesystem::path d) : dir{std::move(d)} {
-    std::error_code ec;
-    std::filesystem::remove_all(dir, ec);
-  }
-  ~TempDirGuard() {
-    std::error_code ec;
-    std::filesystem::remove_all(dir, ec);
-  }
 };
 
 struct ImageDiffMetrics {

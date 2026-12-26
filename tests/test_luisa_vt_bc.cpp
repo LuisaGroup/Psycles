@@ -1,3 +1,4 @@
+#include "vt_temp_dir.h"
 #include "../src/render/shaders/context/scene_image.h"
 #include "../src/render/shaders/context/texture_sampling.h"
 #include "../src/render/world/image_decode.h"
@@ -62,6 +63,7 @@ int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept;
 namespace {
 
 using namespace psycles;
+using psycles::test_support::vt_cache::TempDirGuard;
 using namespace psycles::scene;
 using namespace psycles::render;
 using namespace psycles::render::detail;
@@ -694,19 +696,7 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
   auto miss_count = device.create_buffer<luisa::uint>(1u);
   stream << uv_buf.copy_from(luisa::span{uvs}) << synchronize();
 
-  struct TempDirGuard {
-    std::filesystem::path dir;
-    explicit TempDirGuard(std::filesystem::path d) : dir{std::move(d)} {
-      std::error_code ec;
-      std::filesystem::remove_all(dir, ec);
-    }
-    ~TempDirGuard() {
-      std::error_code ec;
-      std::filesystem::remove_all(dir, ec);
-    }
-  };
-  const TempDirGuard disk_guard{
-      std::filesystem::temp_directory_path() / "psycles_vt_bc_disk_test"};
+  const TempDirGuard disk_guard{"psycles_vt_bc_disk_test"};
 
   auto run_sync_matrix = [&](const VirtualTextureCacheOptions &opts) {
     auto vt = VirtualTextureCache::create(device, stream, opts, probed, handles,
@@ -1376,10 +1366,7 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
   stream << uv_buf.copy_from(luisa::span{uvs}) << synchronize();
   BindlessArray dummy_heap = device.create_bindless_array(8u);
 
-  const std::filesystem::path disk_dir =
-      std::filesystem::temp_directory_path() / "psycles_vt_auto_disk_test";
-  std::error_code ec;
-  std::filesystem::remove_all(disk_dir, ec);
+  const TempDirGuard disk_guard{"psycles_vt_auto_disk_test"};
 
   auto run_mode = [&](VirtualTextureCompressionMode mode,
                       VirtualTexturePrepackMode pp_mode) {
@@ -1388,7 +1375,7 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
         .gpu_cache_budget_bytes = 32ull * 1024ull * 1024ull,
         .physical_tile_size = 64u,
         .prepack_mode = pp_mode,
-        .prepack_disk_dir = disk_dir.string(),
+        .prepack_disk_dir = disk_guard.dir.string(),
         .compression_mode = mode};
     auto vt = VirtualTextureCache::create(device, stream, opts, probed, handles,
                                           bindings);
@@ -1436,7 +1423,6 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
       run_mode(VirtualTextureCompressionMode::auto_compact,
                VirtualTexturePrepackMode::off);
 
-  std::filesystem::remove_all(disk_dir, ec);
 
   std::cout << "  auto_hq pools=" << s_hq.pool_summary << '\n';
   std::cout << "  auto_compact pools=" << s_cp.pool_summary << '\n';

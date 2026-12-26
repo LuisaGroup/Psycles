@@ -1,3 +1,4 @@
+#include "vt_temp_dir.h"
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -45,6 +46,7 @@
 namespace {
 
 using namespace psycles;
+using psycles::test_support::vt_cache::TempDirGuard;
 using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
@@ -264,8 +266,8 @@ encode_png_rgba8(std::uint32_t width, std::uint32_t height,
     require(out->close(), "OIIO close PNG mem failed");
     return std::vector<std::uint8_t>(encoded_u8.begin(), encoded_u8.end());
   }
-  const auto temp_path =
-      std::filesystem::temp_directory_path() / "psycles_vt_mip_test_tmp.png";
+  const TempDirGuard tmp{"psycles_vt_mip_test"};
+  const auto temp_path = tmp.dir / "tmp.png";
   auto out = OIIO::ImageOutput::create(temp_path.string());
   require(out != nullptr, "OIIO PNG output create failed");
   require(out->open(temp_path.string(), spec), "OIIO PNG open failed");
@@ -279,9 +281,6 @@ encode_png_rgba8(std::uint32_t width, std::uint32_t height,
   ifs.seekg(0);
   ifs.read(reinterpret_cast<char *>(bytes.data()),
            static_cast<std::streamsize>(sz));
-  ifs.close();
-  std::error_code ec;
-  std::filesystem::remove(temp_path, ec);
   return bytes;
 #else
   (void)width;
