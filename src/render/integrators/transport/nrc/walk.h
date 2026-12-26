@@ -2,6 +2,8 @@
 #pragma once
 
 #include "sampling.h"
+#include "../bidir/common.h"
+#include "../bidir/history.h"
 #include "../../../schedule/coro/coro_transitions.h"
 
 namespace psycles::render::detail::nrc {
@@ -27,6 +29,8 @@ struct RadianceHit {
   Float3 direction = make_float3(0.0f);
   Float pdf = 0.0f;
   Bool delta = false;
+  UInt next_label = 0u;
+  UInt next_shader_flags = 0u;
 
   [[nodiscard]] Float3 direct() const noexcept {
     return nrc_eval_nee(scene, lights, params, surface, sd, pool, dg.p, dg.ng, inst, prim, rng);
@@ -41,6 +45,8 @@ struct RadianceHit {
     direction = bs.wo;
     pdf = bs.pdf_w;
     delta = is_delta;
+    next_label = bs.label;
+    next_shader_flags = sd.flag;
     continued = true;
   }
 };
@@ -100,6 +106,7 @@ struct RadianceWalk {
     Float3 ray_d = camera.dir;
     UInt prev_inst = kInvalidId;
     UInt prev_prim = kInvalidId;
+    bidir::SurfaceHistory history = bidir::SurfaceHistory::camera();
     $while(bounce <= max_bounces) {
       maybe_suspend(cuts, path_transition::intersect_closest);
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
@@ -114,8 +121,12 @@ struct RadianceWalk {
       };
       $if(miss) {
         if (background_alpha) {
-          $if((bounce == 0u) & (params.transparent_background != 0u)) { *background_alpha = 1.0f; }
-          $else { environment(ray_d); };
+          $if((params.transparent_background != 0u) & history.transparent_background()) {
+            *background_alpha = bidir::average_transparency(beta);
+          }
+          $else {
+            environment(ray_d);
+          };
         } else {
           environment(ray_d);
         }
@@ -146,6 +157,7 @@ struct RadianceWalk {
               prev_prim = hit.prim;
               prev_pdf = event.pdf;
               prev_delta = event.delta;
+              history = history.scatter(event.next_label, event.next_shader_flags);
               continued = true;
             };
           });

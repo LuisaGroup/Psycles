@@ -95,6 +95,7 @@ void classify(
   out.is_delta = false;
   out.is_rough = false;
   out.is_bssrdf = false;
+  out.preserves_transparent_bg = false;
   out.pdf_w = 0.0f;
   out.f_cos = make_float3(0.0f);
   out.weight = make_float3(0.0f);
@@ -156,6 +157,12 @@ void classify(
             out.pdf_w = pdf_w;
             out.is_delta = is_delta;
             out.is_rough = is_rough;
+            const Bool is_refl = (s.label & cc::label_reflect) != 0u;
+            const Bool is_trans_pass =
+                (s.label & (cc::label_transparent | cc::label_ray_portal)) != 0u;
+            out.preserves_transparent_bg =
+                is_trans_pass |
+                (!is_refl & ((s.label & cc::label_transmit_transparent) != 0u));
             out.valid = true;
           };
         };

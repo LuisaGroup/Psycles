@@ -173,6 +173,7 @@ public:
 
     if (is_first_batch || _accum_passes == 0u) {
       _clear_values(stream, b.accum_rgb, pixel_count * 3u);
+      _clear_values(stream, b.accum_transparency, pixel_count);
       _accum_passes = 0u;
       _has_prev_pass = false;
     }
@@ -348,6 +349,7 @@ public:
       _accum_passes += 1u;
       const double ta0 = _profile ? commands.stamp() : 0.0;
       batch.push((*_aux_kernels.accum_k)(sample.direct_emit, current.di_fw, current.gi_fw, b.accum_rgb,
+                                        sample.pass_transparency, b.accum_transparency,
                                         dispatch.combined, dispatch.sample_count,
                                         pixel_count, _accum_passes)
                      .dispatch(pixel_count));

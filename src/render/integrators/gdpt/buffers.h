@@ -51,7 +51,7 @@ struct Shape {
 };
 
 struct Buffers {
-  Buffer<float> primal, gx, gy;
+  Buffer<float> primal, gx, gy, transparency;
   PoissonStorage reconstruction;
   Buffer<luisa::uint> counters;
   Buffer<GdptBaseWalkGpu> base_walks;
@@ -80,7 +80,8 @@ struct Buffers {
 
   // The caller clears only when a new batch starts or the film has grown.
   [[nodiscard]] bool reserve(Device &device, const Shape &shape) {
-    const bool grew = !primal || primal.size() < std::size_t{shape.waves.pixels} * 3u;
+    const bool grew = !primal || primal.size() < std::size_t{shape.waves.pixels} * 3u ||
+                      !transparency || transparency.size() < shape.waves.pixels;
     visit(*this, shape, scheduler::ReserveBuffers{device});
     return grew;
   }
@@ -91,6 +92,7 @@ private:
     const std::size_t pixels = shape.waves.pixels;
     if (!pixels) { return; }
     for (auto *film : {&s.primal, &s.gx, &s.gy}) { request(*film, pixels * 3u); }
+    request(s.transparency, pixels);
     auto &p = s.reconstruction;
     for (auto *rgb : {&p.image, &p.primal, &p.gx, &p.gy}) { request(*rgb, pixels * 3u); }
     // Retain old weights on a smaller or L2 request without allocating them.

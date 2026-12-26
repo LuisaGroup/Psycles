@@ -78,7 +78,7 @@ inline void start_shift(
         sw.base_lane = b;
         sw.grad_idx = grad_idx;
         sw.grad_axis_and_sign = axis_and_sign;
-        sw.prev_flags = kGdptPrevDelta;
+        sw.prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
         sw.path_seed = seed;
         emit(sw);
       };
@@ -104,6 +104,7 @@ inline void step_shift(
   const UInt base_max_d = rc_meta.base_max_d;
   const Bool prev_is_delta_y = (sw.prev_flags & kGdptPrevDelta) != 0u;
   const Bool prev_is_rough_y = (sw.prev_flags & kGdptPrevRough) != 0u;
+  const Bool prev_trans_bg_y = (sw.prev_flags & kGdptPrevTransBg) != 0u;
 
   auto flush_failed_from = [&](UInt start_d, Bool inc_em_replay_start,
                                Bool inc_nee_replay_start,
@@ -156,15 +157,19 @@ inline void step_shift(
     flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
   }
   $elif(hit.hit == 0u) {
+    const Bool suppress_env = (params.transparent_background != 0u) & prev_trans_bg_y;
+    const Bool has_y_em = Bool{light_meta.has_background} & !suppress_env;
     Float3 env_L = make_float3(0.0f);
     Float l_pdf_w = 0.0f;
-    if (light_meta.has_background) {
-      env_L = bidir_eval_env_radiance(scene, light_meta, sw.ray_d);
-      l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                    ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                    : 0.0f;
-    }
-    emit_em_replay_delta(Bool{light_meta.has_background}, env_L, l_pdf_w,
+    $if(has_y_em) {
+      if (light_meta.has_background) {
+        env_L = bidir_eval_env_radiance(scene, light_meta, sw.ray_d);
+        l_pdf_w = (light_meta.has_env_in_dist != 0u)
+                      ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
+                      : 0.0f;
+      }
+    };
+    emit_em_replay_delta(has_y_em, env_L, l_pdf_w,
                          Bool{false}, kInfDist, -sw.ray_d);
     flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
   }
@@ -386,7 +391,9 @@ inline void step_shift(
                         next_sw.skip_inst = hit.inst;
                         next_sw.skip_prim = hit.prim;
                         next_sw.prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                             select(0u, kGdptPrevRough, bs.is_rough);
+                                             select(0u, kGdptPrevRough, bs.is_rough) |
+                                             select(0u, kGdptPrevTransBg,
+                                                    prev_trans_bg_y & bs.preserves_transparent_bg);
                         advance = true;
                         replayed = true;
                       };
@@ -403,7 +410,9 @@ inline void step_shift(
                         next_sw.skip_inst = hit.inst;
                         next_sw.skip_prim = hit.prim;
                         next_sw.prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                             select(0u, kGdptPrevRough, bs.is_rough);
+                                             select(0u, kGdptPrevRough, bs.is_rough) |
+                                             select(0u, kGdptPrevTransBg,
+                                                    prev_trans_bg_y & bs.preserves_transparent_bg);
                         advance = true;
                         replayed = true;
                       };

@@ -51,4 +51,10 @@ commit_surface_continuation(
 [[nodiscard]] SurfaceScatterStage::Result emit_surface_scatter(
     DirectLightingContext &context, const SurfaceState &native) noexcept;
 
+// Transparent/ray-portal pass-through continuation for primary-only
+// estimators such as direct_lighting (path_depth stays 0, stops on any
+// non-transparent BSDF or exceeded transparent bounce budget).
+[[nodiscard]] Bool emit_transparent_surface_continuation(
+    DirectLightingContext &context, const SurfaceState &native) noexcept;
+
 } // namespace psycles::render::detail

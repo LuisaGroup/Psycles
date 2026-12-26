@@ -36,6 +36,7 @@ struct Shape {
 
 struct Buffers {
   luisa::compute::Buffer<float> cam_rgb;
+  luisa::compute::Buffer<float> cam_transparency;
   luisa::compute::Buffer<float> splat_rgb;
   luisa::compute::Buffer<luisa::uint> counters;
   luisa::compute::Buffer<bidir::BidirVertexGpu> cam_verts;
@@ -68,6 +69,7 @@ private:
     const auto lanes = shape.waves.capacity();
     const auto vertices = static_cast<std::size_t>(lanes) * shape.max_vertices();
     request(self.cam_rgb, rgb);
+    request(self.cam_transparency, shape.waves.pixels);
     request(self.counters, 4u);
     request(self.cam_verts, vertices);
     request(self.light_verts, vertices);

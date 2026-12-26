@@ -14,7 +14,7 @@ namespace psycles::render::detail::gdpt {
 // replay records consumed by four independent neighbor lanes in the next
 // launch. These records must survive frame reuse and queue compaction.
 using WalkProgram = scheduler::SubpathProgram<
-    Buffer<float>, Buffer<float>, Buffer<float>,
+    Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
     Buffer<GdptBaseBounceRecGpu>, Buffer<float>, Buffer<float>,
     Buffer<GdptReconnectRecGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
     Buffer<GdptBaseShadowItemGpu>, Buffer<GdptGradShadowItemGpu>,
@@ -30,6 +30,7 @@ inline void compile_walks(
   program.compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
     return [scene, proj, light_meta, has_sss, cuts](
                BufferFloat primal, BufferFloat gx, BufferFloat gy,
+               BufferFloat transparency,
                BufferVar<GdptBaseBounceRecGpu> recs,
                BufferFloat nee, BufferFloat sss_nee,
                BufferVar<GdptReconnectRecGpu> rc, BufferUInt rc_vis,
@@ -49,7 +50,8 @@ inline void compile_walks(
         scheduler::record_subpath_walk(
             cuts, 0u, stride,
             [&](const auto &emit) {
-              start_base(params, cam, p_off, p_cnt, sample_first, recs, rc, lane, stride,
+              start_base(params, cam, p_off, p_cnt, sample_first, recs, rc, transparency,
+                         lane, stride,
                          [&](const auto &start) { walk = start; emit(); });
             },
             [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, 0u)); },
@@ -58,7 +60,8 @@ inline void compile_walks(
               const auto shadow = [&](const auto &item) { shadows.append(item); };
               Bool pending = false;
               step_base(scene, proj, light_meta, params, recs, rc, deeper, base_deeper,
-                        primal, walk, hit, lane, depth, stride, max_d, tau_r, d_min, has_sss,
+                        primal, transparency, walk, hit, lane, depth, stride, max_d,
+                        tau_r, d_min, has_sss,
                         [&](const auto &) { emit(); }, shadow,
                         [&](const auto &item) { scatter.write(lane, item); pending = true; });
 

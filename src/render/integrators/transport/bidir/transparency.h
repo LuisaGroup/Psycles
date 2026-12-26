@@ -1,0 +1,201 @@
+#pragma once
+
+#include "common.h"
+#include "history.h"
+#include "light.h"
+#include "surface.h"
+#include "traversal.h"
+#include "../../../samplers/pcg.h"
+#include "../../../sensors/pixel_index.h"
+
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/sensors/filter_sampling.h>
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+
+namespace psycles::render::detail::bidir {
+
+// Computes per-sample camera background transparency into film.combined.w
+// matching Cycles' `1 - c.w / count` convention without perturbing RGB or
+// sample_count. Skips GPU work completely on opaque full-frame renders.
+class BidirTransparencyPass {
+public:
+  BidirTransparencyPass() = default;
+
+  void prepare(const std::shared_ptr<SceneData> &scene,
+               CameraProjection projection,
+               const BidirLightMeta &light_meta,
+               bool enable_shader_cache,
+               bool needed = true) {
+    if (!needed) {
+      return;
+    }
+    ensure_compiled(scene, projection, light_meta, enable_shader_cache);
+  }
+
+  void accumulate(Stream &stream,
+                  const std::shared_ptr<SceneData> &scene,
+                  CameraProjection projection,
+                  const BidirLightMeta &light_meta,
+                  const PathKernelDispatch &dispatch,
+                  const BidirCameraParams &cam_params,
+                  bool enable_shader_cache) {
+    const bool transparent_bg = dispatch.parameters.transparent_background != 0u;
+    const bool window_outside =
+        (cam_params.window_x + cam_params.window_w > cam_params.full_width) ||
+        (cam_params.window_y + cam_params.window_h > cam_params.full_height);
+    if (!transparent_bg && !window_outside) {
+      return;
+    }
+
+    ensure_compiled(scene, projection, light_meta, enable_shader_cache);
+    const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
+    const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
+    const std::uint32_t max_bounces =
+        std::min(dispatch.parameters.max_bounces, kMaxSubpathVerts);
+    const std::uint32_t has_filter = dispatch.has_pixel_filter() ? 1u : 0u;
+    stream << (*_kernel)(dispatch.combined, dispatch.filter_table, has_filter,
+                         dispatch.parameters, cam_params, pixel_count,
+                         dispatch.sample_first, total_samples, max_bounces)
+                  .dispatch(pixel_count);
+  }
+
+private:
+  void ensure_compiled(const std::shared_ptr<SceneData> &scene,
+                       CameraProjection projection,
+                       const BidirLightMeta &light_meta,
+                       bool enable_shader_cache) {
+    if (_kernel) {
+      return;
+    }
+    const bool is_cpu = platform::execution_policy(scene->device).is_scalar_cpu();
+    const std::uint32_t block_sz = is_cpu ? 64u : 128u;
+    ShaderOption opt{};
+    opt.enable_cache = enable_shader_cache;
+    Kernel1D k = [scene, projection, light_meta, block_sz](
+                     BufferFloat4 combined,
+                     BufferFloat filter_table,
+                     UInt has_filter,
+                     Var<RenderKernelParameters> params,
+                     Var<BidirCameraParams> cam,
+                     UInt pixel_count,
+                     UInt sample_first,
+                     UInt total_samples,
+                     UInt max_bounces) noexcept {
+      set_block_size(block_sz);
+      const UInt pix = dispatch_x();
+      $if(pix < pixel_count) {
+        const UInt px = pix % cam.window_w;
+        const UInt py = pix / cam.window_w;
+        const UInt raster = sensors::full_raster_pixel(cam, px, py);
+        BidirSurfaceContext surf_ctx{scene, params, projection};
+        Float trans_acc = 0.0f;
+
+        UInt s_i = 0u;
+        $while(s_i < total_samples) {
+          const UInt sample_id = sample_first + s_i;
+          samplers::pcg::Stream rng{
+              samplers::pcg::mix(params.seed ^ (raster * 0x9e3779b9u + 31u),
+                                 sample_id + 1u),
+              raster + 3u};
+          Float2 u_sub = rng.next_float2();
+          $if(has_filter != 0u) {
+            const Float jx = sensors::film::filter::sample(filter_table, u_sub.x);
+            const Float jy = sensors::film::filter::sample(filter_table, u_sub.y);
+            u_sub = make_float2(jx, 1.0f - jy);
+          };
+          const auto cam_ray = bidir_camera_generate_ray(cam, px, py, u_sub);
+          $if(!cam_ray.valid) {
+            trans_acc += 1.0f;
+          }
+          $else {
+            Float3 ray_o = cam_ray.origin;
+            Float3 ray_d = cam_ray.dir;
+            Float3 beta = make_float3(1.0f);
+            UInt skip_inst = kInvalidId;
+            UInt skip_prim = kInvalidId;
+            SurfaceHistory history = SurfaceHistory::camera();
+            UInt step = 0u;
+            $while(step <= max_bounces) {
+              const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
+              const auto hit = bidir_trace_closest(
+                  scene, ray, skip_inst, skip_prim, history.traversal_visibility());
+              const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
+              const auto al_hit = bidir_intersect_analytic_area_light(
+                  scene, light_meta, params, ray_o, ray_d, tri_t);
+              $if(al_hit.valid) {
+                $break;
+              };
+              $if(!!hit->miss()) {
+                $if(params.transparent_background != 0u) {
+                  trans_acc += average_transparency(beta);
+                };
+                $break;
+              };
+
+              Float3 next_o = make_float3(0.0f);
+              Float3 next_d = make_float3(0.0f);
+              Float3 next_beta = make_float3(0.0f);
+              SurfaceHistory next_history{0u};
+              Bool cont = false;
+              const Float hit_t = hit->committed_ray_t;
+              visit_surface_hit(
+                  scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
+                  hit_t, history,
+                  [&](shaders::ShaderData &sd,
+                      const shaders::ClosurePool &pool,
+                      const shaders::TransformState &transforms,
+                      const shaders::TriangleVertices &verts,
+                      const shaders::TriangleNormals &norms,
+                      Bool backfacing) noexcept {
+                    const auto dg = bidir_build_diff_geom(
+                        sd, transforms, verts, norms, backfacing);
+                    const auto bs = bidir_bsdf_sample(
+                        surf_ctx, sd, pool, rng.next_float3(), physical_radiance);
+                    $if(bs.valid & (bs.pdf_w > 0.0f)) {
+                      const auto nh = history.scatter(bs.label, sd.flag);
+                      $if(nh.transparent_background()) {
+                        const Float3 wb = sanitize_radiance(beta * bs.weight);
+                        $if(!is_black(wb)) {
+                          next_d = bs.wo;
+                          next_o = offset_ray_origin_dir(dg.p, dg.ng, next_d);
+                          next_beta = wb;
+                          next_history = nh;
+                          cont = true;
+                        };
+                      };
+                    };
+                  });
+              $if(!cont) { $break; };
+              ray_o = next_o;
+              ray_d = next_d;
+              beta = next_beta;
+              skip_inst = hit.inst;
+              skip_prim = hit.prim;
+              history = next_history;
+              step += 1u;
+            };
+          };
+          s_i += 1u;
+        };
+
+        $if(trans_acc > 0.0f) {
+          Float4 c = combined.read(pix);
+          c.w += select(0.0f, max(trans_acc, 0.0f), !isnan(trans_acc) & !isinf(trans_acc));
+          combined.write(pix, c);
+        };
+      };
+    };
+    k.function()->set_name("bidir_transparency_pass");
+    _kernel = scene->device.compile(k, opt);
+  }
+
+  std::optional<Shader1D<
+      Buffer<luisa::float4>, Buffer<float>, luisa::uint,
+      RenderKernelParameters, BidirCameraParams,
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _kernel;
+};
+
+} // namespace psycles::render::detail::bidir

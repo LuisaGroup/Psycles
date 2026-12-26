@@ -32,6 +32,7 @@ inline constexpr std::uint32_t kGdptRcNeeIsDelta = 1u << 2u;
 // Bit flags for prev_flags in walk structs
 inline constexpr std::uint32_t kGdptPrevDelta = 1u << 0u;
 inline constexpr std::uint32_t kGdptPrevRough = 1u << 1u;
+inline constexpr std::uint32_t kGdptPrevTransBg = 1u << 2u;
 
 // Reconstruction modes
 inline constexpr std::uint32_t kGdptReconL2 = 0u;

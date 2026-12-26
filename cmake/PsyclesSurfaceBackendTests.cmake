@@ -1430,3 +1430,19 @@ if(TEST psycles.luisa_bsdf_white_furnace_vk)
         PROPERTIES ENVIRONMENT
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
+
+psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_film_alpha_integrators_tests
+    SOURCE tests/test_luisa_film_alpha_integrators.cpp
+    TEST_STEM luisa_film_alpha_integrators
+    TIMEOUT 900
+    LIBRARIES Psycles::engine)
+target_include_directories(
+    psycles_luisa_film_alpha_integrators_tests
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+if(TEST psycles.luisa_film_alpha_integrators_vk)
+    set_tests_properties(
+        psycles.luisa_film_alpha_integrators_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()

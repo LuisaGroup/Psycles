@@ -107,6 +107,11 @@ namespace psycles::render::detail::bidir {
   return select(make_float3(0.0f), max(c, make_float3(0.0f)), is_finite3(c));
 }
 
+[[nodiscard]] inline Float average_transparency(Float3 c) noexcept {
+  const Float avg = (c.x + c.y + c.z) * (1.0f / 3.0f);
+  return select(0.0f, max(avg, 0.0f), !isnan(avg) & !isinf(avg));
+}
+
 [[nodiscard]] inline Bool is_black(Float3 c) noexcept {
   return (c.x <= 0.0f) & (c.y <= 0.0f) & (c.z <= 0.0f);
 }

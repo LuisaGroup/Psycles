@@ -21,6 +21,7 @@ struct Walk {
   const BidirLightMeta &light_meta;
   const BufferVar<BidirVertexGpu> &vertices;
   const BufferUInt &counts;
+  const BufferFloat *cam_transparency{nullptr};
   Var<BdptWalkStateGpu> &ws;
   const Var<RenderKernelParameters> &params;
   const Var<BidirCameraParams> &cam;
@@ -37,6 +38,11 @@ struct Walk {
     auto rng = camera_rng(params.seed, sensors::full_raster_pixel(cam, px, py), sample_id);
     const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
     $if(!cam_ray.valid | (max_v == 0u)) {
+      $if(!cam_ray.valid) {
+        if (cam_transparency != nullptr) {
+          static_cast<void>(cam_transparency->atomic(pix).fetch_add(1.0f));
+        }
+      };
       counts.write(lane, 0u);
     }
     $else {
@@ -51,6 +57,7 @@ struct Walk {
       ws.skip_inst = kInvalidId;
       ws.skip_prim = kInvalidId;
       ws.history = v0.scattered_history;
+      ws.pixel_idx = pix;
       ws.rng_state = rng.state;
       ws.rng_inc = rng.inc;
       $if(max_v > 1u) {
@@ -76,7 +83,12 @@ struct Walk {
     BidirSurfaceContext surf_ctx{scene, params, proj};
     const Float distance = select(select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u),
                                   al_hit.t, al_hit.valid);
-    $if(al_hit.valid | (hit.hit != 0u) | Bool{light_meta.has_background}) {
+    const Bool trans_bg_miss =
+        (hit.hit == 0u) & !al_hit.valid &
+        (params.transparent_background != 0u) &
+        SurfaceHistory{ws.history}.transparent_background();
+    $if(al_hit.valid | (hit.hit != 0u) |
+        (Bool{light_meta.has_background} & !trans_bg_miss)) {
       edge.complete(StridedVertices{vertices, lane, num_lanes}, {scene, surf_ctx, params}, distance);
     };
     $if(al_hit.valid) {
@@ -85,11 +97,20 @@ struct Walk {
       counts.write(lane, cur_idx + 1u);
     }
     $elif(hit.hit == 0u) {
-      if (light_meta.has_background) {
-        const auto venv = edge.environment(scene, light_meta);
-        vertices.write(cur_idx * num_lanes + lane, venv);
-        counts.write(lane, cur_idx + 1u);
+      $if((params.transparent_background != 0u) &
+          SurfaceHistory{ws.history}.transparent_background()) {
+        if (cam_transparency != nullptr) {
+          static_cast<void>(
+              cam_transparency->atomic(ws.pixel_idx).fetch_add(average_transparency(ws.beta)));
+        }
       }
+      $else {
+        if (light_meta.has_background) {
+          const auto venv = edge.environment(scene, light_meta);
+          vertices.write(cur_idx * num_lanes + lane, venv);
+          counts.write(lane, cur_idx + 1u);
+        }
+      };
     }
     $else {
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);

@@ -35,44 +35,38 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
 [[nodiscard]] inline Var<bidir::WfTraceHitGpu> trace_candidate(
     const std::shared_ptr<SceneData> &scene, const Var<bidir::WfTraceRayGpu> &r,
     bool is_cpu) noexcept {
-  const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
   Var<bidir::WfTraceHitGpu> ho{};
-  if (scene->curve_geometries.empty() && !is_cpu) {
-    auto sh = scene->accel->intersect(ray, {.visibility_mask = 0xffu});
-    $if(!sh->miss() & (r.skip_inst != kInvalidId) &
-        (sh.inst == r.skip_inst) & (sh.prim == r.skip_prim)) {
-      const auto ray2 = make_ray(r.origin, r.dir, sh.committed_ray_t + kRayEps, r.t_max);
-      sh = scene->accel->intersect(ray2, {.visibility_mask = 0xffu});
-    };
-    $if(sh->miss()) {
-      ho.hit = 0u;
-      ho.t = kInfDist;
-      ho.inst = kInvalidId;
-      ho.prim = kInvalidId;
+  ho.hit = 0u;
+  ho.t = kInfDist;
+  ho.inst = kInvalidId;
+  ho.prim = kInvalidId;
+  $if(r.t_max >= 0.0f) {
+    const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
+    if (scene->curve_geometries.empty() && !is_cpu) {
+      auto sh = scene->accel->intersect(ray, {.visibility_mask = 0xffu});
+      $if(!sh->miss() & (r.skip_inst != kInvalidId) &
+          (sh.inst == r.skip_inst) & (sh.prim == r.skip_prim)) {
+        const auto ray2 = make_ray(r.origin, r.dir, sh.committed_ray_t + kRayEps, r.t_max);
+        sh = scene->accel->intersect(ray2, {.visibility_mask = 0xffu});
+      };
+      $if(!sh->miss()) {
+        ho.hit = 1u;
+        ho.t = sh.committed_ray_t;
+        ho.bary = sh.bary;
+        ho.inst = sh.inst;
+        ho.prim = sh.prim;
+      };
+    } else {
+      const auto q = bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim);
+      $if(!q->miss()) {
+        ho.hit = 1u;
+        ho.t = q->committed_ray_t;
+        ho.bary = q.bary;
+        ho.inst = q.inst;
+        ho.prim = q.prim;
+      };
     }
-    $else {
-      ho.hit = 1u;
-      ho.t = sh.committed_ray_t;
-      ho.bary = sh.bary;
-      ho.inst = sh.inst;
-      ho.prim = sh.prim;
-    };
-  } else {
-    const auto q = bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim);
-    $if(q->miss()) {
-      ho.hit = 0u;
-      ho.t = kInfDist;
-      ho.inst = kInvalidId;
-      ho.prim = kInvalidId;
-    }
-    $else {
-      ho.hit = 1u;
-      ho.t = q->committed_ray_t;
-      ho.bary = q.bary;
-      ho.inst = q.inst;
-      ho.prim = q.prim;
-    };
-  }
+  };
   return ho;
 }
 

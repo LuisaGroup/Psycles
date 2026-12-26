@@ -24,6 +24,7 @@ public:
              const Buffer<float> &accum_primal,
              const Buffer<float> &accum_gx,
              const Buffer<float> &accum_gy,
+             const Buffer<float> &accum_transparency,
              BufferView<luisa::float4> combined,
              BufferView<luisa::uint> sample_count,
              std::uint32_t width,
@@ -56,7 +57,7 @@ private:
       std::uint32_t, std::uint32_t, float, std::uint32_t>> _l1_rbsor_k;
 
   std::optional<Shader1D<
-      Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
+      Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t>> _write_combined_k;
 };
 

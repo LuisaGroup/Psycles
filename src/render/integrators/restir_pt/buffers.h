@@ -72,6 +72,7 @@ struct Reservoirs {
 struct CandidateBuffers {
   Buffer<luisa::uint> counters;
   Buffer<float> direct_emit;
+  Buffer<float> pass_transparency;
   Primary primary;
   Reservoirs current;
   Buffer<luisa::float4> di_em_fw;
@@ -95,6 +96,7 @@ struct CandidateBuffers {
 struct Buffers {
   CandidateBuffers sample;
   Buffer<float> accum_rgb;
+  Buffer<float> accum_transparency;
   Primary previous;
   Reservoirs next, history;
   Buffer<luisa::float4> shift_di, shift_gi;
@@ -121,7 +123,8 @@ struct Buffers {
       throw std::overflow_error{"ReSTIR PT queue exceeds 32-bit indexing"};
     }
     const Growth growth{
-        !accum_rgb || accum_rgb.size() < std::size_t{shape.pixels} * 3u,
+        !accum_rgb || accum_rgb.size() < std::size_t{shape.pixels} * 3u ||
+            !accum_transparency || accum_transparency.size() < shape.pixels,
         shape.temporal && (!previous.ng_depth || previous.ng_depth.size() < shape.pixels)};
     visit(*this, shape, scheduler::ReserveBuffers{device});
     return growth;
@@ -154,7 +157,9 @@ private:
     // Two active queues, direct or smooth visibility, deep visibility, delayed direct.
     request(sample.counters, 5u);
     request(s.accum_rgb, n * 3u);
+    request(s.accum_transparency, n);
     request(sample.direct_emit, n * 3u);
+    request(sample.pass_transparency, n);
     primary_buffers(sample.primary, n);
     reservoirs(sample.current, n);
     reservoirs(s.next, n);

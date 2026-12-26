@@ -3,6 +3,7 @@
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/wavefront_connect.h"
 #include "program.h"
+#include "../transport/bidir/transparency.h"
 #include "../transport/mlt/metropolis.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
@@ -48,6 +49,9 @@ public:
     _tracer.compile_shadow(_scene, _enable_cache);
     _clear_counts.compile(_scene->device, _enable_cache);
     _clear_values.compile(_scene->device, _enable_cache);
+    if (config.transparent_background) {
+      _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
+    }
   }
 
   void prepare_depth(std::uint32_t max_bounces) override {
@@ -166,6 +170,8 @@ public:
     if (b_total <= 0.0) {
       _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, dispatch.samples, 0.0f, true);
+      _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
+                               dispatch, cam_params, _enable_cache);
       return;
     }
 
@@ -234,6 +240,8 @@ public:
 
     _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, dispatch.samples, batch.splat_scale(dispatch.samples), true);
+    _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
+                             dispatch, cam_params, _enable_cache);
   }
 
 private:
@@ -515,6 +523,7 @@ private:
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   mmlt::Storage _buffers;
+  BidirTransparencyPass _transparency;
   std::optional<mmlt::WalkProgram> _program;
   BidirWavefrontTracer _tracer;
   scheduler::BufferClear<luisa::uint> _clear_counts;

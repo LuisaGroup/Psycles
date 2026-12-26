@@ -11,7 +11,10 @@ static_assert((path::visibility_camera | path::visibility_diffuse |
                path::visibility_glossy | path::visibility_transmit) == 0xfu);
 
 [[nodiscard]] SurfaceHistory encode(const path::State &state) noexcept {
-  return {(state.visibility & 0xfu) | ((state.flag & 0xffu) << 4u) |
+  const UInt packed_flag =
+      (state.flag & 0xf7u) |
+      select(0u, 0x8u, (state.flag & path_flag::transparent_background) != 0u);
+  return {(state.visibility & 0xfu) | ((packed_flag & 0xffu) << 4u) |
           (state.diffuse_bounce << 12u) | (state.glossy_bounce << 16u) |
           (state.transmission_bounce << 20u) | (state.transparent_bounce << 24u) |
           (state.portal_bounce << 28u)};
@@ -21,7 +24,10 @@ static_assert((path::visibility_camera | path::visibility_diffuse |
   const UInt diffuse = (word >> 12u) & 0xfu;
   const UInt glossy = (word >> 16u) & 0xfu;
   const UInt transmit = (word >> 20u) & 0xfu;
-  return {.flag = (word >> 4u) & 0xffu,
+  const UInt packed_flag = (word >> 4u) & 0xffu;
+  const UInt trans_bg =
+      select(0u, path_flag::transparent_background, (packed_flag & 0x8u) != 0u);
+  return {.flag = (packed_flag & 0xf7u) | trans_bg,
           .visibility = word & 0xfu,
           .bounce = diffuse + glossy + transmit,
           .diffuse_bounce = diffuse,
@@ -50,6 +56,10 @@ shaders::PathState SurfaceHistory::shader_state() const noexcept {
 
 UInt SurfaceHistory::bounce() const noexcept {
   return decode(bits).bounce;
+}
+
+Bool SurfaceHistory::transparent_background() const noexcept {
+  return (bits & (1u << 7u)) != 0u;
 }
 
 UInt SurfaceHistory::traversal_visibility() const noexcept {

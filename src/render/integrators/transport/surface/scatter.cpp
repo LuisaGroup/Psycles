@@ -874,7 +874,200 @@ public:
   }
 };
 
+[[nodiscard]] path::Limits make_scatter_limits(
+    const PathKernelConfig &config,
+    const Var<RenderKernelParameters> &parameters) noexcept {
+  return {.maximum = parameters.max_bounces,
+          .maximum_diffuse = parameters.max_diffuse_bounces,
+          .maximum_glossy = parameters.max_glossy_bounces,
+          .maximum_transmission = parameters.max_transmission_bounces,
+          .maximum_transparent = parameters.transparent_max_bounces,
+          .surface_reflection_limit = config.surface_reflection_limit};
+}
+
+[[nodiscard]] path::State load_scatter_path_state(
+    const PathSampleContext &sample, bool has_portal) noexcept {
+  return {.flag = sample.path_flags,
+          .visibility = sample.path_visibility,
+          .bounce = sample.path_depth,
+          .diffuse_bounce = sample.diffuse_depth,
+          .glossy_bounce = sample.glossy_depth,
+          .transmission_bounce = sample.transmission_depth,
+          .transparent_bounce = sample.transparent_depth,
+          .rng_offset = sample.path_rng_offset,
+          .portal_bounce = has_portal ? sample.portal_depth : UInt{0u}};
+}
+
+void store_scatter_path_state(PathSampleContext &sample, bool has_portal,
+                              const path::State &next) noexcept {
+  sample.path_flags = next.flag;
+  sample.path_visibility = next.visibility;
+  sample.path_depth = next.bounce;
+  sample.diffuse_depth = next.diffuse_bounce;
+  sample.glossy_depth = next.glossy_bounce;
+  sample.transmission_depth = next.transmission_bounce;
+  sample.transparent_depth = next.transparent_bounce;
+  sample.path_rng_offset = next.rng_offset;
+  if (has_portal) {
+    sample.portal_depth = next.portal_bounce;
+  }
+}
+
+void apply_portal_continuation(DirectLightingContext &context,
+                               const shaders::KernelGlobals &kg,
+                               shaders::ShaderData &sd,
+                               const bsdf::ClosurePick &pick,
+                               const path::Limits &limits, bool has_portal,
+                               UInt &label) noexcept {
+  auto &sample = context.bounce.sample;
+  const bool spectral = sample.is_spectral();
+  surface_transport::RayPortalState state{
+      .P = sample.ray->origin(),
+      .D = sample.ray->direction(),
+      .tmin = sample.ray->t_min(),
+      .tmax = sample.ray->t_max(),
+      .dP = sample.ray_dP,
+      .throughput = spectral ? make_float3(1.0f) : sample.throughput.vec3(),
+      .isect_object = context.surface.source_object_index,
+      .path = load_scatter_path_state(sample, has_portal)};
+  label = surface_transport::continue_ray_portal(
+      kg, sd, pick.index, context.surface.fetch_world_to_object(), state, limits);
+  $if(label != closure::label_none) {
+    sample.ray = make_ray(state.P, state.D, state.tmin, state.tmax);
+    sample.ray_dP = state.dP;
+    if (spectral) {
+      sample.throughput *= sample.spectrum().decode_reflectance(
+          state.throughput, sample.effective_wavelengths());
+    } else {
+      sample.throughput = SampledSpectrum::from_vec3(state.throughput);
+    }
+    sample.ray_source_object =
+        context.surface.bounce.partition_hit
+            ? select(state.isect_object,
+                     context.surface.traversal_source_object(),
+                     context.surface.bounce.partition_hit->is_partitioned())
+            : state.isect_object;
+    sample.ray_source_primitive = context.surface.source_primitive_index;
+    store_scatter_path_state(sample, has_portal, state.path);
+  };
+}
+
+void apply_continuation_medium(const PathKernelConfig &config,
+                               PathSampleContext &sample,
+                               const SurfaceGeometryContext &surface,
+                               Expr<std::uint32_t> sd_flag,
+                               Expr<std::uint32_t> label) noexcept {
+  if (config.volume_state && config.scene->volume_metadata.outgoing_medium) {
+    assign_outgoing_medium(*sample.volume.stack, surface, sample.ray->direction());
+  } else if (config.volume_state) {
+    config.volume_state->cross_surface(
+        sample.volume, surface.volume_stack_entry,
+        (sd_flag & unsigned(abi::SD_BACKFACING)) != 0u,
+        surface.surface_has_volume, label);
+  }
+}
+
 } // namespace
+
+Bool emit_transparent_surface_continuation(
+    DirectLightingContext &context, const SurfaceState &native) noexcept {
+  constexpr auto transparent_bit =
+      shaders::closure::ClosureTypeMask{1u} << closure::type_transparent;
+  constexpr auto portal_bit =
+      shaders::closure::ClosureTypeMask{1u} << closure::type_ray_portal;
+  const bool has_transparent = (native.closure_types & transparent_bit) != 0ull;
+  auto &sample = context.bounce.sample;
+  const auto &config = sample.invocation.config;
+  const auto features = config.scene->shader_runtime->kernel_features;
+  const bool has_portal =
+      ((features & shaders::kernel_feature_node_portal) != 0u) &&
+      ((native.closure_types & portal_bit) != 0ull);
+  if (!has_transparent && !has_portal) {
+    return Bool{false};
+  }
+
+  const auto &parameters = sample.invocation.parameters;
+  auto &sd = native.shader_data;
+  const auto &kg = native.kernel_globals;
+  const auto &pool = *sd.closure;
+  const auto limits = make_scatter_limits(config, parameters);
+  const bool spectral = sample.is_spectral();
+  const bool xyz3 = sample.is_xyz3();
+  Bool continued = false;
+
+  $if((sd.flag & unsigned(abi::SD_BSDF | abi::SD_BSSRDF)) != 0u) {
+    const auto random = config.path_trace_enabled
+        ? context.shading.bsdf_sample : sample.surface_bsdf_sample();
+    const auto pick = bsdf::pick_closure(sd, random);
+    const auto sc = pool.common(pick.index);
+    UInt label = closure::label_none;
+
+    const auto try_transparent = [&]() noexcept {
+      if (!has_transparent) {
+        return;
+      }
+      $if(sc.type == closure::type_transparent) {
+        const auto bsdf = bsdf::sample_selected_closure(kg, sd, pick, transparent_bit);
+        const auto non_zero_eval =
+            spectral ? any_nonzero(*bsdf.evaluation.spectral_sum)
+                     : any(bsdf.evaluation.sum != 0.0f);
+        $if((bsdf.evaluation.pdf != 0.0f) & non_zero_eval) {
+          label = bsdf.label;
+          sample.ray->set_t_min(surface_ray::intersection_t_offset(
+              max(sample.ray->t_min(), sd.ray_length)));
+          if (spectral && xyz3) {
+            const Bool term_sec =
+                bsdf.spectral_terminated_secondary.value_or(Bool{false});
+            $if(term_sec) {
+              sample.collapse_to_hero(bsdf.evaluation.spectral_sum->hero() /
+                                      max(bsdf.evaluation.pdf, 1.0e-30f));
+            }
+            $else {
+              static_cast<void>(sample.update_rough_dispersion_mis(
+                  *bsdf.evaluation.spectral_sum, bsdf.evaluation.pdf,
+                  bsdf.evaluation.spectral_lane_pdf));
+            };
+          } else if (spectral) {
+            sample.throughput *= *bsdf.evaluation.spectral_sum / bsdf.evaluation.pdf;
+          } else {
+            sample.throughput.vec3() *= bsdf.evaluation.sum / bsdf.evaluation.pdf;
+          }
+          store_scatter_path_state(
+              sample, has_portal,
+              path::next_surface(
+                  load_scatter_path_state(sample, has_portal), label,
+                  (sd.flag & unsigned(abi::SD_BSDF_HAS_TRANSMISSION)) != 0u,
+                  has_portal ? (sd.flag & unsigned(abi::SD_RAY_PORTAL)) != 0u
+                             : Bool{false},
+                  limits));
+          if (spectral && !xyz3) {
+            $if(bsdf.spectral_terminated_secondary.value_or(Bool{false})) {
+              sample.path_flags |= path_flag::spectral_collapsed;
+              sample.throughput.terminate_secondary();
+            };
+          }
+          sample.ray_source_object = continuation_source_object(context.surface);
+          sample.ray_source_primitive = context.surface.source_primitive_index;
+        };
+      };
+    };
+
+    if (has_portal) {
+      $if(sc.type == closure::type_ray_portal) {
+        apply_portal_continuation(context, kg, sd, pick, limits, has_portal, label);
+      }
+      $else { try_transparent(); };
+    } else {
+      try_transparent();
+    }
+
+    $if(label != closure::label_none) {
+      continued = true;
+      apply_continuation_medium(config, sample, context.surface, sd.flag, label);
+    };
+  };
+  return continued;
+}
 
 std::unique_ptr<SurfaceScatterStage> make_surface_scatter_stage() {
   return std::make_unique<SurfaceScatterStageImpl>();

@@ -187,6 +187,7 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
 
   {
     Kernel1D k = [block1d](BufferFloat I_buf,
+                           BufferFloat accum_transparency,
                            BufferFloat4 combined,
                            BufferUInt sample_count,
                            UInt pixel_count,
@@ -196,7 +197,8 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
       $if(pix < pixel_count) {
         const Float3 I_rgb = gdpt_read_rgb3(I_buf, pix);
         const Float s_f = cast<float>(total_samples);
-        combined.write(pix, make_float4(I_rgb * s_f, s_f));
+        const Float trans_sum = clamp(accum_transparency.read(pix), 0.0f, s_f);
+        combined.write(pix, make_float4(I_rgb * s_f, trans_sum));
         sample_count.write(pix, total_samples);
       };
     };
@@ -210,6 +212,7 @@ void GdptPoissonSolver::solve(Stream &stream,
                               const Buffer<float> &accum_primal,
                               const Buffer<float> &accum_gx,
                               const Buffer<float> &accum_gy,
+                              const Buffer<float> &accum_transparency,
                               BufferView<luisa::float4> combined,
                               BufferView<luisa::uint> sample_count,
                               std::uint32_t width,
@@ -273,7 +276,8 @@ void GdptPoissonSolver::solve(Stream &stream,
 
   const Buffer<float> &out_buf =
       (mode == kGdptReconGx) ? storage.gx : ((mode == kGdptReconGy) ? storage.gy : storage.image);
-  stream << (*_write_combined_k)(out_buf, combined, sample_count, pixel_count, samples)
+  stream << (*_write_combined_k)(out_buf, accum_transparency, combined, sample_count,
+                                  pixel_count, samples)
                 .dispatch(pixel_count);
 }
 

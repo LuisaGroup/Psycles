@@ -232,15 +232,20 @@ struct Walk {
       }
 
       BidirSurfaceContext surf_ctx{scene, params, proj};
-      $if(handled | (hit.hit != 0u) | Bool{is_cam && light_meta.has_background}) {
+      const Bool allow_env =
+          Bool{is_cam && light_meta.has_background} &
+          ((params.transparent_background == 0u) | !SurfaceHistory{ws.history}.transparent_background());
+      $if(handled | (hit.hit != 0u) | allow_env) {
         edge.complete(StridedVertices{verts, lane, num_lanes}, {scene, surf_ctx, params}, distance);
       };
       $if(!handled) {
         $if(hit.hit == 0u) {
           if (is_cam && light_meta.has_background) {
-            const auto venv = edge.environment(scene, light_meta);
-            verts.write(cur_idx * num_lanes + lane, venv);
-            counts.write(lane, cur_idx + 1u);
+            $if((params.transparent_background == 0u) | !SurfaceHistory{ws.history}.transparent_background()) {
+              const auto venv = edge.environment(scene, light_meta);
+              verts.write(cur_idx * num_lanes + lane, venv);
+              counts.write(lane, cur_idx + 1u);
+            };
           }
         }
         $else {

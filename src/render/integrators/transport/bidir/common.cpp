@@ -125,7 +125,6 @@ void BidirSplatFilm::compile(Device &device, bool enable_shader_cache) {
         c.y += select(0.0f, s.y, !isnan(s.y) & !isinf(s.y));
         c.z += select(0.0f, s.z, !isnan(s.z) & !isinf(s.z));
         $if(add_count != 0u) {
-          c.w += cast<float>(samples);
           sample_count.write(i, sample_count.read(i) + samples);
         };
         combined.write(i, c);

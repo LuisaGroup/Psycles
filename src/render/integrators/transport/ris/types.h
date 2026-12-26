@@ -50,6 +50,7 @@ inline constexpr std::uint32_t kRcFlagTargetIsEnv = 1u << 10u;
 // Walk prev_flags
 inline constexpr std::uint32_t kWalkPrevDelta = 1u << 0u;
 inline constexpr std::uint32_t kWalkPrevRough = 1u << 1u;
+inline constexpr std::uint32_t kWalkPrevTransBg = 1u << 2u;
 
 // RestirRcVisItemGpu::needs_x2_svm mode
 inline constexpr std::uint32_t kVisModeGiDirect = 0u;

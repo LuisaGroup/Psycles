@@ -239,6 +239,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                      BufferUInt prim_fb,
                      BufferFloat2 m_pair,
                      BufferFloat direct_emit,
+                     BufferFloat pass_transparency,
                      BufferUInt active_out,
                      BufferVar<RestirShadowRayGpu> di_rays,
                      BufferFloat4 di_fw_pl,
@@ -258,24 +259,30 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
         const UInt path_seed = restir_path_seed(params.seed, raster, pass_id);
 
         const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
-        const auto al_hit = bidir_intersect_analytic_area_light(
-            scene, light_meta, params, cr.origin, cr.dir, tri_t);
+        $if(cr.t_max >= 0.0f) {
+          const auto al_hit = bidir_intersect_analytic_area_light(
+              scene, light_meta, params, cr.origin, cr.dir, tri_t);
 
-        $if(al_hit.valid) {
-          const Float3 c0 = sanitize_radiance(al_hit.Le);
-          direct_emit.write(pix * 3u + 0u, c0.x);
-          direct_emit.write(pix * 3u + 1u, c0.y);
-          direct_emit.write(pix * 3u + 2u, c0.z);
-        }
-        $elif(hit.hit == 0u) {
-          if (light_meta.has_background) {
-            const Float3 c0 = sanitize_radiance(bidir_eval_env_radiance(scene, light_meta, cr.dir));
+          $if(al_hit.valid) {
+            const Float3 c0 = sanitize_radiance(al_hit.Le);
             direct_emit.write(pix * 3u + 0u, c0.x);
             direct_emit.write(pix * 3u + 1u, c0.y);
             direct_emit.write(pix * 3u + 2u, c0.z);
           }
-        }
-        $else {
+          $elif(hit.hit == 0u) {
+            $if(params.transparent_background != 0u) {
+              pass_transparency.write(pix, 1.0f);
+            }
+            $else {
+              if (light_meta.has_background) {
+                const Float3 c0 = sanitize_radiance(bidir_eval_env_radiance(scene, light_meta, cr.dir));
+                direct_emit.write(pix * 3u + 0u, c0.x);
+                direct_emit.write(pix * 3u + 1u, c0.y);
+                direct_emit.write(pix * 3u + 2u, c0.z);
+              }
+            };
+          }
+          $else {
           const Float3 hit_p_est = cr.origin + cr.dir * hit.t;
           const Float3 wi = -cr.dir;
           BidirSurfaceContext surf_ctx{scene, params, proj};
@@ -365,7 +372,8 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                       ws.bounce_flags_pad = make_uint4(
                           0u,
                           select(0u, kWalkPrevDelta, bs.is_delta) |
-                              select(0u, kWalkPrevRough, bs.is_rough),
+                              select(0u, kWalkPrevRough, bs.is_rough) |
+                              select(0u, kWalkPrevTransBg, bs.preserves_transparent_bg),
                           prim_bounce, 0u);
                       walks.write(pix, ws);
 
@@ -377,6 +385,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                   };
                 };
               });
+          };
         };
       };
     };
@@ -404,6 +413,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                  BufferUInt prim_fb,
                  BufferFloat2 m_pair,
                  BufferFloat direct_emit,
+                 BufferFloat pass_transparency,
                  BufferFloat4 di_em_fw,
                  BufferVar<RestirDiGeomGpu> di_em_geom,
                  BufferFloat4 gi_fw,
@@ -435,7 +445,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
         const UInt pix = active_in.read(lane);
         const recording::IndirectBounce bounce{
             prim_ng_depth, prim_p_flags, prim_ns_scale, prim_alb, prim_beta, prim_wi_bu, prim_ip_bv,
-            prim_fb, m_pair, direct_emit, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
+            prim_fb, m_pair, direct_emit, pass_transparency, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
             rc_meta, rc_meta_valid, rc_sum_F, rc_sum_Ltail, deep_nee_rays, deep_nee_payloads,
             delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl, counters, deep_cap, di_cap,
             params, max_depth, pass_id, tau_r, d_min};
@@ -498,6 +508,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                      BufferUInt prim_fb,
                      BufferFloat2 m_pair,
                      BufferFloat direct_emit,
+                     BufferFloat pass_transparency,
                      BufferFloat4 di_em_fw,
                      BufferVar<RestirDiGeomGpu> di_em_geom,
                      BufferFloat4 gi_fw,
@@ -532,7 +543,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
       const UInt active_n = min(counters.read(in_off), pixel_count);
       const recording::IndirectBounce bounce{
           prim_ng_depth, prim_p_flags, prim_ns_scale, prim_alb, prim_beta, prim_wi_bu, prim_ip_bv,
-          prim_fb, m_pair, direct_emit, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
+          prim_fb, m_pair, direct_emit, pass_transparency, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
           rc_meta, rc_meta_valid, rc_sum_F, rc_sum_Ltail, deep_nee_rays, deep_nee_payloads,
           delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl, counters, deep_cap, di_cap,
           params, max_depth, pass_id, tau_r, d_min};

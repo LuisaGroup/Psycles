@@ -91,11 +91,12 @@ public:
       _clear_values(stream, b.primal, pixel_count * 3u);
       _clear_values(stream, b.gx, pixel_count * 3u);
       _clear_values(stream, b.gy, pixel_count * 3u);
+      _clear_values(stream, b.transparency, pixel_count);
       _accum_samples = 0u;
     }
 
     if (shape.scalar) {
-      stream << (*_cpu_mega_k)(b.primal, b.gx, b.gy, dispatch.parameters, cam_params,
+      stream << (*_cpu_mega_k)(b.primal, b.gx, b.gy, b.transparency, dispatch.parameters, cam_params,
                                pixel_count, dispatch.sample_first, total_samples,
                                shape.depth, tau_r, d_min)
                     .dispatch(pixel_count);
@@ -106,7 +107,7 @@ public:
     // Reconstruction consumes every base and offset. It cannot run until
     // all independent sample waves and their visibility tasks have drained.
     _accum_samples += total_samples;
-    _poisson.solve(stream, b.reconstruction, b.primal, b.gx, b.gy,
+    _poisson.solve(stream, b.reconstruction, b.primal, b.gx, b.gy, b.transparency,
                    dispatch.combined, dispatch.sample_count, width, height,
                    _accum_samples, _int_cfg);
   }
@@ -142,7 +143,7 @@ private:
 
         if (_program) {
           const auto launch = [&](std::uint32_t count, std::uint32_t shifted) {
-            _program->dispatch(stream, count, b.primal, b.gx, b.gy, b.base_recs,
+            _program->dispatch(stream, count, b.primal, b.gx, b.gy, b.transparency, b.base_recs,
                                b.base_nee_replay_rgb, b.base_sss_nee_rgb, b.rc_recs,
                                b.base_rc_nee_vis, b.rc_L_deeper, b.rc_base_C_deeper,
                                b.base_shadows, b.grad_shadows, b.rc_vis_items, b.shift_sss_items,
@@ -159,7 +160,7 @@ private:
             b.closest.trace_rays, b.closest.trace_hits, b.counters};
         // Phase 1: Base path wavefront
         _clear_counts(stream, b.counters, 5u);
-        stream << (*_base_init_k)(b.base_walks, b.base_recs, b.rc_recs,
+        stream << (*_base_init_k)(b.base_walks, b.base_recs, b.rc_recs, b.transparency,
                                   b.closest.active_a, b.closest.trace_rays, b.counters,
                                   dispatch.parameters, cam_params,
                                   p_off, p_cnt, sample_first,
@@ -171,6 +172,7 @@ private:
           _clear_counts(stream, b.counters.view(2u, 2u), 2u);
           stream << (*_base_bounce_k)(b.base_walks, b.base_recs, b.rc_recs,
                                       b.rc_L_deeper, b.rc_base_C_deeper, b.primal,
+                                      b.transparency,
                                       in_idx, b.closest.trace_hits, out_idx, b.closest.trace_rays,
                                       b.base_shadows, b.base_sss_items, b.counters,
                                       in_cnt_off, out_cnt_off, base_shadow_cap, alloc_base,
@@ -253,6 +255,7 @@ private:
                        BufferVar<GdptBaseWalkGpu> walks,
                        BufferVar<GdptBaseBounceRecGpu> recs,
                        BufferVar<GdptReconnectRecGpu> rc_recs,
+                       BufferFloat accum_transparency,
                        BufferUInt active_out,
                        BufferVar<WfTraceRayGpu> trace_rays,
                        BufferUInt counters,
@@ -266,7 +269,8 @@ private:
         set_block_size(block_sz);
         const UInt b = dispatch_x();
         $if(b < num_base) {
-          start_base(params, cam, p_off, p_cnt, sample_first, recs, rc_recs, b, s_d,
+          start_base(params, cam, p_off, p_cnt, sample_first, recs, rc_recs,
+                     accum_transparency, b, s_d,
                      QueuedSuccessor{walks, active_out, trace_rays, counters, 0u, b});
         };
       };
@@ -283,6 +287,7 @@ private:
                        BufferFloat rc_L_deeper,
                        BufferFloat rc_base_C_deeper,
                        BufferFloat accum_primal,
+                       BufferFloat accum_transparency,
                        BufferUInt active_in,
                        BufferVar<WfTraceHitGpu> trace_hits,
                        BufferUInt active_out,
@@ -310,8 +315,8 @@ private:
           const auto hit = trace_hits.read(tid);
           auto ws = walks.read(b);
           step_base(scene, proj, light_meta, params, recs, rc_recs,
-                    rc_L_deeper, rc_base_C_deeper, accum_primal, ws, hit,
-                    b, depth, s_d, max_d, tau_r, d_min, has_sss,
+                    rc_L_deeper, rc_base_C_deeper, accum_primal, accum_transparency,
+                    ws, hit, b, depth, s_d, max_d, tau_r, d_min, has_sss,
                     QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, b},
                     scheduler::TaskWriter{shadow_items, counters, 2u, shadow_cap},
                     scheduler::TaskWriter{sss_items, counters, 3u, sss_cap});
@@ -538,13 +543,13 @@ private:
 
   std::optional<Shader1D<
       Buffer<GdptBaseWalkGpu>, Buffer<GdptBaseBounceRecGpu>, Buffer<GdptReconnectRecGpu>,
-      Buffer<luisa::uint>, Buffer<WfTraceRayGpu>, Buffer<luisa::uint>,
+      Buffer<float>, Buffer<luisa::uint>, Buffer<WfTraceRayGpu>, Buffer<luisa::uint>,
       RenderKernelParameters, BidirCameraParams,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _base_init_k;
 
   std::optional<Shader1D<
       Buffer<GdptBaseWalkGpu>, Buffer<GdptBaseBounceRecGpu>, Buffer<GdptReconnectRecGpu>,
-      Buffer<float>, Buffer<float>, Buffer<float>,
+      Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
       Buffer<luisa::uint>, Buffer<WfTraceHitGpu>, Buffer<luisa::uint>, Buffer<WfTraceRayGpu>,
       Buffer<GdptBaseShadowItemGpu>, Buffer<GdptSssWalkItemGpu>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,

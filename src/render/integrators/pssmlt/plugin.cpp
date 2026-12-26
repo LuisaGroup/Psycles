@@ -2,6 +2,7 @@
 #include "../../schedule/coro/wavefront_step.h"
 #include "../../samplers/pcg.h"
 #include "program.h"
+#include "../transport/bidir/transparency.h"
 #include "../transport/mlt/metropolis.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
@@ -46,6 +47,9 @@ public:
       _tracer.compile_shadow(_scene, _enable_cache);
     }
     compile_kernels(platform::execution_policy(_scene->device).is_scalar_cpu());
+    if (config.transparent_background) {
+      _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
+    }
   }
 
   [[nodiscard]] core::RenderMemoryPlan
@@ -121,6 +125,8 @@ public:
     if (b <= 0.0f) {
       _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, dispatch.samples, 0.0f, true);
+      _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
+                               dispatch, cam_params, _enable_cache);
       return;
     }
 
@@ -150,6 +156,8 @@ public:
 
     _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, dispatch.samples, batch.splat_scale(dispatch.samples), true);
+    _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
+                             dispatch, cam_params, _enable_cache);
   }
 
 private:
@@ -283,6 +291,7 @@ private:
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   pssmlt::Storage _buffers;
+  BidirTransparencyPass _transparency;
   std::optional<pssmlt::WalkProgram> _program;
   BidirWavefrontTracer _tracer;
   scheduler::BufferClear<luisa::uint> _clear_counts;

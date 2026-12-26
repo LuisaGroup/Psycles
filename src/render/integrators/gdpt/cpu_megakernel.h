@@ -16,7 +16,7 @@ using luisa::compute::isinf;
 using luisa::compute::isnan;
 
 using GdptCpuMegaShader = Shader1D<
-    Buffer<float>, Buffer<float>, Buffer<float>,
+    Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
     RenderKernelParameters, bidir::BidirCameraParams,
     std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
     float, float>;
@@ -34,6 +34,7 @@ using GdptCpuMegaShader = Shader1D<
                    BufferFloat accum_primal,
                    BufferFloat accum_gx,
                    BufferFloat accum_gy,
+                   BufferFloat accum_transparency,
                    Var<RenderKernelParameters> params,
                    Var<bidir::BidirCameraParams> cam,
                    UInt pixel_count,
@@ -55,6 +56,7 @@ using GdptCpuMegaShader = Shader1D<
       bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
 
       Float3 acc_p = make_float3(0.0f);
+      Float acc_trans = 0.0f;
       Float3 acc_gx_self = make_float3(0.0f);
       Float3 acc_gx_left = make_float3(0.0f);
       Float3 acc_gy_self = make_float3(0.0f);
@@ -86,7 +88,10 @@ using GdptCpuMegaShader = Shader1D<
         // ============================================================
         const auto cr0 = bidir::bidir_camera_generate_ray(
             cam, cast<luisa::uint>(px), cast<luisa::uint>(py), sub_u);
-        $if(cr0.valid) {
+        $if(!cr0.valid) {
+          acc_trans += 1.0f;
+        }
+        $else {
           base_valid = true;
           Float3 ray_o = cr0.origin;
           Float3 ray_d = cr0.dir;
@@ -97,12 +102,13 @@ using GdptCpuMegaShader = Shader1D<
           UInt skip_inst = kInvalidId;
           UInt skip_prim = kInvalidId;
           UInt rc_state = 0u;
-          UInt prev_flags = kGdptPrevDelta;
+          UInt prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
 
           UInt depth = 0u;
           $while(depth <= max_d) {
             const Bool prev_is_delta = (prev_flags & kGdptPrevDelta) != 0u;
             const Bool prev_is_rough = (prev_flags & kGdptPrevRough) != 0u;
+            const Bool prev_trans_bg = (prev_flags & kGdptPrevTransBg) != 0u;
 
             $if(rc_state == 0u) {
               rc.base_max_d = depth;
@@ -181,15 +187,20 @@ using GdptCpuMegaShader = Shader1D<
               $break;
             };
             $if(!!hit->miss()) {
-              if (light_meta.has_background) {
-                const Float3 env_L = bidir::bidir_eval_env_radiance(scene, light_meta, ray_d);
-                const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                                          ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                                          : 0.0f;
-                handle_emission_hit(env_L, l_pdf_w, ray_o, -ray_d, kInfDist,
-                                    kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
-                                    0.0f);
+              $if((params.transparent_background != 0u) & prev_trans_bg) {
+                acc_trans += bidir::average_transparency(beta);
               }
+              $else {
+                if (light_meta.has_background) {
+                  const Float3 env_L = bidir::bidir_eval_env_radiance(scene, light_meta, ray_d);
+                  const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
+                                            ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
+                                            : 0.0f;
+                  handle_emission_hit(env_L, l_pdf_w, ray_o, -ray_d, kInfDist,
+                                      kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
+                                      0.0f);
+                }
+              };
               $break;
             };
 
@@ -311,7 +322,9 @@ using GdptCpuMegaShader = Shader1D<
                           next_beta_sub = make_float3(1.0f);
                           next_pdf = bs.pdf_w;
                           next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                            select(0u, kGdptPrevRough, bs.is_rough);
+                                            select(0u, kGdptPrevRough, bs.is_rough) |
+                                            select(0u, kGdptPrevTransBg,
+                                                   prev_trans_bg & bs.preserves_transparent_bg);
                           next_rc_state = 2u;
                           keep_going = true;
                         };
@@ -384,7 +397,9 @@ using GdptCpuMegaShader = Shader1D<
                             next_beta_sub = select(beta_sub, beta_sub * bs.weight, rc_state >= 2u);
                             next_pdf = bs.pdf_w;
                             next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                              select(0u, kGdptPrevRough, bs.is_rough);
+                                              select(0u, kGdptPrevRough, bs.is_rough) |
+                                              select(0u, kGdptPrevTransBg,
+                                                     prev_trans_bg & bs.preserves_transparent_bg);
                             next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                             keep_going = true;
                           };
@@ -399,7 +414,9 @@ using GdptCpuMegaShader = Shader1D<
                             next_beta_sub = select(beta_sub, beta_sub * bs.weight, rc_state >= 2u);
                             next_pdf = bs.pdf_w;
                             next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                              select(0u, kGdptPrevRough, bs.is_rough);
+                                              select(0u, kGdptPrevRough, bs.is_rough) |
+                                              select(0u, kGdptPrevTransBg,
+                                                     prev_trans_bg & bs.preserves_transparent_bg);
                             next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                             keep_going = true;
                           };
@@ -553,12 +570,13 @@ using GdptCpuMegaShader = Shader1D<
                 Float3 sw_prev_p = cr_n.origin;
                 UInt sw_skip_inst = kInvalidId;
                 UInt sw_skip_prim = kInvalidId;
-                UInt sw_prev_flags = kGdptPrevDelta;
+                UInt sw_prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
 
                 UInt depth = 0u;
                 $while(depth <= max_d) {
                   const Bool prev_is_delta_y = (sw_prev_flags & kGdptPrevDelta) != 0u;
                   const Bool prev_is_rough_y = (sw_prev_flags & kGdptPrevRough) != 0u;
+                  const Bool prev_trans_bg_y = (sw_prev_flags & kGdptPrevTransBg) != 0u;
                   const Bool within_base = depth <= base_max_d;
                   Var<GdptBaseBounceRecGpu> rec_d{};
                   $if(within_base) { rec_d = base_recs[depth]; };
@@ -600,15 +618,19 @@ using GdptCpuMegaShader = Shader1D<
                     $break;
                   };
                   $if(!!hit->miss()) {
+                    const Bool suppress_env = (params.transparent_background != 0u) & prev_trans_bg_y;
+                    const Bool has_y_em = Bool{light_meta.has_background} & !suppress_env;
                     Float3 env_L = make_float3(0.0f);
                     Float l_pdf_w = 0.0f;
-                    if (light_meta.has_background) {
-                      env_L = bidir::bidir_eval_env_radiance(scene, light_meta, sw_ray_d);
-                      l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                                    ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                                    : 0.0f;
-                    }
-                    emit_em_replay_delta(Bool{light_meta.has_background}, env_L, l_pdf_w,
+                    $if(has_y_em) {
+                      if (light_meta.has_background) {
+                        env_L = bidir::bidir_eval_env_radiance(scene, light_meta, sw_ray_d);
+                        l_pdf_w = (light_meta.has_env_in_dist != 0u)
+                                      ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
+                                      : 0.0f;
+                      }
+                    };
+                    emit_em_replay_delta(has_y_em, env_L, l_pdf_w,
                                          Bool{false}, kInfDist, -sw_ray_d);
                     flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
                     $break;
@@ -819,7 +841,9 @@ using GdptCpuMegaShader = Shader1D<
                                       next_beta = cb;
                                       next_pdf = bs.pdf_w;
                                       next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                                        select(0u, kGdptPrevRough, bs.is_rough);
+                                                        select(0u, kGdptPrevRough, bs.is_rough) |
+                                                        select(0u, kGdptPrevTransBg,
+                                                               prev_trans_bg_y & bs.preserves_transparent_bg);
                                       advance = true;
                                       replayed = true;
                                     };
@@ -833,7 +857,9 @@ using GdptCpuMegaShader = Shader1D<
                                       next_beta = cb;
                                       next_pdf = bs.pdf_w;
                                       next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                                        select(0u, kGdptPrevRough, bs.is_rough);
+                                                        select(0u, kGdptPrevRough, bs.is_rough) |
+                                                        select(0u, kGdptPrevTransBg,
+                                                               prev_trans_bg_y & bs.preserves_transparent_bg);
                                       advance = true;
                                       replayed = true;
                                     };
@@ -1011,6 +1037,8 @@ using GdptCpuMegaShader = Shader1D<
         const Float3 prev_p = gdpt_read_rgb3(accum_primal, pix);
         gdpt_write_rgb3(accum_primal, pix, prev_p + acc_p);
       };
+      const Float safe_trans = select(0.0f, acc_trans, !isnan(acc_trans) & !isinf(acc_trans));
+      accum_transparency.write(pix, accum_transparency.read(pix) + safe_trans);
       $if(px + 1 < W) {
         gdpt_atomic_add_signed_rgb3(accum_gx, pix, acc_gx_self);
       };

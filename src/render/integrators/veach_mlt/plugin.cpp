@@ -1,4 +1,5 @@
 #include "program.h"
+#include "../transport/bidir/transparency.h"
 #include "../../samplers/pcg.h"
 #include "queued.h"
 
@@ -40,6 +41,9 @@ public:
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) ==
         scheduler::SubpathMode::staged) {
       _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg);
+    }
+    if (config.transparent_background) {
+      _transparency.prepare(_scene, _camera_projection, _light_meta, _enable_cache);
     }
   }
 
@@ -102,6 +106,8 @@ public:
       storage.splat.clear(stream, pixel_count);
       storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, total_samples, 0.0f, true);
+      _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
+                               dispatch, cam_params, _enable_cache);
       return;
     }
 
@@ -141,6 +147,8 @@ public:
     if (boot_sum <= 0.0) {
       storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, total_samples, 0.0f, true);
+      _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
+                               dispatch, cam_params, _enable_cache);
       return;
     }
 
@@ -223,6 +231,8 @@ public:
         static_cast<double>(total_samples));
     storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, total_samples, splat_scale, true);
+    _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
+                             dispatch, cam_params, _enable_cache);
   }
 
 private:
@@ -453,6 +463,7 @@ private:
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   veach_mlt::Buffers _buffers;
+  BidirTransparencyPass _transparency;
   std::optional<veach_mlt::Traversal> _traversal;
   std::uint32_t _compiled_vertices{};
 

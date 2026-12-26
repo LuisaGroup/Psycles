@@ -71,8 +71,9 @@ Var<BidirCameraRay> bidir_camera_generate_ray(
   Var<BidirCameraRay> out{};
   const UInt full_x = cam.window_x + px;
   const UInt full_y = cam.window_y + py;
+  const Bool in_full = (full_x < cam.full_width) & (full_y < cam.full_height);
   // Psycles film rows are top-to-bottom; Cycles raster rows are bottom-to-top.
-  const Float film_y = cast<float>(cam.full_height - 1u - full_y);
+  const Float film_y = cast<float>(select(0u, cam.full_height - 1u - full_y, in_full));
   const Float raster_x = cast<float>(full_x) + sub_u.x;
   const Float raster_y = film_y + (1.0f - sub_u.y);
   const Float3 p_cam = core::transform::perspective(
@@ -81,7 +82,7 @@ Var<BidirCameraRay> bidir_camera_generate_ray(
     out.origin = core::transform::point(cam.cam_to_world, p_cam + make_float3(0.0f, 0.0f, cam.near_clip));
     out.dir = normalize(cam.cam_forward);
     out.pdf_we_dir = 1.0f;
-    out.valid = true;
+    out.valid = in_full;
   }
   $else {
     const Float3 d_world = safe_normalize(core::transform::direction(cam.cam_to_world, p_cam), cam.cam_forward);
@@ -90,7 +91,7 @@ Var<BidirCameraRay> bidir_camera_generate_ray(
     out.dir = d_world;
     const Float cos_t = max(dot(d_world, cam.cam_forward), 1.0e-6f);
     out.pdf_we_dir = 1.0f / (cam.image_area * cos_t * cos_t * cos_t);
-    out.valid = true;
+    out.valid = in_full;
   };
   return out;
 }

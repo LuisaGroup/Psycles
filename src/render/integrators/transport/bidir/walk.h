@@ -27,9 +27,15 @@ struct SubpathRecorder {
 
   template<typename Vertices>
   [[nodiscard]] UInt camera(Vertices &cam_verts, const Var<BidirCameraRay> &cam_ray,
-                            const UInt &max_verts, samplers::pcg::Stream &rng) const noexcept {
+                            const UInt &max_verts, samplers::pcg::Stream &rng,
+                            Float *out_transparency = nullptr) const noexcept {
     UInt cam_cnt = 0u;
-    $if(cam_ray.valid & (max_verts > 0u)) {
+    $if(!cam_ray.valid) {
+      if (out_transparency != nullptr) {
+        *out_transparency = 1.0f;
+      }
+    }
+    $elif(max_verts > 0u) {
       const auto v0 = camera_endpoint(cam, cam_ray);
       cam_verts.write(0u, v0);
       cam_cnt = 1u;
@@ -59,7 +65,11 @@ struct SubpathRecorder {
 
         const Float distance = select(select(light_meta.scene_radius * 2.0f, tri_t, !hit->miss()),
                                       al_hit.t, al_hit.valid);
-        $if(al_hit.valid | !hit->miss() | Bool{light_meta.has_background}) {
+        $if(al_hit.valid | !hit->miss()) {
+          edge.complete(cam_verts, {scene, surf_ctx, params}, distance);
+        }
+        $elif(Bool{light_meta.has_background} &
+              ((params.transparent_background == 0u) | !history.transparent_background())) {
           edge.complete(cam_verts, {scene, surf_ctx, params}, distance);
         };
         $if(al_hit.valid) {
@@ -69,11 +79,18 @@ struct SubpathRecorder {
           $break;
         };
         $if(!!hit->miss()) {
-          if (light_meta.has_background) {
-            const auto venv = edge.environment(scene, light_meta);
-            cam_verts.write(cur_idx, venv);
-            cam_cnt = cur_idx + 1u;
+          $if((params.transparent_background != 0u) & history.transparent_background()) {
+            if (out_transparency != nullptr) {
+              *out_transparency = average_transparency(beta);
+            }
           }
+          $else {
+            if (light_meta.has_background) {
+              const auto venv = edge.environment(scene, light_meta);
+              cam_verts.write(cur_idx, venv);
+              cam_cnt = cur_idx + 1u;
+            }
+          };
           $break;
         };
 

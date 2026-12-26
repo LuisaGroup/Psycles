@@ -13,13 +13,16 @@
 
 namespace psycles::render::detail::ris {
 
+using luisa::compute::isinf;
+using luisa::compute::isnan;
+
 struct RestirInitAuxKernels {
   std::optional<Shader1D<
         Buffer<bidir::WfTraceRayGpu>,
         Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float2>,
         Buffer<luisa::uint>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
-      Buffer<RestirX2NeeGpu>, Buffer<float>, Buffer<luisa::uint>,
+      Buffer<RestirX2NeeGpu>, Buffer<float>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<float>, std::uint32_t, RenderKernelParameters, bidir::BidirCameraParams,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> init_cam_k;
 
@@ -46,7 +49,8 @@ struct RestirInitAuxKernels {
 
   std::optional<Shader1D<
       Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::float4>,
-      Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
+      Buffer<float>, Buffer<float>, Buffer<float>,
+      Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t>> accum_k;
 
   std::optional<Shader1D<
@@ -80,6 +84,7 @@ inline void restir_compile_init_aux_kernels(
                      BufferFloat rc_sum_Ltail,
                      BufferVar<RestirX2NeeGpu> x2_nee,
                      BufferFloat direct_emit,
+                     BufferFloat pass_transparency,
                      BufferUInt counters,
                      BufferFloat filter_table,
                      UInt has_filter,
@@ -130,11 +135,12 @@ inline void restir_compile_init_aux_kernels(
 
         Var<bidir::WfTraceRayGpu> tr{};
         tr.origin = cr.origin;
-        tr.t_max = kInfDist;
+        tr.t_max = select(-1.0f, kInfDist, cr.valid);
         tr.dir = cr.dir;
         tr.skip_inst = kInvalidId;
         tr.skip_prim = kInvalidId;
         trace_rays.write(pix, tr);
+        pass_transparency.write(pix, select(1.0f, 0.0f, cr.valid));
         $if(pix == 0u) {
           counters.write(1u, 0u);
           counters.write(2u, 0u);
@@ -323,6 +329,8 @@ inline void restir_compile_init_aux_kernels(
                      BufferFloat4 di_fw,
                      BufferFloat4 gi_fw,
                      BufferFloat accum_rgb,
+                     BufferFloat pass_transparency,
+                     BufferFloat accum_transparency,
                      BufferFloat4 combined,
                      BufferUInt sample_count,
                      UInt pixel_count,
@@ -344,7 +352,11 @@ inline void restir_compile_init_aux_kernels(
         accum_rgb.write(b3 + 0u, new_a.x);
         accum_rgb.write(b3 + 1u, new_a.y);
         accum_rgb.write(b3 + 2u, new_a.z);
-        combined.write(pix, make_float4(new_a, cast<float>(accum_passes)));
+        const Float raw_t = pass_transparency.read(pix);
+        const Float pass_t = select(0.0f, max(raw_t, 0.0f), !isnan(raw_t) & !isinf(raw_t));
+        const Float new_t = accum_transparency.read(pix) + pass_t;
+        accum_transparency.write(pix, new_t);
+        combined.write(pix, make_float4(new_a, clamp(new_t, 0.0f, cast<float>(accum_passes))));
         sample_count.write(pix, accum_passes);
       };
     };

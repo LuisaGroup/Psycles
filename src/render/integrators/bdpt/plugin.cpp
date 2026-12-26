@@ -113,6 +113,7 @@ public:
     const auto shadow_cap = shape.shadows();
 
     _clear_values(stream, _buffers.cam_rgb, pixel_count * 3u);
+    _clear_values(stream, _buffers.cam_transparency, pixel_count);
     _clear_values(stream, _buffers.splat_rgb, pixel_count * 3u);
 
     scheduler::CommandBatch batch{stream, luisa::compute::CommandList{}};
@@ -124,29 +125,51 @@ public:
         const auto walk = [&](auto &vertices, auto &counts, auto &init, auto &step,
                               std::uint32_t from_light) {
           if (_walk_program) {
-            _walk_program->dispatch(stream, num_lanes, vertices, counts, _buffers.walk_states,
+            _walk_program->dispatch(stream, num_lanes, vertices, counts,
+                                    _buffers.cam_transparency, _buffers.walk_states,
                                     dispatch.parameters, cam_params, p_off, p_cnt,
                                     sample_first, num_lanes, max_verts, from_light);
             return;
           }
           auto &queue = _buffers.closest;
-          batch.submit(
-              (*_clear_u32_k)(_buffers.counters, 4u).dispatch(4u),
-              (*init)(vertices, counts, _buffers.walk_states, queue.active_a, queue.trace_rays, _buffers.counters,
-                      dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
-                      num_lanes, max_verts).dispatch(num_lanes));
+          if (from_light == 0u) {
+            batch.submit(
+                (*_clear_u32_k)(_buffers.counters, 4u).dispatch(4u),
+                (*_init_cam_k)(vertices, counts, _buffers.cam_transparency, _buffers.walk_states,
+                               queue.active_a, queue.trace_rays, _buffers.counters,
+                               dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
+                               num_lanes, max_verts).dispatch(num_lanes));
+          } else {
+            batch.submit(
+                (*_clear_u32_k)(_buffers.counters, 4u).dispatch(4u),
+                (*_init_light_k)(vertices, counts, _buffers.walk_states,
+                                 queue.active_a, queue.trace_rays, _buffers.counters,
+                                 dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
+                                 num_lanes, max_verts).dispatch(num_lanes));
+          }
           scheduler::record_wavefront_steps(
               queue.active_a, queue.active_b, {1u, max_verts},
               [&](std::uint32_t bounce, auto queues) {
                 auto [input, output, src, dst] = queues;
                 _tracer.trace_closest(stream, queue.trace_rays, queue.trace_hits, _buffers.counters, src, num_lanes);
-                batch.submit(
-                    (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u),
-                    (*step)(vertices, counts, _buffers.walk_states, input, queue.trace_hits,
-                            output, queue.trace_rays, _buffers.counters, src, dst,
-                            dispatch.parameters, cam_params,
-                            num_lanes, bounce, max_verts).dispatch(num_lanes));
+                if (from_light == 0u) {
+                  batch.submit(
+                      (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u),
+                      (*_walk_cam_k)(vertices, counts, _buffers.cam_transparency, _buffers.walk_states,
+                                     input, queue.trace_hits, output, queue.trace_rays,
+                                     _buffers.counters, src, dst, dispatch.parameters, cam_params,
+                                     num_lanes, bounce, max_verts).dispatch(num_lanes));
+                } else {
+                  batch.submit(
+                      (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u),
+                      (*_walk_light_k)(vertices, counts, _buffers.walk_states,
+                                       input, queue.trace_hits, output, queue.trace_rays,
+                                       _buffers.counters, src, dst, dispatch.parameters, cam_params,
+                                       num_lanes, bounce, max_verts).dispatch(num_lanes));
+                }
               });
+          (void)init;
+          (void)step;
         };
         walk(_buffers.cam_verts, _buffers.cam_counts, _init_cam_k, _walk_cam_k, 0u);
         walk(_buffers.light_verts, _buffers.light_counts, _init_light_k, _walk_light_k, 1u);
@@ -174,8 +197,8 @@ public:
         }
     });
 
-    stream << (*_combine_k)(_buffers.cam_rgb, _buffers.splat_rgb, dispatch.combined, dispatch.sample_count,
-                            pixel_count, dispatch.samples)
+    stream << (*_combine_k)(_buffers.cam_rgb, _buffers.cam_transparency, _buffers.splat_rgb,
+                            dispatch.combined, dispatch.sample_count, pixel_count, dispatch.samples)
                   .dispatch(pixel_count);
   }
 
@@ -188,6 +211,7 @@ private:
       Kernel1D k = [scene, proj, light_meta, block_sz](
                        BufferVar<BidirVertexGpu> cam_verts,
                        BufferUInt cam_counts,
+                       BufferFloat cam_transparency,
                        BufferVar<BdptWalkStateGpu> walk_states,
                        BufferUInt active_out,
                        BufferVar<WfTraceRayGpu> trace_rays,
@@ -203,7 +227,7 @@ private:
         const UInt lane = dispatch_x();
         $if(lane < num_lanes) {
           Var<BdptWalkStateGpu> ws{};
-          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, ws,
+          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, &cam_transparency, ws,
                                 params, cam, lane, num_lanes, max_v};
           path.start_camera(p_off, p_cnt, sample_first, [&]() noexcept {
             enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
@@ -219,6 +243,7 @@ private:
       Kernel1D k = [scene, proj, light_meta, block_sz](
                        BufferVar<BidirVertexGpu> cam_verts,
                        BufferUInt cam_counts,
+                       BufferFloat cam_transparency,
                        BufferVar<BdptWalkStateGpu> walk_states,
                        BufferUInt active_in,
                        BufferVar<WfTraceHitGpu> trace_hits,
@@ -239,7 +264,7 @@ private:
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
           auto ws = walk_states.read(lane);
-          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, ws,
+          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, &cam_transparency, ws,
                                 params, cam, lane, num_lanes, max_v};
           path.step_camera(cur_idx, hit,
           [&]() noexcept {
@@ -271,7 +296,7 @@ private:
         const UInt lane = dispatch_x();
         $if(lane < num_lanes) {
           Var<BdptWalkStateGpu> ws{};
-          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, ws,
+          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, nullptr, ws,
                                 params, cam, lane, num_lanes, max_v};
           path.start_light(p_off, p_cnt, sample_first, [&]() noexcept {
             enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
@@ -307,7 +332,7 @@ private:
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
           auto ws = walk_states.read(lane);
-          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, ws,
+          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, nullptr, ws,
                                 params, cam, lane, num_lanes, max_v};
           path.step_light(cur_idx, hit,
           [&]() noexcept {
@@ -405,6 +430,7 @@ private:
 
     {
       Kernel1D k = [block_sz](BufferFloat cam_rgb,
+                              BufferFloat cam_transparency,
                               BufferFloat splat_rgb,
                               BufferFloat4 combined,
                               BufferUInt sample_count,
@@ -418,6 +444,8 @@ private:
           prev.x += cam_rgb.read(b + 0u) + splat_rgb.read(b + 0u);
           prev.y += cam_rgb.read(b + 1u) + splat_rgb.read(b + 1u);
           prev.z += cam_rgb.read(b + 2u) + splat_rgb.read(b + 2u);
+          const Float raw_t = cam_transparency.read(pix);
+          prev.w += select(0.0f, max(raw_t, 0.0f), !isnan(raw_t) & !isinf(raw_t));
           combined.write(pix, prev);
           sample_count.write(pix, sample_count.read(pix) + samples);
         };
@@ -455,6 +483,7 @@ private:
           const UInt raster = sensors::full_raster_pixel(cam, px, py);
           BidirSurfaceContext surf_ctx{scene, params, proj};
           Float3 cam_acc = make_float3(0.0f);
+          Float trans_acc = 0.0f;
 
           LocalVertices cam_verts;
           LocalVertices light_verts;
@@ -467,7 +496,9 @@ private:
 
             auto rng = bdpt::camera_rng(params.seed, raster, sample_id);
             const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
-            const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_v, rng);
+            Float trans_s = 0.0f;
+            const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_v, rng, &trans_s);
+            trans_acc += trans_s;
             auto lrng = bdpt::light_rng(params.seed, raster, sample_id);
             const UInt light_cnt = walk.light(light_verts, max_v, lrng);
 
@@ -561,6 +592,7 @@ private:
           prev.x += cam_acc.x;
           prev.y += cam_acc.y;
           prev.z += cam_acc.z;
+          prev.w += select(0.0f, max(trans_acc, 0.0f), !isnan(trans_acc) & !isinf(trans_acc));
           combined.write(pix, prev);
           sample_count.write(pix, sample_count.read(pix) + total_samples);
         };
@@ -601,12 +633,12 @@ private:
   std::optional<bdpt::WalkProgram> _walk_program;
 
   std::optional<Shader1D<
-      Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<BdptWalkStateGpu>,
+      Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<BdptWalkStateGpu>,
       Buffer<luisa::uint>, Buffer<WfTraceRayGpu>, Buffer<luisa::uint>,
       RenderKernelParameters, BidirCameraParams,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _init_cam_k;
   std::optional<Shader1D<
-      Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<BdptWalkStateGpu>,
+      Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<BdptWalkStateGpu>,
       Buffer<luisa::uint>, Buffer<WfTraceHitGpu>, Buffer<luisa::uint>,
       Buffer<WfTraceRayGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,
@@ -631,7 +663,7 @@ private:
       std::uint32_t, std::uint32_t, std::uint32_t,
       std::uint32_t, std::uint32_t, std::uint32_t>> _connect_k;
   std::optional<Shader1D<
-      Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
+      Buffer<float>, Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t>> _combine_k;
   std::optional<Shader1D<Buffer<luisa::uint>, std::uint32_t>> _clear_u32_k;
   std::optional<Shader1D<

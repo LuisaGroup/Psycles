@@ -132,13 +132,15 @@ struct Walk {
     }
     $elif(hit.hit == 0u) {
       if (light_meta.has_background) {
-        const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);
-        Float mis_w = 1.0f;
-        $if(!spec_bounce & (light_meta.has_env_in_dist != 0u)) {
-          const Float l_pdf = std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi;
-          mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf, 1.0e-12f);
+        $if((params.transparent_background == 0u) | !history.transparent_background()) {
+          const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);
+          Float mis_w = 1.0f;
+          $if(!spec_bounce & (light_meta.has_env_in_dist != 0u)) {
+            const Float l_pdf = std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi;
+            mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf, 1.0e-12f);
+          };
+          hit_light(beta * env_L * mis_w);
         };
-        hit_light(beta * env_L * mis_w);
       }
     }
     $else {

@@ -45,7 +45,9 @@ inline Float3 veach_trace_direct_sample(
     }
     $elif(!!hit0->miss()) {
       if (light_meta.has_background) {
-        L += sanitize_radiance(bidir_eval_env_radiance(scene, light_meta, ray_d));
+        $if(params.transparent_background == 0u) {
+          L += sanitize_radiance(bidir_eval_env_radiance(scene, light_meta, ray_d));
+        };
       }
     }
     $else {
@@ -137,13 +139,15 @@ inline Float3 veach_trace_direct_sample(
         }
         $elif(!!hit1->miss()) {
           if (light_meta.has_background) {
-            const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, next_d);
-            Float mis_w = 1.0f;
-            $if(!next_is_delta & (light_meta.has_env_in_dist != 0u)) {
-              const Float l_pdf = std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi;
-              mis_w = next_pdf / max(next_pdf + l_pdf, 1.0e-12f);
+            $if((params.transparent_background == 0u) | !bounce_history.transparent_background()) {
+              const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, next_d);
+              Float mis_w = 1.0f;
+              $if(!next_is_delta & (light_meta.has_env_in_dist != 0u)) {
+                const Float l_pdf = std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi;
+                mis_w = next_pdf / max(next_pdf + l_pdf, 1.0e-12f);
+              };
+              L += sanitize_radiance(next_beta * env_L * mis_w);
             };
-            L += sanitize_radiance(next_beta * env_L * mis_w);
           }
         }
         $else {

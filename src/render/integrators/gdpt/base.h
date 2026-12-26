@@ -17,6 +17,7 @@ inline void start_base(
     const Var<RenderKernelParameters> &params, const Var<bidir::BidirCameraParams> &cam,
     UInt p_off, UInt p_cnt, UInt sample_first,
     const BufferVar<GdptBaseBounceRecGpu> &recs, const BufferVar<GdptReconnectRecGpu> &rc_recs,
+    const BufferFloat &accum_transparency,
     UInt b, UInt s_d, Emit emit) noexcept {
   using namespace bidir;
   const UInt pix = p_off + (b % p_cnt);
@@ -47,7 +48,10 @@ inline void start_base(
 
   const Float2 sub_u = gdpt_rand_subpixel(seed);
   const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
-  $if(cr.valid) {
+  $if(!cr.valid) {
+    accum_transparency.atomic(pix).fetch_add(1.0f);
+  }
+  $else {
     Var<GdptBaseWalkGpu> ws{};
     ws.ray_o = cr.origin;
     ws.ray_d = cr.dir;
@@ -60,7 +64,7 @@ inline void start_base(
     ws.path_seed = seed;
     ws.pixel_idx = pix;
     ws.rc_state = 0u;
-    ws.prev_flags = kGdptPrevDelta;
+    ws.prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
     emit(ws);
   };
 }
@@ -71,7 +75,8 @@ inline void step_base(
     const bidir::BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
     const BufferVar<GdptBaseBounceRecGpu> &recs, const BufferVar<GdptReconnectRecGpu> &rc_recs,
     const BufferFloat &rc_L_deeper, const BufferFloat &rc_base_C_deeper,
-    const BufferFloat &accum_primal, Var<GdptBaseWalkGpu> &ws,
+    const BufferFloat &accum_primal, const BufferFloat &accum_transparency,
+    Var<GdptBaseWalkGpu> &ws,
     const Var<bidir::WfTraceHitGpu> &hit, UInt b, UInt depth, UInt s_d, UInt max_d,
     Float tau_r, Float d_min, bool has_sss, Emit emit, Shadow shadow, Subsurface subsurface) noexcept {
   using namespace bidir;
@@ -82,6 +87,7 @@ inline void step_base(
   const Float3 beta_sub = ws.beta_sub;
   const Bool prev_is_delta = (ws.prev_flags & kGdptPrevDelta) != 0u;
   const Bool prev_is_rough = (ws.prev_flags & kGdptPrevRough) != 0u;
+  const Bool prev_trans_bg = (ws.prev_flags & kGdptPrevTransBg) != 0u;
   const UInt rc_state = ws.rc_state;
 
   $if(rc_state == 0u) {
@@ -153,15 +159,20 @@ inline void step_base(
                         al_hit.pdf_pos);
   }
   $elif(hit.hit == 0u) {
-    if (light_meta.has_background) {
-      const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);
-      const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                                ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                                : 0.0f;
-      handle_emission_hit(env_L, l_pdf_w, ray_o, -ray_d, kInfDist,
-                          kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
-                          0.0f);
+    $if((params.transparent_background != 0u) & prev_trans_bg) {
+      accum_transparency.atomic(ws.pixel_idx).fetch_add(average_transparency(beta));
     }
+    $else {
+      if (light_meta.has_background) {
+        const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);
+        const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
+                                  ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
+                                  : 0.0f;
+        handle_emission_hit(env_L, l_pdf_w, ray_o, -ray_d, kInfDist,
+                            kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
+                            0.0f);
+      }
+    };
   }
   $else {
     const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
@@ -279,7 +290,9 @@ inline void step_base(
                   next_beta_sub = make_float3(1.0f);
                   next_pdf = bs.pdf_w;
                   next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                    select(0u, kGdptPrevRough, bs.is_rough);
+                                    select(0u, kGdptPrevRough, bs.is_rough) |
+                                    select(0u, kGdptPrevTransBg,
+                                           prev_trans_bg & bs.preserves_transparent_bg);
                   next_rc_state = 2u;
                   keep_going = true;
                 };
@@ -354,7 +367,9 @@ inline void step_base(
                     next_beta_sub = select(beta_sub, beta_sub * bs.weight, rc_state >= 2u);
                     next_pdf = bs.pdf_w;
                     next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                      select(0u, kGdptPrevRough, bs.is_rough);
+                                      select(0u, kGdptPrevRough, bs.is_rough) |
+                                      select(0u, kGdptPrevTransBg,
+                                             prev_trans_bg & bs.preserves_transparent_bg);
                     next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                     keep_going = true;
                   };
@@ -369,7 +384,9 @@ inline void step_base(
                     next_beta_sub = select(beta_sub, beta_sub * bs.weight, rc_state >= 2u);
                     next_pdf = bs.pdf_w;
                     next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                      select(0u, kGdptPrevRough, bs.is_rough);
+                                      select(0u, kGdptPrevRough, bs.is_rough) |
+                                      select(0u, kGdptPrevTransBg,
+                                             prev_trans_bg & bs.preserves_transparent_bg);
                     next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                     keep_going = true;
                   };

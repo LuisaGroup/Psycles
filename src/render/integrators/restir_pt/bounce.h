@@ -33,6 +33,7 @@ struct IndirectBounce {
   BufferUInt &prim_fb;
   BufferFloat2 &m_pair;
   BufferFloat &direct_emit;
+  BufferFloat &pass_transparency;
   BufferFloat4 &di_em_fw;
   BufferVar<RestirDiGeomGpu> &di_em_geom;
   BufferFloat4 &gi_fw;
@@ -70,6 +71,7 @@ struct IndirectBounce {
     const UInt path_seed = as<luisa::uint>(ws.beta_after_rc_seed.w);
     const Bool prev_is_delta = (prev_flags & kWalkPrevDelta) != 0u;
     const Bool prev_is_rough = (prev_flags & kWalkPrevRough) != 0u;
+    const Bool prev_trans_bg = (prev_flags & kWalkPrevTransBg) != 0u;
 
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
@@ -184,14 +186,19 @@ struct IndirectBounce {
                     kInvalidId, kInvalidId, Bool{false}, Bool{false}, al_hit.pdf_pos);
     }
     $elif(hit.hit == 0u) {
-      if (light_meta.has_background) {
-        const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ws.ray_d_skip_inst.xyz());
-        const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
-                                  ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
-                                  : 0.0f;
-        handle_em_hit(env_L, l_pdf_w, ws.ray_o_pdf.xyz(), -ws.ray_d_skip_inst.xyz(), kInfDist,
-                      kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f);
+      $if((params.transparent_background != 0u) & prev_trans_bg) {
+        pass_transparency.write(pix, average_transparency(ws.beta_skip_prim.xyz()));
       }
+      $else {
+        if (light_meta.has_background) {
+          const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ws.ray_d_skip_inst.xyz());
+          const Float l_pdf_w = (light_meta.has_env_in_dist != 0u)
+                                    ? (std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi)
+                                    : 0.0f;
+          handle_em_hit(env_L, l_pdf_w, ws.ray_o_pdf.xyz(), -ws.ray_d_skip_inst.xyz(), kInfDist,
+                        kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f);
+        }
+      };
     }
     $else {
       const Float3 hit_p_est = ws.ray_o_pdf.xyz() + ws.ray_d_skip_inst.xyz() * hit.t;
@@ -583,7 +590,9 @@ struct IndirectBounce {
                     ws.bounce_flags_pad = make_uint4(
                         next_rc_bounce,
                         select(0u, kWalkPrevDelta, bs.is_delta) |
-                            select(0u, kWalkPrevRough, bs.is_rough),
+                            select(0u, kWalkPrevRough, bs.is_rough) |
+                            select(0u, kWalkPrevTransBg,
+                                   prev_trans_bg & bs.preserves_transparent_bg),
                         cur_prim_bounce, 0u);
                     resume(ws);
                   };
