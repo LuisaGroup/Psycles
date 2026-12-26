@@ -1113,12 +1113,14 @@ void test_small_budget_multi_integrator_replay(Device &device, bool is_cpu) {
                   std::to_string(d.max_rgb_abs_diff) + " > 1e-6 at (" +
                   std::to_string(d.max_rgb_x) + "," + std::to_string(d.max_rgb_y) + ")");
     } else {
-      require(d.atomic_tol_outliers == 0u && d.max_rgb_abs_diff <= 5.0e-4f,
+      require(d.mixed_tol_outliers == 0u && d.atomic_tol_outliers == 0u &&
+                  d.max_rgb_abs_diff <= 5.0e-4f,
               std::string{tag} + ": per-pixel RGB diff exceeded tolerance at (" +
                   std::to_string(d.max_rgb_x) + "," + std::to_string(d.max_rgb_y) +
                   "): ref=" + std::to_string(d.ref_val) + " test=" +
                   std::to_string(d.test_val) + " max_diff=" +
-                  std::to_string(d.max_rgb_abs_diff) + " atomic_outliers=" +
+                  std::to_string(d.max_rgb_abs_diff) + " mixed_outliers=" +
+                  std::to_string(d.mixed_tol_outliers) + " atomic_outliers=" +
                   std::to_string(d.atomic_tol_outliers));
     }
   };
