@@ -135,6 +135,8 @@ struct GeometryMemoryBudget {
     std::uint64_t peak_os_budget_bytes = 0ull,
     std::optional<std::uint64_t> explicit_ooc_budget_bytes = std::nullopt,
     bool stale = false) noexcept;
+[[nodiscard]] NonReplayMemoryLimits query_non_replay_memory_limits(
+    const luisa::compute::Device &device) noexcept;
 void trace_vram(const luisa::compute::Device &device, std::string_view phase,
                 luisa::compute::Stream *stream = nullptr);
 

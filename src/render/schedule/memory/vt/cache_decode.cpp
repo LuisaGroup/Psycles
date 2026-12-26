@@ -4,6 +4,7 @@
 #include "../../../shaders/context/texture_sampling.h"
 #include "../../../world/image_decode.h"
 #include "../../../world/scene_data.h"
+#include "../vram_residency_planner.h"
 #include "cache_mipmap.h"
 #include <luisa/core/logging.h>
 
@@ -628,6 +629,43 @@ void VirtualTextureCache::Impl::trim_host_decoded_cache(
   }
 }
 
+std::uint64_t
+VirtualTextureCache::Impl::estimated_eager_direct_bytes() const noexcept {
+  if (_eager_fallback_uploaded) {
+    return 0ull;
+  }
+  std::uint64_t direct_2d_bytes = 0ull;
+  for (const auto &src : _sources) {
+    if (src.load_failed || src.force_direct || src.is_ptex) {
+      continue;
+    }
+    const std::uint32_t raw_w =
+        src.width != 0u ? src.width : src.probed_info.width;
+    const std::uint32_t raw_h =
+        src.height != 0u ? src.height : src.probed_info.height;
+    const auto [w, h] =
+        compute_texture_limit_extent(raw_w, raw_h, src.texture_limit);
+    const std::uint64_t bpp =
+        (src.storage == io::DecodedImageStorage::unorm8) ? 4ull : 16ull;
+    const std::uint64_t tex_bytes =
+        static_cast<std::uint64_t>(w) * static_cast<std::uint64_t>(h) * bpp;
+    direct_2d_bytes = saturating_add_u64(direct_2d_bytes, tex_bytes);
+  }
+  std::uint64_t ptex_bytes = 0ull;
+  if (_has_ptex_images) {
+    for (const auto &pm : _pages) {
+      if (pm.is_ptex) {
+        ptex_bytes = saturating_add_u64(
+            ptex_bytes,
+            static_cast<std::uint64_t>(
+                vt_tile_format_bytes(_physical_tile_size, pm.format)));
+      }
+    }
+  }
+  const std::uint64_t estimated = saturating_add_u64(direct_2d_bytes, ptex_bytes);
+  return std::max(_stats.full_residency_bytes, estimated);
+}
+
 void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
     SceneData &scene) {
   if (_eager_fallback_uploaded || _sources.empty() || !scene.shader_runtime) {
@@ -824,6 +862,10 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
   }
 }
 
+
+std::uint64_t VirtualTextureCache::estimated_eager_direct_bytes() const noexcept {
+  return _impl->estimated_eager_direct_bytes();
+}
 
 void VirtualTextureCache::ensure_eager_direct_textures_uploaded(SceneData &scene) {
   _impl->ensure_eager_direct_textures_uploaded(scene);

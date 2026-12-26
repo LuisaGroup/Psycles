@@ -34,6 +34,7 @@
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -828,21 +829,89 @@ void prepare_path_inputs(luisa::compute::Device &device,
                          const PathKernelConfig &path,
                          const PathKernelExecutorConfig &config,
                          scheduler::ReplayStages replay) {
+  if (!replay.partitions && path.enable_ooc_instance_partition && path.scene &&
+      path.scene->ooc_instance_partition_cache != nullptr &&
+      !path.scene->ooc_instance_partition_cache->all_cells_resident_eager()) {
+      const auto msg = std::string{luisa::format(
+          "Scheduler '{}' requires all partitioned cells resident "
+          "(cells={} > slots={}); choose a traversal with partition replay.",
+          path_scheduler_name(config.scheduler),
+          path.scene->ooc_instance_partition_cache->cell_count(),
+          path.scene->ooc_instance_partition_cache->active_slots())};
+      LUISA_WARNING("{}", msg);
+      throw std::runtime_error{msg};
+  }
+
+  const std::uint64_t need_vt_bytes =
+      (!replay.textures && path.scene && path.scene->virtual_texture_cache &&
+       path.scene->virtual_texture_cache->has_virtual_images() &&
+       !path.scene->virtual_texture_cache->eager_fallback_active())
+          ? path.scene->virtual_texture_cache->estimated_eager_direct_bytes()
+          : 0ull;
+  std::uint64_t need_ooc_bytes = 0ull;
+  if (!replay.geometry && path.scene && path.scene->ooc_accel_cache &&
+      path.scene->ooc_accel_cache->has_ooc_geometries()) {
+      const auto &st = path.scene->ooc_accel_cache->stats();
+      need_ooc_bytes = saturating_sub_u64(st.total_charged_blas_bytes,
+                                          st.resident_blas_bytes);
+  }
+  const std::uint64_t total_eager_need =
+      saturating_add_u64(need_vt_bytes, need_ooc_bytes);
+  if (total_eager_need > 0ull &&
+      config.tuning.non_replay_max_eager_bytes.has_value() &&
+      total_eager_need > *config.tuning.non_replay_max_eager_bytes) {
+      constexpr double mib_scale = 1.0 / (1024.0 * 1024.0);
+      const auto msg = std::string{luisa::format(
+          "Non-replay path traversal (scheduler='{}') requires {:.1f} MiB eager "
+          "resident textures and {:.1f} MiB eager OOC BLAS ({:.1f} MiB total), "
+          "exceeding configured non_replay_max_eager_bytes={:.1f} MiB; use a "
+          "replay-capable wavefront integrator/scheduler.",
+          path_scheduler_name(config.scheduler),
+          static_cast<double>(need_vt_bytes) * mib_scale,
+          static_cast<double>(need_ooc_bytes) * mib_scale,
+          static_cast<double>(total_eager_need) * mib_scale,
+          static_cast<double>(*config.tuning.non_replay_max_eager_bytes) * mib_scale)};
+      LUISA_WARNING("{}", msg);
+      throw std::runtime_error{msg};
+  }
+  if (total_eager_need > 0ull &&
+      !platform::execution_policy(device).is_cpu()) {
+      const auto limits = query_non_replay_memory_limits(device);
+      if (exceeds_non_replay_eager_memory_budget(
+              need_vt_bytes, need_ooc_bytes, limits)) {
+          constexpr double mib_scale = 1.0 / (1024.0 * 1024.0);
+          const auto fmt_opt_mib =
+              [mib_scale](const std::optional<std::uint64_t> &v) {
+                return v.has_value()
+                           ? std::string{luisa::format(
+                                 "{:.1f} MiB",
+                                 static_cast<double>(*v) * mib_scale)}
+                           : std::string{"unknown"};
+              };
+          const auto msg = std::string{luisa::format(
+              "Non-replay path traversal (scheduler='{}') requires {:.1f} MiB eager "
+              "resident textures and {:.1f} MiB eager OOC BLAS ({:.1f} MiB total), "
+              "exceeding safe device/host memory budget (device_avail={}, "
+              "device_usage={}/{}, host_avail={}); use a "
+              "replay-capable wavefront integrator/scheduler.",
+              path_scheduler_name(config.scheduler),
+              static_cast<double>(need_vt_bytes) * mib_scale,
+              static_cast<double>(need_ooc_bytes) * mib_scale,
+              static_cast<double>(total_eager_need) * mib_scale,
+              fmt_opt_mib(limits.local_available_bytes),
+              fmt_opt_mib(limits.local_usage_bytes),
+              fmt_opt_mib(limits.local_budget_bytes),
+              fmt_opt_mib(limits.host_available_bytes))};
+          LUISA_WARNING("{}", msg);
+          throw std::runtime_error{msg};
+      }
+  }
+
   if (!replay.textures && path.scene &&
       path.scene->virtual_texture_cache &&
       path.scene->virtual_texture_cache->has_virtual_images()) {
       path.scene->virtual_texture_cache->ensure_eager_direct_textures_uploaded(
           *path.scene);
-  }
-  if (!replay.partitions && path.enable_ooc_instance_partition && path.scene &&
-      path.scene->ooc_instance_partition_cache != nullptr &&
-      !path.scene->ooc_instance_partition_cache->all_cells_resident_eager()) {
-      LUISA_ERROR(
-          "Scheduler '{}' requires all partitioned cells resident "
-          "(cells={} > slots={}); choose a traversal with partition replay.",
-          path_scheduler_name(config.scheduler),
-          path.scene->ooc_instance_partition_cache->cell_count(),
-          path.scene->ooc_instance_partition_cache->active_slots());
   }
   if (!replay.geometry && path.scene && path.scene->ooc_accel_cache &&
       path.scene->ooc_accel_cache->has_ooc_geometries()) {

@@ -26,6 +26,111 @@ namespace psycles::render::detail {
   return a > b ? (a - b) : 0ull;
 }
 
+inline constexpr std::uint64_t kMinNonReplayHostSafetyReserveBytes =
+    4ull << 30u;
+
+struct NonReplayMemoryTelemetry {
+  std::optional<std::uint64_t> total_bytes{};
+  std::optional<std::uint64_t> free_bytes{};
+  std::optional<std::uint64_t> nonlocal_free_bytes{};
+  std::optional<std::uint64_t> local_budget_bytes{};
+  std::optional<std::uint64_t> local_usage_bytes{};
+  std::optional<std::uint64_t> nonlocal_budget_bytes{};
+  std::optional<std::uint64_t> nonlocal_usage_bytes{};
+  std::optional<std::uint64_t> system_available_bytes{};
+  std::optional<std::uint64_t> discrete_host_mapping{};
+};
+
+struct NonReplayMemoryLimits {
+  std::optional<std::uint64_t> local_available_bytes{};
+  std::optional<std::uint64_t> host_available_bytes{};
+  std::optional<std::uint64_t> local_usage_bytes{};
+  std::optional<std::uint64_t> local_budget_bytes{};
+};
+
+[[nodiscard]] constexpr NonReplayMemoryLimits
+resolve_non_replay_memory_limits(const NonReplayMemoryTelemetry &t) noexcept {
+  NonReplayMemoryLimits out{};
+  const auto tighten = [](std::optional<std::uint64_t> &slot,
+                          std::uint64_t cap) noexcept {
+    slot = slot.has_value() ? std::min(*slot, cap)
+                            : std::optional<std::uint64_t>{cap};
+  };
+
+  out.local_usage_bytes = t.local_usage_bytes;
+  if (t.local_budget_bytes.has_value()) {
+    const std::uint64_t eff_budget =
+        t.total_bytes.has_value()
+            ? std::min(*t.local_budget_bytes, *t.total_bytes)
+            : *t.local_budget_bytes;
+    out.local_budget_bytes = eff_budget;
+    const std::uint64_t budget_headroom =
+        t.local_usage_bytes.has_value()
+            ? saturating_sub_u64(eff_budget, *t.local_usage_bytes)
+            : eff_budget;
+    tighten(out.local_available_bytes, budget_headroom);
+  }
+  if (t.total_bytes.has_value()) {
+    const std::uint64_t total_headroom =
+        t.local_usage_bytes.has_value()
+            ? saturating_sub_u64(*t.total_bytes, *t.local_usage_bytes)
+            : *t.total_bytes;
+    tighten(out.local_available_bytes, total_headroom);
+  }
+  if (t.free_bytes.has_value()) {
+    tighten(out.local_available_bytes, *t.free_bytes);
+  }
+
+  if (t.system_available_bytes.has_value()) {
+    tighten(out.host_available_bytes, *t.system_available_bytes);
+  }
+  // Discrete GPUs expose an independent non-local host-visible heap; UMA
+  // adapters report discrete_host_mapping=0 with no separate non-local pool.
+  const bool allow_nonlocal = !t.discrete_host_mapping.has_value() ||
+                              *t.discrete_host_mapping != 0ull;
+  if (allow_nonlocal) {
+    if (t.nonlocal_free_bytes.has_value()) {
+      tighten(out.host_available_bytes, *t.nonlocal_free_bytes);
+    }
+    if (t.nonlocal_budget_bytes.has_value()) {
+      const std::uint64_t nl_headroom =
+          t.nonlocal_usage_bytes.has_value()
+              ? saturating_sub_u64(*t.nonlocal_budget_bytes,
+                                   *t.nonlocal_usage_bytes)
+              : *t.nonlocal_budget_bytes;
+      tighten(out.host_available_bytes, nl_headroom);
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] constexpr bool exceeds_non_replay_eager_memory_budget(
+    std::uint64_t need_vt_bytes,
+    std::uint64_t need_ooc_bytes,
+    const NonReplayMemoryLimits &limits) noexcept {
+  const std::uint64_t total_device_need =
+      saturating_add_u64(need_vt_bytes, need_ooc_bytes);
+  if (total_device_need == 0ull) {
+    return false;
+  }
+  if (limits.local_available_bytes.has_value() &&
+      total_device_need > *limits.local_available_bytes) {
+    return true;
+  }
+  if (limits.host_available_bytes.has_value()) {
+    if (*limits.host_available_bytes == 0ull) {
+      return true;
+    }
+    if (need_vt_bytes > 0ull &&
+        saturating_add_u64(need_vt_bytes,
+                           kMinNonReplayHostSafetyReserveBytes) >
+            *limits.host_available_bytes) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Below this threshold, explicit OOC budgets are treated as intentional
 /// test/tight explicit budgets and are never relaxed upward or overridden.
 inline constexpr std::uint64_t planner_synthetic_budget_threshold_bytes =

@@ -806,6 +806,7 @@ void DeviceSession::initialize_executor(
     }
 
     const auto pso_t0 = std::chrono::steady_clock::now();
+    _kernel_signature.valid = false;
     _photon_map.reset();
     _custom_integrator_runner.reset();
     _render_executor = PathKernelExecutor{};

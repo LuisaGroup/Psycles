@@ -476,6 +476,7 @@ public:
   [[nodiscard]] bool prefer_deferred_entry_drain() const noexcept;
   [[nodiscard]] bool filtered_advance_enabled() const noexcept;
   [[nodiscard]] bool eager_fallback_active() const noexcept;
+  [[nodiscard]] std::uint64_t estimated_eager_direct_bytes() const noexcept;
   [[nodiscard]] bool is_virtual_binding(std::int32_t binding_id) const noexcept;
   [[nodiscard]] std::size_t binding_count() const noexcept;
   [[nodiscard]] std::uint32_t physical_tile_size() const noexcept;

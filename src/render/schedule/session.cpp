@@ -1232,6 +1232,10 @@ bool DeviceSession::render_samples(const SampleRange &samples,
         .width = _window.width,
         .height = _window.height,
         .pixel_count = static_cast<std::uint32_t>(total_pixels)};
+    if (!_custom_integrator_runner && !_photon_map && !_render_executor) {
+      _stream << synchronize();
+      return false;
+    }
     if (_custom_integrator_runner) {
       _custom_integrator_runner->render(
           _stream, dispatch,

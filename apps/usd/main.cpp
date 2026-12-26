@@ -438,6 +438,7 @@ int main(int argc, char **argv) {
     if (!parse_cli(argc, argv, args)) {
         return EXIT_FAILURE;
     }
+    try {
     if (!args.devices.prepare(argv[0])) return EXIT_FAILURE;
     if (args.devices.list_devices) return EXIT_SUCCESS;
 
@@ -931,7 +932,16 @@ int main(int argc, char **argv) {
 
     const auto cpu_sess0 = process_cpu_ms();
     const auto t_sess0 = std::chrono::steady_clock::now();
-    auto session = backend.create_session(*compilation.scene, rset);
+    std::unique_ptr<RenderSession> session;
+    try {
+        session = backend.create_session(*compilation.scene, rset);
+    } catch (const std::exception &e) {
+        std::cerr << "ERROR: Failed to create RenderSession: " << e.what() << '\n';
+        return EXIT_FAILURE;
+    } catch (...) {
+        std::cerr << "ERROR: Failed to create RenderSession: unknown exception\n";
+        return EXIT_FAILURE;
+    }
     const auto t_sess1 = std::chrono::steady_clock::now();
     const double session_compile_ms =
         std::chrono::duration<double, std::milli>(t_sess1 - t_sess0).count();
@@ -1170,9 +1180,17 @@ int main(int argc, char **argv) {
                   << " executor_builds=" << session->executor_build_count() << '\n';
     }
     return EXIT_SUCCESS;
+    } catch (const std::exception &e) {
+        std::cerr << "ERROR: " << e.what() << '\n';
+        return EXIT_FAILURE;
+    } catch (...) {
+        std::cerr << "ERROR: unknown exception\n";
+        return EXIT_FAILURE;
+    }
 }
 
 int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool last_view) {
+    try {
     MemoryOutputSink sink;
     const auto collect_passes = [&] {
         std::vector<PassImage> images;
@@ -1424,4 +1442,11 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
     }
 
     return EXIT_SUCCESS;
+    } catch (const std::exception &e) {
+        std::cerr << "ERROR: " << e.what() << '\n';
+        return EXIT_FAILURE;
+    } catch (...) {
+        std::cerr << "ERROR: unknown exception\n";
+        return EXIT_FAILURE;
+    }
 }

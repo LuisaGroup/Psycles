@@ -216,6 +216,25 @@ PlannerBudgetTelemetry query_planner_budget_telemetry(
   return t;
 }
 
+NonReplayMemoryLimits query_non_replay_memory_limits(
+    const luisa::compute::Device &device) noexcept {
+  const auto info = device.query<luisa::compute::DeviceMemoryInfo>();
+  if (!info) {
+    return {};
+  }
+  return resolve_non_replay_memory_limits(NonReplayMemoryTelemetry{
+      .total_bytes = info->total_bytes,
+      .free_bytes = info->free_bytes,
+      .nonlocal_free_bytes = info->nonlocal_free_bytes,
+      .local_budget_bytes = info->local_budget_bytes,
+      .local_usage_bytes = info->local_usage_bytes,
+      .nonlocal_budget_bytes = info->nonlocal_budget_bytes,
+      .nonlocal_usage_bytes = info->nonlocal_usage_bytes,
+      .system_available_bytes = info->system_available_bytes,
+      .discrete_host_mapping = info->discrete_host_mapping,
+  });
+}
+
 void trace_vram(const luisa::compute::Device &device, std::string_view phase,
                 luisa::compute::Stream *stream) {
   const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");

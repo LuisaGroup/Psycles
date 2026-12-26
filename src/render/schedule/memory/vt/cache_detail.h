@@ -1125,6 +1125,7 @@ struct VirtualTextureCache::Impl final {
   [[nodiscard]] bool eager_fallback_active() const noexcept {
     return _eager_fallback_uploaded;
   }
+  [[nodiscard]] std::uint64_t estimated_eager_direct_bytes() const noexcept;
   [[nodiscard]] bool is_virtual_binding(std::int32_t binding_id) const noexcept;
   [[nodiscard]] std::size_t binding_count() const noexcept {
     return _descs.size();

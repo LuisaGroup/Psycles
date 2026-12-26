@@ -106,6 +106,9 @@ struct RenderTuningConfig {
   platform::DStoragePathMode film_download_dstorage{platform::DStoragePathMode::Off};
   platform::DStoragePathMode scene_upload_dstorage{platform::DStoragePathMode::Off};
   std::size_t scene_upload_dstorage_min_bytes{4ull << 20u};
+
+  // Optional synthetic non-replay eager memory cap (bytes) for budget tests.
+  std::optional<std::uint64_t> non_replay_max_eager_bytes{};
 };
 
 } // namespace psycles::render

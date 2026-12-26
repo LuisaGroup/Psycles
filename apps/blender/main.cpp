@@ -118,7 +118,15 @@ int main(int argc, char **argv) {
     psycles::apps::blender::Command command;
     const int status = command.parse(argc, argv);
     if (status != EXIT_SUCCESS) { return status; }
-    return command.run();
+    try {
+        return command.run();
+    } catch (const std::exception &e) {
+        std::cerr << "error: " << e.what() << '\n';
+        return EXIT_FAILURE;
+    } catch (...) {
+        std::cerr << "error: unknown exception\n";
+        return EXIT_FAILURE;
+    }
 }
 
 int psycles::apps::blender::Command::run() {
@@ -452,7 +460,18 @@ int psycles::apps::blender::Command::run() {
 
   emit_phase("session_compile_pso_begin");
   const auto session_begin = std::chrono::steady_clock::now();
-  auto session = renderer.create_session(*compilation.scene, settings);
+  std::unique_ptr<psycles::scene::RenderSession> session;
+  try {
+      session = renderer.create_session(*compilation.scene, settings);
+  } catch (const std::exception &e) {
+      std::cerr << "error: " << e.what() << '\n';
+      emit_phase("session_compile_pso_failed");
+      return EXIT_FAILURE;
+  } catch (...) {
+      std::cerr << "error: unknown exception while creating render session\n";
+      emit_phase("session_compile_pso_failed");
+      return EXIT_FAILURE;
+  }
     if (!session) {
         emit_phase("session_compile_pso_failed");
         return EXIT_FAILURE;

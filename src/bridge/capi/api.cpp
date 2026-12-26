@@ -1088,6 +1088,10 @@ int psycles_core_session_update_camera(
     } catch (const std::exception &e) {
         write_cstr(err_buf, err_cap, e.what());
         return -1;
+    } catch (...) {
+        write_cstr(err_buf, err_cap,
+                   "unknown exception in psycles_core_session_update_camera");
+        return -1;
     }
 }
 
@@ -1111,6 +1115,10 @@ int psycles_core_session_reset(
         return 1;
     } catch (const std::exception &e) {
         write_cstr(err_buf, err_cap, e.what());
+        return -1;
+    } catch (...) {
+        write_cstr(err_buf, err_cap,
+                   "unknown exception in psycles_core_session_reset");
         return -1;
     }
 }
@@ -1148,6 +1156,10 @@ int psycles_core_session_render_samples(
         return 1;
     } catch (const std::exception &e) {
         write_cstr(err_buf, err_cap, e.what());
+        return -1;
+    } catch (...) {
+        write_cstr(err_buf, err_cap,
+                   "unknown exception in psycles_core_session_render_samples");
         return -1;
     }
 }
