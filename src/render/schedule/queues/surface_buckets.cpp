@@ -827,7 +827,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       scene.device, scene.tuning.simd_svm_chunk_groups,
       scene.tuning.simd_svm_chunk_weight);
   const bool can_dedup_bytecode_vm =
-      mode == SurfaceBucketMode::dedup_bytecode_vm &&
+      (mode == SurfaceBucketMode::auto_select ||
+       mode == SurfaceBucketMode::dedup_bytecode_vm) &&
       !force_large_bucket_split &&
       execution.is_gpu() &&
       scene.tuning.svm_backend != SvmBackendMode::direct_jit &&

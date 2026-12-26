@@ -150,8 +150,8 @@ constexpr unsigned kInvalidSlot = ~0u;
                                               0u, 0u, false);
     const auto auto_plan =
         make_path_surface_bucket_plan(*homo_scene, true, true, false, false, false);
-    if (auto_plan.buckets.size() != path_transition::max_surface_buckets) {
-      std::cerr << "Expected default auto_select to preserve 8 buckets, got "
+    if (auto_plan.buckets.size() != 1u) {
+      std::cerr << "Expected default auto_select on homogeneous BytecodeVm scene to deduplicate to 1 bucket, got "
                 << auto_plan.buckets.size() << '\n';
       return false;
     }
@@ -160,8 +160,17 @@ constexpr unsigned kInvalidSlot = ~0u;
     const auto dedup_plan =
         make_path_surface_bucket_plan(*homo_scene, true, true, false, false, false);
     if (dedup_plan.buckets.size() != 1u) {
-      std::cerr << "Expected opt-in dedup_bytecode_vm on homogeneous scene to deduplicate to 1 bucket, got "
+      std::cerr << "Expected explicit dedup_bytecode_vm alias on homogeneous scene to deduplicate to 1 bucket, got "
                 << dedup_plan.buckets.size() << '\n';
+      return false;
+    }
+    homo_scene->tuning.surface_bucket_mode =
+        psycles::render::SurfaceBucketMode::large_only;
+    const auto large_plan =
+        make_path_surface_bucket_plan(*homo_scene, true, true, false, false, false);
+    if (large_plan.buckets.size() != path_transition::max_surface_buckets) {
+      std::cerr << "Expected explicit large_only to preserve 8 buckets, got "
+                << large_plan.buckets.size() << '\n';
       return false;
     }
   }
@@ -310,22 +319,22 @@ void clear_shader_static_metadata(abi::ShaderCompileMetadata &m) noexcept {
     }
   }
 
-  const auto default_plan =
+  const auto plan =
       make_path_surface_bucket_plan(*scene, true, true, false, true, false);
-  if (default_plan.buckets.size() != path_transition::max_surface_buckets) {
-    std::cerr << "Expected default auto_select on heterogeneous scene to retain 8 buckets, got "
-              << default_plan.buckets.size() << '\n';
+  // 8 initial slices collapse slices 1..3 into 1 -> 6 distinct specializations by default in auto_select.
+  if (plan.buckets.size() != 6u) {
+    std::cerr << "Expected default auto_select specialization-equivalent dedup to produce 6 buckets, got "
+              << plan.buckets.size() << '\n';
     return false;
   }
 
   scene->tuning.surface_bucket_mode =
       psycles::render::SurfaceBucketMode::dedup_bytecode_vm;
-  const auto plan =
+  const auto alias_plan =
       make_path_surface_bucket_plan(*scene, true, true, false, true, false);
-  // 8 initial slices collapse slices 1..3 into 1 -> 6 distinct specializations.
-  if (plan.buckets.size() != 6u) {
-    std::cerr << "Expected specialization-equivalent dedup to produce 6 buckets, got "
-              << plan.buckets.size() << '\n';
+  if (alias_plan.buckets.size() != 6u) {
+    std::cerr << "Expected explicit dedup_bytecode_vm alias to produce 6 buckets, got "
+              << alias_plan.buckets.size() << '\n';
     return false;
   }
 
@@ -408,6 +417,7 @@ void clear_shader_static_metadata(abi::ShaderCompileMetadata &m) noexcept {
     }
   }
 
+  scene->tuning.surface_bucket_mode = psycles::render::SurfaceBucketMode::auto_select;
   const auto forced_split =
       make_path_surface_bucket_plan(*scene, true, true, false, true, true);
   scene->tuning.surface_bucket_mode = psycles::render::SurfaceBucketMode::large_only;
