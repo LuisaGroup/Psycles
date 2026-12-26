@@ -11,8 +11,11 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include "../registry/mlt.h"
 
+#include <luisa/core/logging.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <utility>
 #include <vector>
 
@@ -175,6 +178,18 @@ public:
     // its accepted path and RNG while draining completed counter ranges.
     std::vector<luisa::float2> host_norm_sum(num_chains, luisa::make_float2(0.0f));
     std::vector<luisa::uint> host_norm_cnt(num_chains, 0u);
+    double batch_chain_sum = 0.0;
+    std::uint64_t batch_chain_cnt = 0u;
+    std::uint32_t nonzero_boot = 0u;
+    double max_boot_w = 0.0;
+    for (float w : host_weights) {
+      if (w > 0.0f && std::isfinite(w)) {
+        ++nonzero_boot;
+        max_boot_w = std::max(max_boot_w, static_cast<double>(w));
+      }
+    }
+    double max_chain_avg = 0.0;
+    std::uint32_t zero_norm_chains = 0u;
     shape.batch.record_mutations(total_samples, [&](std::uint32_t steps, bool last) {
       if (scalar) {
         stream << (*_cpu_mega_kernel)(storage.splat.buffer(), storage.cur_headers, storage.chain_verts, storage.work_verts,
@@ -211,8 +226,18 @@ public:
             static_cast<double>(host_norm_sum[c].x) - static_cast<double>(host_norm_sum[c].y);
         if (std::isfinite(chain_s) && chain_s >= 0.0) {
           _norm_sum += chain_s;
+          batch_chain_sum += chain_s;
+          if (host_norm_cnt[c] > 0u) {
+            max_chain_avg = std::max(
+                max_chain_avg, chain_s / static_cast<double>(host_norm_cnt[c]));
+          } else {
+            ++zero_norm_chains;
+          }
+        } else {
+          ++zero_norm_chains;
         }
         _norm_count += static_cast<std::uint64_t>(host_norm_cnt[c]);
+        batch_chain_cnt += static_cast<std::uint64_t>(host_norm_cnt[c]);
       }
       if (!last && !scalar) {
         std::fill(host_norm_sum.begin(), host_norm_sum.end(), luisa::make_float2(0.f));
@@ -229,6 +254,30 @@ public:
         b_final *
         (static_cast<double>(pixel_count) / static_cast<double>(actual_mutations)) *
         static_cast<double>(total_samples));
+    if (const char *norm_env = std::getenv("PSYCLES_VEACH_NORM_AUDIT");
+        norm_env != nullptr && norm_env[0] == '1') {
+      const double b_boot = n_boot > 0u ? (boot_sum / static_cast<double>(n_boot)) : 0.0;
+      const double b_chain_batch =
+          batch_chain_cnt > 0u ? (batch_chain_sum / static_cast<double>(batch_chain_cnt)) : 0.0;
+      LUISA_INFO(
+          "PSYCLES_VEACH_NORM_AUDIT: sample_first={} total_samples={} n_boot={} nonzero_boot={} "
+          "boot_sum={:.6e} b_boot={:.6e} max_boot_w={:.6e} chain_norm_sum_batch={:.6e} "
+          "chain_norm_cnt_batch={} b_chain_batch={:.6e} max_chain_avg={:.6e} "
+          "zero_norm_chains={} b_final={:.6e} actual_mutations={} splat_scale={:.6e}",
+          dispatch.sample_first, total_samples, n_boot, nonzero_boot,
+          boot_sum, b_boot, max_boot_w, batch_chain_sum,
+          static_cast<unsigned long long>(batch_chain_cnt), b_chain_batch, max_chain_avg,
+          zero_norm_chains, b_final, static_cast<unsigned long long>(actual_mutations), splat_scale);
+      LUISA_INFO(
+          "PSYCLES_VEACH_NORM_AUDIT_JSON={{\"sample_first\":{},\"total_samples\":{},\"n_boot\":{},\"nonzero_boot\":{},"
+          "\"boot_sum\":{:.9e},\"b_boot\":{:.9e},\"max_boot_w\":{:.9e},\"chain_norm_sum_batch\":{:.9e},"
+          "\"chain_norm_cnt_batch\":{},\"b_chain_batch\":{:.9e},\"max_chain_avg\":{:.9e},"
+          "\"zero_norm_chains\":{},\"b_final\":{:.9e},\"actual_mutations\":{},\"splat_scale\":{:.9e}}}",
+          dispatch.sample_first, total_samples, n_boot, nonzero_boot,
+          boot_sum, b_boot, max_boot_w, batch_chain_sum,
+          static_cast<unsigned long long>(batch_chain_cnt), b_chain_batch, max_chain_avg,
+          zero_norm_chains, b_final, static_cast<unsigned long long>(actual_mutations), splat_scale);
+    }
     storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, total_samples, splat_scale, true);
     _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
