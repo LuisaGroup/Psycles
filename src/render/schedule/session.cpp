@@ -41,9 +41,16 @@
 namespace psycles::render::detail {
 namespace {
 
-[[nodiscard]] const char *path_render_zone(const IntegratorInstance &integrator) noexcept {
+[[nodiscard]] const char *dispatch_zone(const IntegratorInstance &integrator,
+                                        bool custom) noexcept {
   if constexpr (platform::host_profiler::enabled) {
     const auto name = integrator.name();
+    if (custom) {
+      if (name == "mmlt") { return "psycles.mmlt.render"; }
+      if (name == "pssmlt") { return "psycles.pssmlt.render"; }
+      if (name == "nrc") { return "psycles.nrc.render"; }
+      return "psycles.session.custom_integrator";
+    }
     if (name == "direct_lighting") { return "psycles.direct_lighting.render"; }
     if (name == "debug_albedo") { return "psycles.debug_albedo.render"; }
     if (name == "debug_normal") { return "psycles.debug_normal.render"; }
@@ -1256,15 +1263,16 @@ bool DeviceSession::render_samples(const SampleRange &samples,
         .height = _window.height,
         .pixel_count = static_cast<std::uint32_t>(total_pixels)};
     if (_custom_integrator_runner) {
-      [[maybe_unused]] auto custom_integrator_zone = host_profile_zone("psycles.session.custom_integrator");
+      [[maybe_unused]] auto render_zone = host_profile_zone(dispatch_zone(*_integrator, true));
       _custom_integrator_runner->render(
           _stream, dispatch,
           _rendered_samples == 0u && batch.first == sample_begin);
     } else if (_photon_map) {
+      [[maybe_unused]] auto render_zone = host_profile_zone("psycles.sppm.render");
       _photon_map->render(_render_executor, _stream, dispatch,
                     _rendered_samples == 0u && batch.first == sample_begin);
     } else {
-      [[maybe_unused]] auto render_zone = host_profile_zone(path_render_zone(*_integrator));
+      [[maybe_unused]] auto render_zone = host_profile_zone(dispatch_zone(*_integrator, false));
       _render_executor.dispatch(_stream, dispatch);
     }
     // One completed sample per pixel by construction. All surface, volume,
