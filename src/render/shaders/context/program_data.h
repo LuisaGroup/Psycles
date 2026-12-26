@@ -12,7 +12,9 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -157,7 +159,17 @@ struct ShaderRuntime {
     std::vector<NishitaImageRuntime> nishita_images;
     luisa::vector<ParticleGpu> particle_records;
     std::optional<Buffer<luisa::uint>> word_buffer;
+    struct JitLutEntry {
+        std::vector<luisa::uint> words;
+        std::size_t slab_index{};
+        std::uint32_t offset{};
+    };
+    std::mutex jit_lut_mutex;
     std::deque<Buffer<luisa::uint>> jit_lut_buffers;
+    std::vector<JitLutEntry> jit_lut_entries;
+    std::unordered_map<std::uint64_t, std::vector<std::size_t>> jit_lut_buckets;
+    std::size_t jit_lut_active_used{};
+    std::size_t jit_lut_active_capacity{};
     std::optional<Buffer<compiler::svm::KernelShader>>
         kernel_shader_buffer;
     std::vector<luisa::uint> shadow_only_skip;

@@ -687,16 +687,59 @@ SceneKernelGlobals::allocate_jit_lut(
     return std::nullopt;
   }
   try {
-    auto buffer = _scene->device.create_buffer<luisa::uint>(data.size());
+    auto &rt = *_scene->shader_runtime;
+    std::scoped_lock lock{rt.jit_lut_mutex};
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const luisa::uint w : data) {
+      hash ^= static_cast<std::uint64_t>(w);
+      hash *= 1099511628211ull;
+    }
+    hash ^= static_cast<std::uint64_t>(data.size());
+    hash *= 1099511628211ull;
+
+    if (const auto bucket_it = rt.jit_lut_buckets.find(hash);
+        bucket_it != rt.jit_lut_buckets.end()) {
+      for (const std::size_t entry_idx : bucket_it->second) {
+        const auto &entry = rt.jit_lut_entries[entry_idx];
+        if (entry.words.size() == data.size() &&
+            std::equal(entry.words.begin(), entry.words.end(), data.begin())) {
+          return shaders::JitLutAllocation{
+              .buffer = Expr<Buffer<luisa::uint>>{
+                  rt.jit_lut_buffers[entry.slab_index]},
+              .offset = entry.offset};
+        }
+      }
+    }
+
+    if (rt.jit_lut_buffers.empty() ||
+        rt.jit_lut_active_used + data.size() > rt.jit_lut_active_capacity) {
+      constexpr std::size_t kMinJitLutSlabWords = 65536u;
+      const std::size_t slab_words = std::max<std::size_t>(kMinJitLutSlabWords, data.size());
+      rt.jit_lut_buffers.emplace_back(
+          _scene->device.create_buffer<luisa::uint>(slab_words));
+      rt.jit_lut_active_used = 0u;
+      rt.jit_lut_active_capacity = slab_words;
+    }
+
+    const std::size_t slab_index = rt.jit_lut_buffers.size() - 1u;
+    const std::uint32_t offset = static_cast<std::uint32_t>(rt.jit_lut_active_used);
+    auto &slab = rt.jit_lut_buffers[slab_index];
     auto stream = _scene->device.create_stream(StreamTag::COMPUTE);
-    stream << buffer.copy_from(luisa::span<const luisa::uint>{data.data(),
-                                                               data.size()})
+    stream << slab.view(offset, data.size())
+                  .copy_from(luisa::span<const luisa::uint>{data.data(), data.size()})
            << synchronize();
-    _scene->shader_runtime->jit_lut_buffers.emplace_back(buffer);
+    rt.jit_lut_active_used += data.size();
+
+    const std::size_t new_idx = rt.jit_lut_entries.size();
+    rt.jit_lut_entries.push_back(ShaderRuntime::JitLutEntry{
+        .words = std::vector<luisa::uint>(data.begin(), data.end()),
+        .slab_index = slab_index,
+        .offset = offset});
+    rt.jit_lut_buckets[hash].push_back(new_idx);
+
     return shaders::JitLutAllocation{
-        .buffer = Expr<Buffer<luisa::uint>>{
-            _scene->shader_runtime->jit_lut_buffers.back()},
-        .offset = 0u};
+        .buffer = Expr<Buffer<luisa::uint>>{slab},
+        .offset = offset};
   } catch (...) {
     return std::nullopt;
   }
