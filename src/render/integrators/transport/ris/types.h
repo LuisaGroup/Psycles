@@ -204,12 +204,16 @@ namespace psycles::render::detail::ris {
   return (rc_type & 0xfu) | ((rc_bounce & 0xfu) << 4u) | ((target_bounce & 0xfu) << 8u);
 }
 
-// RestirRcVisItemGpu meta.w packing: bits 0..29 = src_pix, bits 30..31 = needs_x2_svm mode.
-[[nodiscard]] inline UInt restir_vis_pack_src_mode(UInt src_pix, UInt mode) noexcept {
-  return src_pix | ((mode & 3u) << 30u);
+// RestirRcVisItemGpu meta.w packing: bits 0..23 = src_pix, bits 24..29 = vis_mask, bits 30..31 = mode.
+[[nodiscard]] inline UInt restir_vis_pack_src_mode(
+    UInt src_pix, UInt mode, UInt vis_mask = 0u) noexcept {
+  return (src_pix & 0x00ffffffu) | ((vis_mask & 0x3fu) << 24u) | ((mode & 3u) << 30u);
 }
 [[nodiscard]] inline UInt restir_vis_src_pix(UInt packed_src_mode) noexcept {
-  return packed_src_mode & 0x3fffffffu;
+  return packed_src_mode & 0x00ffffffu;
+}
+[[nodiscard]] inline UInt restir_vis_mask(UInt packed_src_mode) noexcept {
+  return (packed_src_mode >> 24u) & 0x3fu;
 }
 [[nodiscard]] inline UInt restir_vis_mode(UInt packed_src_mode) noexcept {
   return packed_src_mode >> 30u;

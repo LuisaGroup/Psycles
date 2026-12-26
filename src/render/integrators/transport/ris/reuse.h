@@ -135,7 +135,7 @@ inline void restir_compile_reuse_kernels(
                               const BufferVar<RestirDiGeomGpu> &di_geom,
                               Float4 sgi_fw,
                               const BufferVar<RestirGiGeomGpu> &gi_geom,
-                              const std::function<void(Float3, Float3 &, Float &)> &eval_dst_rough,
+                              const std::function<void(Float3, Float3 &, Float &, UInt &)> &eval_dst_rough,
                               BufferVar<RestirRcVisItemGpu> &rc_vis_items,
                               BufferUInt &counters,
                               UInt vis_cap,
@@ -145,7 +145,8 @@ inline void restir_compile_reuse_kernels(
       const Float3 dir_y = restir_di_target_dir(y_p, sdi);
       Float3 f_r = make_float3(0.0f);
       Float pdf_r = 0.0f;
-      eval_dst_rough(dir_y, f_r, pdf_r);
+      UInt vis_r = 0u;
+      eval_dst_rough(dir_y, f_r, pdf_r, vis_r);
       Bool v_ok = false;
       Float3 A_val = make_float3(0.0f);
       Float3 ro = make_float3(0.0f);
@@ -159,10 +160,11 @@ inline void restir_compile_reuse_kernels(
           vi.origin_tmax = make_float4(ro, rtmax);
           vi.dir_skip_inst0 = make_float4(rd, as<float>(y_inst));
           vi.A_val_skip_prim0 = make_float4(A_val, as<float>(y_prim));
+          const UInt di_vis = restir_lobe_reconnection_visibility(sdi.flags_pad.x, vis_r);
           vi.meta = make_uint4(as<luisa::uint>(sdi.rc_ng_inst.w),
                                as<luisa::uint>(sdi.L_tail_prim.w),
                                dst_slot,
-                               restir_vis_pack_src_mode(src_pix, kVisModeDiDirect));
+                               restir_vis_pack_src_mode(src_pix, kVisModeDiDirect, di_vis));
           rc_vis_items.write(vslot, vi);
         };
       };
@@ -176,7 +178,8 @@ inline void restir_compile_reuse_kernels(
         const Float3 dir_y = restir_rc_target_dir(y_p, sgi);
         Float3 f_r = make_float3(0.0f);
         Float pdf_r = 0.0f;
-        eval_dst_rough(dir_y, f_r, pdf_r);
+        UInt vis_r = 0u;
+        eval_dst_rough(dir_y, f_r, pdf_r, vis_r);
         Bool v_ok = false;
         Float3 A_val = make_float3(0.0f);
         Float3 ro = make_float3(0.0f);
@@ -193,10 +196,12 @@ inline void restir_compile_reuse_kernels(
             const Bool is_lamb_x2 = (as<luisa::uint>(sgi.bary_flags_seed.z) & kRcFlagX2Lambert) != 0u;
             const UInt vis_mode = select(kVisModeGiDirect, kVisModeGiX2Svm,
                                          (rc_type == kRcDirectSurface) & !is_lamb_x2);
+            const UInt gi_vis = restir_lobe_reconnection_visibility(
+                as<luisa::uint>(sgi.bary_flags_seed.z), vis_r);
             vi.meta = make_uint4(as<luisa::uint>(sgi.rc_ng_inst.w),
                                  as<luisa::uint>(sgi.rc_wo_prim.w),
                                  dst_slot,
-                                 restir_vis_pack_src_mode(src_pix, vis_mode));
+                                 restir_vis_pack_src_mode(src_pix, vis_mode, gi_vis));
             rc_vis_items.write(vslot, vi);
           };
         };
@@ -283,11 +288,12 @@ inline void restir_compile_reuse_kernels(
                         y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                         nbr, slot_base + k2,
                         di_fw.read(nbr), di_geom, gi_fw.read(nbr), gi_geom,
-                        [&](Float3 dir_y, Float3 &f_r, Float &pdf_r) noexcept {
+                        [&](Float3 dir_y, Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
                           const auto ev = partitioned_bsdf::evaluate_partition(
                               surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                           f_r = ev.f_cos;
                           pdf_r = ev.pdf_w;
+                          vis_r = ev.traversal_visibility;
                         },
                         rc_vis_items, counters, vis_cap, d_min);
                   };
@@ -568,10 +574,11 @@ inline void restir_compile_reuse_kernels(
             emit_nonlamb_pair(
                 y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                 pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
-                [&](Float3 dir_y, Float3 &f_r, Float &pdf_r) noexcept {
+                [&](Float3 dir_y, Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
                   const Float cos_o = max(dot(ns_sc.xyz(), dir_y), 0.0f);
                   f_r = y_alb * (kInvPi * cos_o);
                   pdf_r = ns_sc.w * (kInvPi * cos_o);
+                  vis_r = UInt{kRestirDiffuseVisibility};
                 },
                 rc_vis_items, counters, vis_cap, d_min);
           }
@@ -590,11 +597,12 @@ inline void restir_compile_reuse_kernels(
                   emit_nonlamb_pair(
                       y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                       pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
-                      [&](Float3 dir_y, Float3 &f_r, Float &pdf_r) noexcept {
+                      [&](Float3 dir_y, Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
                         const auto ev = partitioned_bsdf::evaluate_partition(
                             surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                         f_r = ev.f_cos;
                         pdf_r = ev.pdf_w;
+                        vis_r = ev.traversal_visibility;
                       },
                       rc_vis_items, counters, vis_cap, d_min);
                 });

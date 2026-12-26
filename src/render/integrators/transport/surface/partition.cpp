@@ -214,6 +214,7 @@ void classify(
   Var<bidir::BidirBsdfEval> out{};
   out.f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
+  out.traversal_visibility = 0u;
   const auto mask = ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask;
   const Float3 wo_n = bidir::safe_normalize(wo);
 
@@ -221,6 +222,7 @@ void classify(
     Float3 f_cos = make_float3(0.0f);
     Float sum_pdf = 0.0f;
     Float sum_sw = 0.0f;
+    UInt vis_mask = 0u;
     UInt j = 0u;
     $while(j < pool.count()) {
       const auto cj = pool.common(j);
@@ -231,8 +233,26 @@ void classify(
           const auto ev = bsdf::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
-            f_cos += ev.value * cj.weight;
+            const Float3 weighted_val = ev.value * cj.weight;
+            f_cos += weighted_val;
             sum_pdf += ev.pdf * cj.sample_weight;
+            // Per Cycles to_contract_traversal_visibility (state.h), transmit clears diffuse|glossy;
+            // co-hemispherical folded mixtures (e.g. Diffuse+RoughGlossy) share one reconnection ray
+            // so their contributing lobe classes OR into vis_mask without pulling in transmission.
+            $if(!bidir::is_black(weighted_val)) {
+              const UInt lbl = bsdf::bsdf_label(ctx.kg, pool, j, wo_n, mask);
+              const Bool is_trans =
+                  ((lbl & cc::label_transmit) != 0u) |
+                  ((lbl & cc::label_reflect) == 0u);
+              const Bool is_diff = (lbl & cc::label_diffuse) != 0u;
+              const UInt cls_vis = select(
+                  select(UInt{scene::visibility_bit(scene::RayVisibility::glossy)},
+                         UInt{scene::visibility_bit(scene::RayVisibility::diffuse)},
+                         is_diff),
+                  UInt{scene::visibility_bit(scene::RayVisibility::transmission)},
+                  is_trans);
+              vis_mask |= cls_vis;
+            };
           };
         };
       };
@@ -243,6 +263,9 @@ void classify(
       $if(bidir::is_finite3(f_cos) & !isnan(pdf) & !isinf(pdf)) {
         out.f_cos = max(f_cos, make_float3(0.0f));
         out.pdf_w = max(pdf, 0.0f);
+        out.traversal_visibility = select(
+            UInt{0u}, vis_mask,
+            (out.pdf_w > 0.0f) & !bidir::is_black(out.f_cos));
       };
     };
   };

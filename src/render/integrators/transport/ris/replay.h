@@ -180,7 +180,7 @@ inline void restir_compile_shift_kernels(
                       vis = restir_traverse_any_visible(
                           scene, ray, ip_dst.x, ip_dst.y,
                           as<luisa::uint>(sdi_g.rc_ng_inst.w), as<luisa::uint>(sdi_g.L_tail_prim.w),
-                          restir_reconnection_visibility(sdi_g.flags_pad.x));
+                          restir_lambert_reconnection_visibility(sdi_g.flags_pad.x));
                     };
                     $if(vis) {
                       const Float3 F_sh = bidir::sanitize_radiance(A_val * sdi_g.L_tail_prim.xyz());
@@ -217,7 +217,7 @@ inline void restir_compile_shift_kernels(
                         vis = restir_traverse_any_visible(
                             scene, ray, ip_dst.x, ip_dst.y,
                             as<luisa::uint>(sgi_g.rc_ng_inst.w), as<luisa::uint>(sgi_g.rc_wo_prim.w),
-                            restir_reconnection_visibility(as<luisa::uint>(sgi_g.bary_flags_seed.z)));
+                            restir_lambert_reconnection_visibility(as<luisa::uint>(sgi_g.bary_flags_seed.z)));
                       };
                       $if(vis) {
                         const Bool is_lamb_x2 = (as<luisa::uint>(sgi_g.bary_flags_seed.z) & kRcFlagX2Lambert) != 0u;
@@ -286,11 +286,14 @@ inline void restir_compile_shift_kernels(
         $if(it.origin_tmax.w > 0.0f) {
           const UInt rc_flags = select(
               as<luisa::uint>(src_gi.bary_flags_seed.z), src_di.flags_pad.x, is_di);
+          const UInt item_vis = restir_vis_mask(it.meta.w);
+          const UInt seg_vis = select(
+              item_vis, restir_reconnection_visibility(rc_flags), item_vis == 0u);
           const auto ray = make_ray(it.origin_tmax.xyz(), it.dir_skip_inst0.xyz(), 0.0f, it.origin_tmax.w);
           vis = restir_traverse_any_visible(
               scene, ray, as<luisa::uint>(it.dir_skip_inst0.w),
               as<luisa::uint>(it.A_val_skip_prim0.w), it.meta.x, it.meta.y,
-              restir_reconnection_visibility(rc_flags));
+              seg_vis);
         };
         $if(vis) {
           $if(is_di) {

@@ -312,7 +312,10 @@ inline void step_shift(
                       gi.grad_idx = sw.grad_idx;
                       gi.grad_axis_and_sign = sw.grad_axis_and_sign;
                       gi.shift_w = w;
-                      gi.vis_mask = kGdptRoughScatterVisibility;
+                      gi.vis_mask = select(
+                          ev_r.traversal_visibility,
+                          UInt{kGdptRoughScatterVisibility},
+                          ev_r.traversal_visibility == 0u);
                       shadow(gi);
                       enqueued = true;
                     };
@@ -358,6 +361,10 @@ inline void step_shift(
                     vi.grad_axis_and_sign = sw.grad_axis_and_sign;
                     vi.r_prev = r_prev;
                     vi.J_geom = J;
+                    vi.vis_mask = select(
+                        ev_r.traversal_visibility,
+                        UInt{kGdptRoughScatterVisibility},
+                        ev_r.traversal_visibility == 0u);
                     reconnect(vi);
                     enqueued = true;
                   };
@@ -476,7 +483,7 @@ inline void check_reconnection(
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   const Bool missed = bidir::segment_visible(
       scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
-      UInt{kGdptRoughScatterVisibility});
+      select(it.vis_mask, UInt{kGdptRoughScatterVisibility}, it.vis_mask == 0u));
   $if(missed) {
     visible();
   }

@@ -793,7 +793,9 @@ using GdptCpuMegaShader = Shader1D<
                                     const Bool missed = bidir::segment_visible(
                                         scene, make_ray(o, dir_y, 0.0f, tmax),
                                         hit_inst, hit_prim, rec_p1.em_rc_inst, rec_p1.em_rc_prim,
-                                        UInt{kGdptRoughScatterVisibility});
+                                        select(ev_r.traversal_visibility,
+                                               UInt{kGdptRoughScatterVisibility},
+                                               ev_r.traversal_visibility == 0u));
                                     g_delta += select(-rec_p1.em_rc_base_C, w * (C_off - rec_p1.em_rc_base_C), missed);
                                     handled = true;
                                   };
@@ -827,7 +829,9 @@ using GdptCpuMegaShader = Shader1D<
                                   const Bool missed = bidir::segment_visible(
                                       scene, make_ray(o, dir_y, 0.0f, tmax),
                                       hit_inst, hit_prim, rc.x_k_inst, rc.x_k_prim,
-                                      UInt{kGdptRoughScatterVisibility});
+                                      select(ev_r.traversal_visibility,
+                                             UInt{kGdptRoughScatterVisibility},
+                                             ev_r.traversal_visibility == 0u));
                                   $if(missed) {
                                     do_rc_eval_xk = true;
                                     rc_y_prev_p = y_p;

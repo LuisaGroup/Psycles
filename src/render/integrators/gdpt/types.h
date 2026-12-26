@@ -177,7 +177,7 @@ struct GdptRcVisItemGpu {
   luisa::uint grad_axis_and_sign{};
   float r_prev{};
   float J_geom{};
-  luisa::uint pad0{};
+  luisa::uint vis_mask{kGdptRoughScatterVisibility};
   luisa::uint pad1{};
 };
 
@@ -247,7 +247,7 @@ LUISA_STRUCT(psycles::render::detail::gdpt::GdptGradShadowItemGpu,
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptRcVisItemGpu,
              origin, t_max, dir, skip_inst0, y_prev_p, skip_prim0,
              y_prev_beta_f_over_pdf, skip_inst1, skip_prim1, base_lane,
-             grad_idx, grad_axis_and_sign, r_prev, J_geom, pad0, pad1){};
+             grad_idx, grad_axis_and_sign, r_prev, J_geom, vis_mask, pad1){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptSssWalkItemGpu,
              entry_p, entry_inst, entry_ng, entry_prim, wi, bssrdf_ior,

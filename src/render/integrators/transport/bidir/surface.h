@@ -24,6 +24,7 @@ struct BidirBsdfSample {
 struct BidirBsdfEval {
   luisa::float3 f_cos{}; // f * |cos| (already adjoint-corrected if importance)
   float pdf_w{};
+  luisa::uint traversal_visibility{0u};
 };
 
 struct BidirDiffGeom {
@@ -44,7 +45,7 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfSample,
              wo, weight, pdf_w, eta, label, is_delta, is_transmit, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfEval,
-             f_cos, pdf_w){};
+             f_cos, pdf_w, traversal_visibility){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirDiffGeom,
              p, ng, ns, T1, T2, dn_dx, dn_dy, smooth, backfacing){};

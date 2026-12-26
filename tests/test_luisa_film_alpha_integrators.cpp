@@ -30,6 +30,7 @@ using psycles::test_support::cornell::background_graph;
 using psycles::test_support::cornell::diffuse_graph;
 using psycles::test_support::cornell::emission_graph;
 using psycles::test_support::cornell::glass_graph;
+using psycles::test_support::cornell::glossy_graph;
 using psycles::test_support::cornell::make_quad;
 
 [[nodiscard]] c::ShaderGraph transparent_graph(psycles::Vec3f color) {
@@ -1136,6 +1137,217 @@ struct RenderedFrame {
   return ok;
 }
 
+[[nodiscard]] c::SceneSnapshot make_non_nee_reconnection_lobe_scene(
+    bool rough_glossy, std::uint32_t right_occluder_vis_mask) {
+  c::SceneSnapshot scene;
+  scene.materials.emplace(
+      c::MaterialId{10u},
+      c::MaterialDesc{
+          .name = "DarkSky",
+          .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
+  scene.world_shader = c::MaterialId{10u};
+  scene.world_sampling = c::WorldSampling::automatic;
+
+  scene.materials.emplace(
+      c::MaterialId{1u},
+      c::MaterialDesc{
+          .name = rough_glossy ? "ReceiverRoughGlossy" : "ReceiverLambert",
+          .shader = rough_glossy ? glossy_graph({0.85f, 0.85f, 0.85f}, 0.45f)
+                                 : diffuse_graph({0.80f, 0.80f, 0.80f}),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
+  scene.materials.emplace(
+      c::MaterialId{2u},
+      c::MaterialDesc{
+          .name = "NonNeeFrontLight",
+          .shader = emission_graph({1.0f, 0.96f, 0.92f}, 8.0f),
+          .emission_sampling = c::EmissionSampling::none,
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
+  scene.materials.emplace(
+      c::MaterialId{3u},
+      c::MaterialDesc{
+          .name = "BlackOccluder",
+          .shader = diffuse_graph({0.0f, 0.0f, 0.0f}),
+          .source_metadata = c::MaterialSourceMetadata{.shader_index = 3u}});
+
+  const std::uint32_t secondary_all =
+      c::visibility_bit(c::RayVisibility::diffuse) |
+      c::visibility_bit(c::RayVisibility::glossy) |
+      c::visibility_bit(c::RayVisibility::transmission) |
+      c::visibility_bit(c::RayVisibility::shadow);
+
+  // Full-frame receiver quad at z=0 facing +Z.
+  scene.geometries.emplace(
+      c::GeometryId{1u},
+      make_quad({{{-4.0f, -3.0f, 0.0f}, {4.0f, -3.0f, 0.0f},
+                  {4.0f, 3.0f, 0.0f}, {-4.0f, 3.0f, 0.0f}}},
+                c::MaterialId{1u}));
+  scene.instances.emplace(
+      c::InstanceId{1u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{1u},
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
+
+  // Symmetric front emitters at z=+1.5 facing -Z (invisible to camera, NEE disabled -> BSDF non-NEE RC).
+  scene.geometries.emplace(
+      c::GeometryId{2u},
+      make_quad({{{-1.8f, -1.8f, 1.5f}, {-1.8f, 1.8f, 1.5f},
+                  {-0.10f, 1.8f, 1.5f}, {-0.10f, -1.8f, 1.5f}}},
+                c::MaterialId{2u}));
+  scene.instances.emplace(
+      c::InstanceId{2u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{2u},
+          .visibility_mask = secondary_all,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 1u}});
+  scene.geometries.emplace(
+      c::GeometryId{3u},
+      make_quad({{{0.10f, -1.8f, 1.5f}, {0.10f, 1.8f, 1.5f},
+                  {1.8f, 1.8f, 1.5f}, {1.8f, -1.8f, 1.5f}}},
+                c::MaterialId{2u}));
+  scene.instances.emplace(
+      c::InstanceId{3u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{3u},
+          .visibility_mask = secondary_all,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 2u}});
+
+  // Symmetric central light-tight baffle at x=0 (camera=false) separating left and right rooms.
+  scene.geometries.emplace(
+      c::GeometryId{4u},
+      make_quad({{{0.0f, -3.0f, 0.0f}, {0.0f, 3.0f, 0.0f},
+                  {0.0f, 3.0f, 1.5f}, {0.0f, -3.0f, 1.5f}}},
+                c::MaterialId{3u}));
+  scene.instances.emplace(
+      c::InstanceId{4u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{4u},
+          .visibility_mask = secondary_all,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 3u}});
+
+  // Right-half opaque black occluder at z=+0.6 (camera=false), gated by right_occluder_vis_mask.
+  scene.geometries.emplace(
+      c::GeometryId{5u},
+      make_quad({{{0.01f, -3.0f, 0.6f}, {4.0f, -3.0f, 0.6f},
+                  {4.0f, 3.0f, 0.6f}, {0.01f, 3.0f, 0.6f}}},
+                c::MaterialId{3u}));
+  scene.instances.emplace(
+      c::InstanceId{5u},
+      c::InstanceDesc{
+          .geometry = c::GeometryId{5u},
+          .visibility_mask = right_occluder_vis_mask,
+          .source_metadata = c::InstanceSourceMetadata{.object_index = 4u}});
+
+  psycles::Mat4f cam_tfm;
+  cam_tfm.elements[12] = 0.0f;
+  cam_tfm.elements[13] = 0.0f;
+  cam_tfm.elements[14] = 3.0f;
+  scene.cameras.emplace(
+      c::CameraId{1u},
+      c::CameraDesc{
+          .projection = c::CameraProjection::perspective,
+          .transform = cam_tfm,
+          .field_of_view = 0.68f,
+          .horizontal_field_of_view = 0.68f,
+          .near_clip = 0.01f,
+          .far_clip = 100.0f});
+  scene.active_camera = c::CameraId{1u};
+  return scene;
+}
+
+[[nodiscard]] bool verify_non_nee_reconnection_lobe_visibility(
+    b::Engine &engine,
+    const std::vector<c::IntegratorConfig> &cfgs,
+    std::string_view suite_label) {
+  constexpr std::uint32_t W = 16u;
+  constexpr std::uint32_t H = 12u;
+  constexpr c::PixelWindow kFull{0u, 0u, W, H};
+  constexpr std::uint32_t kSpp = 32u;
+
+  const std::uint32_t vis_diff = c::visibility_bit(c::RayVisibility::diffuse);
+  const std::uint32_t vis_glos = c::visibility_bit(c::RayVisibility::glossy);
+  const std::uint32_t vis_trns = c::visibility_bit(c::RayVisibility::transmission);
+
+  struct LobeCase {
+    const char *label;
+    bool rough_glossy;
+    std::uint32_t occluder_vis;
+    bool expect_right_blocked;
+  };
+  const std::array<LobeCase, 4u> cases{{
+      {"lambert_ignore_trans_glossy", false, vis_trns | vis_glos, false},
+      {"lambert_block_diffuse", false, vis_diff, true},
+      {"rough_glossy_ignore_trans_diffuse", true, vis_trns | vis_diff, false},
+      {"rough_glossy_block_glossy", true, vis_glos, true},
+  }};
+
+  bool ok = true;
+  for (const auto &lc : cases) {
+    const auto cs = engine.compile_scene(
+        make_non_nee_reconnection_lobe_scene(lc.rough_glossy, lc.occluder_vis));
+    if (!cs.ok()) {
+      std::cerr << "FAIL non-NEE lobe scene compile failed for " << lc.label << '\n';
+      return false;
+    }
+    for (const auto &icfg : cfgs) {
+      const std::string tag = icfg.plugin_name + "/" + lc.label + " (" + std::string(suite_label) + ")";
+      auto settings = make_settings(icfg, W, H, kFull, false);
+      settings.integrator.direct_light_sampling =
+          c::DirectLightSampling::forward_path_tracing;
+      RenderedFrame f;
+      if (!run_render(engine, *cs.scene, settings, kSpp, 0u, f)) {
+        std::cerr << "FAIL [" << tag << "] render failed\n";
+        ok = false;
+        continue;
+      }
+      double left_sum = 0.0;
+      double right_sum = 0.0;
+      std::size_t left_n = 0u;
+      std::size_t right_n = 0u;
+      for (std::uint32_t y = 0u; y < H; ++y) {
+        for (std::uint32_t x = 0u; x < W; ++x) {
+          const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+          const double rgb = static_cast<double>(f.rgba[idx * 4u + 0u]) +
+                             f.rgba[idx * 4u + 1u] +
+                             f.rgba[idx * 4u + 2u];
+          if (x <= 4u) {
+            left_sum += rgb;
+            ++left_n;
+          } else if (x >= 11u) {
+            right_sum += rgb;
+            ++right_n;
+          }
+        }
+      }
+      const double left_mean = left_sum / static_cast<double>(left_n);
+      const double right_mean = right_sum / static_cast<double>(right_n);
+      if (!(left_mean > 0.05)) {
+        std::cerr << "FAIL [" << tag << "] left_mean too dim: " << left_mean << '\n';
+        ok = false;
+      } else if (lc.expect_right_blocked) {
+        const double max_allowed =
+            icfg.plugin_name == "gdpt" ? (0.05 * left_mean) : 1.0e-4;
+        if (right_mean > max_allowed) {
+          std::cerr << "FAIL [" << tag << "] expected right blocked: left_mean=" << left_mean
+                    << " right_mean=" << right_mean << " max=" << max_allowed << '\n';
+          ok = false;
+        }
+      } else {
+        const double ratio = right_mean / left_mean;
+        if (!(right_mean > 0.05) || ratio < 0.65 || ratio > 1.45) {
+          std::cerr << "FAIL [" << tag << "] expected symmetric unoccluded right: left_mean="
+                    << left_mean << " right_mean=" << right_mean << " ratio=" << ratio << '\n';
+          ok = false;
+        }
+      }
+    }
+  }
+  if (ok) {
+    std::cout << "[PASS] Non-NEE reconnection lobe visibility suite: " << suite_label << '\n';
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1206,6 +1418,29 @@ int main(int argc, char **argv) {
                queued_engine, *c_portal.scene, *c_sec_only.scene, *c_glass.scene, *c_holdout.scene,
                *c_holdout_indirect.scene, *c_cam_hidden_diff.scene, *c_cam_shield.scene,
                queued_cfgs, "wavefront_queued") &&
+           all_ok;
+
+  std::vector<c::IntegratorConfig> staged_lobe_cfgs;
+  staged_lobe_cfgs.push_back({.plugin_name = "path"});
+  staged_lobe_cfgs.push_back({.plugin_name = "gdpt",
+                              .gdpt_reconstruct_mode = 0u,
+                              .gdpt_reconstruct_iters = 120u});
+  staged_lobe_cfgs.push_back({.plugin_name = "restir_pt",
+                              .restir_spatial_rounds = 2u,
+                              .restir_temporal_reuse = true});
+  all_ok = verify_non_nee_reconnection_lobe_visibility(
+               engine, staged_lobe_cfgs, "wavefront_staged") &&
+           all_ok;
+
+  std::vector<c::IntegratorConfig> queued_lobe_cfgs;
+  queued_lobe_cfgs.push_back({.plugin_name = "gdpt",
+                              .gdpt_reconstruct_mode = 0u,
+                              .gdpt_reconstruct_iters = 120u});
+  queued_lobe_cfgs.push_back({.plugin_name = "restir_pt",
+                              .restir_spatial_rounds = 2u,
+                              .restir_temporal_reuse = true});
+  all_ok = verify_non_nee_reconnection_lobe_visibility(
+               queued_engine, queued_lobe_cfgs, "wavefront_queued") &&
            all_ok;
 
   if (!all_ok) {

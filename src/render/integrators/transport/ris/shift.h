@@ -17,6 +17,8 @@ namespace psycles::render::detail::ris {
 
 inline constexpr std::uint32_t kRestirShadowVisibility =
     scene::visibility_bit(scene::RayVisibility::shadow);
+inline constexpr std::uint32_t kRestirDiffuseVisibility =
+    scene::visibility_bit(scene::RayVisibility::diffuse);
 inline constexpr std::uint32_t kRestirRoughScatterVisibility =
     scene::visibility_bit(scene::RayVisibility::diffuse) |
     scene::visibility_bit(scene::RayVisibility::glossy) |
@@ -24,6 +26,19 @@ inline constexpr std::uint32_t kRestirRoughScatterVisibility =
 
 [[nodiscard]] inline UInt restir_reconnection_visibility(UInt rc_flags) noexcept {
   return select(UInt{kRestirRoughScatterVisibility}, UInt{kRestirShadowVisibility},
+                (rc_flags & kRcFlagIsNee) != 0u);
+}
+
+[[nodiscard]] inline UInt restir_lambert_reconnection_visibility(UInt rc_flags) noexcept {
+  return select(UInt{kRestirDiffuseVisibility}, UInt{kRestirShadowVisibility},
+                (rc_flags & kRcFlagIsNee) != 0u);
+}
+
+[[nodiscard]] inline UInt restir_lobe_reconnection_visibility(
+    UInt rc_flags, UInt scatter_vis) noexcept {
+  const UInt non_nee = select(
+      scatter_vis, UInt{kRestirRoughScatterVisibility}, scatter_vis == 0u);
+  return select(non_nee, UInt{kRestirShadowVisibility},
                 (rc_flags & kRcFlagIsNee) != 0u);
 }
 
