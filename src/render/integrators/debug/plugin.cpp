@@ -34,7 +34,9 @@ public:
   static constexpr std::string_view key{Preview::name};
 
   [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return independent_stages();
+    auto stages = independent_stages();
+    stages.supports_geometry_replay = !std::is_same_v<Preview, Occlusion>;
+    return stages;
   }
 
   void emit_sample(

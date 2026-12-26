@@ -610,6 +610,9 @@ void test_pass_budget() {
   static_assert(!bd::supports_geometry_replay(Scheduler::megakernel, {}));
   static_assert(!bd::supports_geometry_replay(Scheduler::wavefront, resident));
   static_assert(!bd::supports_geometry_replay(Scheduler::wavefront_staged, resident));
+  static_assert(bd::supports_geometry_replay(
+      Scheduler::wavefront_staged,
+      {.uses_path_stage_partition = false, .supports_geometry_replay = true}));
   constexpr std::uint64_t bytes = 27ull << 20u;
   const auto base = bd::build_stage_lifetime_ledger(0, 0, 0, {}, {});
   const auto calibrated = bd::build_stage_lifetime_ledger(

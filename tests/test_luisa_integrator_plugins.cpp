@@ -345,9 +345,12 @@ public:
       return false;
     }
     const auto caps = instance->capabilities();
+    const bool replays_geom = path || expected == "direct_lighting" ||
+                              expected == "debug_albedo" || expected == "debug_normal";
     if (caps.uses_path_stage_partition != path || caps.supports_volume_guiding != path ||
         caps.supports_surface_sorting != path || caps.supports_caustics_queue != path ||
-        caps.supports_direct_light_queue != (path || expected == "direct_lighting")) {
+        caps.supports_direct_light_queue != (path || expected == "direct_lighting") ||
+        (caps.uses_path_stage_partition || caps.supports_geometry_replay) != replays_geom) {
       std::cerr << "Unexpected queue capabilities for '" << expected << "'\n";
       return false;
     }

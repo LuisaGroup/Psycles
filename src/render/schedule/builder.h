@@ -41,7 +41,8 @@ class PathKernelPipeline {
     const CausticsTaskEvaluator *caustics_evaluator,
     const DirectLightTraceRecorder *direct_light_trace,
     MegakernelStageProfileState *prof,
-    bool allow_caustics) noexcept;
+    bool allow_caustics,
+    bool allow_bsdf_mis = true) noexcept;
 
 [[nodiscard]] RenderSerialKernel
 build_path_serial_kernel(const PathKernelConfig &config) noexcept;

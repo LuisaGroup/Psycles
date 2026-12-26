@@ -120,7 +120,8 @@ DirectLightTransportState emit_direct_light_nee(
     const DirectLightTransportStage *direct_light_transport,
     const CausticsTaskEvaluator *caustics_evaluator,
     const DirectLightTraceRecorder *direct_light_trace,
-    MegakernelStageProfileState *prof, bool allow_caustics) noexcept {
+    MegakernelStageProfileState *prof, bool allow_caustics,
+    bool allow_bsdf_mis) noexcept {
   auto &bounce = lighting.bounce;
   auto &sample = bounce.sample;
   const auto &config = sample.invocation.config;
@@ -422,12 +423,15 @@ DirectLightTransportState emit_direct_light_nee(
                   (lamp_pdf + random.selected_light.selection_pdf * bsdf_pdf);
             };
           }
-          const auto sampled_mis_weight =
-              config.light_transport.nee_light_weight(
-                  direct_light.pdf,
-                  sample.mis_pdf(evaluation.pdf,
-                                 evaluation.spectral_lane_pdf));
-          Float mis_weight = select(1.0f, sampled_mis_weight, direct_light.apply_mis);
+          Float mis_weight = Float{1.0f};
+          if (allow_bsdf_mis) {
+            const auto sampled_mis_weight =
+                config.light_transport.nee_light_weight(
+                    direct_light.pdf,
+                    sample.mis_pdf(evaluation.pdf,
+                                   evaluation.spectral_lane_pdf));
+            mis_weight = select(1.0f, sampled_mis_weight, direct_light.apply_mis);
+          }
           if (direct_light_trace != nullptr) {
             direct_light_trace->record_evaluation(
                 bounce, {.distance = direct_light.distance,
@@ -527,7 +531,7 @@ DirectLightTransportState emit_direct_light_nee(
           }
           if (out_ris_y != nullptr) {
             const Float eff_mis =
-                config.scene->needs_shadow_mis()
+                (allow_bsdf_mis && config.scene->needs_shadow_mis())
                     ? max(cand_shadow_mis, 1.0e-4f)
                     : Float{1.0f};
             Float nonconst_scale = 1.0f;

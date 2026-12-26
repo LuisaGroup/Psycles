@@ -1,4 +1,4 @@
-#include "vt_cache_fixture.h"
+#include "custom_integrator_replay_fixture.h"
 
 #include "../src/render/integrators/transport/bidir/residency.h"
 #include "../src/render/integrators/transport/mlt/batch.h"
@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -41,553 +42,8 @@ namespace {
 
 namespace b = psycles::render;
 namespace bd = psycles::render::detail;
-namespace c = psycles::scene;
-namespace nc = psycles::compiler::node_type;
-namespace vt_fix = psycles::test_support::vt_cache;
 using namespace luisa::compute;
-using vt_fix::require;
-
-[[nodiscard]] std::vector<std::uint8_t> make_procedural_png(
-    std::uint32_t width, std::uint32_t height, std::uint32_t variant) {
-  std::vector<std::uint8_t> rgba(static_cast<std::size_t>(width) * height * 4u, 255u);
-  for (std::uint32_t y = 0u; y < height; ++y) {
-    for (std::uint32_t x = 0u; x < width; ++x) {
-      const std::size_t idx = (static_cast<std::size_t>(y) * width + x) * 4u;
-      const float fx = static_cast<float>(x) / static_cast<float>(width);
-      const float fy = static_cast<float>(y) / static_cast<float>(height);
-      const std::uint32_t checker = ((x / 32u) + (y / 32u) + variant) & 1u;
-      const float band = 0.35f + 0.65f * (checker ? 0.85f : 0.45f);
-      float r = 0.5f, g = 0.5f, bl = 0.5f;
-      if (variant == 0u) {
-        r = band * (0.25f + 0.70f * fx);
-        g = band * (0.25f + 0.65f * fy);
-        bl = band * 0.55f;
-      } else if (variant == 1u) {
-        r = band * (0.40f + 0.55f * (1.0f - fx));
-        g = band * (0.35f + 0.60f * fx);
-        bl = band * (0.30f + 0.65f * fy);
-      } else if (variant == 2u) {
-        r = 0.80f + 0.20f * fx;
-        g = 0.75f + 0.20f * fy;
-        bl = 0.65f + 0.30f * (1.0f - fx);
-      } else {
-        r = 0.45f + 0.45f * fx;
-        g = 0.55f + 0.35f * fy;
-        bl = 0.65f + 0.30f * (1.0f - fy);
-      }
-      rgba[idx + 0u] = static_cast<std::uint8_t>(std::clamp(r * 255.0f, 16.0f, 255.0f));
-      rgba[idx + 1u] = static_cast<std::uint8_t>(std::clamp(g * 255.0f, 16.0f, 255.0f));
-      rgba[idx + 2u] = static_cast<std::uint8_t>(std::clamp(bl * 255.0f, 16.0f, 255.0f));
-      rgba[idx + 3u] = 255u;
-    }
-  }
-  return vt_fix::encode_png_rgba8(width, height, rgba);
-}
-
-[[nodiscard]] c::ImageDesc make_vt_image(
-    std::string name, std::uint32_t width, std::uint32_t height, std::uint32_t variant) {
-  auto png = make_procedural_png(width, height, variant);
-  return c::ImageDesc{.name = std::move(name),
-                      .source_format = "png",
-                      .color_space = c::ImageColorSpace::data,
-                      .alpha_type = c::ImageAlphaType::straight,
-                      .width = width,
-                      .height = height,
-                      .encoded_data = std::move(png)};
-}
-
-[[nodiscard]] c::ShaderGraph make_textured_diffuse_shader(c::ImageId image_id) {
-  c::ShaderGraph graph;
-  const auto tex = vt_fix::add_uv_image_node(graph, image_id);
-  const auto bsdf = graph.add_node(nc::diffuse_bsdf, "Diff");
-  require(graph.connect({tex, "Color"}, bsdf, "Color") &&
-              graph.set_input(bsdf, "Roughness", c::SocketValue::floating(0.0f)),
-          "failed to configure textured diffuse shader");
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::ShaderGraph make_textured_glossy_shader(c::ImageId image_id, float roughness) {
-  c::ShaderGraph graph;
-  const auto tex = vt_fix::add_uv_image_node(graph, image_id);
-  const auto bsdf = graph.add_node(nc::glossy_bsdf, "Glossy");
-  require(graph.connect({tex, "Color"}, bsdf, "Color") &&
-              graph.set_input(bsdf, "Roughness", c::SocketValue::floating(roughness)),
-          "failed to configure textured glossy shader");
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::ShaderGraph make_textured_transparent_mix_shader(c::ImageId image_id) {
-  c::ShaderGraph graph;
-  const auto tex = vt_fix::add_uv_image_node(graph, image_id);
-  const auto trans = graph.add_node(nc::transparent_bsdf, "Trans");
-  const auto diff = graph.add_node(nc::diffuse_bsdf, "Diff");
-  const auto mix = graph.add_node(nc::mix_closure, "Mix");
-  require(graph.connect({tex, "Color"}, trans, "Color") &&
-              graph.connect({tex, "Color"}, diff, "Color") &&
-              graph.set_input(diff, "Roughness", c::SocketValue::floating(0.0f)) &&
-              graph.set_input(mix, "Factor", c::SocketValue::floating(0.55f)) &&
-              graph.connect({diff, "Closure"}, mix, "A") &&
-              graph.connect({trans, "Closure"}, mix, "B"),
-          "failed to configure textured transparent shader");
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{mix, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::ShaderGraph make_solid_diffuse_shader(psycles::Vec3f color) {
-  c::ShaderGraph graph;
-  const auto bsdf = graph.add_node(nc::diffuse_bsdf, "Diff");
-  require(graph.set_input(bsdf, "Color", c::SocketValue::color(color)) &&
-              graph.set_input(bsdf, "Roughness", c::SocketValue::floating(0.0f)),
-          "failed to configure solid diffuse shader");
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::ShaderGraph make_solid_background_shader(psycles::Vec3f color, float strength) {
-  c::ShaderGraph graph;
-  const auto bg = graph.add_node(nc::background, "Bg");
-  require(graph.set_input(bg, "Color", c::SocketValue::color(color)) &&
-              graph.set_input(bg, "Strength", c::SocketValue::floating(strength)),
-          "failed to configure background shader");
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::ShaderGraph make_solid_holdout_shader() {
-  c::ShaderGraph graph;
-  const auto ho = graph.add_node(nc::holdout, "Holdout");
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{ho, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::TriangleMeshDesc make_uv_grid_mesh(
-    float cx, float cy, float cz, float half_w, float half_h,
-    std::uint32_t nx, std::uint32_t ny, c::MaterialId mat_id,
-    float z_wave = 0.0f, bool flip_winding = false) {
-  c::TriangleMeshDesc mesh;
-  mesh.positions.reserve(static_cast<std::size_t>(nx + 1u) * (ny + 1u));
-  std::vector<psycles::Vec2f> point_uvs;
-  point_uvs.reserve(static_cast<std::size_t>(nx + 1u) * (ny + 1u));
-  const psycles::Vec3f n = flip_winding ? psycles::Vec3f{0.0f, 0.0f, -1.0f}
-                                        : psycles::Vec3f{0.0f, 0.0f, 1.0f};
-  mesh.normals.domain = c::MeshAttributeDomain::point;
-  mesh.normals.values.assign(static_cast<std::size_t>(nx + 1u) * (ny + 1u), n);
-
-  for (std::uint32_t j = 0u; j <= ny; ++j) {
-    const float v = static_cast<float>(j) / static_cast<float>(ny);
-    const float y = cy + (v * 2.0f - 1.0f) * half_h;
-    for (std::uint32_t i = 0u; i <= nx; ++i) {
-      const float u = static_cast<float>(i) / static_cast<float>(nx);
-      const float x = cx + (u * 2.0f - 1.0f) * half_w;
-      const float z = cz + z_wave * std::sin(u * 6.28318f) * std::cos(v * 6.28318f);
-      mesh.positions.push_back({x, y, z});
-      point_uvs.push_back({u, v});
-    }
-  }
-
-  mesh.triangles.reserve(static_cast<std::size_t>(nx) * ny * 2u);
-  mesh.uv.domain = c::MeshAttributeDomain::corner;
-  mesh.uv.values.reserve(static_cast<std::size_t>(nx) * ny * 6u);
-  for (std::uint32_t j = 0u; j < ny; ++j) {
-    for (std::uint32_t i = 0u; i < nx; ++i) {
-      const std::uint32_t v00 = j * (nx + 1u) + i;
-      const std::uint32_t v10 = v00 + 1u;
-      const std::uint32_t v01 = v00 + (nx + 1u);
-      const std::uint32_t v11 = v01 + 1u;
-      if (flip_winding) {
-        mesh.triangles.push_back({v00, v11, v10});
-        mesh.uv.values.push_back(point_uvs[v00]);
-        mesh.uv.values.push_back(point_uvs[v11]);
-        mesh.uv.values.push_back(point_uvs[v10]);
-        mesh.triangles.push_back({v00, v01, v11});
-        mesh.uv.values.push_back(point_uvs[v00]);
-        mesh.uv.values.push_back(point_uvs[v01]);
-        mesh.uv.values.push_back(point_uvs[v11]);
-      } else {
-        mesh.triangles.push_back({v00, v10, v11});
-        mesh.uv.values.push_back(point_uvs[v00]);
-        mesh.uv.values.push_back(point_uvs[v10]);
-        mesh.uv.values.push_back(point_uvs[v11]);
-        mesh.triangles.push_back({v00, v11, v01});
-        mesh.uv.values.push_back(point_uvs[v00]);
-        mesh.uv.values.push_back(point_uvs[v11]);
-        mesh.uv.values.push_back(point_uvs[v01]);
-      }
-    }
-  }
-  mesh.material_slots = {mat_id};
-  mesh.triangle_material_slots.assign(mesh.triangles.size(), 0u);
-  return mesh;
-}
-
-[[nodiscard]] c::SceneSnapshot make_simple_resident_scene(bool pure_diffuse, bool with_holdout) {
-  c::SceneSnapshot scene;
-  scene.materials.emplace(
-      c::MaterialId{10u},
-      c::MaterialDesc{.name = "Bg",
-                      .shader = make_solid_background_shader({0.1f, 0.1f, 0.1f}, 0.5f),
-                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
-  scene.world_shader = c::MaterialId{10u};
-  scene.materials.emplace(
-      c::MaterialId{1u},
-      c::MaterialDesc{.name = "Surf",
-                      .shader = pure_diffuse
-                                    ? make_solid_diffuse_shader({0.7f, 0.7f, 0.7f})
-                                    : make_textured_glossy_shader(c::ImageId{999u}, 0.25f),
-                      .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
-  if (pure_diffuse) {
-    // Re-author cleanly without broken image id for glossy test below.
-  }
-  if (!pure_diffuse) {
-    c::ShaderGraph glossy;
-    const auto gnode = glossy.add_node(nc::glossy_bsdf, "G");
-    require(glossy.set_input(gnode, "Color", c::SocketValue::color({0.7f, 0.7f, 0.7f})) &&
-                glossy.set_input(gnode, "Roughness", c::SocketValue::floating(0.25f)),
-            "glossy");
-    glossy.set_root(c::ShaderDomain::surface, c::OutputRef{gnode, "Closure"});
-    scene.materials.at(c::MaterialId{1u}).shader = std::move(glossy);
-  }
-  if (with_holdout) {
-    scene.materials.emplace(
-        c::MaterialId{2u},
-        c::MaterialDesc{.name = "Holdout",
-                        .shader = make_solid_holdout_shader(),
-                        .source_metadata = c::MaterialSourceMetadata{.shader_index = 2u}});
-  }
-  scene.geometries.emplace(
-      c::GeometryId{1u},
-      make_uv_grid_mesh(0.0f, 0.0f, 0.0f, 1.5f, 1.5f, 2u, 2u, c::MaterialId{1u}));
-  scene.instances.emplace(
-      c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u},
-                      .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
-  if (with_holdout) {
-    scene.geometries.emplace(
-        c::GeometryId{2u},
-        make_uv_grid_mesh(0.0f, 1.0f, 0.1f, 0.4f, 0.4f, 2u, 2u, c::MaterialId{2u}));
-    scene.instances.emplace(
-        c::InstanceId{2u},
-        c::InstanceDesc{.geometry = c::GeometryId{2u},
-                        .source_metadata = c::InstanceSourceMetadata{.object_index = 1u}});
-  }
-  psycles::Mat4f cam_tfm;
-  cam_tfm.elements[14] = 4.0f;
-  scene.cameras.emplace(
-      c::CameraId{1u},
-      c::CameraDesc{.projection = c::CameraProjection::orthographic,
-                    .transform = cam_tfm,
-                    .orthographic_scale = 3.0f});
-  scene.active_camera = c::CameraId{1u};
-  return scene;
-}
-
-[[nodiscard]] c::SceneSnapshot make_multi_replay_scene(bool include_partitions) {
-  c::SceneSnapshot scene;
-  constexpr std::uint32_t kTexDim = 512u;
-
-  scene.images.emplace(c::ImageId{1u}, make_vt_image("diff.png", kTexDim, kTexDim, 0u));
-  scene.images.emplace(c::ImageId{2u}, make_vt_image("glossy.png", kTexDim, kTexDim, 1u));
-  scene.images.emplace(c::ImageId{3u}, make_vt_image("emit.png", kTexDim, kTexDim, 2u));
-  scene.images.emplace(c::ImageId{4u}, make_vt_image("trans.png", kTexDim, kTexDim, 3u));
-
-  std::uint32_t shader_idx = 0u;
-  scene.materials.emplace(
-      c::MaterialId{100u},
-      c::MaterialDesc{.name = "WorldBg",
-                      .shader = make_solid_background_shader({0.05f, 0.06f, 0.08f}, 0.4f),
-                      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_idx++}});
-  scene.world_shader = c::MaterialId{100u};
-  scene.world_sampling = c::WorldSampling::automatic;
-
-  scene.materials.emplace(
-      c::MaterialId{1u},
-      c::MaterialDesc{.name = "TexturedDiffuse",
-                      .shader = make_textured_diffuse_shader(c::ImageId{1u}),
-                      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_idx++}});
-  scene.materials.emplace(
-      c::MaterialId{2u},
-      c::MaterialDesc{.name = "TexturedGlossy",
-                      .shader = make_textured_glossy_shader(c::ImageId{2u}, 0.22f),
-                      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_idx++}});
-  scene.materials.emplace(
-      c::MaterialId{3u},
-      c::MaterialDesc{.name = "TexturedEmission",
-                      .shader = vt_fix::make_textured_emission_shader(c::ImageId{3u}, 16.0f),
-                      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_idx++}});
-  scene.materials.emplace(
-      c::MaterialId{4u},
-      c::MaterialDesc{.name = "TexturedTransparent",
-                      .shader = make_textured_transparent_mix_shader(c::ImageId{4u}),
-                      .source_metadata = c::MaterialSourceMetadata{.shader_index = shader_idx++}});
-
-  std::uint32_t obj_idx = 0u;
-  auto add_mesh = [&](c::GeometryId gid, c::InstanceId iid, c::TriangleMeshDesc mesh,
-                      std::uint8_t vis = c::all_ray_visibility) {
-    scene.geometries.emplace(gid, std::move(mesh));
-    scene.instances.emplace(
-        iid,
-        c::InstanceDesc{.geometry = gid,
-                        .visibility_mask = vis,
-                        .source_metadata = c::InstanceSourceMetadata{.object_index = obj_idx++}});
-  };
-
-  // 1. Dense diffuse backdrop at z = -0.25 covering [-1.20, 1.40] x [-2, 2]
-  //    (leaves [-1.80, -1.20) and (1.40, 1.80] open for background/transparent alpha checks).
-  add_mesh(c::GeometryId{1u}, c::InstanceId{1u},
-           make_uv_grid_mesh(0.10f, 0.0f, -0.25f, 1.30f, 2.0f, 48u, 48u,
-                             c::MaterialId{1u}, 0.05f));
-
-  // 2. Dense glossy strip across lower view y in [-1.45, -0.35] at z = 0.20 (forces non-Lambertian).
-  add_mesh(c::GeometryId{2u}, c::InstanceId{2u},
-           make_uv_grid_mesh(0.05f, -0.90f, 0.20f, 1.25f, 0.55f, 48u, 48u,
-                             c::MaterialId{2u}, 0.04f));
-
-  // 3. Dense transparent + diffuse filter panel on upper-left at z = 0.55 extending over
-  //    empty background x in [-1.66, -1.20), y in [0.45, 1.30] for fractional alpha.
-  add_mesh(c::GeometryId{3u}, c::InstanceId{3u},
-           make_uv_grid_mesh(-1.36f, 0.75f, 0.55f, 0.30f, 0.55f, 36u, 36u,
-                             c::MaterialId{4u}, 0.02f));
-
-  // 4. Dense side bounce wall right/behind to force extra OOC BLAS traffic across bounces.
-  add_mesh(c::GeometryId{4u}, c::InstanceId{4u},
-           make_uv_grid_mesh(0.72f, 0.75f, 0.10f, 0.65f, 0.60f, 48u, 48u,
-                             c::MaterialId{1u}, 0.04f));
-
-  // 5. Dense textured emissive light panel at z = 2.6 facing -Z toward camera-facing surfaces
-  //    (narrowed within [-1.25, 1.35] so right-edge background columns have zero direct emitter overlap).
-  add_mesh(c::GeometryId{5u}, c::InstanceId{5u},
-           make_uv_grid_mesh(0.05f, 0.0f, 2.6f, 1.30f, 1.9f, 48u, 48u,
-                             c::MaterialId{3u}, 0.0f, true),
-           c::all_ray_visibility & ~c::visibility_bit(c::RayVisibility::camera));
-
-  // 6. Small directly visible textured emitter strip near top edge (keeps camera->light paths active).
-  add_mesh(c::GeometryId{6u}, c::InstanceId{6u},
-           make_uv_grid_mesh(0.10f, 1.45f, 0.35f, 1.20f, 0.22f, 24u, 24u,
-                             c::MaterialId{3u}));
-
-  if (include_partitions) {
-    // Hidden template geometry exposed only through 4 spatial partition cells in [-1.5, 1.5]^2.
-    c::GeometryId tpl_gid{7u};
-    c::InstanceId tpl_iid{7u};
-    scene.geometries.emplace(
-        tpl_gid,
-        make_uv_grid_mesh(0.0f, 0.0f, 0.0f, 0.30f, 0.42f, 8u, 8u, c::MaterialId{1u}));
-    scene.instances.emplace(
-        tpl_iid,
-        c::InstanceDesc{.geometry = tpl_gid,
-                        .hidden_in_primary_tlas = true,
-                        .source_metadata = c::InstanceSourceMetadata{.object_index = obj_idx++}});
-
-    auto part = std::make_shared<c::InstancedPartitionSet>();
-    part->templates.push_back({.template_instance_id = tpl_iid, .geometry = tpl_gid});
-    std::uint32_t rec_offset = 0u;
-    for (std::uint32_t cell = 0u; cell < 4u; ++cell) {
-      const float cx = -1.125f + static_cast<float>(cell) * 0.75f;
-      const std::uint32_t n_rec = (cell == 1u) ? 2u : 1u;
-      part->cells.push_back({.bounds_min = {cx - 0.34f, -0.50f, 0.22f},
-                             .bounds_max = {cx + 0.34f, 0.50f, 0.88f},
-                             .first_record = rec_offset,
-                             .record_count = n_rec});
-      {
-        c::PartitionedInstanceRecord rec{};
-        rec.transform_3x4 = {1.0f, 0.0f, 0.0f, cx,
-                             0.0f, 1.0f, 0.0f, 0.0f,
-                             0.0f, 0.0f, 1.0f, 0.32f};
-        rec.template_index = 0u;
-        rec.global_id = rec_offset;
-        part->records.push_back(rec);
-        ++rec_offset;
-      }
-      if (cell == 1u) {
-        c::PartitionedInstanceRecord front{};
-        front.transform_3x4 = {1.0f, 0.0f, 0.0f, cx + 0.05f,
-                               0.0f, 1.0f, 0.0f, 0.0f,
-                               0.0f, 0.0f, 1.0f, 0.74f};
-        front.template_index = 0u;
-        front.global_id = rec_offset;
-        part->records.push_back(front);
-        ++rec_offset;
-      }
-    }
-    scene.partitioned_instances = std::move(part);
-  }
-
-  psycles::Mat4f cam_tfm;
-  cam_tfm.elements[14] = 5.0f;
-  scene.cameras.emplace(
-      c::CameraId{1u},
-      c::CameraDesc{.projection = c::CameraProjection::orthographic,
-                    .transform = cam_tfm,
-                    .orthographic_scale = 3.6f});
-  scene.active_camera = c::CameraId{1u};
-  return scene;
-}
-
-[[nodiscard]] c::RenderSettings make_render_settings(
-    std::string_view plugin_name, std::uint32_t max_bounces, bool use_nrc = false,
-    bool transparent_bg = false, std::uint32_t nrc_warmup = 2u,
-    std::uint32_t nrc_train_steps = 1u) {
-  c::RenderSettings s{.full_extent = {32u, 32u},
-                      .seed = 42u,
-                      .transparent_background = transparent_bg,
-                      .pixel_filter = c::PixelFilter::box,
-                      .filter_width = 1.0f};
-  auto &cfg = s.integrator.integrator_config;
-  cfg.plugin_name = std::string{plugin_name};
-  cfg.use_nrc = use_nrc;
-  cfg.mlt_bootstrap_samples = 256u;
-  cfg.mlt_num_chains = 64u;
-  cfg.restir_spatial_rounds = 1u;
-  cfg.restir_spatial_neighbors = 4u;
-  cfg.restir_temporal_reuse = true;
-  cfg.nrc_train_batch_size = 256u;
-  cfg.nrc_warmup_steps = nrc_warmup;
-  cfg.nrc_train_steps_per_pass = nrc_train_steps;
-  cfg.nrc_train_suffix_bounces = 2u;
-  cfg.nrc_hash_table_log2 = 10u;
-  cfg.nrc_mode = 1u;
-  s.integrator.spectrum = {.plugin_name = "srgb"};
-  s.integrator.caustics_solver.clear();
-  s.integrator.max_bounces = max_bounces;
-  s.integrator.diffuse_bounces = max_bounces;
-  s.integrator.glossy_bounces = max_bounces;
-  s.integrator.transmission_bounces = max_bounces;
-  s.integrator.transparent_max_bounces = 6u;
-  s.passes = {{.kind = c::PassKind::combined, .channels = 4u},
-              {.kind = c::PassKind::sample_count, .channels = 1u}};
-  return s;
-}
-
-struct RenderedPixels {
-  std::vector<float> rgba;
-  std::vector<float> counts;
-  double mean_lum{};
-  std::uint32_t zero_alpha_pixels{};
-  std::uint32_t fractional_alpha_pixels{};
-  std::uint32_t opaque_alpha_pixels{};
-};
-
-struct PixelDiffMetrics {
-  float max_rgb_abs_diff{};
-  double mean_rgb_abs_diff{};
-  float max_alpha_abs_diff{};
-  std::uint32_t max_rgb_x{};
-  std::uint32_t max_rgb_y{};
-  float ref_val{};
-  float test_val{};
-  std::uint32_t fixed_1e5_outliers{};
-  std::uint32_t mixed_tol_outliers{};
-  std::uint32_t atomic_tol_outliers{};
-  std::uint32_t alpha_1e5_outliers{};
-};
-
-[[nodiscard]] RenderedPixels audit_sink_and_extract(
-    const psycles::io::MemoryOutputSink &sink, std::uint32_t expected_spp,
-    std::string_view label, bool require_nontrivial_alpha = false) {
-  const auto *combined = sink.find(c::PassKind::combined);
-  const auto *counts = sink.find(c::PassKind::sample_count);
-  require(combined != nullptr && counts != nullptr,
-          std::string{label} + ": missing Combined or SampleCount pass");
-  require(combined->channels == 4u && counts->channels == 1u &&
-              combined->pixels.size() == 32u * 32u * 4u &&
-              counts->pixels.size() == 32u * 32u,
-          std::string{label} + ": buffer extent mismatch");
-  double lum_sum = 0.0;
-  std::uint32_t zero_a = 0u;
-  std::uint32_t frac_a = 0u;
-  std::uint32_t opaque_a = 0u;
-  for (std::size_t i = 0u; i < 32u * 32u; ++i) {
-    require(counts->pixels[i] == static_cast<float>(expected_spp),
-            std::string{label} + ": SampleCount mismatch (expected " +
-                std::to_string(expected_spp) + ", got " +
-                std::to_string(counts->pixels[i]) + ")");
-    const float r = combined->pixels[i * 4u + 0u];
-    const float g = combined->pixels[i * 4u + 1u];
-    const float bl = combined->pixels[i * 4u + 2u];
-    const float a = combined->pixels[i * 4u + 3u];
-    require(std::isfinite(r) && std::isfinite(g) && std::isfinite(bl) && std::isfinite(a),
-            std::string{label} + ": non-finite pixel detected");
-    require(a >= 0.0f && a <= 1.0f + 1.0e-5f,
-            std::string{label} + ": out-of-range alpha " + std::to_string(a));
-    const std::uint32_t px = static_cast<std::uint32_t>(i % 32u);
-    const bool pure_open_sky = require_nontrivial_alpha && (px == 0u || px >= 29u);
-    if (pure_open_sky) {
-      require(a == 0.0f && r == 0.0f && g == 0.0f && bl == 0.0f,
-              std::string{label} + ": expected zero RGBA on pure open-sky pixel " +
-                  std::to_string(i));
-    }
-    if (a == 0.0f) {
-      ++zero_a;
-    } else if (a < 1.0f - 1.0e-5f) {
-      ++frac_a;
-    } else {
-      ++opaque_a;
-    }
-    lum_sum += 0.2126 * std::max(0.0, static_cast<double>(r)) +
-               0.7152 * std::max(0.0, static_cast<double>(g)) +
-               0.0722 * std::max(0.0, static_cast<double>(bl));
-  }
-  const double mean_lum = lum_sum / (32.0 * 32.0);
-  require(mean_lum > 0.01,
-          std::string{label} + ": near-black mean luminance " + std::to_string(mean_lum));
-  if (require_nontrivial_alpha) {
-    require(zero_a > 0u && frac_a > 0u && opaque_a > 0u,
-            std::string{label} + ": expected zero/fractional/opaque alpha pixels, got " +
-                std::to_string(zero_a) + "/" + std::to_string(frac_a) + "/" +
-                std::to_string(opaque_a));
-  }
-  return {.rgba = combined->pixels,
-          .counts = counts->pixels,
-          .mean_lum = mean_lum,
-          .zero_alpha_pixels = zero_a,
-          .fractional_alpha_pixels = frac_a,
-          .opaque_alpha_pixels = opaque_a};
-}
-
-[[nodiscard]] PixelDiffMetrics compare_rendered_pixels(
-    const RenderedPixels &ref, const RenderedPixels &test, std::string_view label) {
-  require(ref.rgba.size() == 32u * 32u * 4u && test.rgba.size() == ref.rgba.size() &&
-              ref.counts.size() == 32u * 32u && test.counts.size() == ref.counts.size(),
-          std::string{label} + ": buffer size mismatch");
-  PixelDiffMetrics m{};
-  double rgb_abs_sum = 0.0;
-  for (std::size_t i = 0u; i < 32u * 32u; ++i) {
-    require(ref.counts[i] == test.counts[i],
-            std::string{label} + ": SampleCount mismatch at pixel " + std::to_string(i));
-    for (std::size_t ch = 0u; ch < 3u; ++ch) {
-      const float av = ref.rgba[i * 4u + ch];
-      const float bv = test.rgba[i * 4u + ch];
-      const float abs_diff = std::abs(av - bv);
-      const float scale = std::max(std::abs(av), std::abs(bv));
-      rgb_abs_sum += abs_diff;
-      if (abs_diff > 1.0e-5f) {
-        ++m.fixed_1e5_outliers;
-      }
-      if (abs_diff > 1.0e-5f + 2.0e-5f * scale) {
-        ++m.mixed_tol_outliers;
-      }
-      if (abs_diff > 1.0e-4f + 1.0e-4f * scale) {
-        ++m.atomic_tol_outliers;
-      }
-      if (abs_diff > m.max_rgb_abs_diff) {
-        m.max_rgb_abs_diff = abs_diff;
-        m.max_rgb_x = static_cast<std::uint32_t>(i % 32u);
-        m.max_rgb_y = static_cast<std::uint32_t>(i / 32u);
-        m.ref_val = av;
-        m.test_val = bv;
-      }
-    }
-    const float alpha_diff = std::abs(ref.rgba[i * 4u + 3u] - test.rgba[i * 4u + 3u]);
-    if (alpha_diff > 1.0e-5f) {
-      ++m.alpha_1e5_outliers;
-    }
-    m.max_alpha_abs_diff = std::max(m.max_alpha_abs_diff, alpha_diff);
-  }
-  m.mean_rgb_abs_diff = rgb_abs_sum / (32.0 * 32.0 * 3.0);
-  return m;
-}
+using namespace psycles::test_support::custom_replay;
 
 class SyntheticAuxPlugin final : public b::IntegratorPlugin,
                                  public b::AuxiliaryWavefrontProvider {
@@ -783,13 +239,22 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
                 !bd::supports_upcoming_geometry_replay(
                     device, b::PathScheduler::wavefront, cached_path.get()),
             "Cached path upcoming geometry replay mismatch");
-    const auto direct = reg.create(c::IntegratorConfig{.plugin_name = "direct_lighting"});
+    for (const std::string_view key : {"direct_lighting", "debug_albedo", "debug_normal"}) {
+      const auto inst = reg.create(c::IntegratorConfig{.plugin_name = std::string{key}});
+      require(bd::supports_upcoming_geometry_replay(
+                  device, b::PathScheduler::wavefront_staged, inst.get()) == !is_cpu &&
+                  !bd::supports_upcoming_geometry_replay(
+                      device, b::PathScheduler::megakernel, inst.get()),
+              std::string{"PrimaryProgram upcoming geometry replay mismatch for "} +
+                  std::string{key});
+    }
+    const auto debug_ao = reg.create(c::IntegratorConfig{.plugin_name = "debug_ao"});
     const auto unbound = reg.create(c::IntegratorConfig{.plugin_name = "__test_aux_wavefront_plugin"});
     require(!bd::supports_upcoming_geometry_replay(
-                device, b::PathScheduler::wavefront_staged, direct.get()) &&
+                device, b::PathScheduler::wavefront_staged, debug_ao.get()) &&
                 !bd::supports_upcoming_geometry_replay(
                     device, b::PathScheduler::wavefront_staged, unbound.get()),
-            "direct_lighting and unbound plugins must never report geometry replay");
+            "debug_ao and unbound plugins must never report geometry replay");
   }
 
   UnboundCustomRunner unbound_runner;
@@ -1338,6 +803,646 @@ void test_recoverable_non_replay_guard(Device &device, bool is_cpu) {
   static_cast<void>(audit_sink_and_extract(ok_sink, 4u, "post_guard_recovery"));
 }
 
+void test_direct_lighting_xyz3_residency_replay(Device &device, bool is_cpu) {
+  std::cout << "[Test 6] direct_lighting (xyz3) Coro VT/OOC/Partition residency replay & parity...\n";
+  const auto scene = make_multi_replay_scene(!is_cpu);
+
+  const b::EngineConfig large_opts{
+      .next_event_estimation = true,
+      .scheduler = b::PathScheduler::wavefront_staged,
+      .wavefront_frame_capacity = 2048u,
+      .virtual_texture_cache = {.enabled = true,
+                                .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
+                                .physical_tile_size = 64u,
+                                .enable_preflight = false},
+      .ooc_accel_cache = {.enabled = !is_cpu,
+                          .gpu_budget_bytes = 64ull * 1024ull * 1024ull,
+                          .storage_mode = b::OocAccelStorageMode::memory,
+                          .max_imports_per_step = 16u,
+                          .initial_resident_limit = std::nullopt,
+                          .lru_pin_steps = 0u,
+                          .pin_auxiliary_geometries = true},
+      .ooc_instance_partition = {.enabled = !is_cpu, .max_resident_slots = 4u}};
+
+  b::EngineConfig vt_small = large_opts;
+  vt_small.virtual_texture_cache.gpu_cache_budget_bytes = 256ull * 1024ull;
+
+  b::EngineConfig ooc_small = large_opts;
+  ooc_small.ooc_accel_cache.gpu_budget_bytes = 96ull * 1024ull;
+  ooc_small.ooc_accel_cache.max_imports_per_step = 1u;
+  ooc_small.ooc_accel_cache.initial_resident_limit = 0u;
+  ooc_small.ooc_accel_cache.pin_auxiliary_geometries = false;
+
+  b::EngineConfig part_small = large_opts;
+  part_small.ooc_instance_partition.max_resident_slots = 2u;
+
+  b::EngineConfig tight_small = ooc_small;
+  tight_small.virtual_texture_cache.gpu_cache_budget_bytes = 256ull * 1024ull;
+  tight_small.ooc_instance_partition.max_resident_slots = 2u;
+
+  b::EngineConfig mk_opts = large_opts;
+  mk_opts.scheduler = b::PathScheduler::megakernel;
+
+  b::EngineConfig tight_qoff = tight_small;
+  tight_qoff.staged_direct_light_queue = false;
+
+  auto run_custom_scene = [&](const c::SceneSnapshot &target_scene, const b::EngineConfig &opts,
+                              c::RenderSettings settings, std::string_view tag, bool check_replay,
+                              bool expect_vt, bool expect_ooc, bool expect_part,
+                              bool require_nontrivial_alpha) -> RenderedPixels {
+    const std::uint32_t spp = 4u;
+    b::Engine eng{Device{device.impl_shared()}, opts};
+    const auto comp = eng.compile_scene(target_scene, settings);
+    require(comp.ok(), std::string{tag} + ": compile_scene failed");
+    auto sess = eng.create_session(*comp.scene, settings);
+    require(sess != nullptr, std::string{tag} + ": create_session failed");
+    psycles::io::MemoryOutputSink sink;
+    require(sess->render_samples({.first = 0u, .count = spp, .offset = 0u, .total = spp}, sink),
+            std::string{tag} + ": render_samples failed");
+    if (check_replay && !is_cpu) {
+      const auto *ds = dynamic_cast<const bd::DeviceScene *>(comp.scene.get());
+      require(ds && ds->data(), std::string{tag} + ": missing DeviceScene");
+      const auto vt = ds->data()->virtual_texture_cache->stats();
+      const auto ooc = ds->data()->ooc_accel_cache->stats();
+      const auto part = ds->data()->ooc_instance_partition_cache->stats();
+      if (expect_vt) {
+        require(vt.tiles_reloaded > 0ull && vt.fault_frames_total > 0ull,
+                std::string{tag} + ": expected VT reload/fault telemetry");
+      } else {
+        require(vt.tiles_reloaded == 0ull, std::string{tag} + ": unexpected VT reload");
+      }
+      if (expect_ooc) {
+        require(!ooc.full_residency && ooc.evictions > 0ull && ooc.blas_imports > 0ull,
+                std::string{tag} + ": expected OOC eviction telemetry");
+      } else {
+        require(ooc.full_residency && ooc.evictions == 0ull,
+                std::string{tag} + ": unexpected OOC eviction");
+      }
+      if (expect_part) {
+        require(part.loads > part.active_slots && part.evictions > 0ull,
+                std::string{tag} + ": expected partition eviction telemetry");
+      } else {
+        require(part.evictions == 0ull, std::string{tag} + ": unexpected partition eviction");
+      }
+      std::cout << "  [" << tag << "] vt_reload=" << vt.tiles_reloaded
+                << " ooc_ev=" << ooc.evictions << " part_ev=" << part.evictions << '\n';
+    }
+    auto px = audit_sink_and_extract(sink, spp, tag, require_nontrivial_alpha);
+    for (std::size_t i = 0u; i < 32u * 32u; ++i) {
+      const float r = px.rgba[i * 4u + 0u];
+      const float g = px.rgba[i * 4u + 1u];
+      const float bl = px.rgba[i * 4u + 2u];
+      // xyz3 allows negative out-of-sRGB-gamut primaries, but physical luminance Y >= 0.
+      const float lum = 0.2126f * r + 0.7152f * g + 0.0722f * bl;
+      require(lum >= -1.0e-5f,
+              std::string{tag} + ": negative luminance detected (Y=" + std::to_string(lum) +
+                  ", rgb=" + std::to_string(r) + "," + std::to_string(g) + "," +
+                  std::to_string(bl) + ") at pixel " + std::to_string(i));
+    }
+    return px;
+  };
+
+  auto render_spp_scene = [&](const c::SceneSnapshot &target_scene, const b::EngineConfig &opts,
+                              c::RenderSettings settings, std::uint32_t spp,
+                              std::string_view tag) -> RenderedPixels {
+    b::Engine eng{Device{device.impl_shared()}, opts};
+    const auto comp = eng.compile_scene(target_scene, settings);
+    require(comp.ok(), std::string{tag} + ": compile_scene failed");
+    auto sess = eng.create_session(*comp.scene, settings);
+    require(sess != nullptr, std::string{tag} + ": create_session failed");
+    psycles::io::MemoryOutputSink sink;
+    require(sess->render_samples({.first = 0u, .count = spp, .offset = 0u, .total = spp}, sink),
+            std::string{tag} + ": render_samples failed");
+    return audit_sink_and_extract(sink, spp, tag, false);
+  };
+
+  auto assert_strict_match = [&](const RenderedPixels &a, const RenderedPixels &b_px,
+                                 std::string_view tag) {
+    const auto d = compare_rendered_pixels(a, b_px, tag);
+    std::cout << "    [" << tag << "] max_rgb=" << d.max_rgb_abs_diff
+              << " mean_rgb=" << d.mean_rgb_abs_diff
+              << " mixed=" << d.mixed_tol_outliers
+              << " atomic_out=" << d.atomic_tol_outliers
+              << " max_alpha=" << d.max_alpha_abs_diff << '\n';
+    require(d.alpha_1e5_outliers == 0u && d.max_alpha_abs_diff <= 1.0e-5f &&
+                d.mixed_tol_outliers == 0u && d.atomic_tol_outliers == 0u &&
+                d.max_rgb_abs_diff <= (is_cpu ? 1.0e-5f : 5.0e-4f),
+            std::string{tag} + ": strict parity failed (max_rgb=" +
+                std::to_string(d.max_rgb_abs_diff) + ", mixed=" +
+                std::to_string(d.mixed_tol_outliers) + ")");
+  };
+
+  auto float_ulp_distance = [](float a, float b_val) -> std::uint64_t {
+    auto to_ordered = [](float x) -> std::int64_t {
+      const auto bits = std::bit_cast<std::uint32_t>(x);
+      if ((bits & 0x80000000u) != 0u) {
+        return -static_cast<std::int64_t>(bits & 0x7fffffffu);
+      }
+      return static_cast<std::int64_t>(bits);
+    };
+    const std::int64_t diff = to_ordered(a) - to_ordered(b_val);
+    return static_cast<std::uint64_t>(diff < 0 ? -diff : diff);
+  };
+
+  // Preserves strict 1e-5f CPU tolerance for low/mid-dynamic-range pixels while
+  // locating peak ULP / bright-highlight FMA order differences across schedulers.
+  auto assert_cross_scheduler_match = [&](const RenderedPixels &a, const RenderedPixels &b_px,
+                                          std::string_view tag) {
+    if (!is_cpu) {
+      assert_strict_match(a, b_px, tag);
+      return;
+    }
+    const auto d = compare_rendered_pixels(a, b_px, tag);
+    float low_max_abs = 0.0f;
+    double high_max_rel = 0.0;
+    std::uint64_t high_max_ulp = 0ull;
+    std::size_t peak_ch = 0u;
+    std::uint64_t peak_ulp = 0ull;
+    for (std::size_t i = 0u; i < 32u * 32u; ++i) {
+      const std::uint32_t px = static_cast<std::uint32_t>(i % 32u);
+      const std::uint32_t py = static_cast<std::uint32_t>(i / 32u);
+      for (std::size_t ch = 0u; ch < 3u; ++ch) {
+        const float av = a.rgba[i * 4u + ch];
+        const float bv = b_px.rgba[i * 4u + ch];
+        const float abs_diff = std::abs(av - bv);
+        const float scale = std::max(std::abs(av), std::abs(bv));
+        const std::uint64_t ulp = float_ulp_distance(av, bv);
+        if (px == d.max_rgb_x && py == d.max_rgb_y && abs_diff == d.max_rgb_abs_diff) {
+          peak_ch = ch;
+          peak_ulp = ulp;
+        }
+        if (scale <= 1.0f) {
+          low_max_abs = std::max(low_max_abs, abs_diff);
+        } else {
+          high_max_rel = std::max(high_max_rel, static_cast<double>(abs_diff) / scale);
+          high_max_ulp = std::max(high_max_ulp, ulp);
+        }
+      }
+    }
+    std::cout << "    [" << tag << "] max_rgb=" << d.max_rgb_abs_diff
+              << " peak=(" << d.max_rgb_x << "," << d.max_rgb_y << ") ch=" << peak_ch
+              << " ref=" << d.ref_val << " test=" << d.test_val << " ulp=" << peak_ulp
+              << " low_max=" << low_max_abs << " high_rel=" << high_max_rel
+              << " high_ulp=" << high_max_ulp << " mixed=" << d.mixed_tol_outliers
+              << " atomic_out=" << d.atomic_tol_outliers
+              << " max_alpha=" << d.max_alpha_abs_diff << '\n';
+    require(d.alpha_1e5_outliers == 0u && d.max_alpha_abs_diff <= 1.0e-5f &&
+                d.mixed_tol_outliers == 0u && d.atomic_tol_outliers == 0u &&
+                low_max_abs <= 1.0e-5f && high_max_rel <= 1.0e-5 && high_max_ulp <= 128ull,
+            std::string{tag} + ": cross-scheduler ULP parity failed");
+  };
+
+  // Sub-test 6A: Isolated point-light + flat Lambertian receiver (no background, no transparency,
+  // invisible delta emitter): proves exact 1x emission weighting and queue ON/OFF & PT parity.
+  {
+    c::SceneSnapshot pt_scene;
+    pt_scene.world_sampling = c::WorldSampling::none;
+    pt_scene.materials.emplace(
+        c::MaterialId{1u},
+        c::MaterialDesc{.name = "ReceiverDiff",
+                        .shader = make_solid_diffuse_shader({0.5f, 0.5f, 0.5f}),
+                        .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
+    pt_scene.geometries.emplace(
+        c::GeometryId{1u},
+        make_uv_grid_mesh(0.0f, 0.0f, 0.0f, 2.0f, 2.0f, 2u, 2u, c::MaterialId{1u}));
+    pt_scene.instances.emplace(
+        c::InstanceId{1u},
+        c::InstanceDesc{.geometry = c::GeometryId{1u},
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
+    psycles::Mat4f light_tfm;
+    light_tfm.elements[14] = 2.0f;
+    pt_scene.lights.emplace(
+        c::LightId{1u},
+        c::LightDesc{.name = "IsolatedPoint",
+                     .type = c::LightType::point,
+                     .transform = light_tfm,
+                     .color = {1.0f, 1.0f, 1.0f},
+                     .power = 16.0f * 3.1415926535897932f * 3.1415926535897932f,
+                     .size = 0.0f,
+                     .normalize = true,
+                     .use_mis = false,
+                     .cast_shadow = true});
+    psycles::Mat4f cam_tfm;
+    cam_tfm.elements[14] = 4.0f;
+    pt_scene.cameras.emplace(
+        c::CameraId{1u},
+        c::CameraDesc{.projection = c::CameraProjection::orthographic,
+                      .transform = cam_tfm,
+                      .orthographic_scale = 3.0f});
+    pt_scene.active_camera = c::CameraId{1u};
+
+    const b::EngineConfig qon_opts{
+        .next_event_estimation = true,
+        .scheduler = b::PathScheduler::wavefront_staged,
+        .wavefront_frame_capacity = 2048u,
+        .staged_direct_light_queue = true};
+    b::EngineConfig qoff_opts = qon_opts;
+    qoff_opts.staged_direct_light_queue = false;
+    b::EngineConfig iso_mk_opts = qon_opts;
+    iso_mk_opts.scheduler = b::PathScheduler::megakernel;
+
+    for (const std::string_view spec : {"srgb", "xyz3"}) {
+      auto make_iso_settings = [&](std::string_view plugin) {
+        auto s = make_render_settings(plugin, 0u, false, false, 0u, 0u);
+        s.integrator.spectrum = {.plugin_name = std::string{spec}};
+        s.integrator.nee_ris_candidates = 1u;
+        return s;
+      };
+      const auto pt_ref = render_spp_scene(
+          pt_scene, qon_opts, make_iso_settings("path"), 4u,
+          std::string{"iso_pt_"} + std::string{spec});
+      const auto dl_qon = render_spp_scene(
+          pt_scene, qon_opts, make_iso_settings("direct_lighting"), 4u,
+          std::string{"iso_dl_qon_"} + std::string{spec});
+      const auto dl_qoff = render_spp_scene(
+          pt_scene, qoff_opts, make_iso_settings("direct_lighting"), 4u,
+          std::string{"iso_dl_qoff_"} + std::string{spec});
+      const auto dl_mk = render_spp_scene(
+          pt_scene, iso_mk_opts, make_iso_settings("direct_lighting"), 4u,
+          std::string{"iso_dl_mk_"} + std::string{spec});
+
+      const float single_lo = (spec == "srgb") ? 0.485f : 0.46f;
+      const float single_hi = (spec == "srgb") ? 0.515f : 0.54f;
+      const std::size_t center_idx = (16u * 32u + 16u) * 4u;
+      for (std::size_t ch = 0u; ch < 3u; ++ch) {
+        const float val = dl_qon.rgba[center_idx + ch];
+        require(val >= single_lo && val <= single_hi,
+                std::string{"iso_dl single-count check failed ("} + std::string{spec} +
+                    "): center ch=" + std::to_string(ch) + " val=" + std::to_string(val));
+      }
+      assert_strict_match(pt_ref, dl_qon, std::string{"iso_pt_vs_dl_qon_"} + std::string{spec});
+      assert_strict_match(dl_qon, dl_qoff, std::string{"iso_dl_qon_vs_qoff_"} + std::string{spec});
+      assert_strict_match(dl_qon, dl_mk, std::string{"iso_dl_qon_vs_mk_"} + std::string{spec});
+    }
+  }
+
+  // Sub-test 6B: Large-area planar light (use_mis=true, camera-invisible) proving direct_lighting
+  // uses unit NEE weight 1.0 even under default DirectLightSampling::multiple_importance_sampling.
+  {
+    c::SceneSnapshot area_scene;
+    area_scene.world_sampling = c::WorldSampling::none;
+    area_scene.materials.emplace(
+        c::MaterialId{1u},
+        c::MaterialDesc{.name = "ReceiverDiff",
+                        .shader = make_solid_diffuse_shader({0.5f, 0.5f, 0.5f}),
+                        .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
+    area_scene.geometries.emplace(
+        c::GeometryId{1u},
+        make_uv_grid_mesh(0.0f, 0.0f, 0.0f, 2.0f, 2.0f, 2u, 2u, c::MaterialId{1u}));
+    area_scene.instances.emplace(
+        c::InstanceId{1u},
+        c::InstanceDesc{.geometry = c::GeometryId{1u},
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
+    psycles::Mat4f area_tfm;
+    area_tfm.elements[14] = 1.2f;
+    area_scene.lights.emplace(
+        c::LightId{1u},
+        c::LightDesc{.name = "LargeArea",
+                     .type = c::LightType::area,
+                     .transform = area_tfm,
+                     .color = {1.0f, 1.0f, 1.0f},
+                     .power = 40.0f,
+                     .size = 2.4f,
+                     .size_y = 2.4f,
+                     .normalize = true,
+                     .is_sphere = false,
+                     .use_mis = true,
+                     .cast_shadow = true,
+                     .visibility_mask = c::all_ray_visibility & ~c::visibility_bit(c::RayVisibility::camera)});
+    psycles::Mat4f cam_tfm;
+    cam_tfm.elements[14] = 4.0f;
+    area_scene.cameras.emplace(
+        c::CameraId{1u},
+        c::CameraDesc{.projection = c::CameraProjection::orthographic,
+                      .transform = cam_tfm,
+                      .orthographic_scale = 3.0f});
+    area_scene.active_camera = c::CameraId{1u};
+
+    const b::EngineConfig qon_opts{
+        .next_event_estimation = true,
+        .scheduler = b::PathScheduler::wavefront_staged,
+        .wavefront_frame_capacity = 2048u,
+        .staged_direct_light_queue = true};
+    b::EngineConfig qoff_opts = qon_opts;
+    qoff_opts.staged_direct_light_queue = false;
+
+    auto make_area_settings = [&](std::string_view plugin, c::DirectLightSampling dls) {
+      auto s = make_render_settings(plugin, 0u, false, false, 0u, 0u);
+      s.integrator.spectrum = {.plugin_name = "xyz3"};
+      s.integrator.direct_light_sampling = dls;
+      s.integrator.nee_ris_candidates = 1u;
+      return s;
+    };
+    const auto dl_mis_qon = render_spp_scene(
+        area_scene, qon_opts,
+        make_area_settings("direct_lighting", c::DirectLightSampling::multiple_importance_sampling),
+        4u, "area_dl_mis_qon");
+    const auto dl_mis_qoff = render_spp_scene(
+        area_scene, qoff_opts,
+        make_area_settings("direct_lighting", c::DirectLightSampling::multiple_importance_sampling),
+        4u, "area_dl_mis_qoff");
+    const auto dl_nee_qon = render_spp_scene(
+        area_scene, qon_opts,
+        make_area_settings("direct_lighting", c::DirectLightSampling::next_event_estimation),
+        4u, "area_dl_nee_qon");
+    const auto pt_nee_qon = render_spp_scene(
+        area_scene, qon_opts,
+        make_area_settings("path", c::DirectLightSampling::next_event_estimation),
+        4u, "area_pt_nee_qon");
+
+    assert_strict_match(dl_mis_qon, dl_mis_qoff, "area_dl_mis_qon_vs_qoff");
+    assert_strict_match(dl_mis_qon, dl_nee_qon, "area_dl_mis_vs_dl_nee");
+    assert_strict_match(dl_nee_qon, pt_nee_qon, "area_dl_nee_vs_pt_nee");
+
+    const auto dl_32 = render_spp_scene(
+        area_scene, qon_opts,
+        make_area_settings("direct_lighting", c::DirectLightSampling::multiple_importance_sampling),
+        32u, "area_dl_mis_32spp");
+    const auto pt_32 = render_spp_scene(
+        area_scene, qon_opts,
+        make_area_settings("path", c::DirectLightSampling::multiple_importance_sampling),
+        32u, "area_pt_mis_32spp");
+    const double rel_diff = std::abs(dl_32.mean_lum - pt_32.mean_lum) / pt_32.mean_lum;
+    std::cout << "    [area 32spp energy] dl_lum=" << dl_32.mean_lum
+              << " pt_mis_lum=" << pt_32.mean_lum << " rel_diff=" << rel_diff << '\n';
+    require(rel_diff <= 0.03,
+            "large area direct_lighting vs PT(MIS) luminance diverged: rel_diff=" +
+                std::to_string(rel_diff));
+  }
+
+  // Sub-test 6D: Constant-only world + flat diffuse receiver (un-distributed vs portal-distributed):
+  // proves un-distributed constant worlds receive exact 1x illumination matching PT(max_bounces=0)
+  // and portal-distributed worlds do not double-count.
+  {
+    c::SceneSnapshot env_scene;
+    env_scene.materials.emplace(
+        c::MaterialId{100u},
+        c::MaterialDesc{.name = "ConstWorld",
+                        .shader = make_solid_background_shader({0.4f, 0.5f, 0.6f}, 1.0f),
+                        .source_metadata = c::MaterialSourceMetadata{.shader_index = 0u}});
+    env_scene.world_shader = c::MaterialId{100u};
+    env_scene.world_sampling = c::WorldSampling::automatic;
+    env_scene.materials.emplace(
+        c::MaterialId{1u},
+        c::MaterialDesc{.name = "ReceiverDiff",
+                        .shader = make_solid_diffuse_shader({0.5f, 0.5f, 0.5f}),
+                        .source_metadata = c::MaterialSourceMetadata{.shader_index = 1u}});
+    env_scene.geometries.emplace(
+        c::GeometryId{1u},
+        make_uv_grid_mesh(0.0f, 0.0f, 0.0f, 2.0f, 2.0f, 2u, 2u, c::MaterialId{1u}));
+    env_scene.instances.emplace(
+        c::InstanceId{1u},
+        c::InstanceDesc{.geometry = c::GeometryId{1u},
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = 0u}});
+    psycles::Mat4f cam_tfm;
+    cam_tfm.elements[14] = 4.0f;
+    env_scene.cameras.emplace(
+        c::CameraId{1u},
+        c::CameraDesc{.projection = c::CameraProjection::orthographic,
+                      .transform = cam_tfm,
+                      .orthographic_scale = 3.0f});
+    env_scene.active_camera = c::CameraId{1u};
+
+    const b::EngineConfig qon_opts{
+        .next_event_estimation = true,
+        .scheduler = b::PathScheduler::wavefront_staged,
+        .wavefront_frame_capacity = 2048u,
+        .staged_direct_light_queue = true};
+    b::EngineConfig qoff_opts = qon_opts;
+    qoff_opts.staged_direct_light_queue = false;
+    b::EngineConfig env_mk_opts = qon_opts;
+    env_mk_opts.scheduler = b::PathScheduler::megakernel;
+
+    {
+      b::Engine check_eng{Device{device.impl_shared()}, qon_opts};
+      const auto check_comp = check_eng.compile_scene(env_scene);
+      require(check_comp.ok(), "env_scene compile failed");
+      const auto *ds = dynamic_cast<const bd::DeviceScene *>(check_comp.scene.get());
+      require(ds && ds->data() && !ds->data()->environment_in_light_distribution &&
+                  ds->data()->light_distribution_count == 0u,
+              "constant unlinked world without portal must not be in light_distribution");
+    }
+
+    const std::array<float, 3u> expected_rgb{{0.20f, 0.25f, 0.30f}};
+    double undist_srgb_lum = 0.0;
+    for (const std::string_view spec : {"srgb", "xyz3"}) {
+      auto make_env_settings = [&](std::string_view plugin) {
+        auto s = make_render_settings(plugin, 0u, false, false, 0u, 0u);
+        s.integrator.spectrum = {.plugin_name = std::string{spec}};
+        s.integrator.nee_ris_candidates = 1u;
+        return s;
+      };
+      const auto pt_env = render_spp_scene(
+          env_scene, qon_opts, make_env_settings("path"), 16u,
+          std::string{"const_env_pt_"} + std::string{spec});
+      const auto dl_env_qon = render_spp_scene(
+          env_scene, qon_opts, make_env_settings("direct_lighting"), 16u,
+          std::string{"const_env_dl_qon_"} + std::string{spec});
+      const auto dl_env_qoff = render_spp_scene(
+          env_scene, qoff_opts, make_env_settings("direct_lighting"), 16u,
+          std::string{"const_env_dl_qoff_"} + std::string{spec});
+      const auto dl_env_mk = render_spp_scene(
+          env_scene, env_mk_opts, make_env_settings("direct_lighting"), 16u,
+          std::string{"const_env_dl_mk_"} + std::string{spec});
+      if (spec == "srgb") {
+        undist_srgb_lum = dl_env_qon.mean_lum;
+      }
+      const std::size_t center_idx = (16u * 32u + 16u) * 4u;
+      const float env_tol = (spec == "srgb") ? 0.01f : 0.03f;
+      for (std::size_t ch = 0u; ch < 3u; ++ch) {
+        const float val = dl_env_qon.rgba[center_idx + ch];
+        require(std::abs(val - expected_rgb[ch]) <= env_tol,
+                std::string{"const_env single-count failed ("} + std::string{spec} +
+                    "): ch=" + std::to_string(ch) + " val=" + std::to_string(val) +
+                    " expected=" + std::to_string(expected_rgb[ch]));
+      }
+      assert_strict_match(pt_env, dl_env_qon, std::string{"const_env_pt_vs_dl_"} + std::string{spec});
+      assert_strict_match(dl_env_qon, dl_env_qoff,
+                          std::string{"const_env_qon_vs_qoff_"} + std::string{spec});
+      assert_strict_match(dl_env_qon, dl_env_mk,
+                          std::string{"const_env_qon_vs_mk_"} + std::string{spec});
+    }
+
+    c::SceneSnapshot portal_env_scene = env_scene;
+    psycles::Mat4f portal_tfm;
+    portal_tfm.elements[14] = 2.0f;
+    portal_env_scene.lights.emplace(
+        c::LightId{1u},
+        c::LightDesc{.name = "SkyPortal",
+                     .type = c::LightType::area,
+                     .transform = portal_tfm,
+                     .size = 16.0f,
+                     .size_y = 16.0f,
+                     .is_portal = true});
+    {
+      b::Engine check_eng{Device{device.impl_shared()}, qon_opts};
+      const auto check_comp = check_eng.compile_scene(portal_env_scene);
+      require(check_comp.ok(), "portal_env_scene compile failed");
+      const auto *ds = dynamic_cast<const bd::DeviceScene *>(check_comp.scene.get());
+      require(ds && ds->data() && ds->data()->environment_in_light_distribution &&
+                  ds->data()->portal_count == 1u,
+              "portal constant world must enter light_distribution");
+    }
+    for (const std::string_view spec : {"srgb", "xyz3"}) {
+      auto make_portal_settings = [&](std::string_view plugin, c::DirectLightSampling dls) {
+        auto s = make_render_settings(plugin, 0u, false, false, 0u, 0u);
+        s.integrator.spectrum = {.plugin_name = std::string{spec}};
+        s.integrator.direct_light_sampling = dls;
+        s.integrator.nee_ris_candidates = 1u;
+        return s;
+      };
+      const auto dl_portal_qon = render_spp_scene(
+          portal_env_scene, qon_opts,
+          make_portal_settings("direct_lighting", c::DirectLightSampling::multiple_importance_sampling),
+          16u, std::string{"portal_env_dl_qon_"} + std::string{spec});
+      const auto dl_portal_qoff = render_spp_scene(
+          portal_env_scene, qoff_opts,
+          make_portal_settings("direct_lighting", c::DirectLightSampling::multiple_importance_sampling),
+          16u, std::string{"portal_env_dl_qoff_"} + std::string{spec});
+      const auto pt_portal_nee = render_spp_scene(
+          portal_env_scene, qon_opts,
+          make_portal_settings("path", c::DirectLightSampling::next_event_estimation),
+          16u, std::string{"portal_env_pt_nee_"} + std::string{spec});
+      assert_strict_match(dl_portal_qon, dl_portal_qoff,
+                          std::string{"portal_env_qon_vs_qoff_"} + std::string{spec});
+      assert_strict_match(dl_portal_qon, pt_portal_nee,
+                          std::string{"portal_env_dl_vs_pt_nee_"} + std::string{spec});
+      const double lum_rel = std::abs(dl_portal_qon.mean_lum - undist_srgb_lum) / undist_srgb_lum;
+      if (spec == "srgb") {
+        std::cout << "    [const_env no-double-count] undist_lum=" << undist_srgb_lum
+                  << " portal_lum=" << dl_portal_qon.mean_lum << " rel=" << lum_rel << '\n';
+        require(lum_rel <= 0.05,
+                "portal-distributed world energy deviated from undistributed world (double count?): rel=" +
+                    std::to_string(lum_rel));
+      }
+    }
+  }
+
+  // Sub-test 6C: Complex VT/OOC/Partition scene (make_multi_replay_scene) residency replay & ablation.
+  auto make_complex_settings = [&](std::string_view plugin, bool transparent_bg,
+                                   c::DirectLightSampling dls,
+                                   std::uint32_t ris_candidates) {
+    auto s = make_render_settings(plugin, 0u, false, transparent_bg, 0u, 0u);
+    s.integrator.spectrum = {.plugin_name = "xyz3"};
+    s.integrator.direct_light_sampling = dls;
+    s.integrator.nee_ris_candidates = ris_candidates;
+    return s;
+  };
+  const auto dl_default_settings = make_complex_settings(
+      "direct_lighting", true, c::DirectLightSampling::multiple_importance_sampling, 0u);
+  const auto ref_px = run_custom_scene(
+      scene, large_opts, dl_default_settings, "dl_xyz3_large", true, false, false, false, true);
+  struct Variant {
+    const char *tag;
+    const b::EngineConfig *opts;
+    bool vt;
+    bool ooc;
+    bool part;
+  };
+  const std::array<Variant, 6u> variants{{
+      {"dl_xyz3_megakernel", &mk_opts, false, false, false},
+      {"dl_xyz3_vt_small", &vt_small, true, false, false},
+      {"dl_xyz3_ooc_small", &ooc_small, false, true, false},
+      {"dl_xyz3_part_small", &part_small, false, false, true},
+      {"dl_xyz3_tight_small", &tight_small, true, true, true},
+      {"dl_xyz3_tight_qoff", &tight_qoff, true, true, true},
+  }};
+  for (const auto &v : variants) {
+    const auto px = run_custom_scene(
+        scene, *v.opts, dl_default_settings, v.tag, true, v.vt, v.ooc, v.part, true);
+    if (v.opts == &mk_opts) {
+      assert_cross_scheduler_match(ref_px, px, v.tag);
+    } else {
+      assert_strict_match(ref_px, px, v.tag);
+    }
+  }
+
+  // Isolated WorldBg = 0 control: exact NEE parity between direct_lighting and path(max_bounces=0).
+  {
+    auto zero_bg_scene = scene;
+    zero_bg_scene.materials.at(c::MaterialId{100u}).shader =
+        make_solid_background_shader({0.0f, 0.0f, 0.0f}, 0.0f);
+    const auto dl_zero_mis_1r = run_custom_scene(
+        zero_bg_scene, tight_small,
+        make_complex_settings(
+            "direct_lighting", true, c::DirectLightSampling::multiple_importance_sampling, 1u),
+        "zero_bg_dl_mis_1ris", true, true, true, true, true);
+    const auto dl_zero_nee_1r = run_custom_scene(
+        zero_bg_scene, tight_small,
+        make_complex_settings(
+            "direct_lighting", true, c::DirectLightSampling::next_event_estimation, 1u),
+        "zero_bg_dl_nee_1ris", true, true, true, true, true);
+    const auto pt_zero_nee_1r = run_custom_scene(
+        zero_bg_scene, tight_small,
+        make_complex_settings(
+            "path", true, c::DirectLightSampling::next_event_estimation, 1u),
+        "zero_bg_pt_nee_1ris", true, true, true, true, true);
+    assert_strict_match(dl_zero_mis_1r, dl_zero_nee_1r, "zero_bg_dl_mis_vs_dl_nee");
+    assert_strict_match(dl_zero_nee_1r, pt_zero_nee_1r, "zero_bg_dl_nee_vs_pt_nee");
+  }
+
+  // Preserved original non-zero WorldBg = (0.05, 0.06, 0.08) * 0.4 comparison:
+  // direct_lighting (MIS default) == direct_lighting (NEE), and full diff telemetry vs PT (NEE / MIS).
+  const auto dl_mis_1r = run_custom_scene(
+      scene, tight_small,
+      make_complex_settings(
+          "direct_lighting", true, c::DirectLightSampling::multiple_importance_sampling, 1u),
+      "complex_dl_mis_1ris", true, true, true, true, true);
+  const auto dl_nee_1r = run_custom_scene(
+      scene, tight_small,
+      make_complex_settings(
+          "direct_lighting", true, c::DirectLightSampling::next_event_estimation, 1u),
+      "complex_dl_nee_1ris", true, true, true, true, true);
+  const auto pt_nee_1r = run_custom_scene(
+      scene, tight_small,
+      make_complex_settings(
+          "path", true, c::DirectLightSampling::next_event_estimation, 1u),
+      "complex_pt_nee_1ris", true, true, true, true, true);
+  assert_strict_match(dl_mis_1r, dl_nee_1r, "complex_dl_mis_vs_dl_nee");
+  {
+    const auto nee_d = compare_rendered_pixels(dl_nee_1r, pt_nee_1r, "complex_dl_nee_vs_pt_nee");
+    const double rel_lum_diff = std::abs(dl_nee_1r.mean_lum - pt_nee_1r.mean_lum) / pt_nee_1r.mean_lum;
+    std::cout << "    [complex_dl_nee_vs_pt_nee] dl_lum=" << dl_nee_1r.mean_lum
+              << " pt_nee_lum=" << pt_nee_1r.mean_lum
+              << " rel_lum=" << rel_lum_diff
+              << " max_rgb=" << nee_d.max_rgb_abs_diff
+              << " peak=(" << nee_d.max_rgb_x << "," << nee_d.max_rgb_y << ")"
+              << " mean_rgb=" << nee_d.mean_rgb_abs_diff
+              << " mixed=" << nee_d.mixed_tol_outliers
+              << " max_alpha=" << nee_d.max_alpha_abs_diff << '\n';
+    require(nee_d.alpha_1e5_outliers == 0u && nee_d.max_alpha_abs_diff <= 1.0e-5f &&
+                rel_lum_diff <= 0.01 && nee_d.max_rgb_abs_diff <= 0.02f &&
+                nee_d.mean_rgb_abs_diff <= 5.0e-4f,
+            "complex dl(NEE) vs pt(NEE) residual exceeded bound (max_rgb=" +
+                std::to_string(nee_d.max_rgb_abs_diff) + ")");
+  }
+
+  // Full diff log against default-MIS path(max_bounces=0): PT adds unbiased bounce=1 forward
+  // emitter completion (w_nee + w_bsdf = 1) vs direct_lighting pure NEE (w = 1) with matching Alpha.
+  const auto pt_mis_1r = run_custom_scene(
+      scene, tight_small,
+      make_complex_settings(
+          "path", true, c::DirectLightSampling::multiple_importance_sampling, 1u),
+      "complex_pt_mis_1ris", true, true, true, true, true);
+  const auto mis_d = compare_rendered_pixels(dl_mis_1r, pt_mis_1r, "complex_dl_vs_pt_mis");
+  std::cout << "    [complex dl vs pt(MIS)] dl_lum=" << dl_mis_1r.mean_lum
+            << " pt_mis_lum=" << pt_mis_1r.mean_lum
+            << " max_rgb=" << mis_d.max_rgb_abs_diff
+            << " mean_rgb=" << mis_d.mean_rgb_abs_diff
+            << " mixed=" << mis_d.mixed_tol_outliers
+            << " max_alpha=" << mis_d.max_alpha_abs_diff << '\n';
+  require(mis_d.alpha_1e5_outliers == 0u && mis_d.max_alpha_abs_diff <= 1.0e-5f,
+          "complex dl vs pt(MIS) alpha parity failed");
+
+  const auto albedo_settings = make_complex_settings(
+      "debug_albedo", false, c::DirectLightSampling::multiple_importance_sampling, 0u);
+  const auto albedo_ref = run_custom_scene(
+      scene, large_opts, albedo_settings, "albedo_xyz3_large", true, false, false, false, false);
+  const auto albedo_tight = run_custom_scene(
+      scene, tight_small, albedo_settings, "albedo_xyz3_tight", true, true, true, true, false);
+  assert_strict_match(albedo_ref, albedo_tight, "albedo_xyz3_parity");
+}
+
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -1353,6 +1458,7 @@ int main(int argc, char **argv) try {
   test_small_budget_multi_integrator_replay(device, is_cpu);
   test_cross_batch_reuse_and_ooc_trim(device, is_cpu);
   test_recoverable_non_replay_guard(device, is_cpu);
+  test_direct_lighting_xyz3_residency_replay(device, is_cpu);
   std::cout << "ALL CUSTOM INTEGRATOR RESIDENCY REPLAY TESTS PASSED on " << backend << '\n';
   return EXIT_SUCCESS;
 } catch (const std::exception &e) {
