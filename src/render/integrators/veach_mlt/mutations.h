@@ -313,7 +313,8 @@ inline Float3 veach_perturb_direction(
 
     $if(ok) {
       const auto vr = verts.read(base + len - 2u);
-      const auto cw = bidir_camera_sample_wi(cam, vr.p);
+      const auto vcam = verts.read(base + len - 1u);
+      const auto cw = bidir_camera_eval_wi_at_pupil(cam, vr.p, vcam.p);
       $if(!cw.valid | (cw.dist <= 1.0e-5f) | !bidir_instance_camera_visible(scene, vr.inst_id)) {
         ok = false;
       }
@@ -383,7 +384,8 @@ inline void veach_retrace_camera_chain(
     const Float2 sub_u = make_float2(
         clamp(new_pix.x - cast<float>(px), 0.0f, 0.99999994f),
         clamp(new_pix.y - cast<float>(py), 0.0f, 0.99999994f));
-    const auto cam_ray = bidir_camera_generate_ray(cam, px, py, sub_u);
+    const auto cur_vcam = cur_verts.read(cur_base + len - 1u);
+    const auto cam_ray = bidir_camera_ray_from_pupil(cam, px, py, sub_u, cur_vcam.p);
     $if(cam_ray.valid) {
       Float3 ray_o = cam_ray.origin;
       Float3 ray_d = cam_ray.dir;
@@ -396,8 +398,8 @@ inline void veach_retrace_camera_chain(
       Bool mis_origin_has_trans = false;
       UInt mis_origin_obj = kInvalidId;
 
-      Var<VeachVertexGpu> vcam = cur_verts.read(cur_base + len - 1u);
-      vcam.p = cam_ray.origin;
+      Var<VeachVertexGpu> vcam = cur_vcam;
+      vcam.p = cam_ray.lens_pos;
       prop_verts.write(prop_base + len - 1u, vcam);
 
       Bool ok = true;
@@ -811,7 +813,8 @@ inline Float veach_mutate_caustic(
   $if(ok) {
     maybe_suspend(cuts, path_transition::veach_caustic_connect);
     const auto vr = prop_verts.read(prop_base + len - 2u);
-    const auto cw = bidir_camera_sample_wi(cam, vr.p);
+    const auto vcam = prop_verts.read(prop_base + len - 1u);
+    const auto cw = bidir_camera_eval_wi_at_pupil(cam, vr.p, vcam.p);
     $if(cw.valid & (cw.dist > 1.0e-5f) & bidir_instance_camera_visible(scene, vr.inst_id)) {
       $if(!bidir_analytic_light_occludes_camera(
               scene, light_meta, cw.cam_pos, cw.wi_from_cam,
@@ -1085,7 +1088,8 @@ inline Float veach_mutate_multichain(
       const Float2 sub_u = make_float2(
           clamp(new_pix.x - cast<float>(px), 0.0f, 0.99999994f),
           clamp(new_pix.y - cast<float>(py), 0.0f, 0.99999994f));
-      const auto cam_ray = bidir_camera_generate_ray(cam, px, py, sub_u);
+      const auto cur_vcam = cur_verts.read(cur_base + len - 1u);
+      const auto cam_ray = bidir_camera_ray_from_pupil(cam, px, py, sub_u, cur_vcam.p);
       $if(cam_ray.valid) {
         Float3 ray_o = cam_ray.origin;
         Float3 ray_d = cam_ray.dir;
@@ -1098,8 +1102,8 @@ inline Float veach_mutate_multichain(
         Bool mis_origin_has_trans = false;
         UInt mis_origin_obj = kInvalidId;
 
-        Var<VeachVertexGpu> vcam = cur_verts.read(cur_base + len - 1u);
-        vcam.p = cam_ray.origin;
+        Var<VeachVertexGpu> vcam = cur_vcam;
+        vcam.p = cam_ray.lens_pos;
         prop_verts.write(prop_base + len - 1u, vcam);
 
         Bool ok = true;

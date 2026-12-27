@@ -112,7 +112,13 @@ inline void restir_compile_init_aux_kernels(
           const Float jy = sensors::film::filter::sample(filter_table, u_sub.y);
           u_sub = make_float2(jx, 1.0f - jy);
         };
-        const auto cr = bidir::bidir_camera_generate_ray(cam, px, py, u_sub);
+        Float2 u_lens = make_float2(0.0f);
+        $if(cam.has_dof != 0u) {
+          const UInt lens_seed = samplers::pcg::mix(seed, 0x243f6a88u);
+          u_lens = make_float2(samplers::pcg::sample(lens_seed, 0u),
+                               samplers::pcg::sample(lens_seed, 1u));
+        };
+        const auto cr = bidir::bidir_camera_generate_ray(cam, px, py, u_sub, u_lens);
 
         const UInt b3 = pix * 3u;
         direct_emit.write(b3 + 0u, 0.0f);

@@ -31,12 +31,16 @@ struct Walk {
 
     Float ux = 0.0f;
     Float uy = 0.0f;
+    Float2 lens_u = make_float2(0.0f);
     UInt rseed = 0u;
     $if(mode == 0u) {
       rseed = mlt_boot_seed(batch_seed, boot_off + lane);
       MltReplayStreamAdapter s0{rseed, 0u, kPSSMLTStreams, 0u};
       ux = s0.next_float();
       uy = s0.next_float();
+      $if(cam.has_dof != 0u) {
+        lens_u = s0.next_float2();
+      };
     }
     $elif(mode == 1u) {
       rseed = chain_seeds.read(lane);
@@ -54,6 +58,9 @@ struct Walk {
       MltStreamAdapter s0{&sampler, 0u, kPSSMLTStreams, 0u};
       ux = s0.next_float();
       uy = s0.next_float();
+      $if(cam.has_dof != 0u) {
+        lens_u = s0.next_float2();
+      };
       ch.max_used_dim = sampler.max_used_dim;
       chains.write(lane, ch);
     }
@@ -69,6 +76,9 @@ struct Walk {
       MltStreamAdapter s0{&sampler, 0u, kPSSMLTStreams, 0u};
       ux = s0.next_float();
       uy = s0.next_float();
+      $if(cam.has_dof != 0u) {
+        lens_u = s0.next_float2();
+      };
       ch.rng_state = rng.state;
       ch.current_iter = sampler.current_iter;
       ch.last_large_iter = sampler.last_large_step_iter;
@@ -88,7 +98,7 @@ struct Walk {
       chains.write(lane, ch);
     };
 
-    const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
+    const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u, lens_u);
     $if(cr.valid) {
       ws.ray_o = cr.origin;
       ws.ray_d = cr.dir;

@@ -42,14 +42,19 @@ inline void veach_sample_bdpt_path(
       clamp(fy - cast<float>(cam_py), 0.0f, 0.99999994f));
 
   const SubpathRecorder walk{scene, surf_ctx, light_meta, params, cam, cuts};
-  const auto cam_ray = bidir_camera_generate_ray(cam, cam_px, cam_py, sub_u);
+  Float2 u_lens = make_float2(0.0f);
+  $if(cam.has_dof != 0u) {
+    u_lens = rng.next_float2();
+  };
+  const auto cam_ray = bidir_camera_generate_ray(cam, cam_px, cam_py, sub_u, u_lens);
   const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_verts, rng);
   const UInt light_cnt = walk.light(light_verts, max_verts, rng);
 
   // Veach estimates a path-space target. Keep the reservoir and the
   // mutation acceptance densities on the same unbounded measure.
   auto consider_candidate = [&](Float3 contrib, UInt s, UInt t, Float2 pix_pos,
-                                Bool use_sampled_v0, const Var<BidirVertexGpu> &sampled_v0) noexcept {
+                                Bool use_sampled_v0, const Var<BidirVertexGpu> &sampled_v0,
+                                Float3 t1_cam_pos) noexcept {
     contrib = sanitize_radiance(contrib);
     const Float w = max(0.0f, luminance(contrib));
     $if((w > 0.0f) & !isnan(w) & !isinf(w)) {
@@ -66,7 +71,7 @@ inline void veach_sample_bdpt_path(
             k += 1u;
           };
           Var<VeachVertexGpu> vc{};
-          vc.p = cam.cam_pos;
+          vc.p = t1_cam_pos;
           vc.ng = cam.cam_forward;
           vc.ns = cam.cam_forward;
           vc.inst_id = kInvalidId;
@@ -112,7 +117,7 @@ inline void veach_sample_bdpt_path(
     // s == 0
     $if((t >= min_len) & (t <= max_total) & has_flag(pt, kFlagEmissive)) {
       connect.emission(pt, t, [&](const Contribution &value) {
-        consider_candidate(value.rgb, 0u, t, make_float2(fx, fy), Bool{false}, dummy_v0);
+        consider_candidate(value.rgb, 0u, t, make_float2(fx, fy), Bool{false}, dummy_v0, make_float3(0.0f));
       });
     };
 
@@ -121,8 +126,8 @@ inline void veach_sample_bdpt_path(
       UInt s = max(UInt{2u}, min_len - 1u);
       $while(s <= s_lim) {
         maybe_suspend(cuts, "veach_boot_connect_cam");
-        connect.camera(s, [&](const Contribution &value, const auto &cw) {
-          consider_candidate(value.rgb, s, 1u, cw.pixel, Bool{false}, dummy_v0);
+        connect.camera(s, rng, [&](const Contribution &value, const auto &cw) {
+          consider_candidate(value.rgb, s, 1u, cw.pixel, Bool{false}, dummy_v0, cw.cam_pos);
         });
         s += 1u;
       };
@@ -136,7 +141,7 @@ inline void veach_sample_bdpt_path(
       $if(1u + t >= min_len) {
         maybe_suspend(cuts, "veach_boot_connect_light");
         connect.light(pt, pt_minus, dir_to_ptm, t, rng, [&](const Contribution &value, const auto &sampled_end) {
-          consider_candidate(value.rgb, 1u, t, make_float2(fx, fy), Bool{true}, sampled_end);
+          consider_candidate(value.rgb, 1u, t, make_float2(fx, fy), Bool{true}, sampled_end, make_float3(0.0f));
         });
       };
 
@@ -145,7 +150,7 @@ inline void veach_sample_bdpt_path(
       $while(s <= s_lim) {
         maybe_suspend(cuts, "veach_boot_connect_surf");
         connect.surfaces(pt, pt_minus, dir_to_ptm, s, t, [&](const Contribution &value) {
-          consider_candidate(value.rgb, s, t, make_float2(fx, fy), Bool{false}, dummy_v0);
+          consider_candidate(value.rgb, s, t, make_float2(fx, fy), Bool{false}, dummy_v0, make_float3(0.0f));
         });
         s += 1u;
       };

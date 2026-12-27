@@ -148,7 +148,11 @@ private:
             const Float jy = sensors::film::filter::sample(filter_table, u_sub.y);
             u_sub = make_float2(jx, 1.0f - jy);
           };
-          const auto cam_ray = bidir_camera_generate_ray(cam, px, py, u_sub);
+          Float2 u_lens = make_float2(0.0f);
+          $if(cam.has_dof != 0u) {
+            u_lens = rng.next_float2();
+          };
+          const auto cam_ray = bidir_camera_generate_ray(cam, px, py, u_sub, u_lens);
           $if(!cam_ray.valid) {
             trans_acc += 1.0f;
           }

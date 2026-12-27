@@ -139,11 +139,17 @@ void DeviceSession::clear_film_buffers(std::size_t count) {
 }
 
 void DeviceSession::validate_camera_support(const SessionKernelSignature &signature) const {
-    if (_integrator && _integrator->capabilities().requires_projective_sensor &&
-        !signature.camera.optics.ideal_projection) {
-        throw std::invalid_argument(
-            "Integrator '" + std::string{_integrator->name()} + "' uses a projective sensor. Lens '" +
-            std::string{signature.camera.lens->name()} + "' requires a matching camera path and PDF.");
+    if (_integrator && _integrator->capabilities().requires_projective_sensor) {
+        if (!signature.camera.optics.ideal_projection) {
+            throw std::invalid_argument(
+                "Integrator '" + std::string{_integrator->name()} + "' uses a projective sensor. Lens '" +
+                std::string{signature.camera.lens->name()} + "' requires a matching camera path and PDF.");
+        }
+        if (signature.camera.projection == scene::CameraProjection::panorama) {
+            throw std::invalid_argument(
+                "Integrator '" + std::string{_integrator->name()} +
+                "' uses a rectilinear projective sensor and does not support panorama projection.");
+        }
     }
     if (signature.camera.optics.spectral_transmission && !_spectrum->has_wavelength_state()) {
         throw std::invalid_argument("Spectral lens transmission requires a wavelength-sampling spectrum.");
@@ -436,7 +442,11 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto camera_far = _camera.far_clip;
     const auto camera_aperture_radius = _camera.aperture_radius;
     const auto camera_focal_distance = _camera.focal_distance;
-    const auto camera_aperture_ratio = _camera.aperture_ratio;
+    const auto camera_aperture_ratio =
+        _camera.aperture_ratio > 0.0f ? _camera.aperture_ratio : 1.0f;
+    const auto camera_aperture_blades =
+        _camera.aperture_blades < 3u ? 0u : _camera.aperture_blades;
+    const auto camera_aperture_rotation = _camera.aperture_rotation;
     const auto background = scene->background;
     const auto camera_may_be_inside_volume =
         (!camera.optics.ideal_projection && scene->volume_metadata.has_volumes()) ||
@@ -523,6 +533,8 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         .camera_aperture_radius = camera_aperture_radius,
         .camera_focal_distance = camera_focal_distance,
         .camera_aperture_ratio = camera_aperture_ratio,
+        .camera_aperture_blades = camera_aperture_blades,
+        .camera_aperture_rotation = camera_aperture_rotation,
         .pass_alpha_threshold = pass_alpha_threshold,
         .background = background,
         .background_guided_sun_axis = scene->background_guided_sun_axis,

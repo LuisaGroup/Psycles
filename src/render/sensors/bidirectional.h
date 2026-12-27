@@ -32,13 +32,20 @@ struct BidirCameraParams {
   luisa::uint window_y{0u};
   luisa::uint window_w{1u};
   luisa::uint window_h{1u};
+  float aperture_radius{0.0f};
+  float focal_distance{0.0f};
+  float inv_aperture_ratio{1.0f};
+  float lens_area{0.0f};
+  luisa::uint aperture_blades{0u};
+  float aperture_rotation{0.0f};
+  luisa::uint has_dof{0u};
   luisa::uint pad0{0u};
-  luisa::uint pad1{0u};
 };
 
 struct BidirCameraRay {
   luisa::float3 origin{};
   luisa::float3 dir{};
+  luisa::float3 lens_pos{};
   float pdf_we_dir{};
   bool valid{};
 };
@@ -49,6 +56,7 @@ struct BidirCameraWiSample {
   luisa::float3 cam_pos{};
   float we_splat{};
   luisa::float2 pixel{};
+  float pdf_wi{};
   luisa::uint px{};
   luisa::uint py{};
   bool valid{};
@@ -60,13 +68,15 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraParams,
              cam_pos, image_area, cam_right, near_clip, cam_up, far_clip,
              cam_forward, is_ortho, cam_to_world, world_to_cam,
              raster_to_cam, cam_to_raster, full_width, full_height,
-             window_x, window_y, window_w, window_h, pad0, pad1){};
+             window_x, window_y, window_w, window_h,
+             aperture_radius, focal_distance, inv_aperture_ratio, lens_area,
+             aperture_blades, aperture_rotation, has_dof, pad0){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraRay,
-             origin, dir, pdf_we_dir, valid){};
+             origin, dir, lens_pos, pdf_we_dir, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraWiSample,
-             wi_from_cam, dist, cam_pos, we_splat, pixel, px, py, valid){};
+             wi_from_cam, dist, cam_pos, we_splat, pixel, pdf_wi, px, py, valid){};
 
 namespace psycles::render::detail::bidir {
 
@@ -81,14 +91,36 @@ using namespace luisa::compute;
 
 [[nodiscard]] Var<BidirCameraRay> bidir_camera_generate_ray(
     const Var<BidirCameraParams> &cam,
-    UInt px, UInt py, Float2 sub_u) noexcept;
+    UInt px, UInt py, Float2 sub_u,
+    Float2 lens_u = make_float2(0.0f)) noexcept;
+
+[[nodiscard]] Var<BidirCameraRay> bidir_camera_ray_from_pupil(
+    const Var<BidirCameraParams> &cam,
+    UInt px, UInt py, Float2 sub_u,
+    Float3 pupil_pos_world) noexcept;
+
+[[nodiscard]] Float bidir_camera_pdf_we_dir(
+    const Var<BidirCameraParams> &cam,
+    Float3 lens_pos_world,
+    Float3 dir_world) noexcept;
 
 [[nodiscard]] Float bidir_camera_pdf_we_dir(
     const Var<BidirCameraParams> &cam,
     Float3 dir_world) noexcept;
 
+[[nodiscard]] Float bidir_camera_we(
+    const Var<BidirCameraParams> &cam,
+    Float3 lens_pos_world,
+    Float3 dir_world) noexcept;
+
+[[nodiscard]] Var<BidirCameraWiSample> bidir_camera_eval_wi_at_pupil(
+    const Var<BidirCameraParams> &cam,
+    Float3 ref_p,
+    Float3 pupil_pos_world) noexcept;
+
 [[nodiscard]] Var<BidirCameraWiSample> bidir_camera_sample_wi(
     const Var<BidirCameraParams> &cam,
-    Float3 ref_p) noexcept;
+    Float3 ref_p,
+    Float2 lens_u = make_float2(0.0f)) noexcept;
 
 } // namespace psycles::render::detail::bidir

@@ -51,7 +51,7 @@ inline void set_light_endpoint(Var<BidirVertexGpu> &v, const LightSample &sample
 [[nodiscard]] inline Var<BidirVertexGpu> camera_endpoint(
     const Var<BidirCameraParams> &cam, const Var<BidirCameraRay> &cam_ray) noexcept {
   Var<BidirVertexGpu> v0{};
-  set_camera_endpoint(v0, cam, cam_ray.origin);
+  set_camera_endpoint(v0, cam, cam_ray.lens_pos);
   v0.scattered_history = SurfaceHistory::camera().bits;
   v0.wo = make_float3(0.0f);
   v0.beta = make_float3(1.0f);

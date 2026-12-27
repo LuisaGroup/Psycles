@@ -30,6 +30,7 @@ struct Walk {
                     UInt mode, UInt boot_off, UInt batch_seed, Emit &&emit) const noexcept {
     counts.write(lane, 0u);
     Float ux = 0.0f, uy = 0.0f, u_strat = 0.0f;
+    Float2 lens_u = make_float2(0.0f);
     UInt rseed = 0u, target_d = 0u, s = 0u, t = 0u, max_cam = max_verts, s1_cur = 0u;
 
     $if(mode == 0u) {
@@ -38,6 +39,9 @@ struct Walk {
       ux = s0.next_float();
       uy = s0.next_float();
       (void)s0.next_float();
+      $if(cam.has_dof != 0u) {
+        lens_u = s0.next_float2();
+      };
     }
     $elif(mode == 1u) {
       rseed = chain_seeds.read(lane);
@@ -55,6 +59,9 @@ struct Walk {
       ux = s0.next_float();
       uy = s0.next_float();
       u_strat = s0.next_float();
+      $if(cam.has_dof != 0u) {
+        lens_u = s0.next_float2();
+      };
       const UInt ns = mlt_mmlt_num_strategies(target_d);
       s = min(cast<luisa::uint>(u_strat * cast<float>(ns)), ns - 1u);
       t = target_d + 2u - s;
@@ -77,6 +84,9 @@ struct Walk {
       ux = s0.next_float();
       uy = s0.next_float();
       u_strat = s0.next_float();
+      $if(cam.has_dof != 0u) {
+        lens_u = s0.next_float2();
+      };
       target_d = ch.depth;
       const UInt ns = mlt_mmlt_num_strategies(target_d);
       s = min(cast<luisa::uint>(u_strat * cast<float>(ns)), ns - 1u);
@@ -103,7 +113,7 @@ struct Walk {
       chains.write(lane, ch);
     };
 
-    const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
+    const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u, lens_u);
     $if(cr.valid & (max_cam > 0u)) {
       const auto v0 = camera_endpoint(cam, cr);
       verts.write(lane, v0);

@@ -303,7 +303,7 @@ struct VeachFullSplitCache {
     cache.t1_scale = 0.0f;
     $if(len >= 3u) {
       const auto qs = verts.read(base + len - 2u);
-      const auto cw = bidir_camera_sample_wi(cam, qs.p);
+      const auto cw = bidir_camera_eval_wi_at_pupil(cam, qs.p, vcam.p);
       $if(cw.valid & (cw.dist > 1.0e-5f) & bidir_instance_camera_visible(scene, qs.inst_id)) {
         $if(!bidir_analytic_light_occludes_camera(
                 scene, light_meta, cw.cam_pos, cw.wi_from_cam,
@@ -558,7 +558,11 @@ inline Float veach_mutate_bidir_full(
           clamp(fx - cast<float>(cam_px), 0.0f, 0.99999994f),
           clamp(fy - cast<float>(cam_py), 0.0f, 0.99999994f));
       cam_pixel = make_float2(fx, fy);
-      const auto ray = bidir_camera_generate_ray(cam, cam_px, cam_py, sub_u);
+      Float2 u_lens = make_float2(0.0f);
+      $if(cam.has_dof != 0u) {
+        u_lens = rng.next_float2();
+      };
+      const auto ray = bidir_camera_generate_ray(cam, cam_px, cam_py, sub_u, u_lens);
       BufferedVertices vertices{bidir_cam, bidir_base};
       const UInt nc = walk.camera(vertices, ray, t_add, rng);
       $if(nc < t_add) { ok = false; }
@@ -639,7 +643,11 @@ inline Float veach_mutate_bidir_full(
           ok = false;
         }
         $else {
-          const auto cw = bidir_camera_sample_wi(cam, qs.p);
+          Float2 u_lens = make_float2(0.0f);
+          $if(cam.has_dof != 0u) {
+            u_lens = rng.next_float2();
+          };
+          const auto cw = bidir_camera_sample_wi(cam, qs.p, u_lens);
           $if(!cw.valid | (cw.dist <= 1.0e-5f)) { ok = false; }
           $else {
             const auto al_hit = bidir_intersect_analytic_area_light(

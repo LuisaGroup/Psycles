@@ -116,15 +116,19 @@ struct ConnectionRecorder {
     };
   }
 
-  template<typename Emit>
-  void camera(const UInt &s, Emit emit) const noexcept {
+  template<typename Sampler, typename Emit>
+  void camera(const UInt &s, Sampler &rng, Emit emit) const noexcept {
     const auto v0_meta = bidir_light_vertex_meta(scene, light_verts[0u]);
     const auto qs = light_verts[s - 1u];
     const UInt depth = SurfaceHistory{qs.incident_history}.bounce();
     $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta) &
         bidir_instance_camera_visible(scene, qs.inst_id) &
         !lighting::select_reached_max_bounces(depth, v0_meta.max_bounces)) {
-      const auto cw = bidir_camera_sample_wi(cam, qs.p);
+      Float2 u_lens = make_float2(0.0f);
+      $if(cam.has_dof != 0u) {
+        u_lens = rng.next_float2();
+      };
+      const auto cw = bidir_camera_sample_wi(cam, qs.p, u_lens);
       $if(cw.valid & (cw.dist > 1.0e-5f)) {
         const Float3 wi_to_cam = -cw.wi_from_cam;
         const auto qs_minus = light_verts[s - 2u];

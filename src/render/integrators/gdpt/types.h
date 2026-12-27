@@ -276,6 +276,12 @@ namespace psycles::render::detail::gdpt {
   return make_float2(samplers::pcg::sample(seed, 0u), samplers::pcg::sample(seed, 1u));
 }
 
+[[nodiscard]] inline Float2 gdpt_rand_lens(UInt seed) noexcept {
+  const UInt lens_seed = samplers::pcg::mix(seed, 0x9e3779b9u);
+  return make_float2(samplers::pcg::sample(lens_seed, 0u),
+                     samplers::pcg::sample(lens_seed, 1u));
+}
+
 [[nodiscard]] inline Float gdpt_rand_nee_light(UInt seed, UInt depth) noexcept {
   return samplers::pcg::sample(seed, 2u + depth * 8u + 0u);
 }

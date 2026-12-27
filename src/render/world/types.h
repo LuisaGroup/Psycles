@@ -593,6 +593,8 @@ struct RenderKernelParameters {
     float camera_aperture_radius{};
     float camera_focal_distance{};
     float camera_aperture_ratio{};
+    luisa::uint camera_aperture_blades{};
+    float camera_aperture_rotation{};
     float pass_alpha_threshold{};
     luisa::float3 background{};
     // Both the NEE proposal and its MIS PDF must follow the current world
@@ -843,6 +845,8 @@ LUISA_STRUCT(
     camera_aperture_radius,
     camera_focal_distance,
     camera_aperture_ratio,
+    camera_aperture_blades,
+    camera_aperture_rotation,
     pass_alpha_threshold,
     background,
     background_guided_sun_axis,

@@ -42,7 +42,7 @@ namespace psycles::render::detail::bidir {
   Float area = 0.0f;
   const shift::Edge edge{sensor.p, target.p};
   $if(edge.distance_squared > 1.0e-12f) {
-    const Float pdf_w = bidir_camera_pdf_we_dir(cam, edge.direction());
+    const Float pdf_w = bidir_camera_pdf_we_dir(cam, sensor.p, edge.direction());
     area = bidir_convert_pdf(pdf_w, sensor, target);
   };
   return area;

@@ -80,7 +80,7 @@ inline void veach_set_flag(Var<VeachVertexGpu> &v,
       };
     }
     $else {
-      ok = bidir_camera_pdf_we_dir(cam, w) > 0.0f;
+      ok = bidir_camera_pdf_we_dir(cam, vcam.p, w) > 0.0f;
     };
   };
   return ok;
@@ -556,7 +556,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
       $else {
         const Float3 w_c = veach_dir_between(vcam, vprev);
         const Float d2 = veach_dist2_between(vcam, vprev);
-        const Float we = bidir_camera_pdf_we_dir(cam, w_c);
+        const Float we = bidir_camera_pdf_we_dir(cam, vcam.p, w_c);
         $if((we <= 0.0f) | (d2 <= 1.0e-12f)) { ok = false; }
         $else { S *= (we / d2); };
       };

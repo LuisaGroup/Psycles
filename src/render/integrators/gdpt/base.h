@@ -52,7 +52,11 @@ inline void start_base(
   };
 
   const Float2 sub_u = gdpt_rand_subpixel(seed);
-  const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
+  Float2 lens_u = make_float2(0.0f);
+  $if(cam.has_dof != 0u) {
+    lens_u = gdpt_rand_lens(seed);
+  };
+  const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u, lens_u);
   $if(!cr.valid) {
     accum_transparency.atomic(pix).fetch_add(1.0f);
   }

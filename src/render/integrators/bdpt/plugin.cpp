@@ -9,6 +9,7 @@
 #include "program.h"
 #include "sampling.h"
 #include "../../sensors/pixel_index.h"
+#include "../../sensors/raster_layout.h"
 #include "buffers.h"
 
 #include "../../schedule/builder.h"
@@ -269,7 +270,7 @@ public:
                     batch, num_lanes, _buffers.cam_verts, _buffers.cam_counts,
                     _buffers.light_verts, _buffers.light_counts,
                     _buffers.shadow_items, _buffers.counters, shadow_cap,
-                    dispatch.parameters, cam_params, num_lanes, s);
+                    dispatch.parameters, cam_params, p_off, p_cnt, sample_first, num_lanes, s);
                 any_shadows = true;
               } else if (s == 1u) {
                 ensure_shadow_clear();
@@ -576,6 +577,9 @@ private:
               UInt shadow_cap,
               Var<RenderKernelParameters> params,
               Var<BidirCameraParams> cam,
+              UInt p_off,
+              UInt p_cnt,
+              UInt sample_first,
               UInt num_lanes,
               UInt s) noexcept {
             const UInt lane = dispatch_x();
@@ -586,7 +590,12 @@ private:
               BidirSurfaceContext surf_ctx{scene, params, proj};
               const ConnectionRecorder<StridedVertices, true> connect{
                   scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
-              connect.camera(s, [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
+              const UInt pix = p_off + (lane % p_cnt);
+              const UInt sample_id = sample_first + (lane / p_cnt);
+              auto crng = bdpt::camera_connect_rng(
+                  params.seed, sensors::full_raster_pixel(params, pix), sample_id, s);
+              connect.camera(s, crng,
+                             [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
                 $if(!is_black(value.rgb)) {
                   const UInt target = cw.py * cam.window_w + cw.px;
                   enqueue_seg(shadow_items, counters, shadow_cap, edge, value, target, true);
@@ -754,7 +763,12 @@ private:
             const UInt sample_id = sample_first + s_i;
 
             auto rng = bdpt::camera_rng(params.seed, raster, sample_id);
-            const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
+            const Float2 u_sub = rng.next_float2();
+            Float2 u_lens = make_float2(0.0f);
+            $if(cam.has_dof != 0u) {
+              u_lens = rng.next_float2();
+            };
+            const auto cam_ray = bidir_camera_generate_ray(cam, px, py, u_sub, u_lens);
             Float trans_s = 0.0f;
             Float3 direct_al = make_float3(0.0f);
             const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_v, rng, &trans_s, &direct_al);
@@ -807,7 +821,8 @@ private:
                       s_ok = (s == static_cast<std::uint32_t>(dbg_s));
                     }
                     $if(s_ok) {
-                      connect.camera(s, [&](const Contribution &value, const auto &cw) {
+                      auto crng = bdpt::camera_connect_rng(params.seed, raster, sample_id, s);
+                      connect.camera(s, crng, [&](const Contribution &value, const auto &cw) {
                         const Float3 contrib = value.resolve(params);
                         $if(!is_black(contrib)) {
                           const UInt pix_idx = cw.py * cam.window_w + cw.px;
@@ -930,7 +945,7 @@ private:
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t>> _connect_cam_k;
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _connect_cam_k;
   std::optional<bidir::ResidencyProgram1D<
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,

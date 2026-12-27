@@ -47,7 +47,8 @@ inline void bidir_connect_wf_enqueue(
   };
   out_is_splat = false;
   $if((t == 1u) & (s >= 2u)) {
-    connect.camera(s, [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
+    connect.camera(s, sampler,
+                   [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
       $if(!is_black(value.rgb)) {
         out_splat_px = cw.px;
         out_splat_py = cw.py;

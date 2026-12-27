@@ -39,7 +39,12 @@ struct Walk {
     const UInt px = pix % cam.window_w;
     const UInt py = pix / cam.window_w;
     auto rng = camera_rng(params.seed, sensors::full_raster_pixel(cam, px, py), sample_id);
-    const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
+    const Float2 u_sub = rng.next_float2();
+    Float2 u_lens = make_float2(0.0f);
+    $if(cam.has_dof != 0u) {
+      u_lens = rng.next_float2();
+    };
+    const auto cam_ray = bidir_camera_generate_ray(cam, px, py, u_sub, u_lens);
     $if(!cam_ray.valid | (max_v == 0u)) {
       $if(!cam_ray.valid) {
         if (cam_transparency != nullptr) {

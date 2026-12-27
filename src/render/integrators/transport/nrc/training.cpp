@@ -57,7 +57,11 @@ TraceTrainShader compile_training(
     const UInt px = pix % width;
     const UInt py = pix / width;
     const Float2 sub_u = nrc_sample_filter_uv(filter_table, has_filter, rng.pair());
-    const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
+    Float2 lens_u = make_float2(0.0f);
+    $if(cam.has_dof != 0u) {
+      lens_u = rng.pair();
+    };
+    const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u, lens_u);
 
     Var<NrcTrainChainMetaGpu> meta{};
     meta.vert_count = 0u;

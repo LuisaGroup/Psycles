@@ -22,4 +22,12 @@ using luisa::compute::UInt;
       pixel + 17u};
 }
 
+[[nodiscard]] inline samplers::pcg::Stream camera_connect_rng(
+    UInt seed, UInt pixel, UInt sample, UInt s) noexcept {
+  return samplers::pcg::Stream{
+      samplers::pcg::mix(seed ^ (pixel * 0x517cc1b7u + 0x27d4eb2du),
+                         sample * 131u + s + 1u),
+      ((pixel ^ (s * 0x9e3779b9u)) << 1u) | 1u};
+}
+
 } // namespace psycles::render::detail::bdpt

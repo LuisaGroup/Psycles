@@ -71,6 +71,10 @@ using GdptCpuMegaShader = Shader1D<
         const UInt sample_id = sample_first + s_i;
         const UInt path_seed = gdpt_path_seed(params.seed, raster, sample_id);
         const Float2 sub_u = gdpt_rand_subpixel(path_seed);
+        Float2 lens_u = make_float2(0.0f);
+        $if(cam.has_dof != 0u) {
+          lens_u = gdpt_rand_lens(path_seed);
+        };
 
         Var<GdptReconnectRecGpu> rc{};
         rc.rc_depth = kGdptNoReconnect;
@@ -89,7 +93,7 @@ using GdptCpuMegaShader = Shader1D<
         // Phase 1: Base path (stack-local, inline shadow & SSS)
         // ============================================================
         const auto cr0 = bidir::bidir_camera_generate_ray(
-            cam, cast<luisa::uint>(px), cast<luisa::uint>(py), sub_u);
+            cam, cast<luisa::uint>(px), cast<luisa::uint>(py), sub_u, lens_u);
         $if(!cr0.valid) {
           acc_trans += 1.0f;
         }
@@ -665,7 +669,7 @@ using GdptCpuMegaShader = Shader1D<
 
             $if(n_valid) {
               const auto cr_n = bidir::bidir_camera_generate_ray(
-                  cam, cast<luisa::uint>(qx), cast<luisa::uint>(qy), sub_u);
+                  cam, cast<luisa::uint>(qx), cast<luisa::uint>(qy), sub_u, lens_u);
               $if(cr_n.valid) {
                 Float3 g_delta = make_float3(0.0f);
 

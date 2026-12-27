@@ -64,8 +64,12 @@ inline void start_shift(
           cam, cast<luisa::uint>(px), cast<luisa::uint>(py));
       const UInt seed = gdpt_path_seed(params.seed, raster, sample_id);
       const Float2 sub_u = gdpt_rand_subpixel(seed);
+      Float2 lens_u = make_float2(0.0f);
+      $if(cam.has_dof != 0u) {
+        lens_u = gdpt_rand_lens(seed);
+      };
       const auto cr = bidir_camera_generate_ray(
-          cam, cast<luisa::uint>(qx), cast<luisa::uint>(qy), sub_u);
+          cam, cast<luisa::uint>(qx), cast<luisa::uint>(qy), sub_u, lens_u);
       $if(cr.valid) {
         Var<GdptShiftWalkGpu> sw{};
         sw.ray_o = cr.origin;

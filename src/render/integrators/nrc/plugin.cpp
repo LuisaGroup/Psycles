@@ -207,7 +207,11 @@ private:
 
         const Float2 u_aa = nrc_r2_2d(key.filter_input(params.seed), pass_id);
         const Float2 sub_u = nrc_sample_filter_uv(filter_table, has_filter, u_aa);
-        const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
+        Float2 lens_u = make_float2(0.0f);
+        $if(cam.has_dof != 0u) {
+          lens_u = rng.pair();
+        };
+        const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u, lens_u);
 
         Destination destination;
         Float bg_alpha = 0.0f;

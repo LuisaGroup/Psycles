@@ -27,7 +27,12 @@ inline Float3 veach_trace_direct_sample(
     bool may_have_emissive_mesh,
     samplers::pcg::Stream &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float3 L = make_float3(0.0f);
-  const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
+  const Float2 u_sub = rng.next_float2();
+  Float2 u_lens = make_float2(0.0f);
+  $if(cam.has_dof != 0u) {
+    u_lens = rng.next_float2();
+  };
+  const auto cam_ray = bidir_camera_generate_ray(cam, px, py, u_sub, u_lens);
   $if(cam_ray.valid) {
     const Float3 ray_o = cam_ray.origin;
     const Float3 ray_d = cam_ray.dir;
