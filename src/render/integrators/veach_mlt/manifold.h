@@ -637,7 +637,7 @@ inline void mf_walk(
           $elif(veach_is_delta(vc)) {
             Q *= bidir_eval_finite_vertex_emission(
                 scene, light_meta, vc.prim_id, vc.light_dist_idx,
-                vc.ng, w_c_out, Bool{false});
+                vc.ng, w_c_out, Bool{false}, &vc_next.p);
           }
           $else {
             $if(!veach_has_flag(vc, kFlagTwoSidedLight) & (dot(vc.ng, w_c_out) <= 1.0e-8f)) {
@@ -646,7 +646,7 @@ inline void mf_walk(
             $else {
               Q *= bidir_eval_finite_vertex_emission(
                   scene, light_meta, vc.prim_id, vc.light_dist_idx,
-                  vc.ng, w_c_out, veach_has_flag(vc, kFlagTwoSidedLight));
+                  vc.ng, w_c_out, veach_has_flag(vc, kFlagTwoSidedLight), &vc_next.p);
             };
           };
         }

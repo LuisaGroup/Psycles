@@ -71,6 +71,7 @@ struct RestirShiftKernels {
 inline void restir_compile_shift_kernels(
     const std::shared_ptr<SceneData> &scene,
     CameraProjection proj,
+    const bidir::BidirLightMeta &light_meta,
     bool is_cpu,
     bool has_non_lambertian,
     const PathKernelExecutorConfig &exec_cfg,
@@ -83,8 +84,8 @@ inline void restir_compile_shift_kernels(
     out.spatial_shift_lambert_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::rays_only,
         "restir_pt_spatial_shift_lambert", block_sz,
-        [scene, has_non_lambertian](PathCoroutineCutPolicy cuts) {
-          return [scene, has_non_lambertian, cuts](
+        [scene, light_meta, has_non_lambertian](PathCoroutineCutPolicy cuts) {
+          return [scene, light_meta, has_non_lambertian, cuts](
               BufferFloat4 prim_ng_depth,
             BufferFloat4 prim_p_flags,
             BufferFloat4 prim_ns_scale,
@@ -180,6 +181,7 @@ inline void restir_compile_shift_kernels(
                   Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
                   Float rtmax = 0.0f;
                   shifted_prefix<RestirDiGeomGpu>(
+                      scene, light_meta,
                       y_p, ng_d_dst.xyz(), y_beta, f_r, pdf_r, sdi_g, 0.0f,
                       v_ok, A_val, ro, rd, rtmax);
                   $if(v_ok) {
@@ -217,6 +219,7 @@ inline void restir_compile_shift_kernels(
                     Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
                     Float rtmax = 0.0f;
                     shifted_prefix<RestirGiGeomGpu>(
+                        scene, light_meta,
                         y_p, ng_d_dst.xyz(), y_beta, f_r, pdf_r, sgi_g, d_min,
                         v_ok, A_val, ro, rd, rtmax);
                     $if(v_ok) {

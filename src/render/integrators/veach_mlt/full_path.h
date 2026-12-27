@@ -68,7 +68,8 @@ struct VeachFullSplitCache {
 
     // 1. Direct camera walk hit on v[0]: s_add == 0
     $if(s_add == 0u) {
-      Bool ok = cache.v0_emissive & !veach_is_delta(v0) & cache.cam_ok;
+      Bool ok = cache.v0_emissive & !veach_is_delta(v0) &
+                !veach_has_flag(v0, kFlagCameraOnlyEmission) & cache.cam_ok;
       Float3 beta_C = make_float3(1.0f);
       Int i = ilen - 2;
       $while((i >= 1) & ok) {
@@ -273,10 +274,9 @@ struct VeachFullSplitCache {
       const auto qs = verts.read(base + len - 2u);
       const auto cw = bidir_camera_sample_wi(cam, qs.p);
       $if(cw.valid & (cw.dist > 1.0e-5f) & bidir_instance_camera_visible(scene, qs.inst_id)) {
-        const auto al_hit = bidir_intersect_analytic_area_light(
-            scene, light_meta, params, cw.cam_pos, cw.wi_from_cam,
-            max(cw.dist - kRayEps, 0.0f));
-        $if(!al_hit.valid) {
+        $if(!bidir_analytic_light_occludes_camera(
+                scene, light_meta, cw.cam_pos, cw.wi_from_cam,
+                max(cw.dist - kRayEps, 0.0f))) {
           const Float3 w_light_q = veach_dir_between(qs, verts.read(base + len - 3u));
           const Float3 wi_to_cam = -cw.wi_from_cam;
           const auto cam_hist = SurfaceHistory::camera();
@@ -507,7 +507,8 @@ inline Float veach_mutate_bidir_full(
       maybe_suspend(cuts, path_transition::veach_proposal_connect);
       $if(s_add == 0u) {
         const auto v0_p = prop_verts.read(prop_base + 0u);
-        $if(!veach_has_flag(v0_p, kFlagEmissive) | veach_is_delta(v0_p)) {
+        $if(!veach_has_flag(v0_p, kFlagEmissive) | veach_is_delta(v0_p) |
+            veach_has_flag(v0_p, kFlagCameraOnlyEmission)) {
           ok = false;
         }
         $else {

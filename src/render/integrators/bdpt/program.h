@@ -10,27 +10,28 @@ namespace psycles::render::detail::bdpt {
 // Camera and light launches reuse a single scheduler and frame arena.
 // The second launch runs only after the first finishes on this stream.
 using WalkProgram = scheduler::SubpathProgram<
-    Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<BdptWalkStateGpu>,
+    Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>, Buffer<BdptWalkStateGpu>,
     RenderKernelParameters, BidirCameraParams,
     luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
 
 inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &execution,
                           const std::shared_ptr<SceneData> &scene,
-                          CameraProjection proj, const BidirLightMeta &light_meta) {
+                          CameraProjection proj, const BidirLightMeta &light_meta,
+                          bool record_primary_direct = true) {
   bidir::compile_staged_subpath(
       program, scene, execution, "bdpt_subpaths",
-      [scene, proj, light_meta](PathCoroutineCutPolicy cuts) {
-        return [scene, proj, light_meta, cuts](
+      [scene, proj, light_meta, record_primary_direct](PathCoroutineCutPolicy cuts) {
+        return [scene, proj, light_meta, record_primary_direct, cuts](
                BufferVar<BidirVertexGpu> vertices, BufferUInt counts,
-               BufferFloat cam_transparency, BufferVar<BdptWalkStateGpu> walk_states,
+               BufferFloat cam_transparency, BufferFloat cam_rgb, BufferVar<BdptWalkStateGpu> walk_states,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> cam,
                UInt p_off, UInt p_cnt, UInt sample_first, UInt num_lanes,
                UInt max_v, UInt from_light) noexcept {
       const UInt lane = dispatch_id().x;
       $if(lane >= num_lanes) { $return(); };
       Var<BdptWalkStateGpu> ws{};
-      const Walk path{scene, proj, light_meta, vertices, counts, &cam_transparency, ws,
-                      params, cam, lane, num_lanes, max_v};
+      const Walk path{scene, proj, light_meta, vertices, counts, &cam_transparency,
+                      ws, params, cam, lane, num_lanes, max_v, &cam_rgb, record_primary_direct};
       scheduler::record_subpath_walk(
           cuts, 1u, max_v,
           [&](const auto &emit) noexcept {

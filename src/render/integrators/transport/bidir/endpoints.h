@@ -32,6 +32,7 @@ inline void set_light_endpoint(Var<BidirVertexGpu> &v, const LightSample &sample
   $if(sample.is_delta) { flags |= kFlagDelta; };
   $if(sample.is_infinite) { flags |= kFlagInfiniteLight; };
   $if(sample.two_sided) { flags |= kFlagTwoSidedLight; };
+  $if(!sample.use_mis & !sample.is_delta) { flags |= kFlagCameraOnlyEmission; };
   v.p = p;
   v.ng = ng;
   v.ns = ng;

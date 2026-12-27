@@ -222,15 +222,47 @@ struct Walk {
       const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
       Float distance = select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u);
       Bool handled = false;
+      Float3 cam_primary_al = make_float3(0.0f);
+      Bool has_cam_primary_al = false;
       Var<BidirDistantLightHit> dist_hit{};
       if (is_cam) {
-        const auto al_hit = bidir_intersect_analytic_area_light(scene, light_meta, params, ray_o, ray_d, tri_t);
-        $if(al_hit.valid) {
-          const auto vl = edge.analytic_light(al_hit);
-          verts.write(cur_idx * num_lanes + lane, vl);
-          counts.write(lane, cur_idx + 1u);
-          distance = al_hit.t;
-          handled = true;
+        $if(cur_idx == 1u) {
+          const auto al = bidir_accumulate_forward_analytic_lights(
+              scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history});
+          cam_primary_al = sanitize_radiance(al.radiance);
+          has_cam_primary_al = !is_black(cam_primary_al);
+          $if(al.terminated) {
+            Var<BidirVertexGpu> vl{};
+            vl.p = ray_o + ray_d * al.opaque_t;
+            vl.ng = -ray_d;
+            vl.ns = -ray_d;
+            vl.emission = cam_primary_al;
+            vl.wo = -ray_d;
+            vl.beta = ws.beta;
+            vl.incident_history = ws.history;
+            vl.pdf_fwd = 1.0f;
+            vl.spec_eta = 1.0f;
+            vl.inst_id = kInvalidId;
+            vl.prim_id = kInvalidId;
+            vl.light_dist_idx = kInvalidId;
+            vl.packed_type_flags = pack_type_flags(
+                kVertLight, kFlagEmissive | kFlagCameraOnlyEmission);
+            verts.write(cur_idx * num_lanes + lane, vl);
+            counts.write(lane, cur_idx + 1u);
+            distance = al.opaque_t;
+            handled = true;
+          };
+        }
+        $else {
+          const auto al_hit = bidir_intersect_analytic_area_light(
+              scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history});
+          $if(al_hit.valid) {
+            const auto vl = edge.analytic_light(al_hit);
+            verts.write(cur_idx * num_lanes + lane, vl);
+            counts.write(lane, cur_idx + 1u);
+            distance = al_hit.t;
+            handled = true;
+          };
         };
         $if(!handled & (hit.hit == 0u)) {
           dist_hit = bidir_intersect_distant_light(
@@ -242,25 +274,42 @@ struct Walk {
       const Bool allow_env =
           Bool{is_cam && light_meta.has_background} &
           (opaque_bg | !SurfaceHistory{ws.history}.transparent_background());
-      $if(handled | (hit.hit != 0u) | dist_hit.valid | allow_env) {
+      $if(handled | (hit.hit != 0u) | dist_hit.valid | allow_env | has_cam_primary_al) {
         edge.complete(StridedVertices{verts, lane, num_lanes}, {scene, surf_ctx, params}, distance);
       };
       $if(!handled) {
         $if(hit.hit == 0u) {
           if (is_cam) {
             $if(dist_hit.valid) {
-              const auto vd = edge.distant_light(light_meta, dist_hit);
+              auto vd = edge.distant_light(light_meta, dist_hit);
+              vd.emission = sanitize_radiance(vd.emission + cam_primary_al);
               verts.write(cur_idx * num_lanes + lane, vd);
               counts.write(lane, cur_idx + 1u);
             }
-            $else {
-              if (light_meta.has_background) {
-                $if(opaque_bg | !SurfaceHistory{ws.history}.transparent_background()) {
-                  const auto venv = edge.environment(scene, light_meta, params);
-                  verts.write(cur_idx * num_lanes + lane, venv);
-                  counts.write(lane, cur_idx + 1u);
-                };
-              }
+            $elif(allow_env) {
+              auto venv = edge.environment(scene, light_meta, params);
+              venv.emission = sanitize_radiance(venv.emission + cam_primary_al);
+              verts.write(cur_idx * num_lanes + lane, venv);
+              counts.write(lane, cur_idx + 1u);
+            }
+            $elif(has_cam_primary_al) {
+              Var<BidirVertexGpu> vl{};
+              vl.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
+              vl.ng = -ray_d;
+              vl.ns = -ray_d;
+              vl.emission = cam_primary_al;
+              vl.wo = -ray_d;
+              vl.beta = ws.beta;
+              vl.incident_history = ws.history;
+              vl.pdf_fwd = edge.pdf;
+              vl.spec_eta = 1.0f;
+              vl.inst_id = kInvalidId;
+              vl.prim_id = kInvalidId;
+              vl.light_dist_idx = kInvalidId;
+              vl.packed_type_flags = pack_type_flags(
+                  kVertLight, kFlagEmissive | kFlagCameraOnlyEmission);
+              verts.write(cur_idx * num_lanes + lane, vl);
+              counts.write(lane, cur_idx + 1u);
             };
           }
         }
@@ -269,7 +318,14 @@ struct Walk {
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, ws.max_verts,
                       [&] { return samplers::draw_zyx(next_rand); });
-          if (!is_cam) {
+          if (is_cam) {
+            $if((cur_idx == 1u) & has_cam_primary_al) {
+              step.vertex.emission = sanitize_radiance(step.vertex.emission + cam_primary_al);
+              step.vertex.packed_type_flags |= pack_type_flags(
+                  0u, kFlagEmissive | select(0u, kFlagCameraOnlyEmission,
+                                             !has_flag(step.vertex, kFlagEmissive)));
+            };
+          } else {
             adjust_infinite_light_first_hit(
                 scene, light_meta, params, cur_idx, prev, ray_d, step.vertex,
                 [&](const auto &v0_adj) { verts.write(lane, v0_adj); });

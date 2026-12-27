@@ -131,10 +131,9 @@ struct ConnectionRecorder {
             };
           };
         } else {
-          const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, params, cw.cam_pos, cw.wi_from_cam,
-              max(cw.dist - kRayEps, 0.0f));
-          $if(!al_hit.valid) {
+          $if(!bidir_analytic_light_occludes_camera(
+                  scene, light_meta, cw.cam_pos, cw.wi_from_cam,
+                  max(cw.dist - kRayEps, 0.0f))) {
             const auto at_qs = surface.evaluate_camera(
                 qs, qs_minus, wi_to_cam, dir_to_qsm, cw.dist, SurfaceHistory::camera());
             $if(!is_black(at_qs.f_cos)) {
@@ -187,7 +186,8 @@ struct ConnectionRecorder {
               mis_w = connection_weight(
                   light_meta, light_verts, cam_verts, sampled_end, 1u, t,
                   pt_rev, at_pt.previous_pdf, at_pt.target_pdf, 0.0f,
-                  Bool{false}, has_flag(sampled_end, kFlagDelta));
+                  Bool{false},
+                  has_flag(sampled_end, kFlagDelta) | has_flag(sampled_end, kFlagCameraOnlyEmission));
             }
             return L_raw * mis_w;
           }, emit, sampled_end);

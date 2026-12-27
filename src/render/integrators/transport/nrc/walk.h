@@ -161,10 +161,25 @@ struct RadianceWalk {
           scene, ray, prev_inst, prev_prim, history.traversal_visibility());
       const Bool miss = hit->miss();
       const Float distance = select(hit->committed_ray_t, kInfDist, miss);
-      const auto light = bidir_intersect_analytic_area_light(scene, lights, params, ray_o, ray_d, distance);
-      $if(light.valid) {
-        const Float weight = emission_weight(light.pdf_pos, light.t, light.ng, -ray_d, false);
-        radiance += sanitize_radiance(beta * light.Le * weight);
+      Bool terminated = false;
+      $if(bounce == 0u) {
+        const auto al = bidir::bidir_accumulate_forward_analytic_lights(
+            scene, lights, params, ray_o, ray_d, distance, history);
+        radiance += sanitize_radiance(beta * al.radiance);
+        terminated = al.terminated;
+      }
+      $else {
+        const auto light = bidir_intersect_analytic_area_light(
+            scene, lights, params, ray_o, ray_d, distance, history);
+        $if(light.valid) {
+          const Float weight = select(
+              1.0f, emission_weight(light.pdf_pos, light.t, light.ng, -ray_d, false),
+              light.use_mis);
+          radiance += sanitize_radiance(beta * light.Le * weight);
+          terminated = true;
+        };
+      };
+      $if(terminated) {
         active = false;
       }
       $elif(miss) {
@@ -241,7 +256,7 @@ struct RadianceWalk {
           $if(!bidir::is_black(tr)) {
             const Float mis_w = select(
                 nrc_mis_weight(pending.li.pdf_solid, pending.pdf_w),
-                1.0f, pending.li.is_delta);
+                1.0f, pending.li.is_delta | !pending.li.use_mis);
             const Float3 L_nee = sanitize_radiance(
                 pending.f_cos * tr * (pending.li.Le / pending.li.pdf_solid) * mis_w);
             if (commit_train_direct) {

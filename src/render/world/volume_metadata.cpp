@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <optional>
+#include <unordered_map>
 
 namespace psycles::render::detail {
 namespace {
@@ -71,13 +73,27 @@ void grow(
             point.z + extent});
 }
 
-[[nodiscard]] WorldBounds object_bounds(
-    const scene::TriangleMeshDesc &geometry,
-    const Mat4f &transform) noexcept {
+[[nodiscard]] WorldBounds local_mesh_bounds(
+    const scene::TriangleMeshDesc &geometry) noexcept {
     WorldBounds local;
     for (const auto point : geometry.positions) {
         grow(local, point);
     }
+    return local;
+}
+
+[[nodiscard]] WorldBounds local_curve_bounds(
+    const scene::CurveGeometryDesc &geometry) noexcept {
+    WorldBounds local;
+    for (const auto key : geometry.keys) {
+        grow(local, Vec3f{key.x, key.y, key.z}, std::max(key.w, 0.0f));
+    }
+    return local;
+}
+
+[[nodiscard]] WorldBounds transform_world_bounds(
+    const WorldBounds &local,
+    const Mat4f &transform) noexcept {
     if (!local.valid) {
         return {};
     }
@@ -98,6 +114,12 @@ void grow(
         }
     }
     return world;
+}
+
+[[nodiscard]] WorldBounds object_bounds(
+    const scene::TriangleMeshDesc &geometry,
+    const Mat4f &transform) noexcept {
+    return transform_world_bounds(local_mesh_bounds(geometry), transform);
 }
 
 [[nodiscard]] bool instance_has_volume(
@@ -259,32 +281,88 @@ VolumeSceneMetadataComponent::analyze(
         snapshot.world_shader &&
         volume_materials.contains(
             *snapshot.world_shader);
+    std::unordered_map<std::uint64_t, WorldBounds> mesh_bounds_cache;
+    std::unordered_map<std::uint64_t, WorldBounds> curve_bounds_cache;
+    auto grow_scene = [&](const WorldBounds &b) noexcept {
+        if (!b.valid) {
+            return;
+        }
+        grow(metadata.scene_bounds, b.minimum);
+        grow(metadata.scene_bounds, b.maximum);
+    };
     for (const auto &[instance_id, instance] :
          snapshot.instances) {
-        const auto geometry =
-            snapshot.geometries.find(
-                instance.geometry);
-        if (geometry ==
-                snapshot.geometries.end() ||
-            !instance_has_volume(
-                geometry->second,
-                instance,
-                volume_materials)) {
+        if (const auto geometry =
+                snapshot.geometries.find(
+                    instance.geometry);
+            geometry != snapshot.geometries.end()) {
+            auto [it, inserted] =
+                mesh_bounds_cache.try_emplace(instance.geometry.value);
+            if (inserted) {
+                it->second = local_mesh_bounds(geometry->second);
+            }
+            const auto bounds =
+                transform_world_bounds(it->second, instance.transform);
+            grow_scene(bounds);
+            if (!bounds.valid ||
+                !instance_has_volume(
+                    geometry->second,
+                    instance,
+                    volume_materials)) {
+                continue;
+            }
+            metadata.objects.emplace_back(
+                VolumeObjectMetadata{
+                    .instance = instance_id,
+                    .bounds = bounds,
+                    .intersects_volume =
+                        false});
+        } else if (const auto curve =
+                       snapshot.curve_geometries.find(
+                           instance.geometry);
+                   curve != snapshot.curve_geometries.end()) {
+            auto [it, inserted] =
+                curve_bounds_cache.try_emplace(instance.geometry.value);
+            if (inserted) {
+                it->second = local_curve_bounds(curve->second);
+            }
+            grow_scene(
+                transform_world_bounds(it->second, instance.transform));
+        }
+    }
+    if (snapshot.partitioned_instances) {
+        for (const auto &cell : snapshot.partitioned_instances->cells) {
+            grow(metadata.scene_bounds, cell.bounds_min);
+            grow(metadata.scene_bounds, cell.bounds_max);
+        }
+    }
+    for (const auto &[light_id, light] : snapshot.lights) {
+        (void)light_id;
+        if (light.type == scene::LightType::background ||
+            light.type == scene::LightType::distant ||
+            light.is_portal) {
             continue;
         }
-        const auto bounds =
-            object_bounds(
-                geometry->second,
-                instance.transform);
-        if (!bounds.valid) {
-            continue;
+        const auto &e = light.transform.elements;
+        const Vec3f pos{e[12u], e[13u], e[14u]};
+        const auto col_len = [&](std::size_t col) noexcept {
+            const float x = e[col * 4u + 0u];
+            const float y = e[col * 4u + 1u];
+            const float z = e[col * 4u + 2u];
+            return std::sqrt(x * x + y * y + z * z);
+        };
+        const float max_scale =
+            std::max({col_len(0u), col_len(1u), col_len(2u), 1.0f});
+        const float radius =
+            std::max({light.size, light.size_y, 0.0f}) * max_scale;
+        grow(metadata.scene_bounds, pos, radius);
+    }
+    if (snapshot.active_camera) {
+        if (const auto cam_it = snapshot.cameras.find(*snapshot.active_camera);
+            cam_it != snapshot.cameras.end()) {
+            const auto &e = cam_it->second.transform.elements;
+            grow(metadata.scene_bounds, Vec3f{e[12u], e[13u], e[14u]});
         }
-        metadata.objects.emplace_back(
-            VolumeObjectMetadata{
-                .instance = instance_id,
-                .bounds = bounds,
-                .intersects_volume =
-                    false});
     }
     for (auto first = std::size_t{0u};
          first < metadata.objects.size();

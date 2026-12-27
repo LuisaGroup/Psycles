@@ -78,13 +78,14 @@ struct IndirectBounce {
 
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
-        scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), tri_t);
+        scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), tri_t, cur_hist);
 
     auto handle_em_hit = [&](Float3 Le, Float l_pdf_w, Float3 hp, Float3 hng, Float ht,
                              UInt em_inst, UInt em_prim,
-                             Bool is_env, Bool two_sided, Float em_pdf_pos) noexcept {
+                             Bool is_env, Bool two_sided, Float em_pdf_pos,
+                             Bool em_use_mis, UInt analytic_prim) noexcept {
       Float mis_w = 1.0f;
-      $if(!prev_is_delta & (l_pdf_w > 0.0f)) {
+      $if(!prev_is_delta & em_use_mis & (l_pdf_w > 0.0f)) {
         mis_w = ws.ray_o_pdf.w / max(ws.ray_o_pdf.w + l_pdf_w, 1.0e-20f);
       };
       const Float3 F_em = sanitize_radiance(ws.beta_skip_prim.xyz() * Le * mis_w);
@@ -111,7 +112,10 @@ struct IndirectBounce {
               const Float q0 = ws.ray_o_pdf.w * cos_l / max(ht * ht, 1.0e-20f);
               em_rc_p = hp;
               em_pdf = em_pdf_pos;
-              em_lt = sanitize_radiance(Le / max(q0, 1.0e-20f));
+              em_lt = select(
+                  sanitize_radiance(Le / max(q0, 1.0e-20f)),
+                  make_float3(1.0f / max(q0, 1.0e-20f)),
+                  analytic_prim != kInvalidId);
             };
             Var<RestirDiGeomGpu> dg_em{};
             dg_em.rc_p_pdf = make_float4(em_rc_p, em_pdf);
@@ -119,8 +123,9 @@ struct IndirectBounce {
             dg_em.L_tail_prim = make_float4(em_lt, as<float>(em_prim));
             dg_em.flags_pad = make_uint4(
                 select(0u, kRcFlagIsInfinite, is_env) |
-                    select(0u, kRcFlagTwoSided, two_sided),
-                0u, 0u, 0u);
+                    select(0u, kRcFlagTwoSided, two_sided) |
+                    select(0u, kRcFlagNoMis, !em_use_mis),
+                select(UInt{kInvalidId}, analytic_prim, !is_env), 0u, 0u);
             di_em_geom.write(pix, dg_em);
           }
           $else {
@@ -184,9 +189,21 @@ struct IndirectBounce {
 
     $if(al_hit.valid) {
       const Float cos_l = max(abs(dot(al_hit.ng, -ws.ray_d_skip_inst.xyz())), 1.0e-6f);
-      const Float l_pdf_w = al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l;
+      const Float canon_pdf_pos = select(
+          0.0f,
+          bidir_analytic_light_canonical_area_pdf(
+              scene, light_meta, al_hit.light_idx, ws.ray_o_pdf.xyz(),
+              al_hit.hit_p, al_hit.ng),
+          al_hit.pdf_solid > 0.0f);
+      const Float l_pdf_w = select(
+          0.0f, shift::solid_angle_pdf(canon_pdf_pos, cos_l, al_hit.t * al_hit.t),
+          al_hit.use_mis);
+      const UInt analytic_prim = select(
+          kInvalidId, kAnalyticLightTag | al_hit.light_idx,
+          bidir_analytic_light_is_constant_emission(scene, light_meta, al_hit.light_idx));
       handle_em_hit(al_hit.Le, l_pdf_w, al_hit.hit_p, al_hit.ng, al_hit.t,
-                    kInvalidId, kInvalidId, Bool{false}, Bool{false}, al_hit.pdf_pos);
+                    kInvalidId, kInvalidId, Bool{false}, Bool{false}, canon_pdf_pos,
+                    al_hit.use_mis, analytic_prim);
     }
     $elif(hit.hit == 0u) {
       $if(!opaque_bg & prev_trans_bg) {
@@ -198,7 +215,8 @@ struct IndirectBounce {
       $if(dist_hit.valid) {
         handle_em_hit(dist_hit.Le, dist_hit.pdf_dir, ws.ray_o_pdf.xyz(),
                       -ws.ray_d_skip_inst.xyz(), kInfDist,
-                      kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f);
+                      kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f,
+                      Bool{true}, kInvalidId);
       }
       $elif(opaque_bg | !prev_trans_bg) {
         if (light_meta.has_background) {
@@ -218,7 +236,8 @@ struct IndirectBounce {
                            pos_pdf > 0.0f)
                   : pos_pdf;
           handle_em_hit(env_L, l_pdf_w, ws.ray_o_pdf.xyz(), -ws.ray_d_skip_inst.xyz(), kInfDist,
-                        kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f);
+                        kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f,
+                        Bool{true}, kInvalidId);
         }
       };
     }
@@ -256,7 +275,8 @@ struct IndirectBounce {
                       : 0.0f;
               handle_em_hit(em, l_pdf_w, sp, dg.ng, hit.t,
                             hit.inst, hit.prim, Bool{false}, Bool{true},
-                            std::max(light_meta.triangle_area_pdf, 0.0f));
+                            std::max(light_meta.triangle_area_pdf, 0.0f),
+                            Bool{true}, kInvalidId);
             };
 
             $if(depth <= max_depth) {
@@ -410,10 +430,10 @@ struct IndirectBounce {
                     };
                     const Float mis_r = select(
                         unif_p / max(unif_p + pdf_r, 1.0e-20f),
-                        1.0f, best_li.is_delta);
+                        1.0f, best_li.is_delta | !best_li.use_mis);
                     const Float mis_s = select(
                         unif_p / max(unif_p + pdf_s, 1.0e-20f),
-                        1.0f, best_li.is_delta);
+                        1.0f, best_li.is_delta | !best_li.use_mis);
                     const Float3 beta_v = ws.beta_skip_prim.xyz();
                     const Float3 F_r = sanitize_radiance(
                         beta_v * f_r * (best_li.Le * mis_r * W_nee / best_li.pdf_solid));
@@ -471,7 +491,7 @@ struct IndirectBounce {
                             pl.F0_pdf = make_float4(F_r, unif_p);
                             pl.L_tail_mode = make_float4(
                                 lt, as<float>(kInitNeeToX2Nee |
-                                              ((1u | select(0u, 2u, best_li.is_delta)) << 4u)));
+                                              ((1u | select(0u, 2u, best_li.is_delta | !best_li.use_mis)) << 4u)));
                             pl.wo_seed = make_float4(best_li.wi, 0.0f);
                           };
                           const UInt nslot = counters.atomic(3u).fetch_add(1u);

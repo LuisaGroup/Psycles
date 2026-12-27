@@ -206,7 +206,7 @@ inline Float3 veach_perturb_direction(
       $elif(veach_is_delta(va)) {
         Q = bidir_eval_finite_vertex_emission(
             scene, light_meta, va.prim_id, va.light_dist_idx,
-            va.ng, w_a, Bool{false});
+            va.ng, w_a, Bool{false}, &va_next.p);
       }
       $else {
         const Float cos0 = select(max(0.0f, dot(va.ng, w_a)), abs(dot(va.ng, w_a)),
@@ -215,7 +215,7 @@ inline Float3 veach_perturb_direction(
         $else {
           const Float3 Le = bidir_eval_finite_vertex_emission(
               scene, light_meta, va.prim_id, va.light_dist_idx,
-              va.ng, w_a, veach_has_flag(va, kFlagTwoSidedLight));
+              va.ng, w_a, veach_has_flag(va, kFlagTwoSidedLight), &va_next.p);
           Q = Le * cos0;
         };
       };
@@ -272,10 +272,10 @@ inline Float3 veach_perturb_direction(
         ok = false;
       }
       $else {
-        const auto al_hit = bidir_intersect_analytic_area_light(
-            scene, light_meta, params, cw.cam_pos, cw.wi_from_cam,
-            max(cw.dist - kRayEps, 0.0f));
-        $if(al_hit.valid | bidir_vertex_is_camera_holdout(
+        $if(bidir_analytic_light_occludes_camera(
+                scene, light_meta, cw.cam_pos, cw.wi_from_cam,
+                max(cw.dist - kRayEps, 0.0f)) |
+            bidir_vertex_is_camera_holdout(
                                scene, surf_ctx, params, cw.cam_pos, cw.wi_from_cam,
                                cw.dist, vr.inst_id, vr.prim_id, vr.bary,
                                SurfaceHistory::camera())) {
@@ -356,27 +356,41 @@ inline void veach_retrace_camera_chain(
         const auto hit = bidir_trace_closest(
             scene, ray, skip_inst, skip_prim, cam_hist.traversal_visibility());
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
-        const auto al_hit = bidir_intersect_analytic_area_light(
-            scene, light_meta, params, ray_o, ray_d, tri_t);
-        $if(al_hit.valid) {
-          $if((vi_idx == 0) & (target_idx == 0u)) {
-            Var<VeachVertexGpu> vl{};
-            vl.p = al_hit.hit_p;
-            vl.ng = al_hit.ng;
-            vl.ns = al_hit.ng;
-            vl.inst_id = kInvalidId;
-            vl.prim_id = kAnalyticLightTag | al_hit.light_idx;
-            vl.light_dist_idx = al_hit.shader_id;
-            vl.spec_eta = 1.0f;
-            vl.packed_type_flags = pack_type_flags(kVertLight, kFlagEmissive);
-            prop_verts.write(prop_base + 0u, vl);
-          }
-          $else {
+        const Bool cam_primary = vi_idx == (cast<int>(len) - 2);
+        Bool al_handled = false;
+        $if(cam_primary) {
+          $if(bidir_analytic_light_occludes_camera(scene, light_meta, ray_o, ray_d, tri_t, cam_hist)) {
             ok = false;
+            done = true;
+            al_handled = true;
           };
-          done = true;
         }
-        $elif(!!hit->miss()) {
+        $else {
+          const auto al_hit = bidir_intersect_analytic_area_light(
+              scene, light_meta, params, ray_o, ray_d, tri_t, cam_hist);
+          $if(al_hit.valid) {
+            $if((vi_idx == 0) & (target_idx == 0u)) {
+              Var<VeachVertexGpu> vl{};
+              vl.p = al_hit.hit_p;
+              vl.ng = al_hit.ng;
+              vl.ns = al_hit.ng;
+              vl.inst_id = kInvalidId;
+              vl.prim_id = kAnalyticLightTag | al_hit.light_idx;
+              vl.light_dist_idx = al_hit.shader_id;
+              vl.spec_eta = 1.0f;
+              vl.packed_type_flags = pack_type_flags(
+                  kVertLight, kFlagEmissive | select(0u, kFlagCameraOnlyEmission, !al_hit.use_mis));
+              prop_verts.write(prop_base + 0u, vl);
+            }
+            $else {
+              ok = false;
+            };
+            done = true;
+            al_handled = true;
+          };
+        };
+        $if(!al_handled) {
+        $if(!!hit->miss()) {
           const auto dist_hit = bidir_intersect_distant_light(
               scene, light_meta, params, ray_o, ray_d, cam_hist);
           $if((vi_idx == 0) & (target_idx == 0u) & dist_hit.valid) {
@@ -475,6 +489,7 @@ inline void veach_retrace_camera_chain(
               prop_verts.write(prop_base + target_idx, vh);
             };
           };
+          }; // $if(!al_handled)
           $if(ok) {
             vi_idx -= 1;
           };
@@ -692,10 +707,10 @@ inline Float veach_mutate_caustic(
     const auto vr = prop_verts.read(prop_base + len - 2u);
     const auto cw = bidir_camera_sample_wi(cam, vr.p);
     $if(cw.valid & (cw.dist > 1.0e-5f) & bidir_instance_camera_visible(scene, vr.inst_id)) {
-      const auto al_hit = bidir_intersect_analytic_area_light(
-          scene, light_meta, params, cw.cam_pos, cw.wi_from_cam,
-          max(cw.dist - kRayEps, 0.0f));
-      $if(!al_hit.valid & !bidir_vertex_is_camera_holdout(
+      $if(!bidir_analytic_light_occludes_camera(
+              scene, light_meta, cw.cam_pos, cw.wi_from_cam,
+              max(cw.dist - kRayEps, 0.0f)) &
+          !bidir_vertex_is_camera_holdout(
                               scene, surf_ctx, params, cw.cam_pos, cw.wi_from_cam,
                               cw.dist, vr.inst_id, vr.prim_id, vr.bary,
                               SurfaceHistory::camera())) {
@@ -953,27 +968,41 @@ inline Float veach_mutate_multichain(
           const auto hit = bidir_trace_closest(
               scene, ray, skip_inst, skip_prim, cam_hist.traversal_visibility());
           const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
-          const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, params, ray_o, ray_d, tri_t);
-          $if(al_hit.valid) {
-            $if((vi_idx == 0) & (b == 0)) {
-              Var<VeachVertexGpu> vl{};
-              vl.p = al_hit.hit_p;
-              vl.ng = al_hit.ng;
-              vl.ns = al_hit.ng;
-              vl.inst_id = kInvalidId;
-              vl.prim_id = kAnalyticLightTag | al_hit.light_idx;
-              vl.light_dist_idx = al_hit.shader_id;
-              vl.spec_eta = 1.0f;
-              vl.packed_type_flags = pack_type_flags(kVertLight, kFlagEmissive);
-              prop_verts.write(prop_base + 0u, vl);
-            }
-            $else {
+          const Bool cam_primary = vi_idx == (cast<int>(len) - 2);
+          Bool al_handled = false;
+          $if(cam_primary) {
+            $if(bidir_analytic_light_occludes_camera(scene, light_meta, ray_o, ray_d, tri_t, cam_hist)) {
               ok = false;
+              done = true;
+              al_handled = true;
             };
-            done = true;
           }
-          $elif(!!hit->miss()) {
+          $else {
+            const auto al_hit = bidir_intersect_analytic_area_light(
+                scene, light_meta, params, ray_o, ray_d, tri_t, cam_hist);
+            $if(al_hit.valid) {
+              $if((vi_idx == 0) & (b == 0)) {
+                Var<VeachVertexGpu> vl{};
+                vl.p = al_hit.hit_p;
+                vl.ng = al_hit.ng;
+                vl.ns = al_hit.ng;
+                vl.inst_id = kInvalidId;
+                vl.prim_id = kAnalyticLightTag | al_hit.light_idx;
+                vl.light_dist_idx = al_hit.shader_id;
+                vl.spec_eta = 1.0f;
+                vl.packed_type_flags = pack_type_flags(
+                    kVertLight, kFlagEmissive | select(0u, kFlagCameraOnlyEmission, !al_hit.use_mis));
+                prop_verts.write(prop_base + 0u, vl);
+              }
+              $else {
+                ok = false;
+              };
+              done = true;
+              al_handled = true;
+            };
+          };
+          $if(!al_handled) {
+          $if(!!hit->miss()) {
             const auto dist_hit = bidir_intersect_distant_light(
                 scene, light_meta, params, ray_o, ray_d, cam_hist);
             $if((vi_idx == 0) & (b == 0) & dist_hit.valid) {
@@ -1095,6 +1124,7 @@ inline Float veach_mutate_multichain(
                 prop_verts.write(prop_base + cast<luisa::uint>(b), vh);
               };
             };
+            }; // $if(!al_handled)
             $if(ok) {
               vi_idx -= 1;
             };

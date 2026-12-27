@@ -180,21 +180,26 @@ inline void restir_xor_pair_pixel(
 // a surface, with its own tail and a stricter distance test. Reuse the light
 // transport here without making a direct-only shader evaluate a surface.
 [[nodiscard]] inline Float prefix_mis(Float light_pdf, Float bsdf_pdf,
-                                      Bool nee, Bool delta) noexcept {
+                                      Bool nee, Bool delta, Bool no_mis = false) noexcept {
   Float weight = 1.0f;
-  $if(!delta) {
+  $if(!delta & !no_mis) {
     $if(nee) {
       weight = light_pdf / max(light_pdf + bsdf_pdf, 1.0e-20f);
     }
     $elif(light_pdf > 0.0f) {
       weight = bsdf_pdf / max(bsdf_pdf + light_pdf, 1.0e-20f);
     };
+  }
+  $elif(no_mis & !nee) {
+    weight = 0.0f;
   };
   return weight;
 }
 
 template<typename Record>
 inline void shifted_prefix(
+    const std::shared_ptr<SceneData> &scene,
+    const bidir::BidirLightMeta &light_meta,
     Float3 y_p, Float3 y_ng, Float3 beta, Float3 f_rough, Float pdf_rough,
     const Var<Record> &source, Float d_min,
     Bool &valid, Float3 &value, Float3 &ray_o, Float3 &ray_d, Float &ray_tmax) noexcept {
@@ -220,13 +225,14 @@ inline void shifted_prefix(
   const Float3 normal = source.rc_ng_inst.xyz();
   const Bool nee = (flags & kRcFlagIsNee) != 0u;
   const Bool delta = (flags & kRcFlagIsDeltaLight) != 0u;
+  const Bool no_mis = (flags & kRcFlagNoMis) != 0u;
   const Bool infinite = (flags & kRcFlagIsInfinite) != 0u;
   const Float3 prefix = beta * f_rough;
   $if(!bidir::is_black(prefix) & bidir::is_finite3(prefix) & (pdf_rough > 0.0f)) {
     $if(light & infinite) {
       const Float3 direction = bidir::safe_normalize(position);
       const auto radiance = bidir::sanitize_radiance(
-          prefix * prefix_mis(endpoint_pdf, pdf_rough, nee, delta));
+          prefix * prefix_mis(endpoint_pdf, pdf_rough, nee, delta, no_mis));
       $if(!bidir::is_black(radiance)) {
         valid = true;
         value = radiance;
@@ -244,7 +250,17 @@ inline void shifted_prefix(
         if constexpr (!direct) { guarded = max(d2, 1.0e-20f); }
         const Float3 direction = edge.delta / sqrt(guarded);
         const auto submit = [&](Float factor, Bool has_normal) {
-          const Float3 radiance = bidir::sanitize_radiance(prefix * factor);
+          Float3 radiance = bidir::sanitize_radiance(prefix * factor);
+          if constexpr (direct) {
+            const UInt analytic_prim = source.flags_pad.y;
+            $if(!bidir::is_black(radiance) & (analytic_prim != kInvalidId) &
+                ((analytic_prim & bidir::kAnalyticLightTag) != 0u)) {
+              const Float3 Le_y = bidir::bidir_eval_finite_vertex_emission(
+                  scene, light_meta, analytic_prim, kInvalidId,
+                  normal, -direction, (flags & kRcFlagTwoSided) != 0u, &y_p);
+              radiance = bidir::sanitize_radiance(radiance * Le_y);
+            };
+          }
           $if(!bidir::is_black(radiance)) {
             const auto ray = shift::offset_segment(y_p, y_ng, position, normal, has_normal);
             valid = true;
@@ -262,7 +278,7 @@ inline void shifted_prefix(
             const Float cosine = shift::target_cosine(normal, direction, (flags & kRcFlagTwoSided) != 0u);
             $if(cosine > shift::min_cosine) {
               const Float light_pdf = shift::solid_angle_pdf(endpoint_pdf, cosine, d2);
-              const Float mis = prefix_mis(light_pdf, pdf_rough, nee, Bool{false});
+              const Float mis = prefix_mis(light_pdf, pdf_rough, nee, Bool{false}, no_mis);
               submit((cosine / d2) * mis, Bool{true});
             };
           };

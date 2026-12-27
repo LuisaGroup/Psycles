@@ -39,13 +39,12 @@ inline Float3 veach_trace_direct_sample(
                                      camera_history.traversal_visibility());
         });
     const Float tri_t0 = select(kInfDist, hit0->committed_ray_t, !hit0->miss());
-    const auto al_hit0 = bidir_intersect_analytic_area_light(
-        scene, light_meta, params, ray_o, ray_d, tri_t0);
+    const auto al0 = bidir_accumulate_forward_analytic_lights(
+        scene, light_meta, params, ray_o, ray_d, tri_t0, camera_history);
+    L += sanitize_radiance(al0.radiance);
 
-    $if(al_hit0.valid) {
-      L += sanitize_radiance(al_hit0.Le);
-    }
-    $elif(!!hit0->miss()) {
+    $if(!al0.terminated) {
+    $if(!!hit0->miss()) {
       if (light_meta.has_background) {
         $if(opaque_bg) {
           L += sanitize_radiance(bidir_eval_env_radiance(
@@ -135,7 +134,7 @@ inline Float3 veach_trace_direct_sample(
         $if(!is_black(weight)) {
           const Float mis_w = select(
               nee_li.pdf_solid / max(nee_li.pdf_solid + nee_pdf_w, 1.0e-12f),
-              1.0f, nee_li.is_delta);
+              1.0f, nee_li.is_delta | !nee_li.use_mis);
           L += sanitize_radiance(nee_f_cos * nee_li.Le * (mis_w / nee_li.pdf_solid) * weight);
         };
       };
@@ -148,10 +147,10 @@ inline Float3 veach_trace_direct_sample(
             });
         const Float tri_t1 = select(kInfDist, hit1->committed_ray_t, !hit1->miss());
         const auto al_hit1 = bidir_intersect_analytic_area_light(
-            scene, light_meta, params, next_o, next_d, tri_t1);
+            scene, light_meta, params, next_o, next_d, tri_t1, bounce_history);
         $if(al_hit1.valid) {
           Float mis_w = 1.0f;
-          $if(!next_is_delta) {
+          $if(!next_is_delta & al_hit1.use_mis & (al_hit1.pdf_pos > 0.0f)) {
             const Float cos_l = max(abs(dot(al_hit1.ng, -next_d)), 1.0e-6f);
             const Float l_pdf_w = al_hit1.pdf_pos * (al_hit1.t * al_hit1.t) / cos_l;
             mis_w = next_pdf / max(next_pdf + l_pdf_w, 1.0e-12f);
@@ -216,6 +215,7 @@ inline Float3 veach_trace_direct_sample(
         };
       };
     };
+    }; // $if(!al0.terminated)
   };
   return sanitize_radiance(L);
 }

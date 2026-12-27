@@ -46,6 +46,7 @@ inline constexpr std::uint32_t kRcFlagX2NextDeltaLight = 1u << 7u;
 inline constexpr std::uint32_t kRcFlagTargetIsNee = 1u << 8u;
 inline constexpr std::uint32_t kRcFlagTargetWantRough = 1u << 9u;
 inline constexpr std::uint32_t kRcFlagTargetIsEnv = 1u << 10u;
+inline constexpr std::uint32_t kRcFlagNoMis = 1u << 11u;
 
 // Walk prev_flags
 inline constexpr std::uint32_t kWalkPrevDelta = 1u << 0u;
@@ -70,7 +71,7 @@ struct RestirDiGeomGpu {
   luisa::float4 rc_p_pdf{};   // (rc_p.xyz, rc_pdf_pos)
   luisa::float4 rc_ng_inst{}; // (rc_ng.xyz, as<float>(rc_inst))
   luisa::float4 L_tail_prim{};// (L_tail.xyz, as<float>(rc_prim))
-  luisa::uint4 flags_pad{};   // (rc_flags, 0, 0, 0)
+  luisa::uint4 flags_pad{};   // (rc_flags, analytic_light_prim, 0, 0)
 };
 static_assert(sizeof(RestirDiGeomGpu) == 64u);
 

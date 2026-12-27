@@ -121,18 +121,31 @@ struct Walk {
     };
 
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
-    const auto al_hit = bidir_intersect_analytic_area_light(
-        scene, light_meta, params, ray_o, ray_d, tri_t);
-    $if(al_hit.valid) {
-      Float mis_w = 1.0f;
-      $if(!spec_bounce) {
-        const Float cos_l = max(abs(dot(al_hit.ng, -ray_d)), 1.0e-6f);
-        const Float l_pdf_w = al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l;
-        mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf_w, 1.0e-12f);
+    Bool terminated_by_analytic = false;
+    $if(depth == 0u) {
+      const auto al = bidir_accumulate_forward_analytic_lights(
+          scene, light_meta, params, ray_o, ray_d, tri_t, history);
+      $if(!is_black(al.radiance)) {
+        hit_light(beta * al.radiance);
       };
-      hit_light(beta * al_hit.Le * mis_w);
+      terminated_by_analytic = al.terminated;
     }
-    $elif(hit.hit == 0u) {
+    $else {
+      const auto al_hit = bidir_intersect_analytic_area_light(
+          scene, light_meta, params, ray_o, ray_d, tri_t, history);
+      $if(al_hit.valid) {
+        Float mis_w = 1.0f;
+        $if(!spec_bounce & al_hit.use_mis & (al_hit.pdf_pos > 0.0f)) {
+          const Float cos_l = max(abs(dot(al_hit.ng, -ray_d)), 1.0e-6f);
+          const Float l_pdf_w = al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l;
+          mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf_w, 1.0e-12f);
+        };
+        hit_light(beta * al_hit.Le * mis_w);
+        terminated_by_analytic = true;
+      };
+    };
+    $if(!terminated_by_analytic) {
+      $if(hit.hit == 0u) {
       const auto dist_hit = bidir_intersect_distant_light(
           scene, light_meta, params, ray_o, ray_d, history);
       $if(dist_hit.valid) {
@@ -218,7 +231,7 @@ struct Walk {
                 $if(!is_black(ev.f_cos)) {
                   const Float mis_w = select(
                       li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
-                      1.0f, li.is_delta);
+                      1.0f, li.is_delta | !li.use_mis);
                   const Float3 contrib = sanitize_radiance(beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid));
                   record_shadow_direction(
                       emit_shadow,
@@ -274,6 +287,7 @@ struct Walk {
         chains.write(lane, ch);
       };
     };
+    }; // $if(!terminated_by_analytic)
   }
 };
 

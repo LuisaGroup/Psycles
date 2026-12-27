@@ -66,7 +66,8 @@ template<typename Vertices>
       const Float fi = vi.pdf_fwd;
       const Float r_i = select(select(vi.pdf_rev, qs_minus_rev, (s >= 2u) & (ui == s - 2u)),
                                qs_rev, ui == s - 1u);
-      const Bool di = select(has_flag(vi, kFlagDelta), qs_delta, ui == s - 1u);
+      const Bool di = select(has_flag(vi, kFlagDelta), qs_delta, ui == s - 1u) |
+                      ((ui == 0u) & has_flag(vi, kFlagCameraOnlyEmission));
       ri *= bidir_remap0(r_i) / bidir_remap0(fi);
 
       Bool forbid = di;

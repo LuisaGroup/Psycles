@@ -437,14 +437,15 @@ private:
   void compile_kernels(bool is_cpu, const PathKernelExecutorConfig &execution) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
+    const auto light_meta = bidir::build_bidir_light_meta(*scene, _background_sampling);
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
 
     restir_compile_init_aux_kernels(scene, is_cpu, _mode == scheduler::SubpathMode::queued,
                                     execution, opt, _aux_kernels);
-    restir_compile_shift_kernels(scene, proj, is_cpu, _has_non_lambertian,
+    restir_compile_shift_kernels(scene, proj, light_meta, is_cpu, _has_non_lambertian,
                                  execution, opt, _shift_kernels);
-    restir_compile_reuse_kernels(scene, proj, is_cpu, _int_cfg.restir_temporal_reuse,
+    restir_compile_reuse_kernels(scene, proj, light_meta, is_cpu, _int_cfg.restir_temporal_reuse,
                                  _has_non_lambertian, execution, opt, _reuse_kernels);
     _candidates.compile(scene, proj, is_cpu, _has_non_lambertian, execution,
                         _background_sampling);

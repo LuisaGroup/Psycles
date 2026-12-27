@@ -579,11 +579,11 @@ Float3 bidir_camera_segment_transmittance(
     UInt target_prim,
     SurfaceHistory &out_cam_history) noexcept {
   out_cam_history = SurfaceHistory::camera();
-  const auto al_hit = bidir_intersect_analytic_area_light(
-      scene, light_meta, params, cam_pos, wi_from_cam,
-      max(cam_dist - kRayEps, 0.0f));
-  Float3 throughput = select(make_float3(1.0f), make_float3(0.0f), al_hit.valid);
-  $if(!al_hit.valid) {
+  const Bool occluded = bidir_analytic_light_occludes_camera(
+      scene, light_meta, cam_pos, wi_from_cam,
+      max(cam_dist - kRayEps, 0.0f), out_cam_history);
+  Float3 throughput = select(make_float3(1.0f), make_float3(0.0f), occluded);
+  $if(!occluded) {
     const UInt cam_vis = scene::visibility_bit(scene::RayVisibility::camera);
     const Float t_seg = max(cam_dist - 2.0f * kRayEps, 0.0f);
     if (!bidir_scene_may_have_transparent_surface(*scene, ctx)) {

@@ -22,6 +22,9 @@ struct BidirLightMeta {
   luisa::float3 background{};
   bool has_background{false};
   bool needs_light_graph{false};
+  bool has_forward_analytic_lights{false};
+  bool has_camera_opaque_analytic_lights{false};
+  bool has_analytic_lights{false};
   std::shared_ptr<const BackgroundSamplingDistribution> background_sampling{};
 };
 
@@ -39,6 +42,7 @@ struct BidirLightLeSample {
   bool is_delta{};
   bool is_infinite{};
   bool two_sided{};
+  bool use_mis{true};
   bool valid{};
 };
 
@@ -62,6 +66,7 @@ struct BidirLightLiSample {
   bool is_delta{};
   bool is_infinite{};
   bool two_sided{};
+  bool use_mis{true};
   bool valid{};
 };
 
@@ -76,9 +81,18 @@ struct BidirAnalyticAreaHit {
   luisa::float3 Le{};
   float t{};
   float pdf_pos{};
+  float pdf_solid{};
   luisa::uint light_idx{kInvalidId};
   luisa::uint shader_id{kInvalidId};
+  bool terminates_ray{};
+  bool use_mis{true};
   bool valid{};
+};
+
+struct BidirForwardAnalyticAccum {
+  luisa::float3 radiance{};
+  float opaque_t{1.0e30f};
+  bool terminated{};
 };
 
 struct BidirDistantLightHit {
@@ -93,18 +107,33 @@ struct BidirDistantLightHit {
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLeSample,
              origin, dir, ng, Le, pdf_pos, pdf_dir, light_dist_idx, shader_id,
-             light_obj, light_prim, is_delta, is_infinite, two_sided, valid){};
+             light_obj, light_prim, is_delta, is_infinite, two_sided, use_mis, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLiSample,
              wi, light_p, light_ng, Le, dist, pdf_solid, pdf_pos, pdf_dir,
              shadow_inst, shadow_prim, light_dist_idx, shader_id, light_obj, light_prim, is_delta, is_infinite,
-             two_sided, valid){};
+             two_sided, use_mis, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightPdfPair,
              pdf_pos, pdf_dir){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirAnalyticAreaHit,
-             hit_p, ng, Le, t, pdf_pos, light_idx, shader_id, valid){};
+             hit_p,
+             ng,
+             Le,
+             t,
+             pdf_pos,
+             pdf_solid,
+             light_idx,
+             shader_id,
+             terminates_ray,
+             use_mis,
+             valid){};
+
+LUISA_STRUCT(psycles::render::detail::bidir::BidirForwardAnalyticAccum,
+             radiance,
+             opaque_t,
+             terminated){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirDistantLightHit,
              Le, pdf_dir, light_idx, shader_id, valid){};
@@ -206,7 +235,8 @@ namespace psycles::render::detail::bidir {
     UInt shader_id,
     Float3 ng,
     Float3 dir_out,
-    Bool two_sided) noexcept;
+    Bool two_sided,
+    const Float3 *ref_origin = nullptr) noexcept;
 
 // Evaluate radiance emitted by any light vertex (analytic light, infinite environment, or emissive triangle).
 [[nodiscard]] Float3 bidir_eval_vertex_emission(
@@ -221,14 +251,53 @@ namespace psycles::render::detail::bidir {
     Bool is_infinite,
     Bool two_sided) noexcept;
 
-// Intersect a ray against forward-intersectable analytic area lights within (1e-4, max_t).
+// Intersect a ray against forward-intersectable analytic lights within (1e-4, max_t).
 [[nodiscard]] Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     const Var<RenderKernelParameters> &params,
     Float3 ray_o,
     Float3 ray_d,
-    Float max_t) noexcept;
+    Float max_t,
+    const SurfaceHistory &history = SurfaceHistory::camera(),
+    Bool prev_had_transmission = false) noexcept;
+
+// Accumulate additive forward analytic light hits along (1e-4, max_t), stopping
+// at the earliest camera-opaque hit when `out.terminated` is true.
+[[nodiscard]] Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ray_o,
+    Float3 ray_d,
+    Float max_t,
+    const SurfaceHistory &history,
+    Bool prev_had_transmission = false) noexcept;
+
+// Return true if any camera-opaque analytic light blocks the ray on (1e-4, max_t).
+[[nodiscard]] Bool bidir_analytic_light_occludes_camera(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    Float3 ray_o,
+    Float3 ray_d,
+    Float max_t,
+    const SurfaceHistory &history = SurfaceHistory::camera()) noexcept;
+
+// Canonical uniform-selection area PDF used for finite analytic light MIS.
+[[nodiscard]] Float bidir_analytic_light_canonical_area_pdf(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    UInt light_idx,
+    Float3 ref_p,
+    Float3 hit_p,
+    Float3 light_ng) noexcept;
+
+// Return true if the analytic light uses constant shader emission (safe to re-evaluate
+// light emission during spatial/temporal reconnection without SVM execution).
+[[nodiscard]] Bool bidir_analytic_light_is_constant_emission(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    UInt light_idx) noexcept;
 
 // Intersect a non-camera miss ray against MIS-enabled finite-angle distant lights.
 [[nodiscard]] Var<BidirDistantLightHit> bidir_intersect_distant_light(

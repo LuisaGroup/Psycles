@@ -151,7 +151,7 @@ void CandidateKernels::compile(
       $if(!is_black(f_s)) {
         const Float mis_s = select(
             unif_p / max(unif_p + pdf_s, 1.0e-20f),
-            1.0f, best_li.is_delta);
+            1.0f, best_li.is_delta | !best_li.use_mis);
         const Float3 F_s = sanitize_radiance(
             prim_beta * f_s * (best_li.Le * mis_s * W_ris / best_li.pdf_solid));
         $if(!is_black(F_s)) {
@@ -170,7 +170,7 @@ void CandidateKernels::compile(
       $if(!is_black(f_r)) {
         const Float mis_r = select(
             unif_p / max(unif_p + pdf_r, 1.0e-20f),
-            1.0f, best_li.is_delta);
+            1.0f, best_li.is_delta | !best_li.use_mis);
         const Float3 F_r = sanitize_radiance(
             prim_beta * f_r * (best_li.Le * mis_r / unif_p));
         const Float W_di = W_ris * (unif_p / max(best_li.pdf_solid, 1.0e-20f));
@@ -184,6 +184,12 @@ void CandidateKernels::compile(
             di_rays.write(nslot, sr);
             di_fw_pl.write(nslot, make_float4(F_r, W_di));
 
+            const Bool is_analytic_const =
+                !best_li.is_infinite &
+                (best_li.light_prim != kInvalidId) &
+                ((best_li.light_prim & kAnalyticLightTag) != 0u) &
+                bidir_analytic_light_is_constant_emission(
+                    scene, light_meta, best_li.light_prim & 0x7fffffffu);
             Float3 pl_rc_p = make_float3(0.0f);
             Float pl_rc_pdf = 0.0f;
             Float3 pl_l_tail = make_float3(0.0f);
@@ -195,8 +201,10 @@ void CandidateKernels::compile(
             $elif(best_li.is_delta) {
               pl_rc_p = best_li.light_p;
               pl_rc_pdf = 0.0f;
-              pl_l_tail = sanitize_radiance(
-                  (best_li.Le / unif_p) * (best_li.dist * best_li.dist));
+              pl_l_tail = select(
+                  sanitize_radiance((best_li.Le / unif_p) * (best_li.dist * best_li.dist)),
+                  make_float3(1.0f / max(unif_p, 1.0e-20f)),
+                  is_analytic_const);
             }
             $else {
               const Float cos_l = select(
@@ -207,7 +215,10 @@ void CandidateKernels::compile(
                   unif_p * cos_l / max(best_li.dist * best_li.dist, 1.0e-20f);
               pl_rc_p = best_li.light_p;
               pl_rc_pdf = eff_pdf;
-              pl_l_tail = sanitize_radiance(best_li.Le / max(eff_pdf, 1.0e-20f));
+              pl_l_tail = select(
+                  sanitize_radiance(best_li.Le / max(eff_pdf, 1.0e-20f)),
+                  make_float3(1.0f / max(eff_pdf, 1.0e-20f)),
+                  is_analytic_const);
             };
             Var<RestirDiGeomGpu> dg_pl{};
             dg_pl.rc_p_pdf = make_float4(pl_rc_p, pl_rc_pdf);
@@ -216,8 +227,9 @@ void CandidateKernels::compile(
             dg_pl.flags_pad = make_uint4(
                 kRcFlagIsNee | select(0u, kRcFlagIsInfinite, best_li.is_infinite) |
                     select(0u, kRcFlagIsDeltaLight, best_li.is_delta) |
-                    select(0u, kRcFlagTwoSided, best_li.two_sided),
-                0u, 0u, 0u);
+                    select(0u, kRcFlagTwoSided, best_li.two_sided) |
+                    select(0u, kRcFlagNoMis, !best_li.use_mis & !best_li.is_delta),
+                select(UInt{kInvalidId}, best_li.light_prim, is_analytic_const), 0u, 0u);
             di_geom_pl.write(nslot, dg_pl);
           };
         };
@@ -265,14 +277,16 @@ void CandidateKernels::compile(
 
         const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
         $if(cr.t_max >= 0.0f) {
-          const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, params, cr.origin, cr.dir, tri_t);
+          const auto al0 = bidir_accumulate_forward_analytic_lights(
+              scene, light_meta, params, cr.origin, cr.dir, tri_t, SurfaceHistory::camera());
+          const Float3 c0_al = sanitize_radiance(al0.radiance);
+          $if(!is_black(c0_al)) {
+            direct_emit.write(pix * 3u + 0u, c0_al.x);
+            direct_emit.write(pix * 3u + 1u, c0_al.y);
+            direct_emit.write(pix * 3u + 2u, c0_al.z);
+          };
 
-          $if(al_hit.valid) {
-            const Float3 c0 = sanitize_radiance(al_hit.Le);
-            direct_emit.write(pix * 3u + 0u, c0.x);
-            direct_emit.write(pix * 3u + 1u, c0.y);
-            direct_emit.write(pix * 3u + 2u, c0.z);
+          $if(al0.terminated) {
           }
           $elif(hit.hit == 0u) {
             $if(!opaque_bg) {
@@ -280,7 +294,7 @@ void CandidateKernels::compile(
             }
             $else {
               if (light_meta.has_background) {
-                const Float3 c0 = sanitize_radiance(bidir_eval_env_radiance(
+                const Float3 c0 = c0_al + sanitize_radiance(bidir_eval_env_radiance(
                     scene, light_meta, params, cr.origin, cr.dir,
                     SurfaceHistory::camera(), BackgroundEvaluation::forward));
                 direct_emit.write(pix * 3u + 0u, c0.x);
@@ -316,9 +330,10 @@ void CandidateKernels::compile(
 
                 const Float3 em = sanitize_radiance(bidir_shader_emission_radiance(sd));
                 $if(!is_black(em)) {
-                  direct_emit.write(pix * 3u + 0u, em.x);
-                  direct_emit.write(pix * 3u + 1u, em.y);
-                  direct_emit.write(pix * 3u + 2u, em.z);
+                  const Float3 c0_tot = em + c0_al;
+                  direct_emit.write(pix * 3u + 0u, c0_tot.x);
+                  direct_emit.write(pix * 3u + 1u, c0_tot.y);
+                  direct_emit.write(pix * 3u + 2u, c0_tot.z);
                 };
 
                 Bool has_bsdf = false;

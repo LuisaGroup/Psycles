@@ -29,6 +29,8 @@ struct Walk {
   const UInt &lane;
   const UInt &num_lanes;
   const UInt &max_v;
+  const BufferFloat *cam_rgb{nullptr};
+  bool record_primary_direct{true};
 
   template<typename Emit>
   void start_camera(UInt p_off, UInt p_cnt, UInt sample_first, Emit &&emit) const noexcept {
@@ -76,8 +78,27 @@ struct Walk {
     const Float3 ray_d = ws.ray_d;
     const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
-    const auto al_hit = bidir_intersect_analytic_area_light(
-        scene, light_meta, params, ray_o, ray_d, tri_t);
+    Var<BidirAnalyticAreaHit> al_hit{};
+    al_hit.valid = false;
+    Bool terminated_primary = false;
+    $if(cur_idx == 1u) {
+      const auto al = bidir_accumulate_forward_analytic_lights(
+          scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history});
+      if (record_primary_direct && cam_rgb != nullptr) {
+        const auto value = Contribution::emission(
+            sanitize_radiance(ws.beta * al.radiance), SurfaceHistory{ws.history});
+        const Float3 resolved = sanitize_radiance(value.resolve(params));
+        $if(!is_black(resolved)) {
+          wf_atomic_add_rgb3(*cam_rgb, ws.pixel_idx, resolved);
+        };
+      }
+      terminated_primary = al.terminated;
+    }
+    $else {
+      al_hit = bidir_intersect_analytic_area_light(
+          scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history});
+    };
+    $if(!terminated_primary) {
     Var<BidirDistantLightHit> dist_hit{};
     $if(!al_hit.valid & (hit.hit == 0u)) {
       dist_hit = bidir_intersect_distant_light(
@@ -159,6 +180,7 @@ struct Walk {
         };
       };
     };
+    }; // $if(!terminated_primary)
     ws.rng_state = rng.state;
   }
 

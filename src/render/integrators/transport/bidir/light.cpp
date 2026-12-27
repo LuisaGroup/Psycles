@@ -4,6 +4,8 @@
 
 #include "../../../shaders/context/evaluation.h"
 #include "../lighting/area.h"
+#include "../lighting/cylinder.h"
+#include "../lighting/visibility.h"
 #include "../../../shaders/context/emission.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../schedule/coro/residency.h"
@@ -13,6 +15,7 @@
 #include "../lighting/distribution.h"
 
 #include <psycles/compiler/svm/types.h>
+#include <psycles/render/integrators/transport/lighting/analytic_intersection.h>
 #include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 #include <psycles/render/integrators/transport/lighting/background_sampling.h>
 #include <psycles/render/integrators/transport/lighting/limits.h>
@@ -21,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace psycles::render::detail::bidir {
 
@@ -123,6 +127,193 @@ struct DistantConeParams {
     const DistantConeParams &cone, Float3 ray_d_toward_light) noexcept {
   const Float3 diff = ray_d_toward_light - cone.axis_z;
   return !cone.finite_cone | (dot(diff, diff) <= cone.chord * cone.chord);
+}
+
+[[nodiscard]] Float analytic_area_shape_area(const Var<LightGpu> &light) noexcept {
+  const Bool ellipse = (light.flags & light_flag_ellipse) != 0u;
+  const Float area = light_gpu_size_u(light) * light_gpu_size_v(light) *
+                     select(1.0f, 0.25f * kPi, ellipse);
+  return max(area, 1.0e-12f);
+}
+
+[[nodiscard]] Float analytic_area_eval_factor(
+    const Var<LightGpu> &light, Float3 dir_to_light, Float3 normal) noexcept {
+  namespace sampling = lighting::analytic::sampling;
+  const Float area = analytic_area_shape_area(light);
+  const Float inv_area =
+      select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
+  Float val = kInvPi * inv_area;
+  const Bool limited_spread =
+      (light.area.tan_half_spread < std::numeric_limits<float>::max()) &
+      (light.area.normalize_spread > 0.0f);
+  $if(limited_spread) {
+    val *= sampling::area_spread_attenuation(dir_to_light, normal, light.area);
+  };
+  $if(light.area.cone_half_angle >= 0.0f) {
+    val *= sampling::angular_cone_attenuation(
+        dot(-dir_to_light, normal), light.area.cone_half_angle,
+        light.area.cone_inv_width);
+  };
+  return val;
+}
+
+[[nodiscard]] UInt analytic_light_material_shader_id(const Var<LightGpu> &light) noexcept {
+  return select(kInvalidId, light.packed_shader_id, light.surface_tag != kInvalidId);
+}
+
+[[nodiscard]] Float analytic_spot_eval_factor(
+    const Var<LightGpu> &light,
+    Float3 dir_out,
+    const Float3 *ref_origin) noexcept {
+  namespace sampling = lighting::analytic::sampling;
+  const Float radius = light_gpu_radius(light);
+  const Bool sphere = (light.flags & light_flag_sphere) != 0u;
+  const Bool normalize_power = (light.flags & light_flag_normalize) != 0u;
+  const auto transform = sampling::light_linear_transform(
+      light_gpu_axis_x(light), light_gpu_axis_y(light),
+      light_gpu_axis_z(light), light_gpu_axis_scale(light));
+  const Float3 local_ray = sampling::spot_light_to_local(dir_out, transform);
+  const Float atten = sampling::spot_light_attenuation(local_ray, light.spot);
+  Bool use_atten = true;
+  if (ref_origin != nullptr) {
+    const Float3 center_offset = *ref_origin - light_gpu_position(light);
+    use_atten = !sphere | (radius <= 0.0f) |
+                (dot(center_offset, center_offset) > radius * radius);
+  }
+  return sampling::point_eval_factor(radius, normalize_power) *
+         select(1.0f, atten, use_atten);
+}
+
+[[nodiscard]] Float cylinder_surface_jacobian(
+    const Var<LightGpu> &light, Float2 circle) noexcept {
+  const Float3 tangent =
+      light_gpu_axis_z(light) * (light_gpu_radius(light) * circle.x) -
+      light_gpu_axis_y(light) * (light_gpu_size_v(light) * circle.y);
+  return max(cylinder_light::tau * light_gpu_size_u(light) *
+                 length(cross(light_gpu_axis_x(light), tangent)),
+             1.0e-12f);
+}
+
+struct AnalyticIntersectionCandidate {
+  Bool valid{false};
+  Float t{0.0f};
+  Float3 position{};
+  Float3 normal{};
+  Float conditional_pdf{0.0f};
+  Float evaluation_factor{0.0f};
+  Bool geom_eligible{false};
+  Bool shader_visible{false};
+  Bool opaque_camera{false};
+  Bool use_mis{false};
+};
+
+[[nodiscard]] AnalyticIntersectionCandidate eval_analytic_intersection(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<LightGpu> &light,
+    Float3 ray_o,
+    Float3 ray_d,
+    Float t_min,
+    Float t_max,
+    const SurfaceHistory &history,
+    Bool prev_had_transmission) noexcept {
+  AnalyticIntersectionCandidate c{};
+  const UInt ray_vis = history.traversal_visibility();
+  const auto hs = history.shader_state();
+  const UInt camera_bit = UInt{scene::visibility_bit(scene::RayVisibility::camera)};
+  const Bool camera_path = (ray_vis & camera_bit) != 0u;
+  const Bool use_mis = (light.flags & light_flag_use_mis) != 0u;
+  const Bool bvh_vis = (light.visibility_mask & ray_vis) != 0u;
+  c.geom_eligible = select(use_mis & bvh_vis, (light.visibility_mask & camera_bit) != 0u, camera_path);
+  c.shader_visible = light_shader_visible(light.source_shader_flags, hs.visibility, hs.flag);
+  c.opaque_camera = camera_path & ((light.flags & light_flag_opaque_to_camera) != 0u);
+  c.use_mis = use_mis;
+  $if(c.geom_eligible) {
+    const std::uint32_t tmask = scene->intersectable_light_type_mask;
+    const auto dispatch_non_cylinder = [&]() {
+      if ((tmask & (1u << static_cast<std::uint32_t>(LightType::area))) != 0u) {
+        $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
+          const Bool opaque_back =
+              camera_path &
+              ((light.flags & (light_flag_opaque_to_camera | light_flag_two_sided)) ==
+               light_flag_opaque_to_camera);
+          const auto h = lighting::analytic::intersection::intersect_area(
+              ray_o, ray_d, t_min, t_max,
+              light_gpu_position(light),
+              light_gpu_axis_x(light), light_gpu_size_u(light),
+              light_gpu_axis_y(light), light_gpu_size_v(light),
+              light_gpu_axis_z(light),
+              (light.flags & light_flag_ellipse) != 0u,
+              light.area,
+              (light.flags & light_flag_normalize) != 0u,
+              opaque_back);
+          c.valid = h.valid;
+          c.t = h.distance;
+          c.position = h.position;
+          c.normal = h.normal;
+          c.conditional_pdf = h.conditional_pdf;
+          c.evaluation_factor = h.evaluation_factor;
+        };
+      }
+      if ((tmask & ((1u << static_cast<std::uint32_t>(LightType::point)) |
+                    (1u << static_cast<std::uint32_t>(LightType::spot)))) != 0u) {
+        $if((light.type == static_cast<std::uint32_t>(LightType::point)) |
+            (light.type == static_cast<std::uint32_t>(LightType::spot))) {
+          const Bool sphere = (light.flags & light_flag_sphere) != 0u;
+          const Bool norm_pow = (light.flags & light_flag_normalize) != 0u;
+          lighting::analytic::intersection::PointIntersection h{};
+          h.valid = false;
+          if ((tmask & (1u << static_cast<std::uint32_t>(LightType::spot))) != 0u) {
+            $if(light.type == static_cast<std::uint32_t>(LightType::spot)) {
+              h = lighting::analytic::intersection::intersect_spot(
+                  ray_o, ray_d, t_min, t_max,
+                  light_gpu_position(light), light_gpu_radius(light), sphere,
+                  light_gpu_axis_x(light), light_gpu_axis_y(light),
+                  light_gpu_axis_z(light), light_gpu_axis_scale(light),
+                  light.spot, norm_pow, -ray_d, prev_had_transmission);
+            }
+            $else {
+              if ((tmask & (1u << static_cast<std::uint32_t>(LightType::point))) != 0u) {
+                h = lighting::analytic::intersection::intersect_point(
+                    ray_o, ray_d, t_min, t_max,
+                    light_gpu_position(light), light_gpu_radius(light), sphere,
+                    light_gpu_axis_x(light), light_gpu_axis_y(light),
+                    light_gpu_axis_z(light), light_gpu_axis_scale(light),
+                    norm_pow, -ray_d, prev_had_transmission);
+              }
+            };
+          } else {
+            h = lighting::analytic::intersection::intersect_point(
+                ray_o, ray_d, t_min, t_max,
+                light_gpu_position(light), light_gpu_radius(light), sphere,
+                light_gpu_axis_x(light), light_gpu_axis_y(light),
+                light_gpu_axis_z(light), light_gpu_axis_scale(light),
+                norm_pow, -ray_d, prev_had_transmission);
+          }
+          c.valid = h.valid;
+          c.t = h.distance;
+          c.position = h.position;
+          c.normal = h.normal;
+          c.conditional_pdf = h.conditional_pdf;
+          c.evaluation_factor = h.evaluation_factor;
+        };
+      }
+    };
+    if ((tmask & cylinder_light::bit) != 0u) {
+      $if(light.type == cylinder_light::type) {
+        const auto h = cylinder_light::intersect(light, ray_o, ray_d, t_min, t_max);
+        c.valid = h.valid;
+        c.t = h.distance;
+        c.position = h.position;
+        c.normal = h.normal;
+        c.conditional_pdf = h.conditional_pdf;
+        c.evaluation_factor = h.evaluation_factor;
+      }
+      $else { dispatch_non_cylinder(); };
+    } else {
+      dispatch_non_cylinder();
+    }
+  };
+  return c;
 }
 
 [[nodiscard]] Var<LightDistributionGpu> sample_light_dist(
@@ -248,10 +439,21 @@ BidirLightMeta build_bidir_light_meta(
       (!scene.environment_emission_is_constant ||
        meta.background.x > 0.0f || meta.background.y > 0.0f ||
        meta.background.z > 0.0f || scene.environment_in_light_distribution);
+  meta.has_analytic_lights = scene.light_count > 0u;
+  meta.has_forward_analytic_lights = scene.intersectable_light_count > 0u;
+  meta.has_camera_opaque_analytic_lights =
+      scene.intersectable_light_count > 0u &&
+      scene.any_intersectable_light_camera_visible;
   // Conservative scene bounding sphere for infinite/distant lights.
   float radius = 20.0f;
   luisa::float3 center{0.0f, 0.0f, 0.0f};
-  if (scene.volume_metadata.objects.size() > 0u) {
+  if (scene.volume_metadata.scene_bounds.valid) {
+    const auto &sb = scene.volume_metadata.scene_bounds;
+    const luisa::float3 bmin{sb.minimum.x, sb.minimum.y, sb.minimum.z};
+    const luisa::float3 bmax{sb.maximum.x, sb.maximum.y, sb.maximum.z};
+    center = 0.5f * (bmin + bmax);
+    radius = std::max(0.5f * luisa::length(bmax - bmin) * 1.15f, 1.0f);
+  } else if (scene.volume_metadata.objects.size() > 0u) {
     luisa::float3 bmin{1.0e20f, 1.0e20f, 1.0e20f};
     luisa::float3 bmax{-1.0e20f, -1.0e20f, -1.0e20f};
     bool any = false;
@@ -296,7 +498,9 @@ Var<BidirLightLeSample> bidir_light_sample_le(
     Float2 u_dir) noexcept {
   Var<BidirLightLeSample> out{};
   out.valid = false;
+  out.use_mis = true;
   out.light_dist_idx = kInvalidId;
+  out.shader_id = kInvalidId;
   out.light_obj = kInvalidId;
   out.light_prim = kInvalidId;
   if (scene->light_distribution_count == 0u) {
@@ -359,47 +563,124 @@ Var<BidirLightLeSample> bidir_light_sample_le(
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::analytic_light)) {
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
+        const UInt mat_shader_id = analytic_light_material_shader_id(light);
         const Float3 base_em = emission.factor(
-            light.packed_shader_id, light_gpu_color(light), light_gpu_power(light));
+            mat_shader_id, light_gpu_color(light), light_gpu_power(light));
         out.light_dist_idx = sel.emitter_id;
-        out.shader_id = light.packed_shader_id;
+        out.shader_id = mat_shader_id;
         out.light_obj = light.source_object_index;
         out.light_prim = kAnalyticLightTag | sel.index;
         $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
-          const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
-          const Float3 ay = light_gpu_axis_y(light) * light_gpu_size_v(light);
-          const Float area = max(length(cross(ax, ay)), 1.0e-12f);
-          const Float3 n_emit = -safe_normalize(light_gpu_axis_z(light), make_float3(0.0f, 0.0f, 1.0f));
-          const Float3 p = light_gpu_position(light) + (u_pos.x - 0.5f) * ax + (u_pos.y - 0.5f) * ay;
+          const auto input = area_light_sample_input(light, make_float3(0.0f), u_pos);
+          const Float area = analytic_area_shape_area(light);
+          const Float3 n_emit = -safe_normalize(input.axis_z, make_float3(0.0f, 0.0f, 1.0f));
+          const Float2 disk = core::sampling::sample_uniform_disk(u_pos);
+          const Float2 off = select(
+              u_pos - 0.5f, 0.5f * disk, (light.flags & light_flag_ellipse) != 0u);
+          const Float3 p =
+              input.center + input.axis_u * (input.length_u * off.x) +
+              input.axis_v * (input.length_v * off.y);
+          Float3 s_tan = make_float3(1.0f, 0.0f, 0.0f);
+          Float3 t_tan = make_float3(0.0f, 1.0f, 0.0f);
+          build_onb(n_emit, s_tan, t_tan);
+          const Float3 d_local = sample_cosine_hemisphere(u_dir);
+          const Bool zero_spread = light.area.tan_half_spread == 0.0f;
+          const Float3 dir = select(
+              normalize(s_tan * d_local.x + t_tan * d_local.y + n_emit * d_local.z),
+              n_emit, zero_spread);
+          const Float pdf_dir = select(d_local.z * kInvPi, 1.0f, zero_spread);
+          $if(zero_spread | (d_local.z > 1.0e-6f)) {
+            const Float eval_factor = analytic_area_eval_factor(light, -dir, n_emit);
+            out.origin = p;
+            out.ng = n_emit;
+            out.dir = dir;
+            out.Le = base_em * eval_factor;
+            out.pdf_pos = sel_pdf / max(area, 1.0e-20f);
+            out.pdf_dir = pdf_dir;
+            out.is_delta = zero_spread;
+            out.is_infinite = false;
+            out.two_sided = false;
+            out.use_mis = ((light.flags & light_flag_use_mis) != 0u) & !zero_spread;
+            out.valid = !is_black(out.Le) & (out.pdf_pos > 0.0f) & (out.pdf_dir > 0.0f);
+          };
+        }
+        $elif((light.type == static_cast<std::uint32_t>(LightType::point)) |
+              (light.type == static_cast<std::uint32_t>(LightType::spot))) {
+          const Float radius = light_gpu_radius(light);
+          const Bool sphere = (light.flags & light_flag_sphere) != 0u;
+          const Bool norm_pow = (light.flags & light_flag_normalize) != 0u;
+          const Bool finite_sphere = sphere & (radius > 0.0f);
+          const Bool oriented_disk = !sphere & (radius > 0.0f);
+          const Bool is_spot = light.type == static_cast<std::uint32_t>(LightType::spot);
+          const Bool use_mis = (light.flags & light_flag_use_mis) != 0u;
+          $if(finite_sphere) {
+            const Float3 n_emit = normalize(sample_uniform_sphere(u_pos));
+            const Float3 p = light_gpu_position(light) + n_emit * radius;
+            Float3 s_tan = make_float3(1.0f, 0.0f, 0.0f);
+            Float3 t_tan = make_float3(0.0f, 1.0f, 0.0f);
+            build_onb(n_emit, s_tan, t_tan);
+            const Float3 d_local = sample_cosine_hemisphere(u_dir);
+            $if(d_local.z > 1.0e-6f) {
+              const Float3 dir = normalize(s_tan * d_local.x + t_tan * d_local.y + n_emit * d_local.z);
+              const Float eval_fac = select(
+                  lighting::analytic::sampling::point_eval_factor(radius, norm_pow),
+                  analytic_spot_eval_factor(light, dir, nullptr),
+                  is_spot);
+              const Float area = max(4.0f * kPi * radius * radius, 1.0e-20f);
+              out.origin = p;
+              out.ng = n_emit;
+              out.dir = dir;
+              out.Le = base_em * eval_fac;
+              out.pdf_pos = sel_pdf / area;
+              out.pdf_dir = d_local.z * kInvPi;
+              out.is_delta = false;
+              out.is_infinite = false;
+              out.two_sided = false;
+              out.use_mis = use_mis;
+              out.valid = !is_black(out.Le);
+            };
+          }
+          $elif(!(oriented_disk & use_mis)) {
+            const Float3 dir = normalize(sample_uniform_sphere(u_dir));
+            const Float eval_fac = select(
+                lighting::analytic::sampling::point_eval_factor(radius, norm_pow),
+                analytic_spot_eval_factor(light, dir, nullptr),
+                is_spot);
+            out.origin = light_gpu_position(light);
+            out.dir = dir;
+            out.ng = dir;
+            out.Le = base_em * eval_fac;
+            out.pdf_pos = sel_pdf;
+            out.pdf_dir = kInv4Pi;
+            out.is_delta = true;
+            out.is_infinite = false;
+            out.use_mis = false;
+            out.valid = !is_black(out.Le);
+          };
+        }
+        $elif(light.type == cylinder_light::type) {
+          const Float3 p = cylinder_light::position(light, u_pos);
+          const Float angle = cylinder_light::tau * u_pos.y;
+          const Float2 circle = make_float2(cos(angle), sin(angle));
+          const Float3 n_emit = cylinder_light::frame(light).normal(circle);
+          const Float jac = cylinder_surface_jacobian(light, circle);
           Float3 s_tan = make_float3(1.0f, 0.0f, 0.0f);
           Float3 t_tan = make_float3(0.0f, 1.0f, 0.0f);
           build_onb(n_emit, s_tan, t_tan);
           const Float3 d_local = sample_cosine_hemisphere(u_dir);
           $if(d_local.z > 1.0e-6f) {
-            const Float norm_factor = kInvPi * select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
             out.origin = p;
             out.ng = n_emit;
             out.dir = normalize(s_tan * d_local.x + t_tan * d_local.y + n_emit * d_local.z);
-            out.Le = base_em * norm_factor;
-            out.pdf_pos = sel_pdf / area;
+            out.Le = base_em * kInvPi;
+            out.pdf_pos = sel_pdf / max(jac, 1.0e-20f);
             out.pdf_dir = d_local.z * kInvPi;
             out.is_delta = false;
             out.is_infinite = false;
             out.two_sided = false;
+            out.use_mis = (light.flags & light_flag_use_mis) != 0u;
             out.valid = !is_black(out.Le);
           };
-        }
-        $elif(light.type == static_cast<std::uint32_t>(LightType::point)) {
-          const Float3 dir = normalize(sample_uniform_sphere(u_dir));
-          out.origin = light_gpu_position(light);
-          out.dir = dir;
-          out.ng = dir;
-          out.Le = base_em * kInv4Pi;
-          out.pdf_pos = sel_pdf;
-          out.pdf_dir = kInv4Pi;
-          out.is_delta = true;
-          out.is_infinite = false;
-          out.valid = !is_black(out.Le);
         }
         $elif(light.type == static_cast<std::uint32_t>(LightType::distant)) {
           const auto cone = distant_cone_params(light);
@@ -420,6 +701,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
           out.pdf_dir = sel_pdf * cond_pdf;
           out.is_delta = !cone.use_mis;
           out.is_infinite = true;
+          out.use_mis = cone.use_mis;
           out.valid = !is_black(out.Le) & (out.pdf_dir > 0.0f);
         };
       }
@@ -473,8 +755,10 @@ Var<BidirLightLeSample> bidir_light_sample_le(
   // An emitted ray starts at its light sample. The lookup direction is
   // toward the emitter, opposite to the propagation direction.
   emission.resolve(out, [&] {
-    return emission.evaluate(out.light_obj, out.light_prim, out.origin, -out.dir,
-                             select(0.0f, ray_maximum, out.is_infinite));
+    return emission.evaluate(
+        out.light_obj, out.light_prim,
+        select(out.origin + out.dir, out.origin, out.is_infinite),
+        -out.dir, select(1.0f, ray_maximum, out.is_infinite));
   });
   return out;
 }
@@ -489,7 +773,9 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     Float &unif_pdf_solid) noexcept {
   Var<BidirLightLiSample> out{};
   out.valid = false;
+  out.use_mis = true;
   out.light_dist_idx = kInvalidId;
+  out.shader_id = kInvalidId;
   out.light_obj = kInvalidId;
   out.light_prim = kInvalidId;
   out.shadow_inst = kInvalidId;
@@ -559,58 +845,133 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::analytic_light)) {
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
+        const UInt mat_shader_id = analytic_light_material_shader_id(light);
         const Float3 base_em = emission.factor(
-            light.packed_shader_id, light_gpu_color(light), light_gpu_power(light));
+            mat_shader_id, light_gpu_color(light), light_gpu_power(light));
         out.light_dist_idx = sel.emitter_id;
-        out.shader_id = light.packed_shader_id;
+        out.shader_id = mat_shader_id;
         out.light_obj = light.source_object_index;
         out.light_prim = kAnalyticLightTag | sel.index;
+        const Float unif_sel = std::max(meta.light_selection_pdf, 0.0f);
         $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
-          const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
-          const Float3 ay = light_gpu_axis_y(light) * light_gpu_size_v(light);
-          const Float area = max(length(cross(ax, ay)), 1.0e-12f);
-          const Float3 ng = -safe_normalize(light_gpu_axis_z(light), make_float3(0.0f, 0.0f, 1.0f));
-          const Float3 lp = light_gpu_position(light) + (u_2d.x - 0.5f) * ax + (u_2d.y - 0.5f) * ay;
-          const Float3 to_l = lp - ref_p;
-          const Float d2 = dot(to_l, to_l);
-          $if(d2 > 1.0e-12f) {
-            const Float dist = sqrt(d2);
-            const Float3 wi = to_l / dist;
-            const Float cos_l = dot(ng, -wi);
-            $if(cos_l > 1.0e-6f) {
-              const Float norm_factor = kInvPi * select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
-              const Float pdf_pos = sel_pdf / area;
+          const AreaLightSampling sampler;
+          const auto fs = sampler.from_position(area_light_sample_input(light, ref_p, u_2d));
+          $if(fs.valid & (fs.conditional_pdf > 0.0f)) {
+            const Float cos_l = max(dot(fs.normal, -fs.direction), 1.0e-6f);
+            const Float d2 = fs.distance * fs.distance;
+            const Float shape_area = analytic_area_shape_area(light);
+            const Bool zero_spread = light.area.tan_half_spread == 0.0f;
+            const Bool use_mis = ((light.flags & light_flag_use_mis) != 0u) & !zero_spread;
+            out.wi = fs.direction;
+            out.light_p = fs.position;
+            out.light_ng = fs.normal;
+            out.Le = base_em * fs.evaluation_factor;
+            out.dist = fs.distance;
+            out.pdf_solid = sel_pdf * fs.conditional_pdf;
+            out.pdf_pos = select(
+                shift::area_pdf(out.pdf_solid, cos_l, d2),
+                sel_pdf / shape_area,
+                zero_spread);
+            out.pdf_dir = select(cos_l * kInvPi, 1.0f, zero_spread);
+            unif_pdf_solid = select(
+                shift::solid_angle_pdf(unif_sel / shape_area, cos_l, d2),
+                unif_sel * fs.conditional_pdf,
+                zero_spread);
+            out.is_delta = zero_spread;
+            out.is_infinite = false;
+            out.use_mis = use_mis;
+            out.valid = !is_black(out.Le) & (out.pdf_solid > 0.0f);
+          };
+        }
+        $elif((light.type == static_cast<std::uint32_t>(LightType::point)) |
+              (light.type == static_cast<std::uint32_t>(LightType::spot))) {
+          const Float radius = light_gpu_radius(light);
+          const Bool sphere = (light.flags & light_flag_sphere) != 0u;
+          const Bool norm_pow = (light.flags & light_flag_normalize) != 0u;
+          const Bool is_spot = light.type == static_cast<std::uint32_t>(LightType::spot);
+          $if(radius <= 0.0f) {
+            const Float3 to_l = light_gpu_position(light) - ref_p;
+            const Float d2 = dot(to_l, to_l);
+            $if(d2 > 1.0e-12f) {
+              const Float dist = sqrt(d2);
+              const Float3 wi = to_l / dist;
+              const Float eval_fac = select(
+                  lighting::analytic::sampling::point_eval_factor(0.0f, norm_pow),
+                  analytic_spot_eval_factor(light, -wi, &ref_p),
+                  is_spot);
               out.wi = wi;
-              out.light_p = lp;
-              out.light_ng = ng;
-              out.Le = base_em * norm_factor;
+              out.light_p = light_gpu_position(light);
+              out.light_ng = -wi;
+              out.Le = base_em * (eval_fac / d2);
               out.dist = dist;
-              out.pdf_solid = shift::solid_angle_pdf(pdf_pos, cos_l, d2);
-              out.pdf_pos = pdf_pos;
+              out.pdf_solid = sel_pdf;
+              out.pdf_pos = sel_pdf;
+              out.pdf_dir = kInv4Pi;
+              unif_pdf_solid = unif_sel;
+              out.is_delta = true;
+              out.is_infinite = false;
+              out.use_mis = false;
+              out.valid = !is_black(out.Le);
+            };
+          }
+          $else {
+            const Float3 fallback_n = safe_normalize(
+                ref_p - light_gpu_position(light), make_float3(0.0f, 0.0f, 1.0f));
+            lighting::analytic::sampling::FiniteLightSample fs{};
+            fs.valid = false;
+            $if(is_spot) {
+              fs = lighting::analytic::sampling::sample_spot_light(
+                  ref_p, fallback_n, Bool{true}, light_gpu_position(light),
+                  radius, sphere, light_gpu_axis_x(light), light_gpu_axis_y(light),
+                  light_gpu_axis_z(light), light_gpu_axis_scale(light),
+                  light.spot, u_2d, norm_pow);
+            }
+            $else {
+              fs = lighting::analytic::sampling::sample_point_light(
+                  ref_p, fallback_n, Bool{true}, light_gpu_position(light),
+                  radius, sphere, light_gpu_axis_x(light), light_gpu_axis_y(light),
+                  light_gpu_axis_z(light), light_gpu_axis_scale(light),
+                  u_2d, norm_pow);
+            };
+            $if(fs.valid & (fs.conditional_pdf > 0.0f)) {
+              const Float cos_l = max(dot(fs.normal, -fs.direction), 1.0e-6f);
+              const Float d2 = fs.distance * fs.distance;
+              const Float shape_area = max(
+                  select(kPi * radius * radius, 4.0f * kPi * radius * radius, sphere),
+                  1.0e-20f);
+              out.wi = fs.direction;
+              out.light_p = fs.position;
+              out.light_ng = fs.normal;
+              out.Le = base_em * fs.evaluation_factor;
+              out.dist = fs.distance;
+              out.pdf_solid = sel_pdf * fs.conditional_pdf;
+              out.pdf_pos = shift::area_pdf(out.pdf_solid, cos_l, d2);
               out.pdf_dir = cos_l * kInvPi;
-              unif_pdf_solid = shift::solid_angle_pdf((meta.light_selection_pdf / area), cos_l, d2);
+              unif_pdf_solid = shift::solid_angle_pdf(unif_sel / shape_area, cos_l, d2);
               out.is_delta = false;
               out.is_infinite = false;
+              out.use_mis = (light.flags & light_flag_use_mis) != 0u;
               out.valid = !is_black(out.Le);
             };
           };
         }
-        $elif(light.type == static_cast<std::uint32_t>(LightType::point)) {
-          const Float3 to_l = light_gpu_position(light) - ref_p;
-          const Float d2 = dot(to_l, to_l);
-          $if(d2 > 1.0e-12f) {
-            const Float dist = sqrt(d2);
-            out.wi = to_l / dist;
-            out.light_p = light_gpu_position(light);
-            out.light_ng = -out.wi;
-            out.Le = base_em * (kInv4Pi / d2);
-            out.dist = dist;
-            out.pdf_solid = sel_pdf;
-            out.pdf_pos = sel_pdf;
-            out.pdf_dir = kInv4Pi;
-            unif_pdf_solid = sel_pdf;
-            out.is_delta = true;
+        $elif(light.type == cylinder_light::type) {
+          const auto fs = cylinder_light::sample(light, ref_p, u_2d);
+          $if(fs.valid & (fs.conditional_pdf > 0.0f)) {
+            const Float cos_l = max(dot(fs.normal, -fs.direction), 1.0e-6f);
+            const Float d2 = fs.distance * fs.distance;
+            out.wi = fs.direction;
+            out.light_p = fs.position;
+            out.light_ng = fs.normal;
+            out.Le = base_em * fs.evaluation_factor;
+            out.dist = fs.distance;
+            out.pdf_solid = sel_pdf * fs.conditional_pdf;
+            out.pdf_pos = shift::area_pdf(out.pdf_solid, cos_l, d2);
+            out.pdf_dir = cos_l * kInvPi;
+            unif_pdf_solid = unif_sel * fs.conditional_pdf;
+            out.is_delta = false;
             out.is_infinite = false;
+            out.use_mis = (light.flags & light_flag_use_mis) != 0u;
             out.valid = !is_black(out.Le);
           };
         }
@@ -632,6 +993,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
           unif_pdf_solid = std::max(meta.light_selection_pdf, 0.0f) * cond_pdf;
           out.is_delta = !cone.use_mis;
           out.is_infinite = true;
+          out.use_mis = cone.use_mis;
           out.valid = !is_black(out.Le) & (out.pdf_solid > 0.0f);
         };
       }
@@ -769,23 +1131,91 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
     if (scene->light_count > 0u) {
       const UInt lidx = min(v_light.prim_id & 0x7fffffffu, scene->light_count - 1u);
       const auto light = scene->light_buffer->read(lidx);
+      const Float unif_sel = std::max(meta.light_selection_pdf, 0.0f);
       $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
-        const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
-        const Float3 ay = light_gpu_axis_y(light) * light_gpu_size_v(light);
-        const Float area = max(length(cross(ax, ay)), 1.0e-12f);
-        out.pdf_pos = std::max(meta.light_selection_pdf, 0.0f) / area;
-        out.pdf_dir = max(0.0f, dot(v_light.ng, dir_out)) * kInvPi;
+        const Float shape_area = analytic_area_shape_area(light);
+        if (ref_p != nullptr) {
+          const Float3 delta = v_light.p - *ref_p;
+          const Float d2 = max(dot(delta, delta), 1.0e-12f);
+          const Float dist = sqrt(d2);
+          const Float3 wi = delta / dist;
+          const AreaLightSampling sampler;
+          const auto ev = sampler.from_intersection(
+              area_light_sample_input(light, *ref_p, make_float2(0.0f)), wi, dist);
+          const Float cos_l = max(dot(v_light.ng, dir_out), 1.0e-6f);
+          out.pdf_pos = select(
+              0.0f, shift::area_pdf(unif_sel * ev.conditional_pdf, cos_l, d2),
+              ev.valid & (ev.conditional_pdf > 0.0f));
+          out.pdf_dir = select(
+              max(0.0f, dot(v_light.ng, dir_out)) * kInvPi, 1.0f,
+              light.area.tan_half_spread == 0.0f);
+        } else {
+          out.pdf_pos = unif_sel / shape_area;
+          out.pdf_dir = select(
+              max(0.0f, dot(v_light.ng, dir_out)) * kInvPi, 1.0f,
+              light.area.tan_half_spread == 0.0f);
+        }
       }
-      $elif(light.type == static_cast<std::uint32_t>(LightType::point)) {
-        out.pdf_pos = std::max(meta.light_selection_pdf, 0.0f);
-        out.pdf_dir = kInv4Pi;
+      $elif((light.type == static_cast<std::uint32_t>(LightType::point)) |
+            (light.type == static_cast<std::uint32_t>(LightType::spot))) {
+        const Float radius = light_gpu_radius(light);
+        const Bool sphere = (light.flags & light_flag_sphere) != 0u;
+        const Bool is_spot = light.type == static_cast<std::uint32_t>(LightType::spot);
+        $if(radius <= 0.0f) {
+          out.pdf_pos = unif_sel;
+          out.pdf_dir = kInv4Pi;
+        }
+        $else {
+          if (ref_p != nullptr) {
+            namespace sampling = lighting::analytic::sampling;
+            const Float3 delta = v_light.p - *ref_p;
+            const Float d2 = max(dot(delta, delta), 1.0e-12f);
+            const Float cos_l = max(dot(v_light.ng, dir_out), 1.0e-6f);
+            Float cond_pdf = 0.0f;
+            $if(sphere) {
+              const Float3 center_offset = *ref_p - light_gpu_position(light);
+              const Float center_d2 = dot(center_offset, center_offset);
+              const Float r2 = radius * radius;
+              const Float sphere_cap = core::sampling::sin_squared_to_one_minus_cosine(
+                  r2 / max(center_d2, 1.0e-30f));
+              const Float spot_cap = 1.0f - light.spot.cos_half_larger_spread;
+              const Float out_cap = select(sphere_cap, min(sphere_cap, spot_cap), is_spot);
+              cond_pdf = sampling::sphere_light_pdf(
+                  center_d2, r2, dir_out, -dir_out, Bool{true}, out_cap);
+            }
+            $else {
+              const Float3 light_n = sampling::safe_normalize(
+                  *ref_p - light_gpu_position(light), dir_out);
+              const Float lc = dot(light_n, dir_out);
+              cond_pdf = sampling::point_disk_pdf(d2, lc, radius);
+            };
+            out.pdf_pos = shift::area_pdf(unif_sel * cond_pdf, cos_l, d2);
+            out.pdf_dir = cos_l * kInvPi;
+          } else {
+            out.pdf_pos = select(
+                0.0f, unif_sel / max(4.0f * kPi * radius * radius, 1.0e-20f), sphere);
+            out.pdf_dir = select(
+                0.0f, max(0.0f, dot(v_light.ng, dir_out)) * kInvPi, sphere);
+          }
+        };
+      }
+      $elif(light.type == cylinder_light::type) {
+        const Float3 local = cylinder_light::frame(light).map(
+            v_light.p - light_gpu_position(light));
+        const Float2 yz = local.yz();
+        const Float yz_len = length(yz);
+        const Float2 circle = select(
+            make_float2(1.0f, 0.0f), yz / max(yz_len, 1.0e-20f), yz_len > 1.0e-20f);
+        const Float jac = cylinder_surface_jacobian(light, circle);
+        out.pdf_pos = unif_sel / jac;
+        out.pdf_dir = max(0.0f, dot(v_light.ng, dir_out)) * kInvPi;
       }
       $elif(light.type == static_cast<std::uint32_t>(LightType::distant)) {
         const auto cone = distant_cone_params(light);
         const Float3 ray_d = -safe_normalize(dir_out, -cone.axis_z);
         const Bool ok = distant_ray_in_cone(cone, ray_d);
         out.pdf_pos = 1.0f / meta.world_area;
-        out.pdf_dir = select(0.0f, std::max(meta.light_selection_pdf, 0.0f) * cone.cond_pdf, ok);
+        out.pdf_dir = select(0.0f, unif_sel * cone.cond_pdf, ok);
       };
     }
   }
@@ -891,7 +1321,8 @@ Float3 bidir_eval_finite_vertex_emission(
     UInt shader_id,
     Float3 ng,
     Float3 dir_out,
-    Bool two_sided) noexcept {
+    Bool two_sided,
+    const Float3 *ref_origin) noexcept {
   Float3 Le = make_float3(0.0f);
   const Bool is_analytic = (prim_id != kInvalidId) & ((prim_id & kAnalyticLightTag) != 0u);
   $if(is_analytic) {
@@ -899,18 +1330,30 @@ Float3 bidir_eval_finite_vertex_emission(
       const UInt lidx = min(prim_id & 0x7fffffffu, scene->light_count - 1u);
       const auto light = scene->light_buffer->read(lidx);
       const Float3 base_em = bidir_eval_light_emission(
-          *scene, light.packed_shader_id, light_gpu_color(light), light_gpu_power(light));
+          *scene, analytic_light_material_shader_id(light),
+          light_gpu_color(light), light_gpu_power(light));
       $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
         $if(dot(ng, dir_out) > 0.0f) {
-          const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
-          const Float3 ay = light_gpu_axis_y(light) * light_gpu_size_v(light);
-          const Float area = max(length(cross(ax, ay)), 1.0e-12f);
-          const Float norm_factor = kInvPi * select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
-          Le = base_em * norm_factor;
+          Le = base_em * analytic_area_eval_factor(light, -dir_out, ng);
         };
       }
-      $elif(light.type == static_cast<std::uint32_t>(LightType::point)) {
-        Le = base_em * kInv4Pi;
+      $elif((light.type == static_cast<std::uint32_t>(LightType::point)) |
+            (light.type == static_cast<std::uint32_t>(LightType::spot))) {
+        const Float radius = light_gpu_radius(light);
+        const Bool norm_pow = (light.flags & light_flag_normalize) != 0u;
+        const Bool is_spot = light.type == static_cast<std::uint32_t>(LightType::spot);
+        $if((radius <= 0.0f) | (dot(ng, dir_out) > 0.0f)) {
+          const Float eval_fac = select(
+              lighting::analytic::sampling::point_eval_factor(radius, norm_pow),
+              analytic_spot_eval_factor(light, dir_out, ref_origin),
+              is_spot);
+          Le = base_em * eval_fac;
+        };
+      }
+      $elif(light.type == cylinder_light::type) {
+        $if(dot(ng, dir_out) > 0.0f) {
+          Le = base_em * kInvPi;
+        };
       }
       $elif(light.type == static_cast<std::uint32_t>(LightType::distant)) {
         const auto cone = distant_cone_params(light);
@@ -947,9 +1390,75 @@ Float3 bidir_eval_vertex_emission(
   }
   $else {
     Le = bidir_eval_finite_vertex_emission(
-        scene, meta, prim_id, shader_id, ng, dir_out, two_sided);
+        scene, meta, prim_id, shader_id, ng, dir_out, two_sided, &ref_origin);
+    if (meta.needs_light_graph && scene->light_count > 0u) {
+      $if(is_analytic & !is_black(Le)) {
+        const UInt lidx = min(prim_id & 0x7fffffffu, scene->light_count - 1u);
+        const auto light = scene->light_buffer->read(lidx);
+        const UInt mat_shader_id = analytic_light_material_shader_id(light);
+        Float3 dummy = make_float3(1.0f);
+        $if((mat_shader_id != kInvalidId) &
+            !lookup_constant_emission(*scene, mat_shader_id, dummy)) {
+          const SampleEmission emission{scene, meta, params};
+          const Float dist = select(
+              max(length(ref_origin - light_gpu_position(light)), 1.0e-4f),
+              ray_maximum, is_infinite);
+          Le *= emission.evaluate(
+              light.source_object_index, prim_id, ref_origin, -dir_out, dist);
+        };
+      };
+    }
   };
   return Le;
+}
+
+Float bidir_analytic_light_canonical_area_pdf(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    UInt light_idx,
+    Float3,
+    Float3 hit_p,
+    Float3) noexcept {
+  Float pdf_area = 0.0f;
+  if (scene->light_count == 0u || scene->light_distribution_count == 0u) {
+    return pdf_area;
+  }
+  const UInt lidx = min(light_idx, scene->light_count - 1u);
+  const auto light = scene->light_buffer->read(lidx);
+  const Float unif_sel = std::max(meta.light_selection_pdf, 0.0f);
+  $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
+    pdf_area = unif_sel / analytic_area_shape_area(light);
+  }
+  $elif((light.type == static_cast<std::uint32_t>(LightType::point)) |
+        (light.type == static_cast<std::uint32_t>(LightType::spot))) {
+    const Float r = light_gpu_radius(light);
+    const Bool sphere = (light.flags & light_flag_sphere) != 0u;
+    const Float area = select(
+        1.0f, select(kPi * r * r, 4.0f * kPi * r * r, sphere), r > 0.0f);
+    pdf_area = unif_sel / max(area, 1.0e-20f);
+  }
+  $elif(light.type == cylinder_light::type) {
+    const Float3 local = cylinder_light::frame(light).map(
+        hit_p - light_gpu_position(light));
+    const Float2 yz = local.yz();
+    const Float yz_len = length(yz);
+    const Float2 circle = select(
+        make_float2(1.0f, 0.0f), yz / max(yz_len, 1.0e-20f), yz_len > 1.0e-20f);
+    pdf_area = unif_sel / cylinder_surface_jacobian(light, circle);
+  };
+  return pdf_area;
+}
+
+Bool bidir_analytic_light_is_constant_emission(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    UInt light_idx) noexcept {
+  if (!meta.needs_light_graph || scene->light_count == 0u) {
+    return Bool{true};
+  }
+  const UInt lidx = min(light_idx, scene->light_count - 1u);
+  const auto light = scene->light_buffer->read(lidx);
+  return (light.flags & light_flag_constant_emission) != 0u;
 }
 
 Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
@@ -958,68 +1467,241 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
     const Var<RenderKernelParameters> &params,
     Float3 ray_o,
     Float3 ray_d,
-    Float max_t) noexcept {
+    Float max_t,
+    const SurfaceHistory &history,
+    Bool prev_had_transmission) noexcept {
   Var<BidirAnalyticAreaHit> out{};
   out.light_idx = kInvalidId;
   out.shader_id = kInvalidId;
   out.t = max_t;
+  out.use_mis = true;
   out.valid = false;
-  if (scene->light_count == 0u) {
+  if (scene->intersectable_light_count == 0u ||
+      !scene->intersectable_light_bounds ||
+      !scene->intersectable_light_indices) {
     return out;
   }
 
   Float best_t = max_t;
-  UInt i = 0u;
-  $while(i < scene->light_count) {
-    const auto light = scene->light_buffer->read(i);
-    $if((light.type == static_cast<std::uint32_t>(LightType::area)) &
-        ((light.flags & light_flag_forward_intersectable) != 0u)) {
-      const Float3 ng = -safe_normalize(light_gpu_axis_z(light), make_float3(0.0f, 0.0f, 1.0f));
-      const Float denom = dot(ng, ray_d);
-      $if(denom < -1.0e-6f) {
-        const Float3 light_pos = light_gpu_position(light);
-        const Float t = dot(light_pos - ray_o, ng) / denom;
-        $if((t > 1.0e-4f) & (t < best_t)) {
-          const Float3 hp = ray_o + ray_d * t;
-          const Float3 rel = hp - light_pos;
-          const Float3 axis_x = light_gpu_axis_x(light);
-          const Float3 axis_y = light_gpu_axis_y(light);
-          const Float size_u = light_gpu_size_u(light);
-          const Float size_v = light_gpu_size_v(light);
-          const Float u = dot(rel, axis_x) / max(size_u, 1.0e-6f);
-          const Float v = dot(rel, axis_y) / max(size_v, 1.0e-6f);
-          $if((abs(u) <= 0.5f) & (abs(v) <= 0.5f)) {
-            const Float3 ax = axis_x * size_u;
-            const Float3 ay = axis_y * size_v;
-            const Float area = max(length(cross(ax, ay)), 1.0e-12f);
-            const Float norm_factor =
-                kInvPi * select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
-            SampleEmission emission{scene, meta, params};
-            Float3 Le = emission.factor(light.packed_shader_id, light_gpu_color(light),
-                                        light_gpu_power(light)) * norm_factor;
-            if (meta.needs_light_graph) {
-              $if(emission.deferred) {
-                Le *= emission.evaluate(light.source_object_index, i, ray_o, ray_d, t);
-              };
-            }
-            $if(!is_black(Le)) {
-              best_t = t;
-              out.hit_p = hp;
-              out.ng = ng;
-              out.Le = Le;
-              out.t = t;
-              out.pdf_pos = std::max(meta.light_selection_pdf, 0.0f) / area;
-              out.light_idx = i;
-              out.shader_id = light.packed_shader_id;
-              out.valid = true;
+  Float best_cond_pdf = 0.0f;
+  Float best_eval_factor = 0.0f;
+  Bool best_terminates = false;
+  Bool best_use_mis = true;
+  Bool best_eval_ok = false;
+  Bool found = false;
+
+  const Float inv_dir_len_sq = 1.0f / max(dot(ray_d, ray_d), 1.0e-30f);
+  UInt ci = 0u;
+  $while(ci < scene->intersectable_light_count) {
+    const Float4 bound = scene->intersectable_light_bounds->read(ci);
+    const Float3 oc = bound.xyz() - ray_o;
+    const Float t_proj = dot(oc, ray_d) * inv_dir_len_sq;
+    const Float t_clamped = min(max(t_proj, 1.0e-4f), best_t);
+    const Float3 diff = oc - ray_d * t_clamped;
+    $if(dot(diff, diff) <= bound.w) {
+      const UInt light_idx = scene->intersectable_light_indices->read(ci);
+      const auto light = scene->light_buffer->read(light_idx);
+      const auto cand = eval_analytic_intersection(
+          scene, light, ray_o, ray_d, 1.0e-4f, best_t,
+          history, prev_had_transmission);
+      const Bool take_emit = (cand.evaluation_factor > 0.0f) & cand.shader_visible;
+      $if(cand.valid & (cand.opaque_camera | take_emit)) {
+        best_t = cand.t;
+        best_cond_pdf = cand.conditional_pdf;
+        best_eval_factor = cand.evaluation_factor;
+        best_terminates = cand.opaque_camera;
+        best_use_mis = cand.use_mis;
+        best_eval_ok = take_emit;
+        out.hit_p = cand.position;
+        out.ng = cand.normal;
+        out.t = cand.t;
+        out.light_idx = light_idx;
+        out.shader_id = analytic_light_material_shader_id(light);
+        found = true;
+      };
+    };
+    ci += 1u;
+  };
+
+  $if(found) {
+    Float3 Le = make_float3(0.0f);
+    $if(best_eval_ok) {
+      const auto light = scene->light_buffer->read(out.light_idx);
+      SampleEmission emission{scene, meta, params};
+      Le = emission.factor(analytic_light_material_shader_id(light), light_gpu_color(light),
+                           light_gpu_power(light)) * best_eval_factor;
+      if (meta.needs_light_graph) {
+        $if(emission.deferred) {
+          Le *= emission.evaluate(
+              light.source_object_index, kAnalyticLightTag | out.light_idx,
+              ray_o, ray_d, best_t);
+        };
+      }
+    };
+    const Bool non_black = !is_black(Le);
+    $if(best_terminates | non_black) {
+      const Float unif_sel = std::max(meta.light_selection_pdf, 0.0f);
+      const Float cos_l = max(abs(dot(out.ng, -ray_d)), 1.0e-6f);
+      out.Le = Le;
+      out.pdf_solid = unif_sel * best_cond_pdf;
+      out.pdf_pos = shift::area_pdf(out.pdf_solid, cos_l, out.t * out.t);
+      out.terminates_ray = best_terminates;
+      out.use_mis = best_use_mis;
+      out.valid = true;
+    };
+  };
+  return out;
+}
+
+Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ray_o,
+    Float3 ray_d,
+    Float max_t,
+    const SurfaceHistory &history,
+    Bool prev_had_transmission) noexcept {
+  Var<BidirForwardAnalyticAccum> out{};
+  out.radiance = make_float3(0.0f);
+  out.opaque_t = max_t;
+  out.terminated = false;
+  if (!meta.has_forward_analytic_lights ||
+      scene->intersectable_light_count == 0u ||
+      !scene->intersectable_light_bounds ||
+      !scene->intersectable_light_indices) {
+    return out;
+  }
+
+  const UInt ray_vis = history.traversal_visibility();
+  const UInt camera_bit = UInt{scene::visibility_bit(scene::RayVisibility::camera)};
+  const Bool camera_path = (ray_vis & camera_bit) != 0u;
+  const Float inv_dir_len_sq = 1.0f / max(dot(ray_d, ray_d), 1.0e-30f);
+
+  UInt opaque_ci = kInvalidId;
+  UInt opaque_light_idx = kInvalidId;
+  Float opaque_eval_factor = 0.0f;
+  Bool opaque_shader_vis = false;
+  if (meta.has_camera_opaque_analytic_lights) {
+    $if(camera_path) {
+      UInt ci = 0u;
+      $while(ci < scene->intersectable_light_count) {
+        const Float4 bound = scene->intersectable_light_bounds->read(ci);
+        const Float3 oc = bound.xyz() - ray_o;
+        const Float t_proj = dot(oc, ray_d) * inv_dir_len_sq;
+        const Float t_clamped = min(max(t_proj, 1.0e-4f), out.opaque_t);
+        const Float3 diff = oc - ray_d * t_clamped;
+        $if(dot(diff, diff) <= bound.w) {
+          const UInt light_idx = scene->intersectable_light_indices->read(ci);
+          const auto light = scene->light_buffer->read(light_idx);
+          $if((light.flags & light_flag_opaque_to_camera) != 0u) {
+            const auto cand = eval_analytic_intersection(
+                scene, light, ray_o, ray_d, 1.0e-4f, out.opaque_t,
+                history, prev_had_transmission);
+            $if(cand.valid & (cand.t < out.opaque_t)) {
+              out.opaque_t = cand.t;
+              out.terminated = true;
+              opaque_ci = ci;
+              opaque_light_idx = light_idx;
+              opaque_eval_factor = cand.evaluation_factor;
+              opaque_shader_vis = cand.shader_visible;
             };
           };
         };
+        ci += 1u;
       };
     };
-    i += 1u;
+  }
+
+  const auto accum_hit = [&](UInt light_idx, const Var<LightGpu> &light,
+                             Float hit_t, Float eval_factor) {
+    SampleEmission emission{scene, meta, params};
+    Float3 Le = emission.factor(analytic_light_material_shader_id(light),
+                                light_gpu_color(light),
+                                light_gpu_power(light)) * eval_factor;
+    if (meta.needs_light_graph) {
+      $if(emission.deferred) {
+        Le *= emission.evaluate(
+            light.source_object_index, kAnalyticLightTag | light_idx,
+            ray_o, ray_d, hit_t);
+      };
+    }
+    $if(!is_black(Le)) {
+      out.radiance += Le;
+    };
+  };
+
+  UInt ci = 0u;
+  $while(ci < scene->intersectable_light_count) {
+    const Float4 bound = scene->intersectable_light_bounds->read(ci);
+    const Float3 oc = bound.xyz() - ray_o;
+    const Float t_proj = dot(oc, ray_d) * inv_dir_len_sq;
+    const Float t_clamped = min(max(t_proj, 1.0e-4f), out.opaque_t);
+    const Float3 diff = oc - ray_d * t_clamped;
+    $if(dot(diff, diff) <= bound.w) {
+      const UInt light_idx = scene->intersectable_light_indices->read(ci);
+      const auto light = scene->light_buffer->read(light_idx);
+      const Bool is_opaque = camera_path & ((light.flags & light_flag_opaque_to_camera) != 0u);
+      $if(!is_opaque) {
+        const auto cand = eval_analytic_intersection(
+            scene, light, ray_o, ray_d, 1.0e-4f, out.opaque_t,
+            history, prev_had_transmission);
+        $if(cand.valid & (cand.evaluation_factor > 0.0f) & cand.shader_visible) {
+          accum_hit(light_idx, light, cand.t, cand.evaluation_factor);
+        };
+      };
+    };
+    ci += 1u;
+  };
+
+  $if(out.terminated & (opaque_eval_factor > 0.0f) & opaque_shader_vis) {
+    const auto light = scene->light_buffer->read(opaque_light_idx);
+    accum_hit(opaque_light_idx, light, out.opaque_t, opaque_eval_factor);
   };
   return out;
+}
+
+Bool bidir_analytic_light_occludes_camera(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    Float3 ray_o,
+    Float3 ray_d,
+    Float max_t,
+    const SurfaceHistory &history) noexcept {
+  Bool blocked = false;
+  if (!meta.has_camera_opaque_analytic_lights ||
+      scene->intersectable_light_count == 0u ||
+      !scene->intersectable_light_bounds ||
+      !scene->intersectable_light_indices) {
+    return blocked;
+  }
+  const UInt ray_vis = history.traversal_visibility();
+  const UInt camera_bit = UInt{scene::visibility_bit(scene::RayVisibility::camera)};
+  $if((ray_vis & camera_bit) != 0u) {
+    const Float inv_dir_len_sq = 1.0f / max(dot(ray_d, ray_d), 1.0e-30f);
+    UInt ci = 0u;
+    $while(ci < scene->intersectable_light_count) {
+      const Float4 bound = scene->intersectable_light_bounds->read(ci);
+      const Float3 oc = bound.xyz() - ray_o;
+      const Float t_proj = dot(oc, ray_d) * inv_dir_len_sq;
+      const Float t_clamped = min(max(t_proj, 1.0e-4f), max_t);
+      const Float3 diff = oc - ray_d * t_clamped;
+      $if(dot(diff, diff) <= bound.w) {
+        const UInt light_idx = scene->intersectable_light_indices->read(ci);
+        const auto light = scene->light_buffer->read(light_idx);
+        $if((light.flags & light_flag_opaque_to_camera) != 0u) {
+          const auto cand = eval_analytic_intersection(
+              scene, light, ray_o, ray_d, 1.0e-4f, max_t, history, Bool{false});
+          $if(cand.valid) {
+            blocked = true;
+            $break;
+          };
+        };
+      };
+      ci += 1u;
+    };
+  };
+  return blocked;
 }
 
 Var<BidirDistantLightHit> bidir_intersect_distant_light(
@@ -1051,9 +1733,10 @@ Var<BidirDistantLightHit> bidir_intersect_distant_light(
           ((light.flags & light_flag_use_mis) != 0u)) {
         const auto cone = distant_cone_params(light);
         $if(cone.use_mis & distant_ray_in_cone(cone, n_dir)) {
+          const UInt mat_shader_id = analytic_light_material_shader_id(light);
           SampleEmission emission{scene, meta, params};
           Float3 Le = emission.factor(
-              light.packed_shader_id, light_gpu_color(light),
+              mat_shader_id, light_gpu_color(light),
               light_gpu_power(light)) * cone.eval_factor;
           if (meta.needs_light_graph) {
             $if(emission.deferred) {
@@ -1066,7 +1749,7 @@ Var<BidirDistantLightHit> bidir_intersect_distant_light(
             out.Le += Le;
             out.pdf_dir += std::max(meta.light_selection_pdf, 0.0f) * cone.cond_pdf;
             out.light_idx = i;
-            out.shader_id = light.packed_shader_id;
+            out.shader_id = mat_shader_id;
             out.valid = true;
           };
         };

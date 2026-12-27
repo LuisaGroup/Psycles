@@ -62,7 +62,8 @@ struct SubpathEdge {
     v.inst_id = kInvalidId;
     v.prim_id = kAnalyticLightTag | hit.light_idx;
     v.light_dist_idx = hit.shader_id;
-    v.packed_type_flags = pack_type_flags(kVertLight, kFlagEmissive);
+    v.packed_type_flags = pack_type_flags(
+        kVertLight, kFlagEmissive | select(0u, kFlagCameraOnlyEmission, !hit.use_mis));
     return v;
   }
 
@@ -134,6 +135,19 @@ inline void adjust_infinite_light_first_hit(
         v0.pdf_fwd = p_pos;
         write_v0(v0);
         step_vertex.pdf_fwd *= prev.pdf_fwd / max(p_pos, 1.0e-20f);
+      };
+    };
+  }
+  if (meta.has_analytic_lights) {
+    $if((cur_idx == 1u) & !has_flag(prev, kFlagInfiniteLight) & !has_flag(prev, kFlagDelta) &
+        (prev.prim_id != kInvalidId) & ((prev.prim_id & kAnalyticLightTag) != 0u)) {
+      const Float p_nee = bidir_light_pdf_le(
+          scene, meta, params, prev, ray_d, &step_vertex.p).pdf_pos;
+      $if(p_nee > 0.0f) {
+        auto v0 = prev;
+        v0.pdf_fwd = p_nee;
+        write_v0(v0);
+        step_vertex.pdf_fwd *= prev.pdf_fwd / max(p_nee, 1.0e-20f);
       };
     };
   }

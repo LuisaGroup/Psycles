@@ -167,9 +167,8 @@ private:
               const auto hit = bidir_trace_closest(
                   scene, ray, skip_inst, skip_prim, history.traversal_visibility());
               const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
-              const auto al_hit = bidir_intersect_analytic_area_light(
-                  scene, light_meta, params, ray_o, ray_d, tri_t);
-              $if(al_hit.valid) {
+              $if(bidir_analytic_light_occludes_camera(
+                      scene, light_meta, ray_o, ray_d, tri_t, history)) {
                 active = false;
               }
               $elif(!!hit->miss()) {

@@ -101,8 +101,28 @@ inline void step_base(
   };
 
   const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
-  const auto al_hit = bidir_intersect_analytic_area_light(
-      scene, light_meta, params, ray_o, ray_d, tri_t);
+  Var<BidirAnalyticAreaHit> al_hit{};
+  al_hit.valid = false;
+  Bool terminated_by_analytic = false;
+  $if(depth == 0u) {
+    const auto al = bidir_accumulate_forward_analytic_lights(
+        scene, light_meta, params, ray_o, ray_d, tri_t, cur_history);
+    const Float3 C_al = sanitize_radiance(beta * al.radiance);
+    $if(!is_black(C_al)) {
+      gdpt_atomic_add_signed_rgb3(accum_primal, ws.pixel_idx, C_al);
+      $if(rc_state == 0u) {
+        auto rec = recs.read(rec_idx);
+        rec.C_em_replay += C_al;
+        rec.flags |= kGdptBounceEmReplayValid;
+        recs.write(rec_idx, rec);
+      };
+    };
+    terminated_by_analytic = al.terminated;
+  }
+  $else {
+    al_hit = bidir_intersect_analytic_area_light(
+        scene, light_meta, params, ray_o, ray_d, tri_t, cur_history);
+  };
 
   auto handle_emission_hit = [&](Float3 Le, Float l_pdf_w, Float3 hit_p,
                                  Float3 hit_ng, Float hit_t,
@@ -135,7 +155,7 @@ inline void step_base(
           rec.flags |= kGdptBounceEmRcValid | select(0u, kGdptBounceEmRcTwoSided, two_sided);
         }
         $else {
-          rec.C_em_replay = C_em;
+          rec.C_em_replay += C_em;
           rec.flags |= kGdptBounceEmReplayValid | select(0u, kGdptBounceEmIsEnv, is_env);
         };
         recs.write(rec_idx, rec);
@@ -155,12 +175,18 @@ inline void step_base(
     };
   };
 
-  $if(al_hit.valid) {
+  $if(terminated_by_analytic) {
+  }
+  $elif(al_hit.valid) {
     const Float cos_l = max(abs(dot(al_hit.ng, -ray_d)), 1.0e-6f);
-    const Float l_pdf_w = al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l;
+    const Float l_pdf_w = select(
+        0.0f, al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l, al_hit.use_mis);
+    const UInt em_prim = select(
+        kInvalidId, kAnalyticLightTag | al_hit.light_idx,
+        bidir_analytic_light_is_constant_emission(scene, light_meta, al_hit.light_idx));
     handle_emission_hit(al_hit.Le, l_pdf_w, al_hit.hit_p, al_hit.ng, al_hit.t,
-                        kInvalidId, kInvalidId, Bool{true}, Bool{false}, Bool{false},
-                        al_hit.pdf_pos);
+                        kInvalidId, em_prim, Bool{true}, Bool{false}, Bool{false},
+                        select(0.0f, al_hit.pdf_pos, al_hit.use_mis));
   }
   $elif(hit.hit == 0u) {
     $if(!opaque_bg & prev_trans_bg) {
@@ -262,7 +288,7 @@ inline void step_base(
                 $if(!is_black(ev_r.f_cos)) {
                   const Float mis_w = select(
                       li.pdf_solid / max(li.pdf_solid + ev_r.pdf_w, 1.0e-12f),
-                      1.0f, li.is_delta);
+                      1.0f, li.is_delta | !li.use_mis);
                   const Float3 Le_over_pdf = sanitize_radiance(li.Le / li.pdf_solid);
                   const Float3 contrib_p = sanitize_radiance(beta * ev_r.f_cos * Le_over_pdf * mis_w);
                   $if(!is_black(contrib_p)) {
@@ -270,7 +296,7 @@ inline void step_base(
                     rc.rc_nee_Le_over_pdf = Le_over_pdf;
                     rc.rc_nee_pdf_solid = li.pdf_solid;
                     rc.rc_nee_base_C = contrib_p;
-                    rc.flags |= select(0u, kGdptRcNeeIsDelta, li.is_delta);
+                    rc.flags |= select(0u, kGdptRcNeeIsDelta, li.is_delta | !li.use_mis);
 
                     const Float3 o = offset_ray_origin_dir(hit_p, dg.ng, li.wi);
                     const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
@@ -330,10 +356,10 @@ inline void step_base(
                   const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
                   const Float mis_r = select(
                       li.pdf_solid / max(li.pdf_solid + ev.pdf_rough, 1.0e-12f),
-                      1.0f, li.is_delta);
+                      1.0f, li.is_delta | !li.use_mis);
                   const Float mis_s = select(
                       li.pdf_solid / max(li.pdf_solid + ev.pdf_smooth, 1.0e-12f),
-                      1.0f, li.is_delta);
+                      1.0f, li.is_delta | !li.use_mis);
                   const Float3 unit_nee = sanitize_radiance(
                       (ev.f_rough * mis_r + ev.f_smooth * mis_s) * (li.Le / li.pdf_solid));
                   const Float3 contrib_p = sanitize_radiance(beta * unit_nee);

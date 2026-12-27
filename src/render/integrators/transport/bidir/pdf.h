@@ -74,6 +74,13 @@ namespace psycles::render::detail::bidir {
     }
     $else {
       pdf_area = bidir_convert_pdf(lp.pdf_dir, v_light, target);
+      if (light_meta.has_analytic_lights) {
+        $if((v_light.prim_id != kInvalidId) & ((v_light.prim_id & kAnalyticLightTag) != 0u)) {
+          const Float p_nee = bidir_light_pdf_le(
+              scene, light_meta, params, v_light, dir, &target.p).pdf_pos;
+          pdf_area = select(0.0f, pdf_area * (lp.pdf_pos / max(p_nee, 1.0e-20f)), p_nee > 0.0f);
+        };
+      }
     };
   };
   return pdf_area;

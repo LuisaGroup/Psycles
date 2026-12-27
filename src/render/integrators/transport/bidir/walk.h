@@ -29,7 +29,8 @@ struct SubpathRecorder {
   template<typename Vertices>
   [[nodiscard]] UInt camera(Vertices &cam_verts, const Var<BidirCameraRay> &cam_ray,
                             const UInt &max_verts, samplers::pcg::Stream &rng,
-                            Float *out_transparency = nullptr) const noexcept {
+                            Float *out_transparency = nullptr,
+                            Float3 *out_direct_light = nullptr) const noexcept {
     UInt cam_cnt = 0u;
     $if(!cam_ray.valid) {
       if (out_transparency != nullptr) {
@@ -60,8 +61,25 @@ struct SubpathRecorder {
               return bidir_trace_closest(scene, ray, skip_inst, skip_prim, history.traversal_visibility());
             });
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
-        const auto al_hit = bidir_intersect_analytic_area_light(
-            scene, light_meta, params, ray_o, ray_d, tri_t);
+        Var<BidirAnalyticAreaHit> al_hit{};
+        al_hit.valid = false;
+        Bool terminated_primary = false;
+        $if(cur_idx == 1u) {
+          const auto al = bidir_accumulate_forward_analytic_lights(
+              scene, light_meta, params, ray_o, ray_d, tri_t, history);
+          if (out_direct_light != nullptr) {
+            *out_direct_light += sanitize_radiance(beta * al.radiance);
+          }
+          terminated_primary = al.terminated;
+        }
+        $else {
+          al_hit = bidir_intersect_analytic_area_light(
+              scene, light_meta, params, ray_o, ray_d, tri_t, history);
+        };
+        $if(terminated_primary) {
+          active = false;
+        }
+        $else {
         Var<BidirDistantLightHit> dist_hit{};
         $if(!al_hit.valid & !!hit->miss()) {
           dist_hit = bidir_intersect_distant_light(scene, light_meta, params, ray_o, ray_d, history);
@@ -147,6 +165,7 @@ struct SubpathRecorder {
             };
           };
         };
+        }; // $if(!terminated_primary)
       };
     };
     return cam_cnt;

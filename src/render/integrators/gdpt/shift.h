@@ -123,8 +123,20 @@ inline void step_shift(
   };
 
   const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
-  const auto al_hit = bidir_intersect_analytic_area_light(
-      scene, light_meta, params, sw.ray_o, sw.ray_d, tri_t);
+  Var<BidirAnalyticAreaHit> al_hit{};
+  al_hit.valid = false;
+  Float3 C_al_y = make_float3(0.0f);
+  Bool terminated_by_analytic = false;
+  $if(depth == 0u) {
+    const auto al = bidir_accumulate_forward_analytic_lights(
+        scene, light_meta, params, sw.ray_o, sw.ray_d, tri_t, cur_history);
+    C_al_y = sanitize_radiance(sw.beta * al.radiance);
+    terminated_by_analytic = al.terminated;
+  }
+  $else {
+    al_hit = bidir_intersect_analytic_area_light(
+        scene, light_meta, params, sw.ray_o, sw.ray_d, tri_t, cur_history);
+  };
   const auto rec_d = base_recs.read(rbase + depth);
   const Bool has_em_replay = (rec_d.flags & kGdptBounceEmReplayValid) != 0u;
 
@@ -133,13 +145,13 @@ inline void step_shift(
     $if(has_em_replay) {
       const Bool blocked_by_rc = is_finite_y & (depth >= 1u) & prev_is_rough_y &
                                  shift::accepts(hit_t_y, abs(dot(ng_y, -sw.ray_d)), d_min);
-      Float3 C_em_y = make_float3(0.0f);
+      Float3 C_em_y = C_al_y;
       $if(has_y_em & !blocked_by_rc) {
         Float mis_y = 1.0f;
         $if(!prev_is_delta_y & (l_pdf_w_y > 0.0f)) {
           mis_y = sw.prev_bsdf_pdf / max(sw.prev_bsdf_pdf + l_pdf_w_y, 1.0e-12f);
         };
-        C_em_y = sanitize_radiance(sw.beta * Le_y * mis_y);
+        C_em_y += sanitize_radiance(sw.beta * Le_y * mis_y);
       };
       $if(!is_black(C_em_y)) {
         gdpt_accum_grad(accum_gx, accum_gy, sw.grad_idx, sw.grad_axis_and_sign,
@@ -152,9 +164,14 @@ inline void step_shift(
     };
   };
 
-  $if(al_hit.valid) {
+  $if(terminated_by_analytic) {
+    emit_em_replay_delta(Bool{false}, make_float3(0.0f), 0.0f, Bool{false}, kInfDist, -sw.ray_d);
+    flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
+  }
+  $elif(al_hit.valid) {
     const Float cos_l = max(abs(dot(al_hit.ng, -sw.ray_d)), 1.0e-6f);
-    const Float l_pdf_w = al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l;
+    const Float l_pdf_w = select(
+        0.0f, al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l, al_hit.use_mis);
     emit_em_replay_delta(Bool{true}, al_hit.Le, l_pdf_w, Bool{true}, al_hit.t, al_hit.ng);
     flush_failed_from(depth, Bool{false}, Bool{true}, Bool{true}, Bool{true}, depth + 1u);
   }
@@ -241,10 +258,10 @@ inline void step_shift(
                     const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
                     const Float mis_r = select(
                         li.pdf_solid / max(li.pdf_solid + ev.pdf_rough, 1.0e-12f),
-                        1.0f, li.is_delta);
+                        1.0f, li.is_delta | !li.use_mis);
                     const Float mis_s = select(
                         li.pdf_solid / max(li.pdf_solid + ev.pdf_smooth, 1.0e-12f),
-                        1.0f, li.is_delta);
+                        1.0f, li.is_delta | !li.use_mis);
                     const Float3 C_nee_y = sanitize_radiance(
                         sw.beta * (ev.f_rough * mis_r + ev.f_smooth * mis_s) *
                         (li.Le / li.pdf_solid));
@@ -289,15 +306,32 @@ inline void step_shift(
                       surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                   $if((ev_r.pdf_w > 0.0f) & !is_black(ev_r.f_cos)) {
                     const Float J = edge.jacobian_from(rec_p1.em_rc_prev_p, rec_p1.em_rc_p, rec_p1.em_rc_ng);
+                    Float3 em_Le_y = rec_p1.em_rc_Le;
+                    Float em_pdf_pos_y = rec_p1.em_rc_pdf_pos;
+                    $if((rec_p1.em_rc_prim != kInvalidId) & ((rec_p1.em_rc_prim & kAnalyticLightTag) != 0u)) {
+                      em_Le_y = sanitize_radiance(bidir_eval_finite_vertex_emission(
+                          scene, light_meta, rec_p1.em_rc_prim, kInvalidId,
+                          rec_p1.em_rc_ng, -dir_y,
+                          (rec_p1.flags & kGdptBounceEmRcTwoSided) != 0u, &y_p));
+                      Var<BidirVertexGpu> v_em{};
+                      v_em.p = rec_p1.em_rc_p;
+                      v_em.ng = rec_p1.em_rc_ng;
+                      v_em.prim_id = rec_p1.em_rc_prim;
+                      v_em.packed_type_flags = pack_type_flags(kVertLight, kFlagEmissive);
+                      em_pdf_pos_y = select(
+                          0.0f,
+                          bidir_light_pdf_le(scene, light_meta, params, v_em, -dir_y, &y_p).pdf_pos,
+                          rec_p1.em_rc_pdf_pos > 0.0f);
+                    };
                     const Float l_pdf_w_y = select(
-                        0.0f, shift::solid_angle_pdf(rec_p1.em_rc_pdf_pos, edge.cosine, edge.distance_squared),
-                        rec_p1.em_rc_pdf_pos > 0.0f);
+                        0.0f, shift::solid_angle_pdf(em_pdf_pos_y, edge.cosine, edge.distance_squared),
+                        em_pdf_pos_y > 0.0f);
                     const Float mis_y = select(
                         ev_r.pdf_w / max(ev_r.pdf_w + l_pdf_w_y, 1.0e-12f),
                         1.0f, rec_p1.em_rc_pdf_pos <= 0.0f);
                     const Float inv_px = 1.0f / rec_p1.em_rc_prev_pdf;
                     const Float3 C_off = sanitize_radiance(
-                        sw.beta * (ev_r.f_cos * (J * inv_px)) * rec_p1.em_rc_Le * mis_y);
+                        sw.beta * (ev_r.f_cos * (J * inv_px)) * em_Le_y * mis_y);
                     const Float r = (ev_r.pdf_w * inv_px) * J;
                     $if(is_finite3(C_off) & !is_black(C_off) & !isnan(r) & !isinf(r) & (r >= 0.0f)) {
                       const Float w = 1.0f / (1.0f + r);

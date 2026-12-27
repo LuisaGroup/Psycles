@@ -63,8 +63,12 @@ public:
     if (_execution != bdpt::Execution::scalar) {
       _tracer.compile_shadow(_scene, _exec_cfg);
       if (_execution == bdpt::Execution::staged) {
+        const bool record_primary =
+            (_int_cfg.bdpt_debug_s <= 0) &&
+            (_int_cfg.bdpt_debug_t < 0 || _int_cfg.bdpt_debug_t == 2);
         _walk_program.emplace();
-        bdpt::compile_walks(*_walk_program, exec_cfg, _scene, _camera_projection, _light_meta);
+        bdpt::compile_walks(*_walk_program, exec_cfg, _scene, _camera_projection, _light_meta,
+                            record_primary);
       } else {
         _tracer.compile_closest(_scene, _enable_cache);
       }
@@ -180,7 +184,7 @@ public:
                               std::uint32_t from_light) {
           if (_walk_program) {
             _walk_program->dispatch(stream, num_lanes, vertices, counts,
-                                    _buffers.cam_transparency, _buffers.walk_states,
+                                    _buffers.cam_transparency, _buffers.cam_rgb, _buffers.walk_states,
                                     dispatch.parameters, cam_params, p_off, p_cnt,
                                     sample_first, num_lanes, max_verts, from_light);
             return;
@@ -209,7 +213,8 @@ public:
                 if (from_light == 0u) {
                   batch.submit(
                       (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u),
-                      (*_walk_cam_k)(vertices, counts, _buffers.cam_transparency, _buffers.walk_states,
+                      (*_walk_cam_k)(vertices, counts, _buffers.cam_transparency, _buffers.cam_rgb,
+                                     _buffers.walk_states,
                                      input, queue.trace_hits, output, queue.trace_rays,
                                      _buffers.counters, src, dst, dispatch.parameters, cam_params,
                                      num_lanes, bounce, max_verts).dispatch(num_lanes));
@@ -335,10 +340,13 @@ private:
     }
 
     {
-      Kernel1D k = [scene, proj, light_meta, block_sz](
+      Kernel1D k = [scene, proj, light_meta, block_sz,
+                    record_primary = (_int_cfg.bdpt_debug_s <= 0) &&
+                                     (_int_cfg.bdpt_debug_t < 0 || _int_cfg.bdpt_debug_t == 2)](
                        BufferVar<BidirVertexGpu> cam_verts,
                        BufferUInt cam_counts,
                        BufferFloat cam_transparency,
+                       BufferFloat cam_rgb,
                        BufferVar<BdptWalkStateGpu> walk_states,
                        BufferUInt active_in,
                        BufferVar<WfTraceHitGpu> trace_hits,
@@ -359,8 +367,8 @@ private:
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
           auto ws = walk_states.read(lane);
-          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, &cam_transparency, ws,
-                                params, cam, lane, num_lanes, max_v};
+          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, &cam_transparency,
+                                ws, params, cam, lane, num_lanes, max_v, &cam_rgb, record_primary};
           path.step_camera(cur_idx, hit,
           [&]() noexcept {
             enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
@@ -720,7 +728,15 @@ private:
             auto rng = bdpt::camera_rng(params.seed, raster, sample_id);
             const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
             Float trans_s = 0.0f;
-            const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_v, rng, &trans_s);
+            Float3 direct_al = make_float3(0.0f);
+            const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_v, rng, &trans_s, &direct_al);
+            if (dbg_s <= 0 && (dbg_t < 0 || dbg_t == 2)) {
+              const auto al_v = Contribution::emission(
+                  sanitize_radiance(direct_al), SurfaceHistory::camera()).resolve(params);
+              $if(!is_black(al_v)) {
+                cam_acc += al_v;
+              };
+            }
             trans_acc += trans_s;
             auto lrng = bdpt::light_rng(params.seed, raster, sample_id);
             const UInt light_cnt = walk.light(light_verts, max_v, lrng);
@@ -862,7 +878,7 @@ private:
       RenderKernelParameters, BidirCameraParams,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _init_cam_k;
   std::optional<Shader1D<
-      Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<BdptWalkStateGpu>,
+      Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>, Buffer<BdptWalkStateGpu>,
       Buffer<luisa::uint>, Buffer<WfTraceHitGpu>, Buffer<luisa::uint>,
       Buffer<WfTraceRayGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,

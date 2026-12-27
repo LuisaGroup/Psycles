@@ -182,6 +182,16 @@ using namespace psycles::test_support::custom_replay;
   return cnt > 0u ? sum / static_cast<double>(cnt) : 0.0;
 }
 
+struct EnvSceneMetaSnapshot {
+  bool valid{};
+  bool environment_in_light_distribution{};
+  bool environment_emission_is_constant{};
+  float background_map_weight{};
+  std::uint32_t light_distribution_count{};
+  std::uint32_t portal_count{};
+  float background_portal_weight{};
+};
+
 [[nodiscard]] RenderedPixels render_env_scene(
     Device &device, const c::SceneSnapshot &scene, std::string_view plugin,
     std::uint32_t spp, std::uint32_t max_bounces, std::uint64_t vt_budget_bytes,
@@ -189,7 +199,7 @@ using namespace psycles::test_support::custom_replay;
     std::optional<std::uint32_t> nrc_mode_override = std::nullopt,
     std::optional<c::DirectLightSampling> dls_override = std::nullopt,
     bd::VirtualTextureCacheStats *out_vt_stats = nullptr,
-    const bd::SceneData **out_scene_data = nullptr,
+    EnvSceneMetaSnapshot *out_scene_meta = nullptr,
     std::string_view tag_prefix = "env") {
   const b::EngineConfig opts{
       .next_event_estimation = true,
@@ -229,8 +239,16 @@ using namespace psycles::test_support::custom_replay;
   require(comp.ok(), label + ": compile_scene failed");
   const auto *ds = dynamic_cast<const bd::DeviceScene *>(comp.scene.get());
   require(ds && ds->data(), label + ": missing DeviceScene");
-  if (out_scene_data != nullptr) {
-    *out_scene_data = ds->data().get();
+  if (out_scene_meta != nullptr) {
+    const auto &data = *ds->data();
+    *out_scene_meta = {
+        .valid = true,
+        .environment_in_light_distribution = data.environment_in_light_distribution,
+        .environment_emission_is_constant = data.environment_emission_is_constant,
+        .background_map_weight = data.background_map_weight,
+        .light_distribution_count = data.light_distribution_count,
+        .portal_count = data.portal_count,
+        .background_portal_weight = data.background_portal_weight};
   }
   auto sess = eng.create_session(*comp.scene, s);
   require(sess != nullptr, label + ": create_session failed");
@@ -251,12 +269,12 @@ void test_textured_hdri_world_and_coro_vt_all_integrators(Device &device, bool i
   constexpr std::uint64_t kLargeVt = 64ull * 1024ull * 1024ull;
   constexpr std::uint64_t kSmallVt = 64ull * 1024ull;
 
-  const bd::SceneData *sd = nullptr;
+  EnvSceneMetaSnapshot sm{};
   const auto pt_ref = render_env_scene(
       device, scene, "path", 64u, 2u, kLargeVt, true, false, std::nullopt,
-      std::nullopt, nullptr, &sd, "hdri_ref");
-  require(sd != nullptr && sd->environment_in_light_distribution &&
-              !sd->environment_emission_is_constant && sd->background_map_weight > 0.0f,
+      std::nullopt, nullptr, &sm, "hdri_ref");
+  require(sm.valid && sm.environment_in_light_distribution &&
+              !sm.environment_emission_is_constant && sm.background_map_weight > 0.0f,
           "expected non-constant equirect world HDRI to enter light distribution");
 
   const auto sky_a = pixel_rgb(pt_ref, 1u, 6u);
@@ -386,12 +404,12 @@ void test_world_sampling_none_forward_only_hdri(Device &device, bool) {
   const auto scene = make_open_hdri_slab_scene(2.2f, c::WorldSampling::none);
   constexpr std::uint64_t kLargeVt = 64ull * 1024ull * 1024ull;
 
-  const bd::SceneData *sd = nullptr;
+  EnvSceneMetaSnapshot sm{};
   const auto pt_ref = render_env_scene(
       device, scene, "path", 64u, 2u, kLargeVt, true, false, std::nullopt,
-      std::nullopt, nullptr, &sd, "ws_none");
-  require(sd != nullptr && !sd->environment_in_light_distribution &&
-              sd->light_distribution_count == 0u,
+      std::nullopt, nullptr, &sm, "ws_none");
+  require(sm.valid && !sm.environment_in_light_distribution &&
+              sm.light_distribution_count == 0u,
           "WorldSampling::none scene must omit background from light_distribution");
   const double pt_slab_lum = mean_lum_rect(pt_ref, 10u, 22u, 10u, 22u);
   require(pt_slab_lum > 0.05, "WorldSampling::none reference slab too dark");
@@ -519,12 +537,12 @@ void test_environment_portal_enclosed_room_all_integrators(Device &device, bool)
   s.active_camera = c::CameraId{1u};
 
   constexpr std::uint64_t kLargeVt = 64ull * 1024ull * 1024ull;
-  const bd::SceneData *sd = nullptr;
+  EnvSceneMetaSnapshot sm{};
   const auto pt_b2 = render_env_scene(
       device, s, "path", 64u, 2u, kLargeVt, true, false, std::nullopt,
-      std::nullopt, nullptr, &sd, "portal");
-  require(sd != nullptr && sd->environment_in_light_distribution &&
-              sd->portal_count == 1u && sd->background_portal_weight > 0.0f,
+      std::nullopt, nullptr, &sm, "portal");
+  require(sm.valid && sm.environment_in_light_distribution &&
+              sm.portal_count == 1u && sm.background_portal_weight > 0.0f,
           "portal must register inside enclosed room scene");
   const auto pt_b0_nee = render_env_scene(
       device, s, "path", 32u, 0u, kLargeVt, true, false, std::nullopt,

@@ -120,6 +120,7 @@ struct RestirReuseKernels {
 inline void restir_compile_reuse_kernels(
     const std::shared_ptr<SceneData> &scene,
     CameraProjection proj,
+    const bidir::BidirLightMeta &light_meta,
     bool is_cpu,
     bool compile_temporal,
     bool has_non_lambertian,
@@ -128,7 +129,7 @@ inline void restir_compile_reuse_kernels(
     RestirReuseKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
 
-  auto emit_nonlamb_pair = [](Float3 y_p,
+  auto emit_nonlamb_pair = [scene, light_meta](Float3 y_p,
                               Float3 y_ng,
                               Float3 y_beta,
                               UInt y_inst,
@@ -156,7 +157,9 @@ inline void restir_compile_reuse_kernels(
       Float3 ro = make_float3(0.0f);
       Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
       Float rtmax = 0.0f;
-      shifted_prefix<RestirDiGeomGpu>(y_p, y_ng, y_beta, f_r, pdf_r, sdi, 0.0f, v_ok, A_val, ro, rd, rtmax);
+      shifted_prefix<RestirDiGeomGpu>(
+          scene, light_meta, y_p, y_ng, y_beta, f_r, pdf_r, sdi, 0.0f,
+          v_ok, A_val, ro, rd, rtmax);
       $if(v_ok) {
         const UInt vslot = counters.atomic(0u).fetch_add(1u);
         $if(vslot < vis_cap) {
@@ -189,7 +192,9 @@ inline void restir_compile_reuse_kernels(
         Float3 ro = make_float3(0.0f);
         Float3 rd = make_float3(0.0f, 0.0f, 1.0f);
         Float rtmax = 0.0f;
-        shifted_prefix<RestirGiGeomGpu>(y_p, y_ng, y_beta, f_r, pdf_r, sgi, d_min, v_ok, A_val, ro, rd, rtmax);
+        shifted_prefix<RestirGiGeomGpu>(
+            scene, light_meta, y_p, y_ng, y_beta, f_r, pdf_r, sgi, d_min,
+            v_ok, A_val, ro, rd, rtmax);
         $if(v_ok) {
           const UInt vslot = counters.atomic(0u).fetch_add(1u);
           $if(vslot < vis_cap) {
