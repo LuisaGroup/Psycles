@@ -539,7 +539,7 @@ struct VtPreflightCacheEntry {
             std::span<const std::uint8_t>{preflight_svm.bg_active_mask},
             false, nullptr, &bg_demand_weight};
         auto bg_sd = setup_background_shader_data(
-            *scene, ray->origin(), ray->direction(), ray_dD, 0.0f,
+            *scene, ray->origin(), ray->direction(), ray_dD, 0.5f,
             svm_vis, BackgroundEvaluation::forward);
         bg_sd.lcg_state = step_lcg;
         const auto bg_sid = bg_sd.shader & shaders::shader_mask;
@@ -588,7 +588,7 @@ struct VtPreflightCacheEntry {
               false, nullptr, &demand_weight, nullptr, is_camera_step};
           auto setup = setup_ray_shader_data(
               scene, surf_kg, ray, hit->inst, hit->prim, hit->bary,
-              hit->committed_ray_t, ray_dP, ray_dD, 0.0f, step_lcg, parameters,
+              hit->committed_ray_t, ray_dP, ray_dD, 0.5f, step_lcg, parameters,
               nullptr, nullptr, nullptr);
           auto &sd = setup.shader_data;
           const auto sid = sd.shader & shaders::shader_mask;

@@ -172,7 +172,26 @@ void transport_value(BsdfTransport transport, const shaders::KernelGlobals &kg,
       const auto directional = surface | measured | closure_type::is_scattering(common.type) |
                                closure_type::is_bsdf_diffuse(common.type) |
                                (common.type == closure_type::type_translucent);
-      result.value *= select(1.0f, corrected, directional);
+      // In importance transport, swapped diffuse eval accepts dot(N, wi_light) > 0
+      // regardless of dot(N, wo_view), using geometric projected-area ratio |wo_ng|/|wi_ng|.
+      const Bool swapped_eval_diffuse =
+          Bool{!sampling} &
+          ((common.type == closure_type::type_diffuse) |
+           (common.type == closure_type::type_frame_diffuse) |
+           (common.type == closure_type::type_oren_nayar));
+      const auto geom_valid = select((wi_ng > 0.0f) & (wo_ng > 0.0f),
+                                     (wi_ng != 0.0f) & (wo_ng != 0.0f),
+                                     common.type == closure_type::type_frame_diffuse);
+      const auto geom_denom = abs(wi_ng);
+      const auto geom_ratio =
+          abs(wo_ng) / select(1.0f, geom_denom, geom_denom > 0.0f);
+      const auto geom_corrected =
+          select(0.0f, geom_ratio,
+                 geom_valid & !luisa::compute::isinf(geom_ratio) &
+                     !luisa::compute::isnan(geom_ratio));
+      const auto factor = select(select(1.0f, corrected, directional),
+                                 geom_corrected, swapped_eval_diffuse);
+      result.value *= factor;
     } else {
       $if(dielectric_interface(common.type) & (wo_ns < 0.0f)) {
         const Float eta = sd.closure->microfacet_param(index).ior;
@@ -543,16 +562,25 @@ BsdfSample bsdf_sample(const shaders::KernelGlobals &kernel_globals,
     };
   }
   $elif(result.label != closure_type::label_none) {
+    const auto light_dir =
+        transport.mode == TransportMode::importance ? shader_data.wi : result.wo;
     if (kernel_globals.has_shadow_terminator_shading_offset()) {
       const auto frequency =
           kernel_globals.object_shadow_terminator_shading_offset(
               shader_data.object);
       $if(frequency > 1.0f) {
-        result.value *= shift_cos_in(dot(result.wo, common.N), frequency);
+        if (transport.mode == TransportMode::importance) {
+          const auto cosine = dot(light_dir, common.N);
+          $if(cosine > 0.0f) {
+            result.value *= shift_cos_in(cosine, frequency);
+          };
+        } else {
+          result.value *= shift_cos_in(dot(result.wo, common.N), frequency);
+        }
       };
     }
     result.value *= bump_shadowing_term(kernel_globals, shader_data, common,
-                                        result.wo, false, closure_types);
+                                        light_dir, false, closure_types);
   };
   transport_value<false, true>(transport, kernel_globals, shader_data, closure_index,
                                 common, result.wo, result);
@@ -799,23 +827,47 @@ BsdfEvaluation bsdf_eval(const shaders::KernelGlobals &kernel_globals,
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
+  const Float3 light_dir =
+      transport.mode == TransportMode::importance ? Float3{shader_data.wi}
+                                                  : Float3{wo};
   Float bump =
-      bump_shadowing_term(kernel_globals, shader_data, common, wo, true, closure_types);
+      bump_shadowing_term(kernel_globals, shader_data, common, light_dir, true, closure_types);
   if (!transport.uses_reduced_radiance()) {
     // The reflection terminator must not reject a transmitted direction.
-    $if(dielectric_interface(common.type) & (dot(wo, common.N) < 0.0f)) {
+    const auto transmitted =
+        transport.mode == TransportMode::importance
+            ? ((dot(wo, common.N) < 0.0f) | (dot(light_dir, common.N) < 0.0f))
+            : (dot(wo, common.N) < 0.0f);
+    $if(dielectric_interface(common.type) & transmitted) {
       bump = 1.0f;
     };
   }
-  $if(closure_type::is_scattering(common.type) & (dot(wo,common.N)<0.f)) { bump=1.f; };
+  const auto scattering_transmitted =
+      transport.mode == TransportMode::importance
+          ? ((dot(wo, common.N) < 0.0f) | (dot(light_dir, common.N) < 0.0f))
+          : (dot(wo, common.N) < 0.0f);
+  $if(closure_type::is_scattering(common.type) & scattering_transmitted) { bump=1.f; };
   $if(bump != 0.0f) {
     $switch(common.type) {
       shaders::closure::closure_cases(closure_types, {closure_type::type_diffuse, closure_type::type_frame_diffuse},
-                    [&] { assign(result, bsdf_diffuse_eval(common, shader_data.wi, wo)); });
+                    [&] {
+                      if (transport.mode == TransportMode::importance) {
+                        result.pdf = bsdf_diffuse_eval(common, shader_data.wi, wo).pdf;
+                        result.value = bsdf_diffuse_eval(common, wo, shader_data.wi).value;
+                      } else {
+                        assign(result, bsdf_diffuse_eval(common, shader_data.wi, wo));
+                      }
+                    });
       if (shaders::closure::closure_enabled(closure_types, closure_type::type_oren_nayar)) {
         $case(closure_type::type_oren_nayar) {
-          assign(result, bsdf_oren_nayar_eval(pool.oren_nayar(closure_index),
-                                              shader_data.wi, wo));
+          if (transport.mode == TransportMode::importance) {
+            const auto on = pool.oren_nayar(closure_index);
+            result.pdf = bsdf_oren_nayar_eval(on, shader_data.wi, wo).pdf;
+            result.value = bsdf_oren_nayar_eval(on, wo, shader_data.wi).value;
+          } else {
+            assign(result, bsdf_oren_nayar_eval(pool.oren_nayar(closure_index),
+                                                shader_data.wi, wo));
+          }
         };
       }
       if (shaders::closure::closure_enabled(closure_types,
@@ -949,7 +1001,7 @@ BsdfEvaluation bsdf_eval(const shaders::KernelGlobals &kernel_globals,
           kernel_globals.object_shadow_terminator_shading_offset(
               shader_data.object);
       $if(frequency > 1.0f) {
-        const auto cosine = dot(wo, common.N);
+        const auto cosine = dot(light_dir, common.N);
         $if(cosine >= 0.0f) { result.value *= shift_cos_in(cosine, frequency); };
       };
     }
@@ -1141,7 +1193,7 @@ BsdfSpectralSample bsdf_sample_spectral(
           closure_types & ~spectral_microfacet_type_mask & ~closure_type::scattering_mask &
             ~closure_bit(closure_type::type_measured);
       to_spec_eval(bsdf_sample(kernel_globals, shader_data, closure_index,
-                               random, non_microfacet_types));
+                               random, non_microfacet_types, transport));
       applied_tail = true;
     };
   };
@@ -1158,20 +1210,31 @@ BsdfSpectralSample bsdf_sample_spectral(
       };
     }
     $elif(result.label != closure_type::label_none) {
+      const auto light_dir =
+          transport.mode == TransportMode::importance ? shader_data.wi : result.wo;
       if (kernel_globals.has_shadow_terminator_shading_offset()) {
         const auto frequency =
             kernel_globals.object_shadow_terminator_shading_offset(
                 shader_data.object);
         $if(frequency > 1.0f) {
-          result.value *= shift_cos_in(dot(result.wo, common.N), frequency);
+          if (transport.mode == TransportMode::importance) {
+            const auto cosine = dot(light_dir, common.N);
+            $if(cosine > 0.0f) {
+              result.value *= shift_cos_in(cosine, frequency);
+            };
+          } else {
+            result.value *= shift_cos_in(dot(result.wo, common.N), frequency);
+          }
         };
       }
       result.value *= bump_shadowing_term(kernel_globals, shader_data, common,
-                                          result.wo, false, closure_types);
+                                          light_dir, false, closure_types);
     };
+    if (!transport.uses_reduced_radiance()) {
+      transport_value<true, true>(transport, kernel_globals, shader_data, closure_index,
+                                  common, result.wo, result, &spectrum, &swl);
+    }
   };
-  transport_value<true, true>(transport, kernel_globals, shader_data, closure_index,
-                                common, result.wo, result, &spectrum, &swl);
   return result;
 }
 
@@ -1187,11 +1250,18 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
   if (kernel_globals.xyz3_rough_dispersion()) {
     result.lane_pdf.emplace(spectrum.zero());
   }
+  const Float3 light_dir =
+      transport.mode == TransportMode::importance ? Float3{shader_data.wi}
+                                                  : Float3{wo};
   Float bump =
-      bump_shadowing_term(kernel_globals, shader_data, common, wo, true, closure_types);
+      bump_shadowing_term(kernel_globals, shader_data, common, light_dir, true, closure_types);
   if (!transport.uses_reduced_radiance()) {
     // The reflection terminator must not reject a transmitted direction.
-    $if(dielectric_interface(common.type) & (dot(wo, common.N) < 0.0f)) {
+    const auto transmitted =
+        transport.mode == TransportMode::importance
+            ? ((dot(wo, common.N) < 0.0f) | (dot(light_dir, common.N) < 0.0f))
+            : (dot(wo, common.N) < 0.0f);
+    $if(dielectric_interface(common.type) & transmitted) {
       bump = 1.0f;
     };
   }
@@ -1199,9 +1269,13 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
                          ? kernel_globals.shader_dispersion_abbe(
                                shader_data.shader)
                          : Float{0.0f};
-  $if(closure_type::is_scattering(common.type) & (dot(wo,common.N)<0.f)) { bump=1.f; };
+  const auto scattering_transmitted =
+      transport.mode == TransportMode::importance
+          ? ((dot(wo, common.N) < 0.0f) | (dot(light_dir, common.N) < 0.0f))
+          : (dot(wo, common.N) < 0.0f);
+  $if(closure_type::is_scattering(common.type) & scattering_transmitted) { bump=1.f; };
+  Bool applied_tail = false;
   $if(bump != 0.0f) {
-    Bool applied_tail = false;
     $switch(common.type) {
       shaders::closure::closure_cases(
           closure_types,
@@ -1253,7 +1327,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
             closure_types & ~spectral_microfacet_type_mask & ~closure_type::scattering_mask &
             ~closure_bit(closure_type::type_measured);
         const auto eval_rgb = bsdf_eval(kernel_globals, shader_data,
-                                        closure_index, wo, non_microfacet_types);
+                                        closure_index, wo, non_microfacet_types, transport);
         result.value = spectrum.decode_reflectance_eval(eval_rgb.value, swl);
         result.pdf = eval_rgb.pdf;
         if (result.lane_pdf.has_value()) {
@@ -1270,7 +1344,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
             kernel_globals.object_shadow_terminator_shading_offset(
                 shader_data.object);
         $if(frequency > 1.0f) {
-          const auto cosine = dot(wo, common.N);
+          const auto cosine = dot(light_dir, common.N);
           $if(cosine >= 0.0f) {
             result.value *= shift_cos_in(cosine, frequency);
           };
@@ -1278,8 +1352,12 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
       }
     };
   };
-  transport_value<true, false>(transport, kernel_globals, shader_data, closure_index,
-                                common, wo, result, &spectrum, &swl);
+  if (!transport.uses_reduced_radiance()) {
+    $if(!applied_tail) {
+      transport_value<true, false>(transport, kernel_globals, shader_data, closure_index,
+                                   common, wo, result, &spectrum, &swl);
+    };
+  }
   return result;
 }
 

@@ -76,6 +76,9 @@ inline void start_base(
     ws.prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
     ws.history = SurfaceHistory::camera().bits;
     ws.mis_receiver_obj = kInvalidId;
+    ws.ray_dP = cr.dP;
+    ws.ray_dD = cr.dD;
+    ws.full_pixel_idx = raster;
     emit(ws);
   };
 }
@@ -89,7 +92,8 @@ inline void step_base(
     const BufferFloat &accum_primal, const BufferFloat &accum_transparency,
     Var<GdptBaseWalkGpu> &ws,
     const Var<bidir::WfTraceHitGpu> &hit, UInt b, UInt depth, UInt s_d, UInt max_d,
-    Float tau_r, Float d_min, bool has_sss, Emit emit, Shadow shadow, Subsurface subsurface) noexcept {
+    Float tau_r, Float d_min, bool has_sss, Emit emit, Shadow shadow, Subsurface subsurface,
+    bidir::BidirSurfaceContextOptions surf_opts = {}) noexcept {
   using namespace bidir;
   const UInt rec_idx = b * s_d + depth;
   const Float3 ray_o = ws.ray_o;
@@ -228,9 +232,11 @@ inline void step_base(
     }
     $elif(opaque_bg | !prev_trans_bg) {
       if (light_meta.has_background) {
+        const UInt env_lcg = bidir_shader_lcg_state(
+            ws.path_seed, cur_history.rng_offset(), UInt{0u});
         const Float3 env_L = bidir_eval_env_radiance(
             scene, light_meta, params, ray_o, ray_d, cur_history,
-            BackgroundEvaluation::forward, &fwd_rcvr);
+            BackgroundEvaluation::forward, &fwd_rcvr, ws.ray_dD, env_lcg);
         const Bool env_linked =
             scene->has_shadow_links
                 ? uses_linked_shadows(*scene, UInt{scene->source_background_object_index})
@@ -263,9 +269,24 @@ inline void step_base(
     Float3 next_mis_p = ws.mis_origin_p;
     UInt next_mis_ns = ws.packed_mis_ns;
     UInt next_mis_obj = ws.mis_receiver_obj;
+    Float next_dP = ws.ray_dP;
+    Float next_dD = ws.ray_dD;
     Bool keep_going = false;
 
-    BidirSurfaceContext surf_ctx{scene, params, proj};
+    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
+    const BidirSurfaceEvalInput base_eval{
+        .ray_dP = ws.ray_dP,
+        .ray_dD = ws.ray_dD,
+        .has_ray_differentials = true,
+        .dP_is_at_hit = false,
+        .ray_time = kBidirDefaultRayTime,
+        .rng_hash = ws.path_seed,
+        .rng_offset = cur_history.rng_offset(),
+        .sample_index = 0u,
+        .has_rng = true,
+        .full_pixel_idx = ws.full_pixel_idx,
+        .record_lod_telemetry = true,
+    };
     visit_surface_hit(
         scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t, cur_history,
         [&](shaders::ShaderData &sd,
@@ -323,6 +344,8 @@ inline void step_base(
                                            Float3 &out_p, UInt &out_ns, UInt &out_obj) noexcept {
             const Bool is_trans_pass =
                 bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+            advance_bidir_ray_cone(ws.ray_dP, ws.ray_dD, hit.t, bs.roughness_sq,
+                                   is_trans_pass, bs.is_delta, next_dP, next_dD);
             $if(is_trans_pass) {
               out_flags |= select(0u, kGdptPrevHasTrans, prev_has_trans) |
                            select(0u, kGdptPrevValidMis, prev_valid_mis);
@@ -528,7 +551,8 @@ inline void step_base(
             };
           };
           };
-        });
+        },
+        base_eval);
 
     $if(keep_going) {
       ws.ray_o = next_o;
@@ -545,6 +569,8 @@ inline void step_base(
       ws.mis_origin_p = next_mis_p;
       ws.packed_mis_ns = next_mis_ns;
       ws.mis_receiver_obj = next_mis_obj;
+      ws.ray_dP = next_dP;
+      ws.ray_dD = next_dD;
       emit(ws);
     };
   };

@@ -18,7 +18,11 @@ struct SurfaceHistory {
   [[nodiscard]] static SurfaceHistory emitter() noexcept;
   [[nodiscard]] shaders::PathState shader_state() const noexcept;
   [[nodiscard]] UInt bounce() const noexcept;
+  [[nodiscard]] UInt transparent_bounce() const noexcept;
+  [[nodiscard]] UInt rng_offset() const noexcept;
   [[nodiscard]] Bool transparent_background() const noexcept;
+  [[nodiscard]] Bool uncorrelated_footprint() const noexcept;
+  [[nodiscard]] Bool is_primary_camera_ray() const noexcept;
   [[nodiscard]] UInt traversal_visibility() const noexcept;
   [[nodiscard]] SurfaceHistory scatter(const UInt &label, const UInt &shader_flags) const noexcept;
 };

@@ -41,7 +41,9 @@ struct RadianceHit {
   Float3 origin = make_float3(0.0f);
   Float3 direction = make_float3(0.0f);
   Float pdf = 0.0f;
+  Float roughness_sq = 0.0f;
   Bool delta = false;
+  Bool is_transparent = false;
   UInt next_label = 0u;
   UInt next_shader_flags = 0u;
   PendingNrcNee pending_nee{};
@@ -97,7 +99,9 @@ struct RadianceHit {
     origin = offset_ray_origin_dir(dg.p, dg.ng, bs.wo);
     direction = bs.wo;
     pdf = bs.pdf_w;
+    roughness_sq = bs.roughness_sq;
     delta = is_delta;
+    is_transparent = is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
     next_label = bs.label;
     next_shader_flags = sd.flag;
     continued = true;
@@ -142,11 +146,13 @@ struct RadianceWalk {
 
   void environment(const Float3 &ray_o, const Float3 &ray_d,
                    const bidir::SurfaceHistory &history,
-                   const bidir::BidirLightReceiverContext *rcvr = nullptr) noexcept {
+                   const bidir::BidirLightReceiverContext *rcvr = nullptr,
+                   Float ray_dD = 0.0f,
+                   std::optional<UInt> lcg_state = std::nullopt) noexcept {
     if (lights.has_background) {
       const Float3 env = bidir_eval_env_radiance(
           scene, lights, params, ray_o, ray_d, history,
-          BackgroundEvaluation::forward, rcvr);
+          BackgroundEvaluation::forward, rcvr, ray_dD, lcg_state);
       Float weight = 1.0f;
       const Bool env_linked =
           scene->has_shadow_links
@@ -168,9 +174,16 @@ struct RadianceWalk {
   template<typename Visit>
   void trace(const Var<BidirCameraRay> &camera, NrcStream &rng,
              PathCoroutineCutPolicy cuts, Float *background_alpha, Visit &&visit,
-             const std::function<void(const UInt &, const Float3 &)> &commit_train_direct = {}) noexcept {
+             const std::function<void(const UInt &, const Float3 &)> &commit_train_direct = {},
+             UInt rng_hash = UInt{0u},
+             UInt sample_index = UInt{0u},
+             UInt full_pixel_idx = UInt{0u},
+             bool record_lod_telemetry = false,
+             bool has_rng = false) noexcept {
     Float3 ray_o = camera.origin;
     Float3 ray_d = camera.dir;
+    Float ray_dP = camera.dP;
+    Float ray_dD = camera.dD;
     UInt prev_inst = kInvalidId;
     UInt prev_prim = kInvalidId;
     bidir::SurfaceHistory history = bidir::SurfaceHistory::camera();
@@ -223,15 +236,20 @@ struct RadianceWalk {
           };
           radiance += sanitize_radiance(beta * dist_hit.Le * weight);
         };
+        const std::optional<UInt> env_lcg =
+            has_rng
+                ? std::optional<UInt>{bidir::bidir_shader_lcg_state(
+                      rng_hash, history.rng_offset(), sample_index)}
+                : std::nullopt;
         if (background_alpha) {
           $if(!opaque_bg & history.transparent_background()) {
             *background_alpha += bidir::average_transparency(beta);
           }
           $else {
-            environment(ray_o, ray_d, history, &fwd_rcvr);
+            environment(ray_o, ray_d, history, &fwd_rcvr, ray_dD, env_lcg);
           };
         } else {
-          environment(ray_o, ray_d, history, &fwd_rcvr);
+          environment(ray_o, ray_d, history, &fwd_rcvr, ray_dD, env_lcg);
         }
         active = false;
       }
@@ -240,7 +258,21 @@ struct RadianceWalk {
         PendingNrcNee pending{};
         Float3 hit_p = make_float3(0.0f);
         Float3 hit_ng = make_float3(0.0f);
+        Float next_dP = ray_dP;
+        Float next_dD = ray_dD;
         const bidir::SurfaceHistory hit_history = history;
+        bidir::BidirSurfaceEvalInput eval_in{};
+        eval_in.ray_dP = ray_dP;
+        eval_in.ray_dD = ray_dD;
+        eval_in.has_ray_differentials = true;
+        eval_in.dP_is_at_hit = false;
+        eval_in.ray_time = bidir::kBidirDefaultRayTime;
+        eval_in.rng_hash = rng_hash;
+        eval_in.rng_offset = history.rng_offset();
+        eval_in.sample_index = sample_index;
+        eval_in.has_rng = has_rng;
+        eval_in.full_pixel_idx = full_pixel_idx;
+        eval_in.record_lod_telemetry = record_lod_telemetry;
         visit_surface_hit(
             scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance, history,
             [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
@@ -298,6 +330,9 @@ struct RadianceWalk {
                   };
                   ray_o = event.origin;
                   ray_d = event.direction;
+                  bidir::advance_bidir_ray_cone(
+                      ray_dP, ray_dD, distance, event.roughness_sq,
+                      event.is_transparent, event.delta, next_dP, next_dD);
                   prev_inst = hit.inst;
                   prev_prim = hit.prim;
                   prev_pdf = event.pdf;
@@ -306,7 +341,8 @@ struct RadianceWalk {
                   continued = true;
                 };
               };
-            });
+            },
+            eval_in);
         $if(pending.active) {
           const Float3 tr = bidir::connection_transmittance(
               scene, params, hit_p, hit_ng, hit.inst, hit.prim,
@@ -329,6 +365,8 @@ struct RadianceWalk {
           active = false;
         }
         $else {
+          ray_dP = next_dP;
+          ray_dD = next_dD;
           bounce += 1u;
           active = bounce <= max_bounces;
         };

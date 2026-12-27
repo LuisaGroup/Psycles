@@ -51,7 +51,9 @@ Float3 connection_transmittance(
         incident.transparent_bounce, incident.transmission_bounce, incident.portal_bounce);
     const auto offset = (incident.bounce + incident.transparent_bounce) * transport::bounce_dimension_count;
     const auto context = make_shadow_shader_context(
-        pack_shader_evaluation_state(state), 0.0f, 0u, params.seed, offset);
+        pack_shader_evaluation_state(state), kBidirDefaultRayTime, 0u, params.seed, offset);
+    const Float ray_dP =
+        bidir_projected_footprint_dP(scene->camera.projection, params, ray->origin());
     const bool enable_vt = res != nullptr && res->stages.textures;
     const bool enable_ooc = res != nullptr && res->stages.geometry &&
                             scene->ooc_accel_cache &&
@@ -72,7 +74,7 @@ Float3 connection_transmittance(
         Bool vt_loop = true;
         $while(vt_loop) {
           const auto result = emitter(
-              ray, 0.0f, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
+              ray, ray_dP, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
               0u, 0u, make_float3(1.0f), context, params);
           $if(result->vt_miss_page == vt_invalid_page) {
             out_transmittance = result.transmittance;
@@ -84,7 +86,7 @@ Float3 connection_transmittance(
         };
       } else {
         const auto result = emitter(
-            ray, 0.0f, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
+            ray, ray_dP, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
             0u, 0u, make_float3(1.0f), context, params);
         out_transmittance = result.transmittance;
       }
@@ -93,7 +95,7 @@ Float3 connection_transmittance(
       // batch. The normal path's external queue storage belongs to its executor.
       const auto shadow = make_shadow_trace_callables(scene);
       const auto result = shadow.trace(
-          ray, 0.0f, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
+          ray, ray_dP, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
           0u, 0u, make_float3(1.0f), context, params);
       out_transmittance = result.transmittance;
     }

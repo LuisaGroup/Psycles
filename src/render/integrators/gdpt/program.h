@@ -26,12 +26,14 @@ using WalkProgram = scheduler::SubpathProgram<
 inline void compile_walks(
     WalkProgram &program, const PathKernelExecutorConfig &execution,
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
-    const bidir::BidirLightMeta &light_meta, bool has_sss) {
+    const bidir::BidirLightMeta &light_meta, bool has_sss,
+    bidir::BidirSurfaceContextOptions surf_opts = {}) {
   using namespace path_transition;
+  const auto shift_surf_opts = surf_opts.without_lod_telemetry();
   bidir::compile_staged_subpath(
       program, scene, execution, "gdpt_subpaths",
       [&](PathCoroutineCutPolicy cuts) {
-        return [scene, proj, light_meta, has_sss, cuts](
+        return [scene, proj, light_meta, has_sss, surf_opts, shift_surf_opts, cuts](
                BufferFloat primal, BufferFloat gx, BufferFloat gy,
                BufferFloat transparency,
                BufferVar<GdptBaseBounceRecGpu> recs,
@@ -66,7 +68,8 @@ inline void compile_walks(
                         primal, transparency, walk, hit, lane, depth, stride, max_d,
                         tau_r, d_min, has_sss,
                         [&](const auto &) { emit(); }, shadow,
-                        [&](const auto &item) { scatter.write(lane, item); pending = true; });
+                        [&](const auto &item) { scatter.write(lane, item); pending = true; },
+                        surf_opts);
 
               // Never suspend with a material closure pool live. The optional
               // exit may add a second shadow for this same bounce.
@@ -103,7 +106,8 @@ inline void compile_walks(
                          base_deeper, gx, gy, walk, hit, lane, depth, stride, max_d,
                          tau_r, d_min, has_sss, advance, shadow,
                          [&](const auto &item) { scatter.write(lane, item); pending = true; },
-                         [&](const auto &item) { connections.write(lane, item); reconnect = true; });
+                         [&](const auto &item) { connections.write(lane, item); reconnect = true; },
+                         shift_surf_opts);
               if (has_sss) {
                 $if(pending) {
                   maybe_suspend(cuts, gdpt_shift_subsurface);
@@ -122,7 +126,8 @@ inline void compile_walks(
                 $if(visible) {
                   maybe_suspend(cuts, gdpt_reconnect_surface);
                   evaluate_reconnection(scene, proj, params, connections.read(lane), rc,
-                                        rc_vis, deeper, base_deeper, gx, gy, tau_r);
+                                        rc_vis, deeper, base_deeper, gx, gy, tau_r,
+                                        shift_surf_opts);
                 };
               };
             }, gdpt_shift_closest);

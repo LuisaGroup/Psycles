@@ -264,7 +264,9 @@ namespace psycles::render::detail::bidir {
     Float3 ray_dir,
     SurfaceHistory history = SurfaceHistory::camera(),
     BackgroundEvaluation evaluation = BackgroundEvaluation::forward,
-    const BidirLightReceiverContext *receiver = nullptr) noexcept;
+    const BidirLightReceiverContext *receiver = nullptr,
+    Float ray_dD = 0.0f,
+    std::optional<UInt> lcg_state = std::nullopt) noexcept;
 
 // Evaluate emission from non-infinite emitters (analytic lights or emissive triangles).
 [[nodiscard]] Float3 bidir_eval_finite_vertex_emission(

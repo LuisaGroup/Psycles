@@ -44,10 +44,14 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
-            config.scene, config.background_sampling, config.use_light_tree)} {
+            config.scene, config.background_sampling, config.use_light_tree)},
+        _surf_opts{config.project_secondary_footprint,
+                   config.texture_lod_pixel_buffer,
+                   config.texture_lod_stat_buffer} {
     if ((_int_cfg.nrc_mode & 0xffu) != 2u) {
       _pass = std::make_unique<OnlineCache>(_scene, _camera_projection, _light_meta,
-                                            _int_cfg, exec_cfg);
+                                            _int_cfg, exec_cfg,
+                                            _surf_opts.without_lod_telemetry());
     }
     compile_kernels(exec_cfg);
   }
@@ -176,7 +180,8 @@ public:
 private:
   template<typename Destination>
   auto record_prefix(PathCoroutineCutPolicy cuts) const {
-    return [scene = _scene, light_meta = _light_meta, proj = _camera_projection, cuts](
+    return [scene = _scene, light_meta = _light_meta, proj = _camera_projection,
+            surf_opts = _surf_opts, cuts](
           BufferVar<typename Destination::Slot> target,
           BufferVar<luisa::float4> pass_rad,
           BufferVar<luisa::float4> pass_normal,
@@ -224,8 +229,10 @@ private:
           $return();
         };
 
-        BidirSurfaceContext surface{scene, params, proj};
+        BidirSurfaceContext surface{scene, params, proj, surf_opts};
         RadianceWalk walk{scene, light_meta, surface, params, max_bounces, tri_area_pdf, light_sel_pdf};
+        const UInt full_px = sensors::full_raster_pixel(cam, px, py);
+        const UInt rng_hash = params.seed ^ full_px;
         walk.trace(cr, rng, cuts, &bg_alpha, [&](RadianceHit &hit) {
           const auto feat = nrc_extract_surface_features<
               std::is_same_v<Destination, CachedPrefix>>(hit.pool);
@@ -260,7 +267,8 @@ private:
                                   walk.prev_pdf, hit.dg.p, hit.wi, hit.dg.ns, walk.beta);
             }
           };
-        });
+        },
+        {}, rng_hash, pass_id, full_px, true, true);
 
         destination.finish(target, pass_rad, pass_normal, pass_albedo, pid,
                            make_float4(sanitize_radiance(walk.radiance), bg_alpha), aux_n, aux_a,
@@ -327,6 +335,7 @@ private:
   bool _enable_cache{true};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
+  BidirSurfaceContextOptions _surf_opts;
 
   std::unique_ptr<OnlineCache> _pass;
   std::uint32_t _frame_counter{0u};

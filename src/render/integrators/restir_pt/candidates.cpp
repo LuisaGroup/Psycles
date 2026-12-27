@@ -28,7 +28,8 @@ void CandidateKernels::compile(
     bool is_cpu, bool has_non_lambertian,
     const PathKernelExecutorConfig &execution,
     std::shared_ptr<const BackgroundSamplingDistribution> background_sampling,
-    bool use_light_tree) {
+    bool use_light_tree,
+    BidirSurfaceContextOptions surf_opts) {
   const ShaderOption opt{.enable_cache = execution.shader_option.enable_cache};
   const auto light_meta =
       build_bidir_light_meta(scene, std::move(background_sampling), use_light_tree);
@@ -241,7 +242,7 @@ void CandidateKernels::compile(
     primary.emplace().compile(
         scene, execution, bidir::ResidencyDomain::shading_only,
         "restir_pt_init_primary", block_sz,
-        [scene, proj, light_meta, emit_di_nee_at_primary](
+        [scene, proj, light_meta, emit_di_nee_at_primary, surf_opts](
             BufferVar<WfTraceRayGpu> cam_rays,
             BufferVar<WfTraceHitGpu> trace_hits,
             BufferVar<RestirInitWalkGpu> walks,
@@ -276,6 +277,7 @@ void CandidateKernels::compile(
 
         const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
         $if(cr.t_max >= 0.0f) {
+          const Float2 cam_diff = prim_wi_bu.read(pix).xy();
           const auto al0 = bidir_accumulate_forward_analytic_lights(
               scene, light_meta, params, cr.origin, cr.dir, tri_t, SurfaceHistory::camera());
           const Float3 c0_al = sanitize_radiance(al0.radiance);
@@ -293,9 +295,12 @@ void CandidateKernels::compile(
             }
             $else {
               if (light_meta.has_background) {
+                const UInt env_lcg = bidir_shader_lcg_state(
+                    path_seed, SurfaceHistory::camera().rng_offset(), pass_id);
                 const Float3 c0 = c0_al + sanitize_radiance(bidir_eval_env_radiance(
                     scene, light_meta, params, cr.origin, cr.dir,
-                    SurfaceHistory::camera(), BackgroundEvaluation::forward));
+                    SurfaceHistory::camera(), BackgroundEvaluation::forward,
+                    nullptr, cam_diff.y, env_lcg));
                 direct_emit.write(pix * 3u + 0u, c0.x);
                 direct_emit.write(pix * 3u + 1u, c0.y);
                 direct_emit.write(pix * 3u + 2u, c0.z);
@@ -305,7 +310,20 @@ void CandidateKernels::compile(
           $else {
           const Float3 wi = -cr.dir;
           const SurfaceHistory cam_hist = SurfaceHistory::camera();
-          BidirSurfaceContext surf_ctx{scene, params, proj};
+          BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
+          const BidirSurfaceEvalInput prim_eval{
+              .ray_dP = cam_diff.x,
+              .ray_dD = cam_diff.y,
+              .has_ray_differentials = true,
+              .dP_is_at_hit = false,
+              .ray_time = kBidirDefaultRayTime,
+              .rng_hash = path_seed,
+              .rng_offset = cam_hist.rng_offset(),
+              .sample_index = pass_id,
+              .has_rng = true,
+              .full_pixel_idx = raster,
+              .record_lod_telemetry = true,
+          };
           visit_surface_hit(
               scene, surf_ctx, params, make_ray(cr.origin, cr.dir, 0.0f, kInfDist),
               hit.inst, hit.prim, hit.bary, hit.t, cam_hist,
@@ -404,10 +422,14 @@ void CandidateKernels::compile(
                       ws.rc_p_q0 = make_float4(0.0f); // rc_p = 0, rc_q0_times_pgen = 0
                       ws.rc_ng_inst = make_float4(make_float3(0.0f), as<float>(kInvalidId));
                       ws.rc_wo_prim = make_float4(make_float3(0.0f), as<float>(kInvalidId));
-                      ws.bary_flags_dist = make_float4(0.0f, 0.0f, 0.0f, hit.t); // bary=0, rc_flags=0
                       const auto next_hist = cam_hist.scatter(bs.label, sd.flag);
                       const Bool is_trans_pass =
                           bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                      Float next_dP = cam_diff.x;
+                      Float next_dD = cam_diff.y;
+                      advance_bidir_ray_cone(cam_diff.x, cam_diff.y, hit.t, bs.roughness_sq,
+                                             is_trans_pass, bs.is_delta, next_dP, next_dD);
+                      ws.bary_flags_dist = make_float4(0.0f, 0.0f, next_dD, hit.t);
                       const Bool has_trans =
                           !is_trans_pass & bidir_pool_has_transmission(pool);
                       const UInt walk_prev_flags =
@@ -417,9 +439,9 @@ void CandidateKernels::compile(
                           select(0u, kWalkPrevHasTrans, has_trans) |
                           select(0u, kWalkPrevValidMis, !is_trans_pass);
                       ws.mis_origin_pad = make_float4(
-                          select(make_float3(0.0f), sp, !is_trans_pass), 0.0f);
+                          select(make_float3(0.0f), sp, !is_trans_pass), next_dP);
                       ws.bounce_flags_pad = make_uint4(
-                          restir_walk_pack_state(UInt{0u}, prim_bounce, walk_prev_flags),
+                          restir_walk_pack_state(UInt{0u}, prim_bounce, walk_prev_flags, UInt{0u}),
                           select(UInt{0u}, bidir_pack_octahedral_normal(dg.ns), !is_trans_pass),
                           select(UInt{kInvalidId}, hit_obj, !is_trans_pass),
                           next_hist.bits);
@@ -433,7 +455,8 @@ void CandidateKernels::compile(
                   };
                 };
                 };
-              });
+              },
+              prim_eval);
           };
         };
       };
@@ -450,7 +473,7 @@ void CandidateKernels::compile(
         *program, scene, config, "restir_candidates",
         [&](PathCoroutineCutPolicy cuts) {
       return [scene, proj, light_meta, is_cpu, cuts, emit_di_nee_at_primary,
-              delayed_di = has_non_lambertian](
+              delayed_di = has_non_lambertian, surf_opts](
                  BufferVar<RestirInitWalkGpu> walks,
                  BufferUInt active_in,
                  BufferFloat4 prim_ng_depth,
@@ -498,7 +521,7 @@ void CandidateKernels::compile(
             prim_fb, m_pair, direct_emit, pass_transparency, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
             rc_meta, rc_meta_valid, rc_sum_F, rc_sum_Ltail, deep_nee_rays, deep_nee_payloads,
             delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl, counters, deep_cap, di_cap,
-            params, max_depth, pass_id, tau_r, d_min};
+            params, max_depth, pass_id, tau_r, d_min, surf_opts};
         scheduler::record_subpath_walk(
             cuts, 2u, max_depth + 2u,
             [&](const auto &emit) noexcept { emit(); },
@@ -544,7 +567,7 @@ void CandidateKernels::compile(
   // Queue reference for indirect bounces, including the primary specular chain.
   {
     Kernel1D k = [scene, proj, light_meta, block_sz,
-                  emit_di_nee_at_primary, delayed_di = has_non_lambertian](
+                  emit_di_nee_at_primary, delayed_di = has_non_lambertian, surf_opts](
                      BufferVar<RestirInitWalkGpu> walks,
                      BufferUInt active_in,
                      BufferVar<WfTraceHitGpu> trace_hits,
@@ -596,7 +619,7 @@ void CandidateKernels::compile(
           prim_fb, m_pair, direct_emit, pass_transparency, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
           rc_meta, rc_meta_valid, rc_sum_F, rc_sum_Ltail, deep_nee_rays, deep_nee_payloads,
           delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl, counters, deep_cap, di_cap,
-          params, max_depth, pass_id, tau_r, d_min};
+          params, max_depth, pass_id, tau_r, d_min, surf_opts};
       UInt tid = dispatch_x();
       $while(tid < active_n) {
         const UInt pix = active_in.read(tid);

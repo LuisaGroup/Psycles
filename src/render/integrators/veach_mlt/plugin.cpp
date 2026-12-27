@@ -56,11 +56,14 @@ public:
         _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
-            config.scene, config.background_sampling, config.use_light_tree)} {
+            config.scene, config.background_sampling, config.use_light_tree)},
+        _surf_opts{config.project_secondary_footprint,
+                   config.texture_lod_pixel_buffer,
+                   config.texture_lod_stat_buffer} {
     _buffers.splat.compile(_scene->device, _enable_cache);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) ==
         scheduler::SubpathMode::staged) {
-      _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg);
+      _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg, _surf_opts);
     }
     if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
       _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg);
@@ -342,7 +345,7 @@ private:
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
 
-    Kernel1D dk = [scene, proj, light_meta, block_sz](
+    Kernel1D dk = [scene, proj, light_meta, block_sz, surf_opts = _surf_opts](
                       BufferFloat4 combined,
                       Var<RenderKernelParameters> params,
                       Var<BidirCameraParams> cam,
@@ -354,7 +357,8 @@ private:
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
         veach_direct_pixel(scene, proj, light_meta, params, cam, combined, pix,
-                           sample_first, total_samples, max_depth, PathCoroutineCutPolicy::none);
+                           sample_first, total_samples, max_depth,
+                           PathCoroutineCutPolicy::none, surf_opts);
       };
     };
     dk.function()->set_name("veach_mlt_direct");
@@ -376,7 +380,8 @@ private:
       _compiled_vertices = max_verts;
     }
     if (!_traversal && !_boot_kernel) {
-      Kernel1D bk = [scene, proj, light_meta, max_depth, max_verts](
+      Kernel1D bk = [scene, proj, light_meta, max_depth, max_verts,
+                     indirect_surf_opts = _surf_opts.without_lod_telemetry()](
                         BufferFloat boot_w,
                         BufferVar<VeachPathHeaderGpu> boot_hdrs,
                         BufferVar<VeachVertexGpu> boot_verts,
@@ -390,7 +395,8 @@ private:
           LocalVertices camera_vertices, light_vertices;
           veach_bootstrap_sample(camera_vertices, light_vertices, scene, proj, light_meta,
                                  boot_w, boot_hdrs, boot_verts, params, cam, i, batch_seed,
-                                 max_depth, max_verts, PathCoroutineCutPolicy::none);
+                                 max_depth, max_verts, PathCoroutineCutPolicy::none,
+                                 indirect_surf_opts);
         };
       };
       bk.function()->set_name("veach_mlt_bootstrap_indirect");
@@ -428,7 +434,8 @@ private:
 
     if (scalar) {
       if (!_cpu_mega_kernel) {
-        Kernel1D mk = [scene, proj, light_meta, cfg, max_verts](
+        Kernel1D mk = [scene, proj, light_meta, cfg, max_verts,
+                       indirect_surf_opts = _surf_opts.without_lod_telemetry()](
                           BufferFloat splat_rgb,
                           BufferVar<VeachPathHeaderGpu> cur_hdrs,
                           BufferVar<VeachVertexGpu> chain_verts,
@@ -448,7 +455,7 @@ private:
           $if(c < chains) {
             Var<VeachPathHeaderGpu> cur_hdr = cur_hdrs.read(c);
             $if(cur_hdr.len >= kVeachIndirectMinLen) {
-              BidirSurfaceContext surf_ctx{scene, params, proj};
+              BidirSurfaceContext surf_ctx{scene, params, proj, indirect_surf_opts};
               samplers::pcg::Stream rng{};
               rng.state = rng_state.read(c);
               rng.inc = ((c + 1u) << 1u) | 1u;
@@ -494,7 +501,7 @@ private:
 
     constexpr std::uint32_t block_sz = 128u;
     if (!_traversal) {
-      _queued.prepare(scene, proj, light_meta, cfg, max_verts, opt);
+      _queued.prepare(scene, proj, light_meta, cfg, max_verts, opt, _surf_opts);
     }
     if (!_accept_kernel) {
       Kernel1D ak = [](BufferFloat splat_rgb,
@@ -558,6 +565,7 @@ private:
   PathKernelExecutorConfig _exec_cfg{};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
+  BidirSurfaceContextOptions _surf_opts;
   veach_mlt::Buffers _buffers;
   BidirTransparencyPass _transparency;
   std::optional<veach_mlt::Traversal> _traversal;

@@ -1598,3 +1598,30 @@ if(TEST psycles.luisa_custom_integrators_dof_vk)
         PROPERTIES ENVIRONMENT
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
+
+psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_custom_integrators_differentials_rng_tests
+    SOURCE tests/test_luisa_custom_integrators_differentials_rng.cpp
+    TEST_STEM luisa_custom_integrators_differentials_rng
+    TIMEOUT 1200
+    LIBRARIES Psycles::engine Psycles::host_sensors)
+target_include_directories(
+    psycles_luisa_custom_integrators_differentials_rng_tests
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+if(PSYCLES_ENABLE_OPENIMAGEIO)
+    target_link_libraries(
+        psycles_luisa_custom_integrators_differentials_rng_tests
+        PRIVATE OpenImageIO::OpenImageIO)
+endif()
+foreach(_backend IN LISTS _psycles_backends)
+    set(_diff_rng_case "psycles.luisa_custom_integrators_differentials_rng_${_backend}")
+    if(TEST "${_diff_rng_case}" AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
+        set_tests_properties("${_diff_rng_case}" PROPERTIES TIMEOUT 3600 RUN_SERIAL TRUE)
+    endif()
+endforeach()
+if(TEST psycles.luisa_custom_integrators_differentials_rng_vk)
+    set_tests_properties(
+        psycles.luisa_custom_integrators_differentials_rng_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()

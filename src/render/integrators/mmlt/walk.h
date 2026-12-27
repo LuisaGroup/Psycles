@@ -2,6 +2,7 @@
 
 #include "../../samplers/dimensions.h"
 #include "../../samplers/pcg.h"
+#include "../../sensors/pixel_index.h"
 #include "../transport/bidir/endpoints.h"
 #include "state.h"
 #include "../../schedule/coro/residency.h"
@@ -23,11 +24,12 @@ struct Walk {
   const UInt &lane;
   const UInt &num_lanes;
   float sigma;
+  BidirSurfaceContextOptions surf_opts{};
 
   template<typename Emit>
   void start_camera(const BufferUInt &chain_seeds, const BufferUInt &chain_depths,
                     const Var<BidirCameraParams> &cam, UInt max_verts, float large_prob,
-                    UInt mode, UInt boot_off, UInt batch_seed, Emit &&emit) const noexcept {
+                    UInt mode, UInt boot_off, UInt batch_seed, UInt sample_iter, Emit &&emit) const noexcept {
     counts.write(lane, 0u);
     Float ux = 0.0f, uy = 0.0f, u_strat = 0.0f;
     Float2 lens_u = make_float2(0.0f);
@@ -130,6 +132,10 @@ struct Walk {
         ws.cursor = s1_cur;
         ws.max_verts = max_cam;
         ws.replay_seed = rseed;
+        ws.ray_dP = cr.dP;
+        ws.ray_dD = cr.dD;
+        ws.sample_iter = sample_iter;
+        ws.full_pixel_idx = sensors::full_raster_pixel(cam, px, py);
         emit();
       };
     };
@@ -139,7 +145,7 @@ struct Walk {
   void start_light(const std::shared_ptr<SceneData> &scene, const BidirLightMeta &light_meta,
                    const Var<RenderKernelParameters> &params,
                    const BufferUInt &chain_seeds, UInt max_verts, UInt mode, UInt boot_off,
-                   UInt batch_seed, Emit &&emit) const noexcept {
+                   UInt batch_seed, UInt sample_iter, Emit &&emit) const noexcept {
     counts.write(lane, 0u);
     $if(light_meta.light_dist_count > 0u) {
       UInt rseed = 0u, max_l = max_verts, cur = 0u;
@@ -192,6 +198,7 @@ struct Walk {
             ws.cursor = cur;
             ws.max_verts = max_l;
             ws.replay_seed = rseed;
+            ws.sample_iter = sample_iter;
             emit();
           };
         });
@@ -286,7 +293,23 @@ struct Walk {
         };
       }
 
-      BidirSurfaceContext surf_ctx{scene, params, proj};
+      BidirSurfaceContext surf_ctx{
+          scene, params, proj, is_cam ? surf_opts : surf_opts.without_lod_telemetry()};
+      const SurfaceHistory cur_hist{ws.history};
+      const BidirSurfaceEvalInput surf_eval{
+          .ray_dP = ws.ray_dP,
+          .ray_dD = ws.ray_dD,
+          .has_ray_differentials = is_cam,
+          .dP_is_at_hit = false,
+          .ray_time = kBidirDefaultRayTime,
+          .rng_hash = ws.replay_seed,
+          .rng_offset = cur_hist.rng_offset(),
+          .sample_index = ws.sample_iter,
+          .has_rng = true,
+          .full_pixel_idx = ws.full_pixel_idx,
+          .record_lod_telemetry = is_cam,
+          .lod_telemetry_active = !is_replay,
+      };
       const Bool allow_env =
           Bool{is_cam && light_meta.has_background} &
           (opaque_bg | !SurfaceHistory{ws.history}.transparent_background());
@@ -303,7 +326,10 @@ struct Walk {
               counts.write(lane, cur_idx + 1u);
             }
             $elif(allow_env) {
-              auto venv = edge.environment(scene, light_meta, params, &cam_rcvr->rcvr);
+              const UInt env_lcg = bidir_shader_lcg_state(
+                  ws.replay_seed, cur_hist.rng_offset(), ws.sample_iter);
+              auto venv = edge.environment(
+                  scene, light_meta, params, &cam_rcvr->rcvr, ws.ray_dD, env_lcg);
               venv.emission = sanitize_radiance(venv.emission + cam_primary_al);
               $if(!is_black(venv.emission)) {
                 verts.write(cur_idx * num_lanes + lane, venv);
@@ -336,7 +362,7 @@ struct Walk {
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, ws.max_verts,
                       [&] { return samplers::draw_zyx(next_rand); },
-                      is_cam ? &cam_rcvr->rcvr : nullptr);
+                      is_cam ? &cam_rcvr->rcvr : nullptr, surf_eval);
           Bool recv_ok = true;
           if (is_cam) {
             $if((cur_idx == 1u) & has_cam_primary_al) {
@@ -363,6 +389,14 @@ struct Walk {
                 $else { step.beta /= q; };
               };
               $if(alive) {
+                if (is_cam) {
+                  Float next_dP = ws.ray_dP;
+                  Float next_dD = ws.ray_dD;
+                  advance_bidir_ray_cone(ws.ray_dP, ws.ray_dD, hit.t, step.roughness_sq,
+                                         step.is_transparent, step.is_delta, next_dP, next_dD);
+                  ws.ray_dP = next_dP;
+                  ws.ray_dD = next_dD;
+                }
                 ws.ray_o = step.origin;
                 ws.ray_d = step.direction;
                 ws.beta = step.beta;

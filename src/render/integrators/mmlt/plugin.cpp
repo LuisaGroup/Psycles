@@ -64,12 +64,16 @@ public:
         _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
-            config.scene, config.background_sampling, config.use_light_tree)} {
+            config.scene, config.background_sampling, config.use_light_tree)},
+        _surf_opts{config.project_secondary_footprint,
+                   config.texture_lod_pixel_buffer,
+                   config.texture_lod_stat_buffer} {
     _buffers.splat.compile(_scene->device, _enable_cache);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) !=
         scheduler::SubpathMode::queued) {
       _program.emplace();
-      mmlt::compile_walks(*_program, exec_cfg, _scene, _camera_projection, _light_meta, _int_cfg);
+      mmlt::compile_walks(*_program, exec_cfg, _scene, _camera_projection,
+                          _light_meta, _int_cfg, _surf_opts);
     } else {
       _tracer.compile_closest(_scene, _enable_cache);
     }
@@ -176,14 +180,15 @@ public:
 
     const scheduler::ImmediateWavefront traversal{
         stream, _tracer, _clear_counts, queue.active_a, queue.active_b, queue.trace_rays, queue.trace_hits, _buffers.counters};
-    auto walk = [&](std::uint32_t lanes, bool camera, std::uint32_t phase, std::uint32_t offset) {
+    auto walk = [&](std::uint32_t lanes, bool camera, std::uint32_t phase, std::uint32_t offset,
+                    std::uint32_t sample_iter) {
       auto &vertices = camera ? paths.cam_verts : paths.light_verts;
       auto &counts = camera ? paths.cam_counts : paths.light_counts;
       if (_program) {
         _program->dispatch(stream, lanes, _buffers.pss_buffer, _buffers.chain_states,
                            _buffers.chain_seeds, paths.chain_depths, vertices, counts,
                            dispatch.parameters, cam_params, lanes,
-                           phase, offset, batch_seed, max_verts, camera ? 1u : 0u);
+                           phase, offset, batch_seed, max_verts, camera ? 1u : 0u, sample_iter);
         return;
       }
       auto &init = camera ? _init_cam_k : _init_light_k;
@@ -192,7 +197,8 @@ public:
       stream << (*init)(_buffers.pss_buffer, _buffers.chain_states,
                         _buffers.chain_seeds, paths.chain_depths, vertices, counts,
                         _buffers.walk_states, queue.active_a, queue.trace_rays, _buffers.counters,
-                        dispatch.parameters, cam_params, lanes, phase, offset, batch_seed).dispatch(lanes);
+                        dispatch.parameters, cam_params, lanes, phase, offset, batch_seed,
+                        sample_iter).dispatch(lanes);
       traversal.walk(1u, max_verts, lanes, [&](std::uint32_t bounce, auto queues) {
         auto [in_idx, out_idx, in_off, out_off] = queues;
         stream << (*step)(_buffers.pss_buffer, _buffers.chain_states, vertices, counts, _buffers.walk_states,
@@ -202,9 +208,10 @@ public:
                       .dispatch(lanes);
       });
     };
-    auto walk_pair = [&](std::uint32_t lanes, std::uint32_t phase, std::uint32_t offset) {
-      walk(lanes, true, phase, offset);
-      walk(lanes, false, phase, offset);
+    auto walk_pair = [&](std::uint32_t lanes, std::uint32_t phase, std::uint32_t offset,
+                         std::uint32_t sample_iter) {
+      walk(lanes, true, phase, offset, sample_iter);
+      walk(lanes, false, phase, offset, sample_iter);
     };
 
     // 1. Bootstrap across all depths
@@ -213,7 +220,7 @@ public:
       const std::uint32_t cnt = std::min(boot_tile, n_boot - off);
       _clear_values(stream, paths.boot_L, cnt * num_depths * 3u);
 
-      walk_pair(cnt, 0u, off);
+      walk_pair(cnt, 0u, off, 0u);
 
       for (std::uint32_t d = 0u; d < num_depths; ++d) {
         traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, paths.boot_L, dispatch.parameters, [&] {
@@ -295,7 +302,7 @@ public:
     _clear_values(stream, _buffers.prop_L, num_chains * 3u);
     stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(init_seeds.data())
            << paths.chain_depths.view(0u, num_chains).copy_from(init_depths.data());
-    walk_pair(num_chains, 1u, 0u);
+    walk_pair(num_chains, 1u, 0u, 0u);
     traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
       _connect_chain_k->dispatch(
           stream, num_chains, _buffers.pss_buffer, _buffers.chain_states,
@@ -309,7 +316,7 @@ public:
     // 3. Metropolis mutations
     for (std::uint64_t m = 0u; m < n_mut_per_chain; ++m) {
       _clear_values(stream, _buffers.prop_L, num_chains * 3u);
-      walk_pair(num_chains, 2u, 0u);
+      walk_pair(num_chains, 2u, 0u, static_cast<std::uint32_t>(m + 1u));
           traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
             _connect_chain_k->dispatch(
                 stream, num_chains, _buffers.pss_buffer, _buffers.chain_states,
@@ -359,14 +366,15 @@ private:
                        UInt count,
                        UInt mode,
                        UInt boot_off,
-                       UInt batch_seed) noexcept {
+                       UInt batch_seed,
+                       UInt sample_iter) noexcept {
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < count) {
           Var<MmltWalkStateGpu> ws{};
           const mmlt::Walk path{pss, chains, cam_verts, cam_counts, ws, lane, count, sigma};
           path.start_camera(chain_seeds, chain_depths, cam, max_verts, large_prob, mode,
-                            boot_off, batch_seed,
+                            boot_off, batch_seed, sample_iter,
                             [&]() noexcept {
                               walks.write(lane, ws);
                               enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
@@ -394,14 +402,15 @@ private:
                        UInt count,
                        UInt mode,
                        UInt boot_off,
-                       UInt batch_seed) noexcept {
+                       UInt batch_seed,
+                       UInt sample_iter) noexcept {
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < count) {
           Var<MmltWalkStateGpu> ws{};
           const mmlt::Walk path{pss, chains, light_verts, light_counts, ws, lane, count, sigma};
           path.start_light(scene, light_meta, params, chain_seeds, max_verts, mode,
-                           boot_off, batch_seed,
+                           boot_off, batch_seed, sample_iter,
                            [&]() noexcept {
                              walks.write(lane, ws);
                              enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
@@ -413,7 +422,8 @@ private:
     }
 
     auto make_walk_kernel = [&](bool is_cam) {
-      Kernel1D k = [scene, proj, light_meta, sigma, block_sz, is_cam](
+      const auto walk_surf_opts = is_cam ? _surf_opts : _surf_opts.without_lod_telemetry();
+      Kernel1D k = [scene, proj, light_meta, sigma, block_sz, is_cam, walk_surf_opts](
                        BufferVar<PrimarySampleGpu> pss,
                        BufferVar<MmltChainStateGpu> chains,
                        BufferVar<BidirVertexGpu> verts,
@@ -439,7 +449,7 @@ private:
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
           auto ws = walks.read(lane);
-          const mmlt::Walk path{pss, chains, verts, counts, ws, lane, num_lanes, sigma};
+          const mmlt::Walk path{pss, chains, verts, counts, ws, lane, num_lanes, sigma, walk_surf_opts};
           path.shade(is_cam, scene, proj, light_meta, params, cam, cur_idx,
                      is_replay_u != 0u, write_pss_u != 0u, hit,
                      [&]() noexcept {
@@ -456,6 +466,7 @@ private:
       _walk_light_k = make_walk_kernel(false);
     }
 
+    const auto connect_surf_opts = _surf_opts.without_lod_telemetry();
     const auto connect_domain = _scene->may_have_transparent_surfaces()
                                     ? bidir::ResidencyDomain::rays_and_shading
                                     : bidir::ResidencyDomain::shading_only;
@@ -464,7 +475,7 @@ private:
       prog.compile(
           scene, _exec_cfg, connect_domain,
           "mmlt_wf_connect_boot", block_sz,
-          [scene, proj, light_meta, num_depths](
+          [scene, proj, light_meta, num_depths, connect_surf_opts](
                        BufferVar<BidirVertexGpu> cam_verts,
                        BufferUInt cam_counts,
                        BufferVar<BidirVertexGpu> light_verts,
@@ -491,7 +502,7 @@ private:
           const UInt t = d + 2u - s;
           $if((t <= cam_counts.read(lane)) & (s <= connection_limit(light_meta, light_counts.read(lane)))) {
             MltReplayStreamAdapter s3{rseed, 3u, kMMLTStreams, 0u};
-            BidirSurfaceContext surf_ctx{scene, params, proj};
+            BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
             UInt spx = 0u, spy = 0u;
             Bool is_sp = false;
             bidir_connect_wf_enqueue(
@@ -511,7 +522,7 @@ private:
       prog.compile(
           scene, _exec_cfg, connect_domain,
           "mmlt_wf_connect_chain", block_sz,
-          [scene, proj, light_meta, sigma](
+          [scene, proj, light_meta, sigma, connect_surf_opts](
                        BufferVar<PrimarySampleGpu> pss,
                        BufferVar<MmltChainStateGpu> chains,
                        BufferVar<BidirVertexGpu> cam_verts,
@@ -539,7 +550,7 @@ private:
                                   ch.max_used_dim, ch.large_step != 0u, is_replay_u != 0u,
                                   ch.replay_seed, &rng, sigma};
             MltStreamAdapter s3{&sampler, 3u, kMMLTStreams, 0u};
-            BidirSurfaceContext surf_ctx{scene, params, proj};
+            BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
             UInt spx = 0u, spy = 0u;
             Bool is_sp = false;
             bidir_connect_wf_enqueue(
@@ -621,6 +632,7 @@ private:
   PathKernelExecutorConfig _exec_cfg{};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
+  BidirSurfaceContextOptions _surf_opts;
   mmlt::Storage _buffers;
   BidirTransparencyPass _transparency;
   std::optional<mmlt::WalkProgram> _program;
@@ -632,12 +644,14 @@ private:
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<luisa::uint>, Buffer<luisa::uint>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<MmltWalkStateGpu>,
       Buffer<luisa::uint>, Buffer<WfTraceRayGpu>, Buffer<luisa::uint>,
-      RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _init_cam_k;
+      RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+      std::uint32_t>> _init_cam_k;
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<luisa::uint>, Buffer<luisa::uint>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<MmltWalkStateGpu>,
       Buffer<luisa::uint>, Buffer<WfTraceRayGpu>, Buffer<luisa::uint>,
-      RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _init_light_k;
+      RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+      std::uint32_t>> _init_light_k;
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<MmltWalkStateGpu>,

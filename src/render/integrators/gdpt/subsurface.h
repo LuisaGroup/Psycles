@@ -4,6 +4,7 @@
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/surface.h"
 #include "../transport/bidir/wavefront.h"
+#include "../../sensors/raster_layout.h"
 #include "types.h"
 
 #include "../transport/surface/partition.h"
@@ -483,9 +484,12 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
     const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
     const auto exit_ray = make_ray(
         walk_pos + walk_dir * (2.0f * exit_dist), -walk_dir, 0.0f, exit_dist);
+    const UInt exit_lcg = bidir::bidir_shader_lcg_state(
+        it.path_seed, bidir::SurfaceHistory{it.history}.rng_offset(), UInt{0u});
     auto setup = setup_ray_shader_data(
         scene, surf_ctx.kg, exit_ray, exit_inst, exit_prim, exit_bary,
-        exit_dist, 0.0f, 0.0f, 0.0f, 1u, params);
+        exit_dist, bidir::bidir_projected_footprint_dP(proj, params, walk_pos),
+        0.0f, bidir::kBidirDefaultRayTime, exit_lcg, params);
     const auto &sd = setup.shader_data;
     out.exit_p = sd.P;
     out.exit_ng = bidir::safe_normalize(sd.Ng);
@@ -628,6 +632,11 @@ inline void scatter_base(
     $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
         bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
       const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
+      Float exit_dP = 0.0f;
+      Float exit_dD = 0.0f;
+      bidir::advance_bidir_ray_cone(
+          bidir::bidir_projected_footprint_dP(proj, params, res.exit_p), 0.0f, 0.0f,
+          1.0f, Bool{false}, Bool{false}, exit_dP, exit_dD);
       Var<GdptBaseWalkGpu> nws{};
       nws.ray_o = next_o;
       nws.ray_d = wo;
@@ -644,6 +653,9 @@ inline void scatter_base(
       nws.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_ns);
       nws.mis_origin_p = res.exit_p;
       nws.mis_receiver_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
+      nws.ray_dP = exit_dP;
+      nws.ray_dD = exit_dD;
+      nws.full_pixel_idx = sensors::full_raster_pixel(params, it.pixel_idx);
       nws.history = bidir::SurfaceHistory{it.history}
                         .scatter(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u})
                         .bits;
@@ -712,6 +724,11 @@ inline void scatter_shift(
       $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
           bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
         const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
+        Float exit_dP = 0.0f;
+        Float exit_dD = 0.0f;
+        bidir::advance_bidir_ray_cone(
+            bidir::bidir_projected_footprint_dP(proj, params, res.exit_p), 0.0f, 0.0f,
+            1.0f, Bool{false}, Bool{false}, exit_dP, exit_dD);
         Var<GdptShiftWalkGpu> nsw{};
         nsw.ray_o = next_o;
         nsw.ray_d = wo;
@@ -727,6 +744,8 @@ inline void scatter_shift(
         nsw.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_ns);
         nsw.mis_origin_p = res.exit_p;
         nsw.mis_receiver_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
+        nsw.ray_dP = exit_dP;
+        nsw.ray_dD = exit_dD;
         nsw.path_seed = it.path_seed;
         nsw.history = bidir::SurfaceHistory{it.history}
                           .scatter(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u})

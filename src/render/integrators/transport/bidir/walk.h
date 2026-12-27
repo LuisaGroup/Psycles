@@ -30,7 +30,12 @@ struct SubpathRecorder {
   [[nodiscard]] UInt camera(Vertices &cam_verts, const Var<BidirCameraRay> &cam_ray,
                             const UInt &max_verts, samplers::pcg::Stream &rng,
                             Float *out_transparency = nullptr,
-                            Float3 *out_direct_light = nullptr) const noexcept {
+                            Float3 *out_direct_light = nullptr,
+                            UInt rng_hash = UInt{0u},
+                            UInt sample_index = UInt{0u},
+                            UInt full_pixel_idx = UInt{0u},
+                            bool record_lod_telemetry = false,
+                            bool has_rng = false) const noexcept {
     UInt cam_cnt = 0u;
     $if(!cam_ray.valid) {
       if (out_transparency != nullptr) {
@@ -44,6 +49,8 @@ struct SubpathRecorder {
 
       Float3 ray_o = cam_ray.origin;
       Float3 ray_d = cam_ray.dir;
+      Float ray_dP = cam_ray.dP;
+      Float ray_dD = cam_ray.dD;
       Float3 beta = make_float3(1.0f);
       Float pdf_fwd = cam_ray.pdf_we_dir;
       UInt skip_inst = kInvalidId;
@@ -125,7 +132,11 @@ struct SubpathRecorder {
           }
           $elif(opaque_bg | !history.transparent_background()) {
             if (light_meta.has_background) {
-              const auto venv = edge.environment(scene, light_meta, params, &fwd_rcvr);
+              const auto venv = edge.environment(
+                  scene, light_meta, params, &fwd_rcvr, ray_dD,
+                  has_rng ? std::optional<UInt>{bidir_shader_lcg_state(
+                                rng_hash, history.rng_offset(), sample_index)}
+                          : std::nullopt);
               $if(!is_black(venv.emission)) {
                 cam_verts.write(cur_idx, venv);
                 cam_cnt = cur_idx + 1u;
@@ -136,9 +147,20 @@ struct SubpathRecorder {
         }
         $else {
           const Float hit_t = hit->committed_ray_t;
+          BidirSurfaceEvalInput eval_in{};
+          eval_in.ray_dP = ray_dP;
+          eval_in.ray_dD = ray_dD;
+          eval_in.has_ray_differentials = true;
+          eval_in.ray_time = kBidirDefaultRayTime;
+          eval_in.rng_hash = rng_hash;
+          eval_in.rng_offset = history.rng_offset();
+          eval_in.sample_index = sample_index;
+          eval_in.has_rng = has_rng;
+          eval_in.full_pixel_idx = full_pixel_idx;
+          eval_in.record_lod_telemetry = record_lod_telemetry;
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
-                      [&] { return rng.next_float3(); }, &fwd_rcvr);
+                      [&] { return rng.next_float3(); }, &fwd_rcvr, eval_in);
           if (out_transparency != nullptr) {
             $if(step.transparency_add > 0.0f) {
               *out_transparency += step.transparency_add;
@@ -171,6 +193,9 @@ struct SubpathRecorder {
                 mis_origin_has_trans = has_flag(step.vertex, kFlagHasTransmission);
                 mis_origin_obj = bidir_instance_source_object(scene, hit.inst);
               };
+              advance_bidir_ray_cone(
+                  ray_dP, ray_dD, hit_t, step.roughness_sq,
+                  step.is_transparent, step.is_delta, ray_dP, ray_dD);
               ray_o = step.origin;
               ray_d = step.direction;
               beta = step.beta;
@@ -191,7 +216,10 @@ struct SubpathRecorder {
 
   template<typename Vertices>
   [[nodiscard]] UInt light(Vertices &light_verts, const UInt &max_verts,
-                           samplers::pcg::Stream &rng) const noexcept {
+                           samplers::pcg::Stream &rng,
+                           UInt rng_hash = UInt{0u},
+                           UInt sample_index = UInt{0u},
+                           bool has_rng = false) const noexcept {
     UInt light_cnt = 0u;
     $if((max_verts > 0u) & (light_meta.light_dist_count > 0u)) {
       const Float u_l = rng.next_float();
@@ -231,9 +259,17 @@ struct SubpathRecorder {
             const SubpathEdge edge{adjoint_importance, prev_is_inf,
                 cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
             edge.complete(light_verts, {scene, surf_ctx, params}, hit_t);
+            BidirSurfaceEvalInput eval_in{};
+            eval_in.has_ray_differentials = false;
+            eval_in.ray_time = kBidirDefaultRayTime;
+            eval_in.rng_hash = rng_hash;
+            eval_in.rng_offset = history.rng_offset();
+            eval_in.sample_index = sample_index;
+            eval_in.has_rng = has_rng;
+            eval_in.record_lod_telemetry = false;
             SurfaceStep step;
             step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
-                        [&] { return rng.next_float3(); });
+                        [&] { return rng.next_float3(); }, nullptr, eval_in);
             const Bool first_nontrans = !adjusted_v0 & !has_flag(step.vertex, kFlagTransparentPass);
             Bool recv_ok = true;
             $if(first_nontrans) {

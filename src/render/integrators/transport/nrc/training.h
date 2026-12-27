@@ -2,6 +2,7 @@
 
 #include "types.h"
 #include "../bidir/residency.h"
+#include "../bidir/surface.h"
 
 namespace psycles::render::detail::nrc {
 
@@ -26,6 +27,7 @@ using TraceTrainShader = bidir::ResidencyProgram1D<
 [[nodiscard]] TraceTrainShader compile_training(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const BidirLightMeta &light_meta, const PathKernelExecutorConfig &exec_cfg,
-    const ShaderOption &option);
+    const ShaderOption &option,
+    bidir::BidirSurfaceContextOptions surf_opts = {});
 
 } // namespace psycles::render::detail::nrc

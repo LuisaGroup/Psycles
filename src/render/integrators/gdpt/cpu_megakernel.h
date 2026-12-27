@@ -29,8 +29,9 @@ using GdptCpuMegaShader = Shader1D<
     CameraProjection proj,
     const bidir::BidirLightMeta &light_meta,
     bool has_sss,
-    const ShaderOption &opt) {
-  Kernel1D k = [scene, proj, light_meta, has_sss](
+    const ShaderOption &opt,
+    bidir::BidirSurfaceContextOptions surf_opts = {}) {
+  Kernel1D k = [scene, proj, light_meta, has_sss, surf_opts](
                    BufferFloat accum_primal,
                    BufferFloat accum_gx,
                    BufferFloat accum_gy,
@@ -53,7 +54,7 @@ using GdptCpuMegaShader = Shader1D<
       const UInt raster = sensors::full_raster_pixel(cam, x, y);
       const Int px = cast<int>(x);
       const Int py = cast<int>(y);
-      bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+      bidir::BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
 
       Float3 acc_p = make_float3(0.0f);
       Float acc_trans = 0.0f;
@@ -101,6 +102,8 @@ using GdptCpuMegaShader = Shader1D<
           base_valid = true;
           Float3 ray_o = cr0.origin;
           Float3 ray_d = cr0.dir;
+          Float ray_dP = cr0.dP;
+          Float ray_dD = cr0.dD;
           Float3 beta = make_float3(1.0f);
           Float3 beta_sub = make_float3(1.0f);
           Float prev_bsdf_pdf = 0.0f;
@@ -261,9 +264,11 @@ using GdptCpuMegaShader = Shader1D<
               }
               $elif((params.transparent_background == 0u) | !prev_trans_bg) {
                 if (light_meta.has_background) {
+                  const UInt env_lcg = bidir::bidir_shader_lcg_state(
+                      path_seed, history.rng_offset(), UInt{0u});
                   const Float3 env_L = bidir::bidir_eval_env_radiance(
                       scene, light_meta, params, ray_o, ray_d, history,
-                      BackgroundEvaluation::forward, &fwd_rcvr);
+                      BackgroundEvaluation::forward, &fwd_rcvr, ray_dD, env_lcg);
                   const Bool env_linked =
                       scene->has_shadow_links
                           ? uses_linked_shadows(*scene, UInt{scene->source_background_object_index})
@@ -305,11 +310,26 @@ using GdptCpuMegaShader = Shader1D<
             Float3 next_mis_p = mis_origin_p;
             UInt next_mis_ns = packed_mis_ns;
             UInt next_mis_obj = mis_receiver_obj;
+            Float next_dP = ray_dP;
+            Float next_dD = ray_dD;
             Bool keep_going = false;
 
             Bool do_sss_walk = false;
             Var<GdptSssWalkItemGpu> sss_item{};
 
+            const bidir::BidirSurfaceEvalInput base_eval{
+                .ray_dP = ray_dP,
+                .ray_dD = ray_dD,
+                .has_ray_differentials = true,
+                .dP_is_at_hit = false,
+                .ray_time = bidir::kBidirDefaultRayTime,
+                .rng_hash = path_seed,
+                .rng_offset = history.rng_offset(),
+                .sample_index = 0u,
+                .has_rng = true,
+                .full_pixel_idx = raster,
+                .record_lod_telemetry = true,
+            };
             bidir::visit_surface_hit(
                 scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t, history,
                 [&](shaders::ShaderData &sd,
@@ -370,6 +390,8 @@ using GdptCpuMegaShader = Shader1D<
                                                    Float3 &out_p, UInt &out_ns, UInt &out_obj) noexcept {
                     const Bool is_trans_pass =
                         bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                    bidir::advance_bidir_ray_cone(ray_dP, ray_dD, hit_t, bs.roughness_sq,
+                                                  is_trans_pass, bs.is_delta, next_dP, next_dD);
                     $if(is_trans_pass) {
                       out_flags |= select(0u, kGdptPrevHasTrans, prev_has_trans) |
                                    select(0u, kGdptPrevValidMis, prev_valid_mis);
@@ -567,7 +589,8 @@ using GdptCpuMegaShader = Shader1D<
                     };
                   };
                   };
-                });
+                },
+                base_eval);
 
             if (has_sss) {
               $if(do_sss_walk) {
@@ -614,6 +637,9 @@ using GdptCpuMegaShader = Shader1D<
                     next_mis_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
                     next_history = bidir::SurfaceHistory{sss_item.history}.scatter(
                         UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u});
+                    bidir::advance_bidir_ray_cone(
+                        bidir::bidir_projected_footprint_dP(proj, params, res.exit_p), 0.0f, 0.0f,
+                        1.0f, Bool{false}, Bool{false}, next_dP, next_dD);
                     keep_going = true;
                   };
                 };
@@ -623,6 +649,8 @@ using GdptCpuMegaShader = Shader1D<
             $if(!keep_going) { $break; };
             ray_o = next_o;
             ray_d = next_d;
+            ray_dP = next_dP;
+            ray_dD = next_dD;
             beta = next_beta;
             beta_sub = next_beta_sub;
             prev_bsdf_pdf = next_pdf;
@@ -718,6 +746,8 @@ using GdptCpuMegaShader = Shader1D<
 
                 Float3 sw_ray_o = cr_n.origin;
                 Float3 sw_ray_d = cr_n.dir;
+                Float sw_ray_dP = cr_n.dP;
+                Float sw_ray_dD = cr_n.dD;
                 Float3 sw_beta = make_float3(1.0f);
                 Float sw_prev_bsdf_pdf = 0.0f;
                 Float3 sw_prev_p = cr_n.origin;
@@ -812,9 +842,11 @@ using GdptCpuMegaShader = Shader1D<
                     if (light_meta.has_background) {
                       $if(!dist_hit.valid & !suppress_env) {
                         has_y_em = true;
+                        const UInt env_lcg = bidir::bidir_shader_lcg_state(
+                            path_seed, sw_history.rng_offset(), UInt{0u});
                         env_L = bidir::bidir_eval_env_radiance(
                             scene, light_meta, params, sw_ray_o, sw_ray_d, sw_history,
-                            BackgroundEvaluation::forward, &fwd_rcvr_y);
+                            BackgroundEvaluation::forward, &fwd_rcvr_y, sw_ray_dD, env_lcg);
                         const Bool env_linked =
                             scene->has_shadow_links
                                 ? uses_linked_shadows(*scene, UInt{scene->source_background_object_index})
@@ -855,6 +887,8 @@ using GdptCpuMegaShader = Shader1D<
                   Float3 next_mis_p = sw_mis_p;
                   UInt next_mis_ns = sw_mis_ns;
                   UInt next_mis_obj = sw_mis_obj;
+                  Float next_sw_dP = sw_ray_dP;
+                  Float next_sw_dD = sw_ray_dD;
 
                   Bool do_rc_eval_xk = false;
                   Float3 rc_y_prev_p = make_float3(0.0f);
@@ -864,6 +898,18 @@ using GdptCpuMegaShader = Shader1D<
                   Bool do_shift_sss = false;
                   Var<GdptSssWalkItemGpu> shift_sss_item{};
 
+                  const bidir::BidirSurfaceEvalInput shift_eval{
+                      .ray_dP = sw_ray_dP,
+                      .ray_dD = sw_ray_dD,
+                      .has_ray_differentials = true,
+                      .dP_is_at_hit = false,
+                      .ray_time = bidir::kBidirDefaultRayTime,
+                      .rng_hash = path_seed,
+                      .rng_offset = sw_history.rng_offset(),
+                      .sample_index = 0u,
+                      .has_rng = true,
+                      .record_lod_telemetry = false,
+                  };
                   bidir::visit_surface_hit(
                       scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t, sw_history,
                       [&](shaders::ShaderData &sd,
@@ -1093,6 +1139,9 @@ using GdptCpuMegaShader = Shader1D<
                             const auto record_shift_mis = [&](const Var<partitioned_bsdf::Sample> &bs) noexcept {
                               const Bool is_trans_pass =
                                   bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                              bidir::advance_bidir_ray_cone(
+                                  sw_ray_dP, sw_ray_dD, hit_t, bs.roughness_sq,
+                                  is_trans_pass, bs.is_delta, next_sw_dP, next_sw_dD);
                               UInt pf = select(0u, kGdptPrevDelta, bs.is_delta) |
                                         select(0u, kGdptPrevRough, bs.is_rough) |
                                         select(0u, kGdptPrevTransBg,
@@ -1167,7 +1216,8 @@ using GdptCpuMegaShader = Shader1D<
                           };
                         };
                         };
-                      });
+                      },
+                      shift_eval);
 
                   // Inline x_k SVM evaluation outside the y_{k-1} SVM callback (avoids nested SVM stack frame)
                   $if(do_rc_eval_xk) {
@@ -1284,6 +1334,9 @@ using GdptCpuMegaShader = Shader1D<
                             next_mis_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
                             next_sw_history = bidir::SurfaceHistory{shift_sss_item.history}.scatter(
                                 UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u});
+                            bidir::advance_bidir_ray_cone(
+                                bidir::bidir_projected_footprint_dP(proj, params, res.exit_p), 0.0f, 0.0f,
+                                1.0f, Bool{false}, Bool{false}, next_sw_dP, next_sw_dD);
                             advance = true;
                           }
                           $else {
@@ -1297,6 +1350,8 @@ using GdptCpuMegaShader = Shader1D<
                   $if(!advance) { $break; };
                   sw_ray_o = next_o;
                   sw_ray_d = next_d;
+                  sw_ray_dP = next_sw_dP;
+                  sw_ray_dD = next_sw_dD;
                   sw_beta = next_beta;
                   sw_prev_bsdf_pdf = next_pdf;
                   sw_prev_p = next_prev_p;

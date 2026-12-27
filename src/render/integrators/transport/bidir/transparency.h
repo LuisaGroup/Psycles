@@ -157,8 +157,12 @@ private:
             trans_acc += 1.0f;
           }
           $else {
+            const UInt sample_rng_hash = samplers::pcg::mix(
+                params.seed ^ (raster * 0x9e3779b9u + 31u), sample_id + 1u);
             Float3 ray_o = cam_ray.origin;
             Float3 ray_d = cam_ray.dir;
+            Float ray_dP = cam_ray.dP;
+            Float ray_dD = cam_ray.dD;
             Float3 beta = make_float3(1.0f);
             UInt skip_inst = kInvalidId;
             UInt skip_prim = kInvalidId;
@@ -185,9 +189,21 @@ private:
                 Float3 next_o = make_float3(0.0f);
                 Float3 next_d = make_float3(0.0f);
                 Float3 next_beta = make_float3(0.0f);
+                Float next_dP = ray_dP;
+                Float next_dD = ray_dD;
                 SurfaceHistory next_history{0u};
                 Bool cont = false;
                 const Float hit_t = hit->committed_ray_t;
+                BidirSurfaceEvalInput eval_in{};
+                eval_in.ray_dP = ray_dP;
+                eval_in.ray_dD = ray_dD;
+                eval_in.has_ray_differentials = true;
+                eval_in.ray_time = kBidirDefaultRayTime;
+                eval_in.rng_hash = sample_rng_hash;
+                eval_in.rng_offset = history.rng_offset();
+                eval_in.sample_index = sample_id;
+                eval_in.has_rng = true;
+                eval_in.record_lod_telemetry = false;
                 visit_surface_hit(
                     scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
                     hit_t, history,
@@ -216,18 +232,25 @@ private:
                               next_o = offset_ray_origin_dir(dg.p, dg.ng, next_d);
                               next_beta = wb;
                               next_history = nh;
+                              advance_bidir_ray_cone(
+                                  ray_dP, ray_dD, hit_t, bs.roughness_sq,
+                                  (bs.label & shaders::closure::label_transparent) != 0u,
+                                  bs.is_delta, next_dP, next_dD);
                               cont = true;
                             };
                           };
                         };
                       };
-                    });
+                    },
+                    eval_in);
                 $if(!cont) {
                   active = false;
                 }
                 $else {
                   ray_o = next_o;
                   ray_d = next_d;
+                  ray_dP = next_dP;
+                  ray_dD = next_dD;
                   beta = next_beta;
                   skip_inst = hit.inst;
                   skip_prim = hit.prim;

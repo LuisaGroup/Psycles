@@ -126,8 +126,10 @@ inline void restir_compile_reuse_kernels(
     bool has_non_lambertian,
     const PathKernelExecutorConfig &exec_cfg,
     const ShaderOption &opt,
-    RestirReuseKernels &out) {
+    RestirReuseKernels &out,
+    bidir::BidirSurfaceContextOptions surf_opts = {}) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
+  const auto reuse_surf_opts = surf_opts.without_lod_telemetry();
 
   auto emit_nonlamb_pair = [scene, light_meta](Float3 y_p,
                               Float3 y_ng,
@@ -230,8 +232,8 @@ inline void restir_compile_reuse_kernels(
     out.spatial_prep_nonlamb_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_spatial_prep_nonlamb", block_sz,
-        [scene, proj, emit_nonlamb_pair](PathCoroutineCutPolicy cuts) {
-          return [scene, proj, emit_nonlamb_pair, cuts](
+        [scene, proj, emit_nonlamb_pair, reuse_surf_opts](PathCoroutineCutPolicy cuts) {
+          return [scene, proj, emit_nonlamb_pair, reuse_surf_opts, cuts](
               BufferUInt nonlamb_queue,
               BufferFloat4 prim_ng_depth,
               BufferFloat4 prim_p_flags,
@@ -290,7 +292,7 @@ inline void restir_compile_reuse_kernels(
           const Float2 bary = make_float2(wi_bu.w, as<float>(ip_bv.z));
           const UInt slot_base = pix * off.k_count;
 
-          bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+          bidir::BidirSurfaceContext surf_ctx{scene, params, proj, reuse_surf_opts};
           bidir::bidir_with_surface_svm_at(
               scene, surf_ctx, params, y_p, ip_bv.x, ip_bv.y, bary, wi_bu.xyz(),
               [&](shaders::ShaderData &sd,
@@ -551,7 +553,7 @@ inline void restir_compile_reuse_kernels(
     out.temporal_prep_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_temporal_prep", block_sz,
-        [scene, proj, emit_nonlamb_pair](
+        [scene, proj, emit_nonlamb_pair, reuse_surf_opts](
             BufferFloat4 prim_ng_depth_dst,
             BufferFloat4 prim_p_flags_dst,
             BufferFloat4 prim_ns_scale_dst,
@@ -611,7 +613,7 @@ inline void restir_compile_reuse_kernels(
           $else {
             const Float4 wi_bu = prim_wi_bu_dst.read(pix);
             const Float2 bary = make_float2(wi_bu.w, as<float>(ip_bv.z));
-            bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+            bidir::BidirSurfaceContext surf_ctx{scene, params, proj, reuse_surf_opts};
             bidir::bidir_with_surface_svm_at(
                 scene, surf_ctx, params, y_p, ip_bv.x, ip_bv.y, bary, wi_bu.xyz(),
                 [&](shaders::ShaderData &sd,

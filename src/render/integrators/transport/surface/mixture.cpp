@@ -175,34 +175,67 @@ excluded_by_light(Expr<std::uint32_t> type,
           const auto &swl = *shader_data.wavelengths;
           const auto evaluation = bsdf_eval_spectral(
               kernel_globals, shader_data, index, wo, spec, swl, closure_types, transport);
-          $if(evaluation.pdf != 0.0f) {
-            $if(!excluded_by_light(common.type, light_shader_flags)) {
+          if (transport.uses_reduced_radiance()) {
+            $if(evaluation.pdf != 0.0f) {
+              $if(!excluded_by_light(common.type, light_shader_flags)) {
+                add(evaluation.value *
+                    closure_spectral_weight(pool, index, common, spec, swl));
+              };
+              const auto weighted_pdf = evaluation.pdf * common.sample_weight;
+              accumulated_pdf += weighted_pdf;
+              if (accumulated_lane_pdf.has_value()) {
+                const auto lp = evaluation.lane_pdf.has_value()
+                                    ? *evaluation.lane_pdf
+                                    : spec.constant(evaluation.pdf);
+                *accumulated_lane_pdf += lp * common.sample_weight;
+              }
+              accumulated_pdf_roughness_squared +=
+                  weighted_pdf * bsdf_get_specular_roughness_squared(pool, index);
+            };
+          } else {
+            $if(!excluded_by_light(common.type, light_shader_flags) &
+                any_nonzero(evaluation.value)) {
               add(evaluation.value *
                   closure_spectral_weight(pool, index, common, spec, swl));
             };
-            const auto weighted_pdf = evaluation.pdf * common.sample_weight;
-            accumulated_pdf += weighted_pdf;
-            if (accumulated_lane_pdf.has_value()) {
-              const auto lp = evaluation.lane_pdf.has_value()
-                                  ? *evaluation.lane_pdf
-                                  : spec.constant(evaluation.pdf);
-              *accumulated_lane_pdf += lp * common.sample_weight;
-            }
-            accumulated_pdf_roughness_squared +=
-                weighted_pdf * bsdf_get_specular_roughness_squared(pool, index);
-          };
+            $if(evaluation.pdf != 0.0f) {
+              const auto weighted_pdf = evaluation.pdf * common.sample_weight;
+              accumulated_pdf += weighted_pdf;
+              if (accumulated_lane_pdf.has_value()) {
+                const auto lp = evaluation.lane_pdf.has_value()
+                                    ? *evaluation.lane_pdf
+                                    : spec.constant(evaluation.pdf);
+                *accumulated_lane_pdf += lp * common.sample_weight;
+              }
+              accumulated_pdf_roughness_squared +=
+                  weighted_pdf * bsdf_get_specular_roughness_squared(pool, index);
+            };
+          }
         } else {
           const auto evaluation =
               bsdf_eval(kernel_globals, shader_data, index, wo, closure_types, transport);
-          $if(evaluation.pdf != 0.0f) {
-            $if(!excluded_by_light(common.type, light_shader_flags)) {
+          if (transport.uses_reduced_radiance()) {
+            $if(evaluation.pdf != 0.0f) {
+              $if(!excluded_by_light(common.type, light_shader_flags)) {
+                add(evaluation.value * common.weight);
+              };
+              const auto weighted_pdf = evaluation.pdf * common.sample_weight;
+              accumulated_pdf += weighted_pdf;
+              accumulated_pdf_roughness_squared +=
+                  weighted_pdf * bsdf_get_specular_roughness_squared(pool, index);
+            };
+          } else {
+            $if(!excluded_by_light(common.type, light_shader_flags) &
+                any(evaluation.value != make_float3(0.0f))) {
               add(evaluation.value * common.weight);
             };
-            const auto weighted_pdf = evaluation.pdf * common.sample_weight;
-            accumulated_pdf += weighted_pdf;
-            accumulated_pdf_roughness_squared +=
-                weighted_pdf * bsdf_get_specular_roughness_squared(pool, index);
-          };
+            $if(evaluation.pdf != 0.0f) {
+              const auto weighted_pdf = evaluation.pdf * common.sample_weight;
+              accumulated_pdf += weighted_pdf;
+              accumulated_pdf_roughness_squared +=
+                  weighted_pdf * bsdf_get_specular_roughness_squared(pool, index);
+            };
+          }
         }
       };
       accumulated_sample_weight += common.sample_weight;

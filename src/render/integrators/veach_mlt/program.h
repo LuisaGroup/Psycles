@@ -50,6 +50,7 @@ class Traversal {
   BidirLightMeta _lights;
   PathKernelExecutorConfig _execution;
   scene::IntegratorConfig _config;
+  BidirSurfaceContextOptions _surf_opts{};
   std::optional<Direct> _direct;
   std::optional<Bootstrap> _bootstrap;
   std::optional<ClearCountsKernelT> _clear_counts_k;
@@ -62,13 +63,14 @@ class Traversal {
     bidir::compile_staged_subpath(
         program, _scene, _execution, "veach_direct",
         [this](PathCoroutineCutPolicy cuts) {
-          return [scene = _scene, proj = _projection, lights = _lights, cuts](
+          return [scene = _scene, proj = _projection, lights = _lights,
+                  surf_opts = _surf_opts, cuts](
                      BufferFloat4 combined, Var<RenderKernelParameters> params,
                      Var<BidirCameraParams> cam, UInt count, UInt first, UInt samples, UInt depth) noexcept {
             const UInt pixel = dispatch_x();
             $if(pixel < count) {
               veach_direct_pixel(scene, proj, lights, params, cam, combined, pixel,
-                                 first, samples, depth, cuts);
+                                 first, samples, depth, cuts, surf_opts);
             };
           };
         });
@@ -81,8 +83,9 @@ class Traversal {
 
     {
       auto &program = _bootstrap.emplace();
-      const auto record_boot = [this](PathCoroutineCutPolicy cuts) {
-        return [scene = _scene, proj = _projection, lights = _lights, cuts](
+      const auto indirect_surf_opts = _surf_opts.without_lod_telemetry();
+      const auto record_boot = [this, indirect_surf_opts](PathCoroutineCutPolicy cuts) {
+        return [scene = _scene, proj = _projection, lights = _lights, indirect_surf_opts, cuts](
                    BufferFloat weights, BufferVar<VeachPathHeaderGpu> headers,
                    BufferVar<VeachVertexGpu> vertices,
                    BufferVar<BidirVertexGpu> camera_scratch,
@@ -95,7 +98,8 @@ class Traversal {
           const UInt base = lane * max_vertices;
           BufferedVertices camera{camera_scratch, base}, light{light_scratch, base};
           veach_bootstrap_sample(camera, light, scene, proj, lights, weights, headers, vertices,
-                                 params, cam, offset + lane, seed, depth, max_vertices, cuts);
+                                 params, cam, offset + lane, seed, depth, max_vertices, cuts,
+                                 indirect_surf_opts);
         };
       };
       if (_lights.light_dist_count > 0u) {
@@ -169,7 +173,8 @@ class Traversal {
       bidir::compile_staged_subpath(
           program, _scene, exec, "veach_step_bidir",
           [this](PathCoroutineCutPolicy cuts) {
-            return [scene = _scene, proj = _projection, lights = _lights, cfg = _config, cuts](
+            return [scene = _scene, proj = _projection, lights = _lights, cfg = _config,
+                    indirect_surf_opts = _surf_opts.without_lod_telemetry(), cuts](
                        BufferVar<VeachPathHeaderGpu> cur_hdrs,
                        BufferVar<VeachPathHeaderGpu> prop_hdrs,
                        BufferFloat prop_acc,
@@ -189,7 +194,8 @@ class Traversal {
               propose_bidir(
                   scene, proj, lights, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
                   bidir_cam, bidir_light, rng_state, mut_queues, mut_counts, norm_sum_buf,
-                  norm_cnt_buf, params, cam, chains, max_verts, dispatch_x(), cuts);
+                  norm_cnt_buf, params, cam, chains, max_verts, dispatch_x(), cuts,
+                  indirect_surf_opts);
             };
           },
           {path_transition::residency_entry});
@@ -203,7 +209,8 @@ class Traversal {
       bidir::compile_staged_subpath(
           program, _scene, exec, names[kind - 1u],
           [this, kind](PathCoroutineCutPolicy cuts) {
-            return [scene = _scene, proj = _projection, lights = _lights, cfg = _config, kind, cuts](
+            return [scene = _scene, proj = _projection, lights = _lights, cfg = _config,
+                    indirect_surf_opts = _surf_opts.without_lod_telemetry(), kind, cuts](
                        BufferVar<VeachPathHeaderGpu> cur_hdrs,
                        BufferVar<VeachPathHeaderGpu> prop_hdrs,
                        BufferFloat prop_acc,
@@ -222,7 +229,7 @@ class Traversal {
               $if(scheduler::pin_coro_predicate(tid < active_n)) {
                 const UInt c = mut_queues.read(chains * kind + tid);
                 const auto info = mut_info.read(c);
-                BidirSurfaceContext surf_ctx{scene, params, proj};
+                BidirSurfaceContext surf_ctx{scene, params, proj, indirect_surf_opts};
                 samplers::pcg::Stream rng{};
                 rng.state = rng_state.read(c);
                 rng.inc = ((c + 1u) << 1u) | 1u;
@@ -257,8 +264,10 @@ class Traversal {
 public:
   Traversal(const std::shared_ptr<SceneData> &scene, CameraProjection projection,
             BidirLightMeta lights, const PathKernelExecutorConfig &execution,
-            const scene::IntegratorConfig &config)
-      : _scene{scene}, _projection{projection}, _lights{lights}, _execution{execution}, _config{config} {
+            const scene::IntegratorConfig &config,
+            BidirSurfaceContextOptions surf_opts = {})
+      : _scene{scene}, _projection{projection}, _lights{lights}, _execution{execution},
+        _config{config}, _surf_opts{surf_opts} {
     // Session construction callbacks may refer to stack-bound preflight
     // state. Residency has already been established by the runner.
     _execution.on_before_register_extensions = {};

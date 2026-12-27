@@ -46,11 +46,9 @@ SceneKernelGlobals::direct_image_slot_info(
   if (use_vt && vt->is_virtual_binding(image_texture_id)) {
     return std::nullopt;
   }
-  const bool vt_isotropic =
-      use_vt && texture_mip_mode_uses_mipmaps(vt->mip_mode());
   const bool direct_isotropic =
       texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
-      vt_isotropic;
+      (vt && texture_mip_mode_uses_mipmaps(vt->mip_mode()));
   if (direct_isotropic && _scene->direct_image_mip_descs) {
     return std::nullopt;
   }
@@ -419,7 +417,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
       use_vt && texture_mip_mode_uses_mipmaps(vt->mip_mode());
   const bool direct_isotropic =
       texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
-      vt_isotropic;
+      (vt && texture_mip_mode_uses_mipmaps(vt->mip_mode()));
 
   if (const auto cid = core::device::try_const_int(image_texture_id)) {
     constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
@@ -463,9 +461,12 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     if (direct_isotropic && _scene->direct_image_mip_descs) {
       const auto mip_desc = _scene->direct_image_mip_descs->read(
           static_cast<luisa::uint>(*cid));
-      return expand_channels(sample_direct_texture_2d_isotropic(
+      VtLodSampleInfo lod_info;
+      Float4 out = expand_channels(sample_direct_texture_2d_isotropic(
           texture, sample_uv, duv_dx, duv_dy, mip_desc.x, mip_desc.y,
-          mip_desc.z, UInt(b.sampler & image_interpolation_mask)));
+          mip_desc.z, UInt(b.sampler & image_interpolation_mask), &lod_info));
+      record_lod(lod_info);
+      return out;
     }
     if ((b.sampler & image_interpolation_mask) == 2u) {
       return expand_channels(sample_texture_2d_bicubic(
@@ -521,12 +522,14 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
                               _vt_miss_page, false, &lod_info);
           record_lod(lod_info);
         } else if (direct_isotropic && _scene->direct_image_mip_descs) {
+          VtLodSampleInfo lod_info;
           out_col = shaders::detail::sample_scene_image_2d_isotropic(
               _scene->texture_heap,
               *_scene->shader_runtime->image_binding_buffer,
               _scene->direct_image_mip_descs,
               image_texture_id, uv,
-              _has_failed_images, _has_compact_channel_images);
+              _has_failed_images, _has_compact_channel_images, &lod_info);
+          record_lod(lod_info);
         } else {
           out_col = shaders::detail::sample_scene_image_2d(
               _scene->texture_heap,
@@ -559,12 +562,15 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     return make_float4(0.0f);
   }
   if (direct_isotropic && _scene->direct_image_mip_descs) {
-    return shaders::detail::sample_scene_image_2d_isotropic(
+    VtLodSampleInfo lod_info;
+    Float4 out = shaders::detail::sample_scene_image_2d_isotropic(
         _scene->texture_heap,
         *_scene->shader_runtime->image_binding_buffer,
         _scene->direct_image_mip_descs,
         image_texture_id, uv,
-        _has_failed_images, _has_compact_channel_images);
+        _has_failed_images, _has_compact_channel_images, &lod_info);
+    record_lod(lod_info);
+    return out;
   }
   return shaders::detail::sample_scene_image_2d(
       _scene->texture_heap,

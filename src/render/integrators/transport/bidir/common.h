@@ -3,8 +3,11 @@
 #include "../../../world/scene_data.h"
 #include "normalize.h"
 #include "../../../sensors/bidirectional.h"
+#include "../../../sensors/footprint.h"
 
+#include <psycles/core/device/lookup3.h>
 #include <psycles/core/device/transform.h>
+#include <psycles/render/integrators/transport/ray_differential.h>
 
 #include <cstdint>
 #include <vector>
@@ -47,6 +50,7 @@ inline constexpr float kInvPi = 0.31830988618379067154f;
 inline constexpr float kInv4Pi = 0.07957747154594766788f;
 inline constexpr float kRayEps = 1.0e-4f;
 inline constexpr float kInfDist = 1.0e30f;
+inline constexpr float kBidirDefaultRayTime = 0.5f;
 
 // Group the aligned vectors so retaining the evaluated endpoint radiance
 // costs less space than the old interleaved scalar/vector layout.
@@ -68,6 +72,10 @@ struct BidirVertexGpu {
   luisa::uint incident_history{};
   luisa::uint scattered_history{};
   float incident_distance{};
+  float incident_dP{};
+  float incident_dI{};
+  luisa::uint lcg_hash{};
+  luisa::uint sample_idx{};
 };
 
 } // namespace psycles::render::detail::bidir
@@ -75,7 +83,8 @@ struct BidirVertexGpu {
 LUISA_STRUCT(psycles::render::detail::bidir::BidirVertexGpu,
              p, ng, ns, wo, beta, emission, bary, pdf_fwd, pdf_rev,
              spec_eta, inst_id, prim_id, light_dist_idx, packed_type_flags,
-             incident_history, scattered_history, incident_distance){};
+             incident_history, scattered_history, incident_distance,
+             incident_dP, incident_dI, lcg_hash, sample_idx){};
 
 namespace psycles::render::detail::bidir {
 
@@ -226,6 +235,30 @@ inline void atomic_splat_rgb(const BufferVar<float> &splat_rgb,
     $if(sc.y > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 1u).fetch_add(sc.y)); };
     $if(sc.z > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 2u).fetch_add(sc.z)); };
   };
+}
+
+[[nodiscard]] inline Float bidir_projected_footprint_dP(
+    scene::CameraProjection projection,
+    const Var<RenderKernelParameters> &params,
+    Float3 world_p) noexcept {
+  return projected_pixel_width(projection, params, world_p) *
+         params.camera_differential_scale;
+}
+
+inline void advance_bidir_ray_cone(
+    Float prev_dP, Float prev_dD, Float hit_t, Float roughness_sq,
+    Bool is_transparent, Bool is_delta,
+    Float &next_dP, Float &next_dD) noexcept {
+  next_dP = prev_dP + max(hit_t, 0.0f) * prev_dD;
+  next_dD = select(
+      integrators::transport::differentials::widen_direction(prev_dD, roughness_sq),
+      prev_dD,
+      is_transparent | is_delta);
+}
+
+[[nodiscard]] inline UInt bidir_shader_lcg_state(
+    UInt rng_hash, UInt rng_offset, UInt sample_index) noexcept {
+  return core::device::lookup3::hash(rng_hash ^ 0xb4bc3953u, rng_offset, sample_index);
 }
 
 } // namespace psycles::render::detail::bidir

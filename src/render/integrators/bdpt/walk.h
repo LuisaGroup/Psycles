@@ -31,6 +31,7 @@ struct Walk {
   const UInt &max_v;
   const BufferFloat *cam_rgb{nullptr};
   bool record_primary_direct{true};
+  BidirSurfaceContextOptions surf_opts{};
 
   template<typename Emit>
   void start_camera(UInt p_off, UInt p_cnt, UInt sample_first, Emit &&emit) const noexcept {
@@ -66,6 +67,10 @@ struct Walk {
       ws.skip_prim = kInvalidId;
       ws.history = v0.scattered_history;
       ws.pixel_idx = pix;
+      ws.ray_dP = cam_ray.dP;
+      ws.ray_dD = cam_ray.dD;
+      ws.rng_hash = params.seed ^ sensors::full_raster_pixel(cam, px, py);
+      ws.sample_id = sample_id;
       ws.rng_state = rng.state;
       ws.rng_inc = rng.inc;
       $if(max_v > 1u) {
@@ -118,7 +123,24 @@ struct Walk {
     const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
         cur_idx, prev, ray_o, ray_d, ws.beta, ws.pdf_fwd};
 
-    BidirSurfaceContext surf_ctx{scene, params, proj};
+    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
+    const SurfaceHistory cur_hist{ws.history};
+    const UInt px = ws.pixel_idx % cam.window_w;
+    const UInt py = ws.pixel_idx / cam.window_w;
+    const UInt full_px = sensors::full_raster_pixel(cam, px, py);
+    const BidirSurfaceEvalInput cam_eval{
+        .ray_dP = ws.ray_dP,
+        .ray_dD = ws.ray_dD,
+        .has_ray_differentials = true,
+        .dP_is_at_hit = false,
+        .ray_time = kBidirDefaultRayTime,
+        .rng_hash = ws.rng_hash,
+        .rng_offset = cur_hist.rng_offset(),
+        .sample_index = ws.sample_id,
+        .has_rng = true,
+        .full_pixel_idx = full_px,
+        .record_lod_telemetry = true,
+    };
     const Float distance = select(select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u),
                                   al_hit.t, al_hit.valid);
     const Bool trans_bg_miss =
@@ -150,7 +172,10 @@ struct Walk {
       $elif(opaque_bg |
             !SurfaceHistory{ws.history}.transparent_background()) {
         if (light_meta.has_background) {
-          const auto venv = edge.environment(scene, light_meta, params, &cam_rcvr.rcvr);
+          const UInt env_lcg = bidir_shader_lcg_state(
+              ws.rng_hash, cur_hist.rng_offset(), ws.sample_id);
+          const auto venv = edge.environment(
+              scene, light_meta, params, &cam_rcvr.rcvr, ws.ray_dD, env_lcg);
           $if(!is_black(venv.emission)) {
             vertices.write(cur_idx * num_lanes + lane, venv);
             counts.write(lane, cur_idx + 1u);
@@ -162,7 +187,7 @@ struct Walk {
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
-                  [&] { return rng.next_float3(); }, &cam_rcvr.rcvr);
+                  [&] { return rng.next_float3(); }, &cam_rcvr.rcvr, cam_eval);
       if (cam_transparency != nullptr) {
         $if(step.transparency_add > 0.0f) {
           static_cast<void>(
@@ -181,6 +206,10 @@ struct Walk {
           $else { step.beta /= q; };
         };
         $if(alive) {
+          Float next_dP = ws.ray_dP;
+          Float next_dD = ws.ray_dD;
+          advance_bidir_ray_cone(ws.ray_dP, ws.ray_dD, hit.t, step.roughness_sq,
+                                 step.is_transparent, step.is_delta, next_dP, next_dD);
           ws.ray_o = step.origin;
           ws.ray_d = step.direction;
           ws.beta = step.beta;
@@ -188,6 +217,8 @@ struct Walk {
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
           ws.history = step.vertex.scattered_history;
+          ws.ray_dP = next_dP;
+          ws.ray_dD = next_dD;
           emit();
         };
       };
@@ -200,6 +231,7 @@ struct Walk {
   void start_light(UInt p_off, UInt p_cnt, UInt sample_first, Emit &&emit) const noexcept {
     const UInt pix = p_off + (lane % p_cnt);
     const UInt sample_id = sample_first + (lane / p_cnt);
+    const UInt light_hash = params.seed ^ sensors::full_raster_pixel(params, pix);
     auto rng = light_rng(params.seed, sensors::full_raster_pixel(params, pix), sample_id);
     counts.write(lane, 0u);
     $if((max_v > 0u) & (light_meta.light_dist_count > 0u)) {
@@ -210,6 +242,8 @@ struct Walk {
       // the chosen emission point is dark and no light ray is traced.
       ws.rng_state = rng.state;
       ws.rng_inc = rng.inc;
+      ws.rng_hash = light_hash;
+      ws.sample_id = sample_id;
       start_emitter(scene, light_meta, params, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
         vertices.write(lane, v0);
         counts.write(lane, 1u);
@@ -240,12 +274,22 @@ struct Walk {
       Var<BidirVertexGpu> prev = vertices.read((cur_idx - 1u) * num_lanes + lane);
       const SubpathEdge edge{adjoint_importance, has_flag(prev, kFlagInfiniteLight),
           cur_idx, prev, ws.ray_o, ws.ray_d, ws.beta, ws.pdf_fwd};
-      BidirSurfaceContext surf_ctx{scene, params, proj};
+      BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
+      const SurfaceHistory light_hist{ws.history};
+      const BidirSurfaceEvalInput light_eval{
+          .has_ray_differentials = false,
+          .ray_time = kBidirDefaultRayTime,
+          .rng_hash = ws.rng_hash,
+          .rng_offset = light_hist.rng_offset(),
+          .sample_index = ws.sample_id,
+          .has_rng = true,
+          .record_lod_telemetry = false,
+      };
       const StridedVertices light{vertices, lane, num_lanes};
       edge.complete(light, {scene, surf_ctx, params}, hit.t);
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
-                  [&] { return rng.next_float3(); });
+                  [&] { return rng.next_float3(); }, nullptr, light_eval);
       const Bool recv_ok = bidir_complete_light_first_hit(
           scene, light_meta, params, light, cur_idx, hit.inst, ws.ray_d, step,
           [&](const auto &v0_adj) { vertices.write(lane, v0_adj); });

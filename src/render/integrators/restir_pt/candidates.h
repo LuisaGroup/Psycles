@@ -3,6 +3,7 @@
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/executor.h"
 #include "../transport/bidir/residency.h"
+#include "../transport/bidir/surface.h"
 #include "../transport/bidir/wavefront.h"
 #include "../transport/ris/types.h"
 
@@ -27,7 +28,8 @@ struct CandidateKernels {
                bool is_cpu, bool has_non_lambertian,
                const PathKernelExecutorConfig &execution,
                std::shared_ptr<const BackgroundSamplingDistribution> background_sampling = {},
-               bool use_light_tree = false);
+               bool use_light_tree = false,
+               bidir::BidirSurfaceContextOptions surf_opts = {});
 
   std::optional<bidir::ResidencyProgram1D<
       Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, Buffer<ris::RestirInitWalkGpu>,

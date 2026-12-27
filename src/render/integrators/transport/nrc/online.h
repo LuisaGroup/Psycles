@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.h"
+#include "../bidir/surface.h"
 
 #include <psycles/core/render_memory.h>
 #include <psycles/scene/render.h>
@@ -53,7 +54,8 @@ class OnlineCache {
 public:
   OnlineCache(const std::shared_ptr<SceneData> &scene, CameraProjection projection,
               const BidirLightMeta &lights, const scene::IntegratorConfig &config,
-              const PathKernelExecutorConfig &exec_cfg);
+              const PathKernelExecutorConfig &exec_cfg,
+              bidir::BidirSurfaceContextOptions surf_opts = {});
   OnlineCache(const std::shared_ptr<SceneData> &scene, CameraProjection projection,
               const BidirLightMeta &lights, const scene::IntegratorConfig &config,
               bool enable_shader_cache);

@@ -20,7 +20,7 @@ using luisa::compute::isnan;
 
 struct RestirInitAuxKernels {
   std::optional<Shader1D<
-        Buffer<bidir::WfTraceRayGpu>,
+        Buffer<bidir::WfTraceRayGpu>, Buffer<luisa::float4>,
         Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float2>,
         Buffer<luisa::uint>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
@@ -77,6 +77,7 @@ inline void restir_compile_init_aux_kernels(
   if (!out.init_cam_k) {
     Kernel1D k = [block_sz](
                      BufferVar<bidir::WfTraceRayGpu> trace_rays,
+                     BufferFloat4 prim_wi_bu,
                      BufferFloat4 di_fw,
                      BufferFloat4 di_em_fw,
                      BufferFloat4 gi_fw,
@@ -152,6 +153,7 @@ inline void restir_compile_init_aux_kernels(
         tr.skip_prim = kInvalidId;
         tr.history = bidir::SurfaceHistory::camera().bits;
         trace_rays.write(pix, tr);
+        prim_wi_bu.write(pix, make_float4(cr.dP, cr.dD, 0.0f, 0.0f));
         pass_transparency.write(pix, select(1.0f, 0.0f, cr.valid));
         $if(pix == 0u) {
           counters.write(1u, 0u);

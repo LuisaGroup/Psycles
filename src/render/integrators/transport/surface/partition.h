@@ -11,6 +11,7 @@ struct Sample {
   luisa::float3 weight{};
   luisa::float3 f_cos{};
   float pdf_w{};
+  float roughness_sq{0.0f};
   bool is_delta{};
   bool is_rough{};
   bool is_bssrdf{};
@@ -36,7 +37,7 @@ struct Evaluation {
 } // namespace psycles::render::detail::partitioned_bsdf
 
 LUISA_STRUCT(psycles::render::detail::partitioned_bsdf::Sample,
-             wo, weight, f_cos, pdf_w, is_delta, is_rough, is_bssrdf,
+             wo, weight, f_cos, pdf_w, roughness_sq, is_delta, is_rough, is_bssrdf,
              preserves_transparent_bg, valid,
              bssrdf_albedo, bssrdf_radius, bssrdf_normal, bssrdf_ior,
              bssrdf_roughness, bssrdf_anisotropy, bssrdf_method, label){};

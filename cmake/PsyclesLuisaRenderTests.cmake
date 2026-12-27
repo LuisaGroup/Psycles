@@ -286,12 +286,19 @@ foreach(_backend IN LISTS _psycles_backends)
         add_test(NAME psycles.veach_proposals_${_backend}
                  COMMAND psycles_luisa_bidir_mlt_tests ${_backend} veach_proposals)
         set_tests_properties(psycles.veach_proposals_${_backend} PROPERTIES TIMEOUT 300)
-        # Cold NVRTC and OptiX compilation of the two scenes and five
-        # integrators can consume the entire five-minute budget on CUDA.
-        if(_backend STREQUAL "cuda")
-            set_tests_properties(psycles.luisa_bidir_mlt_${_backend} PROPERTIES TIMEOUT 900)
+        # Cold GPU/SIMD compilation of the two scenes and five integrators
+        # (including Veach manifold exploration) can exceed five minutes.
+        if(_backend MATCHES "^(simd|dx|cuda|vk|hip)$")
+            set_tests_properties(psycles.luisa_bidir_mlt_${_backend}
+                PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
         else()
             set_tests_properties(psycles.luisa_bidir_mlt_${_backend} PROPERTIES TIMEOUT 300)
+        endif()
+        if(_backend STREQUAL "vk")
+            set_tests_properties(
+                psycles.luisa_bidir_mlt_vk
+                PROPERTIES ENVIRONMENT
+                    "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
         endif()
     endif()
 endforeach()
@@ -366,7 +373,7 @@ psycles_add_luisa_backend_test(
     TARGET psycles_bidir_sensor_tests
     SOURCE tests/test_bidir_sensor.cpp
     TEST_STEM bidir_sensor
-    LIBRARIES Psycles::engine)
+    LIBRARIES Psycles::engine Psycles::host_sensors)
 
 psycles_add_luisa_backend_test(
     TARGET psycles_nrc_frozen_device_tests

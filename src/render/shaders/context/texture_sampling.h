@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../world/scene_data.h"
+#include "../../schedule/memory/vt/cache.h"
 #include "../../schedule/memory/vt/cache_lod.h"
 
 namespace psycles::render::detail {
@@ -126,11 +127,26 @@ template<typename Texture>
     Expr<luisa::uint> width,
     Expr<luisa::uint> height,
     Expr<luisa::uint> mip_count,
-    Expr<luisa::uint> interpolation) noexcept {
+    Expr<luisa::uint> interpolation,
+    VtLodSampleInfo *lod_out = nullptr) noexcept {
     const auto safe_mips = max(mip_count, 1u);
     const auto lod = vt_compute_isotropic_lod(
         duv_dx, duv_dy, width, height, safe_mips);
     const auto sel = vt_select_mip_levels(lod, safe_mips, interpolation == 0u);
+    if (lod_out != nullptr) {
+        const auto fp_iso = vt_compute_anisotropic_lod_and_axis(
+            duv_dx, duv_dy, width, height, safe_mips, 1u);
+        const auto req_mip = luisa::compute::select(
+            luisa::compute::cast<float>(sel.mip0),
+            luisa::compute::cast<float>(sel.mip0) + sel.frac,
+            (sel.mip1 != sel.mip0) & (sel.frac > 0.0f));
+        lod_out->valid = true;
+        lod_out->continuous_lod = fp_iso.unclamped_lod;
+        lod_out->requested_mip = req_mip;
+        lod_out->sampled_mip = req_mip;
+        lod_out->aniso_ratio = 1.0f;
+        lod_out->tap_count = 1.0f;
+    }
     auto sample_level = [&](const UInt &mip) noexcept {
         Float4 c = make_float4(0.0f);
         $if(interpolation == 2u) {

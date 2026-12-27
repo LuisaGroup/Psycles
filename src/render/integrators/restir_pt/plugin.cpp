@@ -124,6 +124,9 @@ public:
         _int_cfg{std::move(int_cfg)},
         _background_sampling{config.background_sampling},
         _use_light_tree{config.use_light_tree},
+        _surf_opts{config.project_secondary_footprint,
+                   config.texture_lod_pixel_buffer,
+                   config.texture_lod_stat_buffer},
         _has_non_lambertian{!_scene->has_pure_diffuse_surfaces_only()} {
     const char *prof_env = std::getenv("PSYCLES_RESTIR_PROFILE");
     _profile = (prof_env != nullptr && prof_env[0] == '1');
@@ -446,11 +449,12 @@ private:
     restir_compile_init_aux_kernels(scene, is_cpu, _mode == scheduler::SubpathMode::queued,
                                     execution, opt, _aux_kernels);
     restir_compile_shift_kernels(scene, proj, light_meta, is_cpu, _has_non_lambertian,
-                                 execution, opt, _shift_kernels);
+                                 execution, opt, _shift_kernels, _surf_opts.without_lod_telemetry());
     restir_compile_reuse_kernels(scene, proj, light_meta, is_cpu, _int_cfg.restir_temporal_reuse,
-                                 _has_non_lambertian, execution, opt, _reuse_kernels);
+                                 _has_non_lambertian, execution, opt, _reuse_kernels,
+                                 _surf_opts.without_lod_telemetry());
     _candidates.compile(scene, proj, is_cpu, _has_non_lambertian, execution,
-                        _background_sampling, _use_light_tree);
+                        _background_sampling, _use_light_tree, _surf_opts);
   }
 
   std::shared_ptr<SceneData> _scene;
@@ -461,6 +465,7 @@ private:
   scene::IntegratorConfig _int_cfg;
   std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;
   bool _use_light_tree{false};
+  bidir::BidirSurfaceContextOptions _surf_opts;
   restir_pt::CandidateKernels _candidates;
   scheduler::BufferClear<luisa::uint> _clear_counts;
   scheduler::BufferClear<float> _clear_values;

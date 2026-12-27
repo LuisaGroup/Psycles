@@ -149,12 +149,13 @@ inline void propose_chain(
     const BufferUInt &rng_state, const BufferVar<VeachVertexGpu> &work_verts,
     const BufferFloat2 &norm_sum_buf, const BufferUInt &norm_cnt_buf,
     const Var<RenderKernelParameters> &params, const Var<BidirCameraParams> &cam,
-    UInt chains, UInt max_verts, UInt c, PathCoroutineCutPolicy cuts) noexcept {
+    UInt chains, UInt max_verts, UInt c, PathCoroutineCutPolicy cuts,
+    BidirSurfaceContextOptions surf_opts = {}) noexcept {
   const auto cur_hdr = cur_hdrs.read(c);
   // Acceptance has the same length guard. Inactive chains consume no random
   // dimensions and never publish proposals or normalization estimates.
   $if(cur_hdr.len >= kVeachIndirectMinLen) {
-    BidirSurfaceContext surf_ctx{scene, params, proj};
+    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
     samplers::pcg::Stream rng{};
     rng.state = rng_state.read(c);
     rng.inc = ((c + 1u) << 1u) | 1u;
@@ -189,11 +190,12 @@ inline void propose_bidir(
     const BufferFloat2 &norm_sum_buf, const BufferUInt &norm_cnt_buf,
     const Var<RenderKernelParameters> &params, const Var<BidirCameraParams> &cam,
     const UInt &chains, const UInt &max_verts, const UInt &tid,
-    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
+    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none,
+    BidirSurfaceContextOptions surf_opts = {}) noexcept {
   const UInt active_n = min(mut_counts.read(0u), chains);
   $if(scheduler::pin_coro_predicate(tid < active_n)) {
     const UInt c = mut_queues.read(tid);
-    BidirSurfaceContext surf_ctx{scene, params, proj};
+    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
     samplers::pcg::Stream rng{};
     rng.state = rng_state.read(c);
     rng.inc = ((c + 1u) << 1u) | 1u;

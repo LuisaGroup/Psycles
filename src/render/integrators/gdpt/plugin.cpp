@@ -44,7 +44,10 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
-            config.scene, config.background_sampling, config.use_light_tree)} {
+            config.scene, config.background_sampling, config.use_light_tree)},
+        _surf_opts{config.project_secondary_footprint,
+                   config.texture_lod_pixel_buffer,
+                   config.texture_lod_stat_buffer} {
     const bool scalar = platform::execution_policy(_scene->device).is_scalar_cpu();
     const bool staged = !scalar && scheduler::uses_staged_subpath(_scheduler);
     const bool has_sss = _scene->subsurface_accel.has_value();
@@ -55,10 +58,11 @@ public:
     if (scalar) {
       const ShaderOption opt{.enable_cache = _enable_cache};
       _cpu_mega_k = gdpt_compile_cpu_megakernel(
-          _scene, _camera_projection, _light_meta, has_sss, opt);
+          _scene, _camera_projection, _light_meta, has_sss, opt, _surf_opts);
     } else if (staged) {
       _program.emplace();
-      gdpt::compile_walks(*_program, exec_cfg, _scene, _camera_projection, _light_meta, has_sss);
+      gdpt::compile_walks(*_program, exec_cfg, _scene, _camera_projection, _light_meta, has_sss,
+                          _surf_opts);
     } else {
       _tracer.compile_closest(_scene, _enable_cache);
       compile_queued(has_sss);
@@ -289,7 +293,7 @@ private:
 
     // 2. Base bounce kernel (1 SVM eval)
     {
-      Kernel1D k = [scene, proj, light_meta, block_sz, has_sss](
+      Kernel1D k = [scene, proj, light_meta, block_sz, has_sss, surf_opts = _surf_opts](
                        BufferVar<GdptBaseWalkGpu> walks,
                        BufferVar<GdptBaseBounceRecGpu> recs,
                        BufferVar<GdptReconnectRecGpu> rc_recs,
@@ -328,7 +332,8 @@ private:
                     ws, hit, b, depth, s_d, max_d, tau_r, d_min, has_sss,
                     QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, b},
                     scheduler::TaskWriter{shadow_items, counters, 2u, shadow_cap},
-                    scheduler::TaskWriter{sss_items, counters, 3u, sss_cap});
+                    scheduler::TaskWriter{sss_items, counters, 3u, sss_cap},
+                    surf_opts);
         };
       };
       k.function()->set_name("gdpt_base_bounce");
@@ -395,7 +400,8 @@ private:
 
     // 5. Shift bounce kernel (1 SVM eval)
     {
-      Kernel1D k = [scene, proj, light_meta, block_sz, has_sss](
+      Kernel1D k = [scene, proj, light_meta, block_sz, has_sss,
+                    shift_surf_opts = _surf_opts.without_lod_telemetry()](
                        BufferVar<GdptShiftWalkGpu> walks,
                        BufferVar<GdptBaseBounceRecGpu> base_recs,
                        BufferFloat base_nee_replay_rgb,
@@ -440,7 +446,8 @@ private:
                      QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, s_lane},
                      scheduler::TaskWriter{grad_shadows, counters, 2u, grad_shadow_cap},
                      scheduler::TaskWriter{shift_sss_items, counters, 4u, shift_sss_cap},
-                     scheduler::TaskWriter{rc_vis_items, counters, 3u, rc_vis_cap});
+                     scheduler::TaskWriter{rc_vis_items, counters, 3u, rc_vis_cap},
+                     shift_surf_opts);
         };
       };
       k.function()->set_name("gdpt_shift_bounce");
@@ -505,7 +512,8 @@ private:
 
     // 8. Reconnection x_k evaluation kernel (1 SVM eval)
     {
-      Kernel1D k = [scene, proj, block_sz](
+      Kernel1D k = [scene, proj, block_sz,
+                    shift_surf_opts = _surf_opts.without_lod_telemetry()](
                        BufferVar<GdptRcVisItemGpu> items,
                        BufferUInt passed_in,
                        BufferUInt counters,
@@ -526,7 +534,8 @@ private:
           const UInt idx = passed_in.read(pid);
           const auto it = items.read(idx);
           evaluate_reconnection(scene, proj, params, it, rc_recs, base_rc_nee_vis,
-                                rc_L_deeper, rc_base_C_deeper, accum_gx, accum_gy, tau_r);
+                                rc_L_deeper, rc_base_C_deeper, accum_gx, accum_gy, tau_r,
+                                shift_surf_opts);
         };
       };
       k.function()->set_name("gdpt_rc_eval_xk");
@@ -540,6 +549,7 @@ private:
   bool _enable_cache{true};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
+  BidirSurfaceContextOptions _surf_opts;
   BidirWavefrontTracer _tracer;
   scheduler::BufferClear<luisa::uint> _clear_counts;
   scheduler::BufferClear<float> _clear_values;

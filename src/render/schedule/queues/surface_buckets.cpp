@@ -384,8 +384,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   const auto &vt = scene.virtual_texture_cache;
   const bool direct_isotropic =
       texture_mip_mode_uses_mipmaps(scene.direct_texture_mip_mode) ||
-      (vt && !vt->eager_fallback_active() &&
-       texture_mip_mode_uses_mipmaps(vt->mip_mode()));
+      (vt && texture_mip_mode_uses_mipmaps(vt->mip_mode()));
   const auto direct_slot_query =
       [&](std::int32_t image_id) noexcept
       -> std::optional<shaders::DirectImageSlotInfo> {

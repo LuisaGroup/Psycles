@@ -529,6 +529,7 @@ inline Float veach_mutate_bidir_full(
     const UInt t_add = new_len - s_add;
     Bool ok = true;
 
+    const UInt prop_hash = rng.state;
     const SubpathRecorder walk{
         scene, surf_ctx, light_meta, params, cam, cuts, false,
         path_transition::intersect_proposal_camera, path_transition::intersect_proposal_light};
@@ -536,7 +537,7 @@ inline Float veach_mutate_bidir_full(
     // leave the camera draws untouched.
     $if(s_add >= 2u) {
       BufferedVertices vertices{bidir_light, bidir_base};
-      const UInt nl = walk.light(vertices, s_add, rng);
+      const UInt nl = walk.light(vertices, s_add, rng, prop_hash ^ 0x85ebca6bu, UInt{0u}, true);
       $if(nl < s_add) { ok = false; }
       $else {
         UInt k = 0u;
@@ -564,7 +565,9 @@ inline Float veach_mutate_bidir_full(
       };
       const auto ray = bidir_camera_generate_ray(cam, cam_px, cam_py, sub_u, u_lens);
       BufferedVertices vertices{bidir_cam, bidir_base};
-      const UInt nc = walk.camera(vertices, ray, t_add, rng);
+      const UInt nc = walk.camera(
+          vertices, ray, t_add, rng, nullptr, nullptr,
+          prop_hash ^ 0x9e3779b9u, UInt{0u}, UInt{0u}, false, true);
       $if(nc < t_add) { ok = false; }
       $else {
         UInt k = 0u;

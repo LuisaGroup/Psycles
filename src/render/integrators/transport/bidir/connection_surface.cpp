@@ -14,14 +14,33 @@ namespace {
     const UInt &light_obj = UInt{kInvalidId}) noexcept {
   Var<BidirBsdfEval> result{};
   const auto ray = make_ray(v.p + wi * distance, -wi, 0.0f, kInfDist);
+  const SurfaceHistory incident_hist{v.incident_history};
+  const Bool has_v_lcg = (v.lcg_hash != 0u) | (v.sample_idx != 0u);
+  const UInt fallback_lcg = core::device::lookup3::hash(
+      v.inst_id ^ 0xb4bc3953u, v.prim_id, incident_hist.bounce());
+  const Bool has_v_diffs = (v.incident_dP > 0.0f) | (v.incident_dI > 0.0f);
+  const Float fallback_dP =
+      bidir_projected_footprint_dP(surface.context.projection, surface.params, v.p);
+  BidirSurfaceEvalInput eval_in{};
+  eval_in.ray_dP = select(fallback_dP, v.incident_dP, has_v_diffs);
+  eval_in.ray_dD = select(0.0f, v.incident_dI, has_v_diffs);
+  eval_in.has_ray_differentials = true;
+  eval_in.dP_is_at_hit = true;
+  eval_in.ray_time = kBidirDefaultRayTime;
+  eval_in.lcg_state = select(
+      fallback_lcg,
+      bidir_shader_lcg_state(v.lcg_hash, incident_hist.rng_offset(), v.sample_idx),
+      has_v_lcg);
+  eval_in.has_explicit_lcg = true;
   visit_surface_hit(surface.scene, surface.context, surface.params, ray,
-                    v.inst_id, v.prim_id, v.bary, distance, SurfaceHistory{v.incident_history},
+                    v.inst_id, v.prim_id, v.bary, distance, incident_hist,
                     [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
                         const shaders::TransformState &, const shaders::TriangleVertices &,
                         const shaders::TriangleNormals &, Bool) noexcept {
                       result = bidir_bsdf_eval(
                           surface.context, sd, pool, wo, transport, light_shader_flags, light_obj);
-                    });
+                    },
+                    eval_in);
   return result;
 }
 
@@ -106,6 +125,16 @@ ConnectionEvaluation ConnectionSurface::evaluate_camera(
       Bool blocked = false;
       const auto ray = make_ray(
           from.p + wi_to_cam * cam_distance, -wi_to_cam, 0.0f, kInfDist);
+      const Bool has_from_lcg = (from.lcg_hash != 0u) | (from.sample_idx != 0u);
+      const UInt cam_fallback_lcg = core::device::lookup3::hash(
+          from.inst_id ^ 0xb4bc3953u, from.prim_id, camera_history.bounce());
+      BidirSurfaceEvalInput cam_eval_in{};
+      cam_eval_in.ray_time = kBidirDefaultRayTime;
+      cam_eval_in.lcg_state = select(
+          cam_fallback_lcg,
+          bidir_shader_lcg_state(from.lcg_hash, camera_history.rng_offset(), from.sample_idx),
+          has_from_lcg);
+      cam_eval_in.has_explicit_lcg = true;
       visit_surface_hit(
           scene, context, params, ray, from.inst_id, from.prim_id, from.bary,
           cam_distance, camera_history,
@@ -128,7 +157,8 @@ ConnectionEvaluation ConnectionSurface::evaluate_camera(
                     context, sd, pool, to_previous, physical_radiance);
               }
             };
-          });
+          },
+          cam_eval_in);
       $if(blocked) {
         result.f_cos = make_float3(0.0f);
       }

@@ -19,6 +19,10 @@ struct PssmltWalkStateGpu {
   luisa::uint packed_mis_ns{};
   luisa::uint mis_receiver_obj{bidir::kInvalidId};
   luisa::uint prev_flags{};
+  float ray_dP{0.0f};
+  float ray_dD{0.0f};
+  luisa::uint sample_iter{0u};
+  luisa::uint full_pixel_idx{0u};
 };
 
 struct PssmltChainStateGpu {
@@ -43,7 +47,8 @@ using Storage = mlt::Buffers<PssmltWalkStateGpu, PssmltChainStateGpu, mlt::Camer
 LUISA_STRUCT(psycles::render::detail::pssmlt::PssmltWalkStateGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              s1_cursor, replay_seed, spec_bounce, history,
-             mis_origin_p, packed_mis_ns, mis_receiver_obj, prev_flags){};
+             mis_origin_p, packed_mis_ns, mis_receiver_obj, prev_flags,
+             ray_dP, ray_dD, sample_iter, full_pixel_idx){};
 
 LUISA_STRUCT(psycles::render::detail::pssmlt::PssmltChainStateGpu,
              cur_L, cur_I, cur_px, cur_py, prop_px, prop_py,

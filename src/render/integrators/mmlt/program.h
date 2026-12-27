@@ -12,14 +12,15 @@ using WalkProgram = scheduler::SubpathProgram<
     Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<luisa::uint>, Buffer<luisa::uint>,
     Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
     RenderKernelParameters, BidirCameraParams, luisa::uint, luisa::uint, luisa::uint,
-    luisa::uint, luisa::uint, luisa::uint>;
+    luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
 
 // The two launches share a frame arena. Camera strategy selection must
 // finish before light replay starts, and both walks must precede connection.
 inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig execution,
                           const std::shared_ptr<SceneData> &scene,
                           CameraProjection proj, const BidirLightMeta &lights,
-                          const scene::IntegratorConfig &config) {
+                          const scene::IntegratorConfig &config,
+                          BidirSurfaceContextOptions surf_opts = {}) {
   if (scheduler::select_subpath_mode(scene->device, execution.scheduler) ==
       scheduler::SubpathMode::scalar) {
     execution.scheduler = PathScheduler::megakernel;
@@ -28,30 +29,31 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
   const float sigma = std::max(config.mlt_sigma, 1.0e-5f);
   bidir::compile_staged_subpath(
       program, scene, execution, "mmlt_subpaths",
-      [scene, proj, lights, probability, sigma](PathCoroutineCutPolicy cuts) {
-        return [scene, proj, lights, probability, sigma, cuts](
+      [scene, proj, lights, probability, sigma, surf_opts](PathCoroutineCutPolicy cuts) {
+        return [scene, proj, lights, probability, sigma, surf_opts, cuts](
                BufferVar<PrimarySampleGpu> pss, BufferVar<MmltChainStateGpu> chains,
                BufferUInt seeds, BufferUInt depths, BufferVar<BidirVertexGpu> vertices,
                BufferUInt counts,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> camera,
                UInt lanes, UInt phase, UInt offset, UInt batch_seed, UInt max_verts,
-               UInt from_camera) noexcept {
+               UInt from_camera, UInt sample_iter) noexcept {
       const UInt lane = dispatch_x();
       $if(lane >= lanes) { $return(); };
       const Bool is_cam = scheduler::pin_coro_predicate(from_camera != 0u);
       const Bool is_replay = scheduler::pin_coro_predicate(phase != 2u);
       const Bool write_pss = scheduler::pin_coro_predicate(phase != 0u);
       Var<MmltWalkStateGpu> ws{};
-      const Walk path{pss, chains, vertices, counts, ws, lane, lanes, sigma};
+      const Walk path{pss, chains, vertices, counts, ws, lane, lanes, sigma, surf_opts};
       scheduler::record_subpath_walk(
           cuts, 1u, max_verts,
           [&](const auto &emit) noexcept {
             $if(is_cam) {
               path.start_camera(seeds, depths, camera, max_verts, probability,
-                                phase, offset, batch_seed, emit);
+                                phase, offset, batch_seed, sample_iter, emit);
             }
             $else {
-              path.start_light(scene, lights, params, seeds, max_verts, phase, offset, batch_seed, emit);
+              path.start_light(scene, lights, params, seeds, max_verts, phase,
+                               offset, batch_seed, sample_iter, emit);
             };
           },
           [&] { return intersect_closest_task(scene, walk_ray(ws)); },

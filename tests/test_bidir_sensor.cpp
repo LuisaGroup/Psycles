@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "../src/render/lenses/projection.h"
 #include "../src/render/sensors/bidirectional.h"
 #include "../src/render/world/types.h"
 
 #include <psycles/core/constants.h>
+#include <psycles/core/device/pack.h>
 #include <psycles/core/device/transform.h>
+#include <psycles/render/sensors/projection.h>
+#include <psycles/scene/camera.h>
 #include <luisa/luisa-compute.h>
 
 #include <array>
@@ -379,6 +383,125 @@ bool check_thin_lens(Device &device, Stream &stream) {
   }
   return true;
 }
+
+bool check_differentials(Device &dev, Stream &stream) {
+  auto standard_lens = psycles::render::detail::make_standard_lens();
+  auto dummy_table = dev.create_buffer<float>(16u);
+  const auto compile_probe = [&](CameraProjection proj, bool dof, unsigned blades, float rot) {
+    Kernel1D k = [standard_lens, proj, dof, blades, rot](
+                     Var<RenderKernelParameters> rp,
+                     Var<sensor::BidirCameraParams> cam,
+                     BufferFloat dummy,
+                     Float2 lens_u,
+                     BufferFloat4 out) noexcept {
+      const UInt i = dispatch_x();
+      const UInt px = i % cam.window_w;
+      const UInt py = i / cam.window_w;
+      const UInt full_x = cam.window_x + px;
+      const UInt full_y = cam.window_y + py;
+      const Float film_y = cast<float>(cam.full_height - 1u - full_y);
+      const Float2 raster = make_float2(cast<float>(full_x) + u, film_y + (1.0f - v));
+      const UInt dummy_u = 0u;
+      const Float3 lens_time = make_float3(0.5f, lens_u.x, lens_u.y);
+      const psycles::render::LensParameters lp{
+          rp.full_width, rp.full_height, rp.camera_transform, rp.camera_raster_to_camera,
+          rp.camera_dx, rp.camera_dy, rp.camera_near, rp.camera_far, rp.camera_shift_x, rp.camera_shift_y,
+          rp.camera_focal_distance, rp.camera_aperture_radius, rp.camera_inv_aperture_ratio,
+          rp.camera_differential_scale, rp.camera_distortion, rp.camera_film};
+      const auto ref = standard_lens->project({
+          {dummy, 0u}, lp, raster, lens_time, proj, dof, blades, rot,
+          dummy_u, dummy_u, nullptr, nullptr, false});
+      const auto br = sensor::bidir_camera_generate_ray(
+          cam, px, py, make_float2(u, v), lens_u);
+      const auto br_p = sensor::bidir_camera_ray_from_pupil(
+          cam, px, py, make_float2(u, v), br.lens_pos);
+      out.write(i * 2u + 0u, make_float4(ref.differential_position, ref.differential_direction,
+                                         br.dP, br.dD));
+      out.write(i * 2u + 1u, make_float4(br_p.dP, br_p.dD,
+                                         length(br.origin - ref.ray->origin()),
+                                         length(br.dir - ref.ray->direction())));
+    };
+    return dev.compile(k);
+  };
+
+  struct DiffCase {
+    const char *label;
+    CameraProjection proj;
+    float aperture_radius;
+    float diff_scale;
+  };
+  const std::array<DiffCase, 5u> cases{{
+      {"persp_pinhole", CameraProjection::perspective, 0.0f, 1.0f},
+      {"persp_dof", CameraProjection::perspective, 0.35f, 1.0f},
+      {"persp_dof_scaled", CameraProjection::perspective, 0.35f, 0.25f},
+      {"ortho_pinhole", CameraProjection::orthographic, 0.0f, 1.0f},
+      {"ortho_dof_scaled", CameraProjection::orthographic, 0.35f, 0.25f},
+  }};
+
+  for (const auto &dc : cases) {
+    psycles::scene::CameraDesc desc{};
+    desc.projection = dc.proj;
+    desc.near_clip = 0.1f;
+    desc.far_clip = 100.0f;
+    desc.aperture_radius = dc.aperture_radius;
+    desc.focal_distance = 4.0f;
+    desc.aperture_ratio = 1.4f;
+    desc.aperture_blades = 6u;
+    desc.aperture_rotation = 0.25f;
+    desc.orthographic_scale = 6.0f;
+    const float ang = 0.35f;
+    const float ca = std::cos(ang);
+    const float sa = std::sin(ang);
+    desc.transform.elements = {
+        ca,  0.f, -sa, 0.f,
+        0.f, 1.f,  0.f, 0.f,
+        sa,  0.f,  ca,  0.f,
+        1.5f, -0.8f, 5.2f, 1.f};
+    const auto proj_data = psycles::render::sensors::make_projection(desc, full.width, full.height);
+    RenderKernelParameters rp{};
+    rp.window_x = crop.x;
+    rp.window_y = crop.y;
+    rp.window_width = crop.width;
+    rp.full_width = full.width;
+    rp.full_height = full.height;
+    rp.camera_near = desc.near_clip;
+    rp.camera_far = desc.far_clip;
+    rp.camera_focal_distance = desc.focal_distance;
+    rp.camera_aperture_radius = desc.aperture_radius;
+    rp.camera_aperture_ratio = desc.aperture_ratio;
+    rp.camera_inv_aperture_ratio = 1.0f / desc.aperture_ratio;
+    rp.camera_aperture_blades = desc.aperture_blades;
+    rp.camera_aperture_rotation = desc.aperture_rotation;
+    rp.camera_transform = psycles::core::device::pack(desc.transform);
+    rp.camera_raster_to_camera = psycles::core::device::pack(proj_data.raster_to_camera);
+    rp.camera_dx = psycles::core::device::pack(proj_data.dx);
+    rp.camera_dy = psycles::core::device::pack(proj_data.dy);
+    rp.camera_differential_scale = dc.diff_scale;
+
+    const auto cam = sensor::build_bidir_camera_params(rp, dc.proj, {crop.width, crop.height});
+    const unsigned count = crop.width * crop.height;
+    auto probe_shader = compile_probe(dc.proj, dc.aperture_radius > 0.f, 6u, 0.25f);
+    std::vector<luisa::float4> host_out(count * 2u);
+    auto dev_out = dev.create_buffer<luisa::float4>(host_out.size());
+    stream << probe_shader(rp, cam, dummy_table, luisa::make_float2(0.73f, 0.29f), dev_out)
+                  .dispatch(count)
+           << dev_out.copy_to(host_out.data())
+           << synchronize();
+    for (unsigned i = 0u; i < count; ++i) {
+      const auto &d = host_out[i * 2u + 0u];
+      const auto &p = host_out[i * 2u + 1u];
+      if (!(d.x > 0.0f) || std::abs(d.z - d.x) > 1.0e-5f || std::abs(d.w - d.y) > 1.0e-5f ||
+          std::abs(p.x - d.x) > 1.0e-5f || std::abs(p.y - d.y) > 1.0e-5f ||
+          p.z > 1.0e-4f || p.w > 1.0e-4f) {
+        std::cerr << dc.label << " differential mismatch at idx=" << i
+                  << ": ref=(" << d.x << "," << d.y << ") bidir=(" << d.z << "," << d.w
+                  << ") pupil=(" << p.x << "," << p.y << ") ray_diff=(" << p.z << "," << p.w << ")\n";
+        return false;
+      }
+    }
+  }
+  return true;
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -435,9 +558,9 @@ int main(int argc, char **argv) {
       }
     }
   }
-  if (!check_thin_lens(device, stream)) {
+  if (!check_thin_lens(device, stream) || !check_differentials(device, stream)) {
     return 1;
   }
-  std::cout << "[PASS] bidir_sensor pinhole + thin-lens DoF checks\n";
+  std::cout << "[PASS] bidir_sensor pinhole + thin-lens DoF + differential checks\n";
   return 0;
 }

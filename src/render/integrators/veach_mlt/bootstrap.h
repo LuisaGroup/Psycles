@@ -46,9 +46,13 @@ inline void veach_sample_bdpt_path(
   $if(cam.has_dof != 0u) {
     u_lens = rng.next_float2();
   };
+  const UInt prop_hash = rng.state;
   const auto cam_ray = bidir_camera_generate_ray(cam, cam_px, cam_py, sub_u, u_lens);
-  const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_verts, rng);
-  const UInt light_cnt = walk.light(light_verts, max_verts, rng);
+  const UInt cam_cnt = walk.camera(
+      cam_verts, cam_ray, max_verts, rng, nullptr, nullptr,
+      prop_hash ^ 0x9e3779b9u, UInt{0u}, UInt{0u}, false, true);
+  const UInt light_cnt = walk.light(
+      light_verts, max_verts, rng, prop_hash ^ 0x85ebca6bu, UInt{0u}, true);
 
   // Veach estimates a path-space target. Keep the reservoir and the
   // mutation acceptance densities on the same unbounded measure.
@@ -167,8 +171,9 @@ inline void veach_bootstrap_sample(
     const BufferFloat &boot_w, const BufferVar<VeachPathHeaderGpu> &boot_hdrs,
     const BufferVar<VeachVertexGpu> &boot_verts, const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam, UInt i, UInt batch_seed, UInt max_depth, UInt max_verts,
-    PathCoroutineCutPolicy cuts) noexcept {
-  BidirSurfaceContext surf_ctx{scene, params, proj};
+    PathCoroutineCutPolicy cuts,
+    BidirSurfaceContextOptions surf_opts = {}) noexcept {
+  BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
   samplers::pcg::Stream rng{mlt_boot_seed(batch_seed, i), i + 1u};
   Var<VeachPathHeaderGpu> hdr{};
   Float total_w = 0.0f;

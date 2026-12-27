@@ -1,5 +1,6 @@
 #include "partition.h"
 
+#include "bsdf.h"
 #include "../lighting/links.h"
 #include <psycles/render/integrators/transport/surface/interaction.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -152,6 +153,7 @@ void classify(
   out.preserves_transparent_bg = false;
   out.label = 0u;
   out.pdf_w = 0.0f;
+  out.roughness_sq = 0.0f;
   out.f_cos = make_float3(0.0f);
   out.weight = make_float3(0.0f);
   out.bssrdf_ior = 1.4f;
@@ -177,6 +179,7 @@ void classify(
         Float3 f_cos = s.value * c_pick.weight;
         Float sum_pdf = s.pdf * c_pick.sample_weight;
         Float sum_sw = c_pick.sample_weight;
+        Float sum_pdf_r2 = sum_pdf * bsdf::bsdf_get_specular_roughness_squared(pool, pick.index);
 
         if (pool.capacity() > 1u) {
           $if(pool.count() > 1u) {
@@ -192,7 +195,9 @@ void classify(
                         ctx.kg, sd, j, wo_n, mask, physical_radiance);
                     $if(ev.pdf != 0.0f) {
                       f_cos += ev.value * cj.weight;
-                      sum_pdf += ev.pdf * cj.sample_weight;
+                      const Float wpdf = ev.pdf * cj.sample_weight;
+                      sum_pdf += wpdf;
+                      sum_pdf_r2 += wpdf * bsdf::bsdf_get_specular_roughness_squared(pool, j);
                     };
                   };
                 };
@@ -210,6 +215,9 @@ void classify(
             out.f_cos = max(f_cos, make_float3(0.0f));
             out.weight = max(w, make_float3(0.0f));
             out.pdf_w = pdf_w;
+            out.roughness_sq = select(
+                0.0f, max(sum_pdf_r2 / max(sum_pdf, 1.0e-20f), 0.0f),
+                !is_delta & (sum_pdf > 0.0f));
             out.is_delta = is_delta;
             out.is_rough = is_rough;
             const Bool is_refl = (s.label & cc::label_reflect) != 0u;

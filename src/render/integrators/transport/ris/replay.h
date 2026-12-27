@@ -76,7 +76,8 @@ inline void restir_compile_shift_kernels(
     bool has_non_lambertian,
     const PathKernelExecutorConfig &exec_cfg,
     const ShaderOption &opt,
-    RestirShiftKernels &out) {
+    RestirShiftKernels &out,
+    bidir::BidirSurfaceContextOptions surf_opts = {}) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
 
   // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
@@ -353,11 +354,12 @@ inline void restir_compile_shift_kernels(
   }
 
   if (has_non_lambertian && !out.eval_x2_svm_k) {
+    const auto eval_surf_opts = surf_opts.without_lod_telemetry();
     out.eval_x2_svm_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_eval_x2_svm", block_sz,
-        [scene, proj](PathCoroutineCutPolicy cuts) {
-          return [scene, proj, cuts](
+        [scene, proj, eval_surf_opts](PathCoroutineCutPolicy cuts) {
+          return [scene, proj, eval_surf_opts, cuts](
               BufferVar<RestirRcVisItemGpu> items,
               BufferUInt x2_queue,
               BufferUInt counters,
@@ -381,7 +383,7 @@ inline void restir_compile_shift_kernels(
         const UInt src_flags = as<luisa::uint>(src.bary_flags_seed.z);
         const UInt xn_flags = as<luisa::uint>(xn.wo_flags.w);
         const Float3 wi_new = -it.dir_skip_inst0.xyz();
-        bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+        bidir::BidirSurfaceContext surf_ctx{scene, params, proj, eval_surf_opts};
         bidir::bidir_with_surface_svm_at(
             scene, surf_ctx, params,
             src.rc_p_pdf.xyz(), as<luisa::uint>(src.rc_ng_inst.w),

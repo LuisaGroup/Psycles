@@ -86,6 +86,8 @@ inline void start_shift(
         sw.path_seed = seed;
         sw.history = SurfaceHistory::camera().bits;
         sw.mis_receiver_obj = kInvalidId;
+        sw.ray_dP = cr.dP;
+        sw.ray_dD = cr.dD;
         emit(sw);
       };
     };
@@ -102,7 +104,8 @@ inline void step_shift(
     const BufferFloat &rc_base_C_deeper, const BufferFloat &accum_gx, const BufferFloat &accum_gy,
     const Var<GdptShiftWalkGpu> &sw, const Var<bidir::WfTraceHitGpu> &hit,
     UInt s_lane, UInt depth, UInt s_d, UInt max_d, Float tau_r, Float d_min,
-    bool has_sss, Emit emit, Shadow shadow, Subsurface subsurface, Reconnect reconnect) noexcept {
+    bool has_sss, Emit emit, Shadow shadow, Subsurface subsurface, Reconnect reconnect,
+    bidir::BidirSurfaceContextOptions surf_opts = {}) noexcept {
   using namespace bidir;
   const UInt b = sw.base_lane;
   const UInt rbase = b * s_d;
@@ -195,9 +198,11 @@ inline void step_shift(
     if (light_meta.has_background) {
       $if(!dist_hit.valid & !suppress_env) {
         has_y_em = true;
+        const UInt env_lcg = bidir_shader_lcg_state(
+            sw.path_seed, cur_history.rng_offset(), UInt{0u});
         env_L = bidir_eval_env_radiance(
             scene, light_meta, params, sw.ray_o, sw.ray_d, cur_history,
-            BackgroundEvaluation::forward, &fwd_rcvr);
+            BackgroundEvaluation::forward, &fwd_rcvr, sw.ray_dD, env_lcg);
         const Bool env_linked =
             scene->has_shadow_links
                 ? uses_linked_shadows(*scene, UInt{scene->source_background_object_index})
@@ -222,7 +227,19 @@ inline void step_shift(
     Bool advance = false;
     Var<GdptShiftWalkGpu> next_sw = sw;
 
-    BidirSurfaceContext surf_ctx{scene, params, proj};
+    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
+    const BidirSurfaceEvalInput shift_eval{
+        .ray_dP = sw.ray_dP,
+        .ray_dD = sw.ray_dD,
+        .has_ray_differentials = true,
+        .dP_is_at_hit = false,
+        .ray_time = kBidirDefaultRayTime,
+        .rng_hash = sw.path_seed,
+        .rng_offset = cur_history.rng_offset(),
+        .sample_index = 0u,
+        .has_rng = true,
+        .record_lod_telemetry = false,
+    };
     visit_surface_hit(
         scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t, cur_history,
         [&](shaders::ShaderData &sd,
@@ -481,6 +498,8 @@ inline void step_shift(
                 next_sw.skip_prim = hit.prim;
                 const Bool is_trans_pass =
                     bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                advance_bidir_ray_cone(sw.ray_dP, sw.ray_dD, hit.t, bs.roughness_sq,
+                                       is_trans_pass, bs.is_delta, next_sw.ray_dP, next_sw.ray_dD);
                 UInt pf = select(0u, kGdptPrevDelta, bs.is_delta) |
                           select(0u, kGdptPrevRough, bs.is_rough) |
                           select(0u, kGdptPrevTransBg, nh.transparent_background());
@@ -549,7 +568,8 @@ inline void step_shift(
             };
           };
           };
-        });
+        },
+        shift_eval);
 
     $if(advance) {
       emit(next_sw);
@@ -596,13 +616,14 @@ inline void evaluate_reconnection(
     const Var<RenderKernelParameters> &params, const Var<GdptRcVisItemGpu> &it,
     const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
     const BufferFloat &rc_L_deeper, const BufferFloat &rc_base_C_deeper,
-    const BufferFloat &accum_gx, const BufferFloat &accum_gy, Float tau_r) noexcept {
+    const BufferFloat &accum_gx, const BufferFloat &accum_gy, Float tau_r,
+    bidir::BidirSurfaceContextOptions surf_opts = {}) noexcept {
   using namespace bidir;
   const UInt b = it.base_lane;
   const auto rc = rc_recs.read(b);
   const Float3 wi_world = safe_normalize(it.y_prev_p - rc.x_k_p);
 
-  BidirSurfaceContext surf_ctx{scene, params, proj};
+  BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
   bidir_with_surface_svm(
       scene, surf_ctx, params, rc.x_k_inst, rc.x_k_prim, rc.x_k_bary, wi_world,
       [&](shaders::ShaderData &sd,

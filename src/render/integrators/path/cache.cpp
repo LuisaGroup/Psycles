@@ -39,7 +39,9 @@ public:
         _cache{path.scene, _projection,
                bidir::build_bidir_light_meta(
                    path.scene, path.background_sampling, path.use_light_tree),
-               config, execution},
+               config, execution,
+               bidir::BidirSurfaceContextOptions{
+                   path.project_secondary_footprint, nullptr, nullptr}},
         _trained{config.nrc_warmup_steps != 0u || config.nrc_train_steps_per_pass != 0u} {
     auto &device = _scene->device;
     const auto pixels = execution.render_pixel_count;

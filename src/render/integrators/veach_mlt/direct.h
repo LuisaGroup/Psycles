@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../samplers/pcg.h"
+#include "../../sensors/pixel_index.h"
 #include "../transport/bidir/shadow.h"
 #include "../transport/bidir/traversal.h"
 #include "path.h"
@@ -25,6 +26,9 @@ inline Float3 veach_trace_direct_sample(
     Bool allow_bounce1,
     Bool opaque_bg,
     bool may_have_emissive_mesh,
+    UInt rng_hash,
+    UInt sample_id,
+    UInt full_pixel_idx,
     samplers::pcg::Stream &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float3 L = make_float3(0.0f);
   const Float2 u_sub = rng.next_float2();
@@ -52,9 +56,11 @@ inline Float3 veach_trace_direct_sample(
     $if(!!hit0->miss()) {
       if (light_meta.has_background) {
         $if(opaque_bg) {
+          const UInt env_lcg0 = bidir_shader_lcg_state(
+              rng_hash, camera_history.rng_offset(), sample_id);
           L += sanitize_radiance(bidir_eval_env_radiance(
               scene, light_meta, params, ray_o, ray_d, camera_history,
-              BackgroundEvaluation::forward));
+              BackgroundEvaluation::forward, nullptr, cam_ray.dD, env_lcg0));
         };
       }
     }
@@ -69,6 +75,8 @@ inline Float3 veach_trace_direct_sample(
       Float3 next_d = make_float3(0.0f);
       Float3 next_beta = make_float3(0.0f);
       Float next_pdf = 0.0f;
+      Float next_dP = cam_ray.dP;
+      Float next_dD = cam_ray.dD;
       Bool next_is_delta = false;
       Bool next_is_trans = false;
       Bool do_bsdf_cont = false;
@@ -82,6 +90,19 @@ inline Float3 veach_trace_direct_sample(
       Float3 nee_f_cos = make_float3(0.0f);
       Float nee_pdf_w = 0.0f;
       Float3 nee_ng = make_float3(0.0f);
+      const BidirSurfaceEvalInput hit0_eval{
+          .ray_dP = cam_ray.dP,
+          .ray_dD = cam_ray.dD,
+          .has_ray_differentials = true,
+          .dP_is_at_hit = false,
+          .ray_time = kBidirDefaultRayTime,
+          .rng_hash = rng_hash,
+          .rng_offset = camera_history.rng_offset(),
+          .sample_index = sample_id,
+          .has_rng = true,
+          .full_pixel_idx = full_pixel_idx,
+          .record_lod_telemetry = true,
+      };
       visit_surface_hit(
           scene, surf_ctx, params, ray0, inst0, prim0, bary0, hit_t0, camera_history,
           [&](shaders::ShaderData &sd,
@@ -148,12 +169,15 @@ inline Float3 veach_trace_direct_sample(
                 next_is_delta = bs.is_delta;
                 next_is_trans =
                     bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                advance_bidir_ray_cone(cam_ray.dP, cam_ray.dD, hit_t0, bs.roughness_sq,
+                                       next_is_trans, bs.is_delta, next_dP, next_dD);
                 bounce_history = camera_history.scatter(bs.label, sd.flag);
                 do_bsdf_cont = true;
               };
             };
             };
-          });
+          },
+          hit0_eval);
 
       $if(has_nee) {
         const auto weight = connection_transmittance(
@@ -200,9 +224,11 @@ inline Float3 veach_trace_direct_sample(
           };
           if (light_meta.has_background) {
             $if(opaque_bg | !bounce_history.transparent_background()) {
+              const UInt env_lcg1 = bidir_shader_lcg_state(
+                  rng_hash, bounce_history.rng_offset(), sample_id);
               const Float3 env_L = bidir_eval_env_radiance(
                   scene, light_meta, params, next_o, next_d, bounce_history,
-                  BackgroundEvaluation::forward, &fwd_rcvr1);
+                  BackgroundEvaluation::forward, &fwd_rcvr1, next_dD, env_lcg1);
               Float mis_w = 1.0f;
               const Bool env_linked =
                   scene->has_shadow_links
@@ -224,6 +250,19 @@ inline Float3 veach_trace_direct_sample(
         $else {
           if (may_have_emissive_mesh) {
             const Float hit_t1 = hit1->committed_ray_t;
+            const BidirSurfaceEvalInput hit1_eval{
+                .ray_dP = next_dP,
+                .ray_dD = next_dD,
+                .has_ray_differentials = true,
+                .dP_is_at_hit = false,
+                .ray_time = kBidirDefaultRayTime,
+                .rng_hash = rng_hash,
+                .rng_offset = bounce_history.rng_offset(),
+                .sample_index = sample_id,
+                .has_rng = true,
+                .full_pixel_idx = full_pixel_idx,
+                .record_lod_telemetry = true,
+            };
             visit_surface_hit(
                 scene, surf_ctx, params, ray1, hit1.inst, hit1.prim, hit1.bary, hit_t1, bounce_history,
                 [&](shaders::ShaderData &sd,
@@ -260,7 +299,8 @@ inline Float3 veach_trace_direct_sample(
                     L += sanitize_radiance(next_beta * em1 * mis_w);
                   };
                   };
-                });
+                },
+                hit1_eval);
           }
         };
       };
@@ -275,13 +315,16 @@ inline void veach_direct_pixel(
     const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam, const BufferFloat4 &combined,
     UInt pix, UInt sample_first, UInt total_samples, UInt max_depth,
-    PathCoroutineCutPolicy cuts) noexcept {
+    PathCoroutineCutPolicy cuts,
+    BidirSurfaceContextOptions surf_opts = {}) noexcept {
   const bool may_have_emissive_mesh =
       std::any_of(scene->material_bindings.begin(), scene->material_bindings.end(),
                   [](const auto &entry) { return (entry.second.flags & material_flag_may_emit) != 0u; });
   const UInt px = pix % cam.window_w;
   const UInt py = pix / cam.window_w;
-  BidirSurfaceContext surf_ctx{scene, params, proj};
+  const UInt raster = sensors::full_raster_pixel(cam, px, py);
+  const UInt rng_hash = params.seed ^ raster;
+  BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
   const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
   const Bool allow_bounce1 = scheduler::pin_coro_predicate(max_depth >= 1u);
   Float3 acc = make_float3(0.0f);
@@ -291,7 +334,8 @@ inline void veach_direct_pixel(
     samplers::pcg::Stream rng{samplers::pcg::mix(params.seed ^ (pix * 0x9e3779b9u + 31u), sample_id + 1u), pix + 3u};
     acc += veach_trace_direct_sample(
         scene, surf_ctx, light_meta, params, cam, px, py,
-        allow_bounce1, opaque_bg, may_have_emissive_mesh, rng, cuts);
+        allow_bounce1, opaque_bg, may_have_emissive_mesh,
+        rng_hash, sample_id, raster, rng, cuts);
     s_i += 1u;
   };
   Float4 prev = combined.read(pix);

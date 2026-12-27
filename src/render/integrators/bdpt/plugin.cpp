@@ -60,6 +60,9 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
             config.scene, config.background_sampling, config.use_light_tree)},
+        _surf_opts{config.project_secondary_footprint,
+                   config.texture_lod_pixel_buffer,
+                   config.texture_lod_stat_buffer},
         _execution{select_execution(_scene->device, exec_cfg.scheduler)} {
     _clear_values.compile(_scene->device, _enable_cache);
     if (_execution != bdpt::Execution::scalar) {
@@ -70,7 +73,7 @@ public:
             (_int_cfg.bdpt_debug_t < 0 || _int_cfg.bdpt_debug_t == 2);
         _walk_program.emplace();
         bdpt::compile_walks(*_walk_program, exec_cfg, _scene, _camera_projection, _light_meta,
-                            record_primary);
+                            record_primary, _surf_opts);
       } else {
         _tracer.compile_closest(_scene, _enable_cache);
       }
@@ -342,7 +345,7 @@ private:
     }
 
     {
-      Kernel1D k = [scene, proj, light_meta, block_sz,
+      Kernel1D k = [scene, proj, light_meta, block_sz, surf_opts = _surf_opts,
                     record_primary = (_int_cfg.bdpt_debug_s <= 0) &&
                                      (_int_cfg.bdpt_debug_t < 0 || _int_cfg.bdpt_debug_t == 2)](
                        BufferVar<BidirVertexGpu> cam_verts,
@@ -370,7 +373,8 @@ private:
           const auto hit = trace_hits.read(tid);
           auto ws = walk_states.read(lane);
           const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, &cam_transparency,
-                                ws, params, cam, lane, num_lanes, max_v, &cam_rgb, record_primary};
+                                ws, params, cam, lane, num_lanes, max_v, &cam_rgb, record_primary,
+                                surf_opts};
           path.step_camera(cur_idx, hit,
           [&]() noexcept {
             enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
@@ -414,7 +418,7 @@ private:
     }
 
     {
-      Kernel1D k = [scene, proj, light_meta, block_sz](
+      Kernel1D k = [scene, proj, light_meta, block_sz, surf_opts = _surf_opts.without_lod_telemetry()](
                        BufferVar<BidirVertexGpu> light_verts,
                        BufferUInt light_counts,
                        BufferVar<BdptWalkStateGpu> walk_states,
@@ -438,7 +442,7 @@ private:
           const auto hit = trace_hits.read(tid);
           auto ws = walk_states.read(lane);
           const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, nullptr, ws,
-                                params, cam, lane, num_lanes, max_v};
+                                params, cam, lane, num_lanes, max_v, nullptr, true, surf_opts};
           path.step_light(cur_idx, hit,
           [&]() noexcept {
             enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
@@ -560,6 +564,7 @@ private:
       _connect_emit_k = _scene->device.compile(k, opt);
     }
 
+    const auto connect_surf_opts = _surf_opts.without_lod_telemetry();
     const auto cam_domain = _scene->may_have_transparent_surfaces()
                                 ? bidir::ResidencyDomain::rays_and_shading
                                 : bidir::ResidencyDomain::shading_only;
@@ -567,7 +572,7 @@ private:
       _connect_cam_k.emplace().compile(
           _scene, _exec_cfg, cam_domain,
           "bdpt_wf_connect_cam", block_sz,
-          [scene, proj, light_meta, debug_mode, enqueue_seg](
+          [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
               BufferVar<BidirVertexGpu> cam_verts,
               BufferUInt cam_counts,
               BufferVar<BidirVertexGpu> light_verts,
@@ -587,7 +592,7 @@ private:
                 (s <= connection_limit(light_meta, light_counts.read(lane)))) {
               const StridedVertices camera{cam_verts, lane, num_lanes};
               const StridedVertices light{light_verts, lane, num_lanes};
-              BidirSurfaceContext surf_ctx{scene, params, proj};
+              BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
               const ConnectionRecorder<StridedVertices, true> connect{
                   scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
               const UInt pix = p_off + (lane % p_cnt);
@@ -610,7 +615,7 @@ private:
       _connect_light_k.emplace().compile(
           _scene, _exec_cfg, bidir::ResidencyDomain::shading_only,
           "bdpt_wf_connect_light", block_sz,
-          [scene, proj, light_meta, debug_mode, enqueue_seg](
+          [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
               BufferVar<BidirVertexGpu> cam_verts,
               BufferUInt cam_counts,
               BufferVar<BidirVertexGpu> light_verts,
@@ -636,7 +641,7 @@ private:
                 samplers::pcg::Stream rng{};
                 rng.state = ws.rng_state;
                 rng.inc = ws.rng_inc;
-                BidirSurfaceContext surf_ctx{scene, params, proj};
+                BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
                 const ConnectionRecorder<StridedVertices, true> connect{
                     scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
                 const auto prior = camera[t - 2u];
@@ -658,7 +663,7 @@ private:
       _connect_surf_k.emplace().compile(
           _scene, _exec_cfg, bidir::ResidencyDomain::shading_only,
           "bdpt_wf_connect_surf", block_sz,
-          [scene, proj, light_meta, debug_mode, enqueue_seg](
+          [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
               BufferVar<BidirVertexGpu> cam_verts,
               BufferUInt cam_counts,
               BufferVar<BidirVertexGpu> light_verts,
@@ -680,7 +685,7 @@ private:
               const StridedVertices light{light_verts, lane, num_lanes};
               const auto pt = camera[t - 1u];
               $if((unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta)) {
-                BidirSurfaceContext surf_ctx{scene, params, proj};
+                BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
                 const ConnectionRecorder<StridedVertices, true> connect{
                     scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
                 const auto prior = camera[t - 2u];
@@ -733,7 +738,7 @@ private:
     const ShaderOption opt{.enable_cache = _enable_cache};
 
     {
-      Kernel1D k = [scene, proj, light_meta, max_depth, dbg_s, dbg_t, debug_mode](
+      Kernel1D k = [scene, proj, light_meta, max_depth, dbg_s, dbg_t, debug_mode, surf_opts = _surf_opts](
                        BufferFloat splat_rgb,
                        BufferFloat4 combined,
                        BufferUInt sample_count,
@@ -749,7 +754,7 @@ private:
           const UInt px = pix % cam.window_w;
           const UInt py = pix / cam.window_w;
           const UInt raster = sensors::full_raster_pixel(cam, px, py);
-          BidirSurfaceContext surf_ctx{scene, params, proj};
+          BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
           Float3 cam_acc = make_float3(0.0f);
           Float trans_acc = 0.0f;
 
@@ -771,7 +776,10 @@ private:
             const auto cam_ray = bidir_camera_generate_ray(cam, px, py, u_sub, u_lens);
             Float trans_s = 0.0f;
             Float3 direct_al = make_float3(0.0f);
-            const UInt cam_cnt = walk.camera(cam_verts, cam_ray, max_v, rng, &trans_s, &direct_al);
+            const UInt cam_hash = params.seed ^ raster;
+            const UInt cam_cnt = walk.camera(
+                cam_verts, cam_ray, max_v, rng, &trans_s, &direct_al,
+                cam_hash, sample_id, raster, true, true);
             if (dbg_s <= 0 && (dbg_t < 0 || dbg_t == 2)) {
               const auto al_v = Contribution::emission(
                   sanitize_radiance(direct_al), SurfaceHistory::camera()).resolve(params);
@@ -781,7 +789,7 @@ private:
             }
             trans_acc += trans_s;
             auto lrng = bdpt::light_rng(params.seed, raster, sample_id);
-            const UInt light_cnt = walk.light(light_verts, max_v, lrng);
+            const UInt light_cnt = walk.light(light_verts, max_v, lrng, cam_hash, sample_id, true);
 
             // Connect all valid strategies, preserving the light stream for NEE.
             const ConnectionRecorder<LocalVertices> connect{
@@ -909,6 +917,7 @@ private:
   PathKernelExecutorConfig _exec_cfg{};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
+  BidirSurfaceContextOptions _surf_opts;
   bdpt::Execution _execution;
   bdpt::Buffers _buffers;
   BidirWavefrontTracer _tracer;

@@ -112,9 +112,9 @@ struct RestirInitWalkGpu {
   luisa::float4 rc_p_q0{};            // (rc_p.xyz, rc_q0_times_pgen)
   luisa::float4 rc_ng_inst{};         // (rc_ng.xyz, as<float>(rc_inst))
   luisa::float4 rc_wo_prim{};         // (rc_wo.xyz, as<float>(rc_prim))
-  luisa::float4 bary_flags_dist{};    // (rc_bary.x, rc_bary.y, as<float>(rc_flags), prim_dist)
-  luisa::float4 mis_origin_pad{};     // (mis_origin_p.xyz, 0.0f)
-  luisa::uint4 bounce_flags_pad{};    // (packed rc_b|prim_b|prev_flags, packed_mis_ns, mis_receiver_obj, history.bits)
+  luisa::float4 bary_flags_dist{};    // (rc_bary.x, rc_bary.y, ray_dD, prim_dist)
+  luisa::float4 mis_origin_pad{};     // (mis_origin_p.xyz, ray_dP)
+  luisa::uint4 bounce_flags_pad{};    // (packed rc_b|prim_b|prev_flags|rc_flags, packed_mis_ns, mis_receiver_obj, history.bits)
 };
 static_assert(sizeof(RestirInitWalkGpu) == 160u);
 
@@ -235,12 +235,14 @@ inline constexpr std::uint32_t kRestirVisMaxSrcPix = 0x3fffffffu;
 [[nodiscard]] inline UInt restir_prim_bounce(UInt fb) noexcept { return (fb >> 8u) & 0xfu; }
 
 [[nodiscard]] inline UInt restir_walk_pack_state(
-    UInt rc_bounce, UInt prim_bounce, UInt prev_flags) noexcept {
-  return (rc_bounce & 0xffu) | ((prim_bounce & 0xffu) << 8u) | ((prev_flags & 0xffffu) << 16u);
+    UInt rc_bounce, UInt prim_bounce, UInt prev_flags, UInt rc_flags = UInt{0u}) noexcept {
+  return (rc_bounce & 0xffu) | ((prim_bounce & 0xffu) << 8u) |
+         ((prev_flags & 0xffu) << 16u) | ((rc_flags & 0xffu) << 24u);
 }
 [[nodiscard]] inline UInt restir_walk_rc_bounce(UInt packed) noexcept { return packed & 0xffu; }
 [[nodiscard]] inline UInt restir_walk_prim_bounce(UInt packed) noexcept { return (packed >> 8u) & 0xffu; }
-[[nodiscard]] inline UInt restir_walk_prev_flags(UInt packed) noexcept { return packed >> 16u; }
+[[nodiscard]] inline UInt restir_walk_prev_flags(UInt packed) noexcept { return (packed >> 16u) & 0xffu; }
+[[nodiscard]] inline UInt restir_walk_rc_flags(UInt packed) noexcept { return packed >> 24u; }
 [[nodiscard]] inline UInt restir_walk_set_prim_bounce(UInt packed, UInt prim_bounce) noexcept {
   return (packed & ~0xff00u) | ((prim_bounce & 0xffu) << 8u);
 }

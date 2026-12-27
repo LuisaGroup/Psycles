@@ -156,8 +156,12 @@ template<typename TextureHeap, typename ImageBindingBuffer, typename MipDescBuff
     luisa::compute::Expr<std::int32_t> image_id,
     const Dual2 &uv,
     bool has_load_failed = true,
-    bool has_compact_channel_images = false) noexcept {
+    bool has_compact_channel_images = false,
+    ::psycles::render::detail::VtLodSampleInfo *lod_out = nullptr) noexcept {
   namespace scene_detail = ::psycles::render::detail;
+  if (lod_out != nullptr) {
+    lod_out->valid = false;
+  }
   luisa::compute::Float4 result = luisa::compute::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   $if((image_id >= 0) &
       (image_id != std::numeric_limits<std::int32_t>::max())) {
@@ -174,7 +178,7 @@ template<typename TextureHeap, typename ImageBindingBuffer, typename MipDescBuff
           binding.sampler & scene_detail::image_interpolation_mask;
       result = scene_detail::sample_direct_texture_2d_isotropic(
           texture, sample_uv, duv_dx, duv_dy, mip_desc.x, mip_desc.y,
-          mip_desc.z, interpolation);
+          mip_desc.z, interpolation, lod_out);
       if (has_compact_channel_images) {
         result = expand_image_channels(result, binding.sampler);
       }

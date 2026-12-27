@@ -394,6 +394,8 @@ struct SampleEmission {
     task.ray_origin = origin;
     task.ray_direction = direction;
     task.ray_maximum = distance;
+    task.ray_dP = bidir_projected_footprint_dP(scene->camera.projection, params, origin);
+    task.ray_time = kBidirDefaultRayTime;
     task.rng_hash = params.seed;
     const auto component = make_light_emission_component(scene, scene->camera.projection, true, true);
     return evaluate_domain_with_vt_retry(
@@ -1460,7 +1462,9 @@ Float3 bidir_eval_env_radiance(
     Float3 ray_dir,
     SurfaceHistory history,
     BackgroundEvaluation evaluation,
-    const BidirLightReceiverContext *receiver) noexcept {
+    const BidirLightReceiverContext *receiver,
+    Float ray_dD,
+    std::optional<UInt> lcg_state) noexcept {
   if (!meta.has_background) {
     return make_float3(0.0f);
   }
@@ -1496,14 +1500,14 @@ Float3 bidir_eval_env_radiance(
   }
 
   const Float3 dir = safe_normalize(ray_dir, make_float3(0.0f, 0.0f, 1.0f));
-  const UInt lcg_state = params.seed ^ 0xb4bc3953u;
+  const UInt eval_lcg = lcg_state.value_or(params.seed ^ 0xb4bc3953u);
   Float3 radiance = make_float3(0.0f);
   $if(world_visible) {
     radiance = evaluate_domain_with_vt_retry(
         scene, PathShaderDomain::background, [&](UInt *vt_miss) {
           return evaluate_environment_emission(
-              scene, params, origin, dir, 0.0f, 0.5f, state,
-              lcg_state, evaluation, vt_miss);
+              scene, params, origin, dir, ray_dD, kBidirDefaultRayTime, state,
+              eval_lcg, evaluation, vt_miss);
         });
     if (forward) {
       radiance *= contrib;

@@ -40,7 +40,9 @@ class QueuedProposals {
 public:
   void prepare(const std::shared_ptr<SceneData> &scene, CameraProjection proj,
                const BidirLightMeta &light_meta, const scene::IntegratorConfig &cfg,
-               std::uint32_t max_verts, const ShaderOption &opt) {
+               std::uint32_t max_verts, const ShaderOption &opt,
+               BidirSurfaceContextOptions surf_opts = {}) {
+    const auto indirect_surf_opts = surf_opts.without_lod_telemetry();
     constexpr std::uint32_t block_sz = 128u;
     auto &device = scene->device;
     if (_stride != max_verts) {
@@ -102,7 +104,7 @@ public:
     }
 
     if (!_step_bidir_kernel) {
-      Kernel1D sb = [scene, proj, light_meta, cfg, max_verts](
+      Kernel1D sb = [scene, proj, light_meta, cfg, max_verts, indirect_surf_opts](
                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
                         BufferVar<VeachPathHeaderGpu> prop_hdrs,
                         BufferFloat prop_acc,
@@ -121,7 +123,8 @@ public:
         propose_bidir(
             scene, proj, light_meta, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
             bidir_cam, bidir_light, rng_state, mut_queues, mut_counts, norm_sum_buf,
-            norm_cnt_buf, params, cam, chains, max_verts, dispatch_x());
+            norm_cnt_buf, params, cam, chains, max_verts, dispatch_x(),
+            PathCoroutineCutPolicy::none, indirect_surf_opts);
       };
       sb.function()->set_name("veach_step_bidir");
       _step_bidir_kernel = device.compile(sb, opt);
@@ -133,7 +136,7 @@ public:
     for (std::uint32_t kind = 1u; kind < mutation_classes; ++kind) {
       auto &kernel = _perturb[kind - 1u];
       if (kernel) { continue; }
-      Kernel1D step = [scene, proj, light_meta, cfg, kind](
+      Kernel1D step = [scene, proj, light_meta, cfg, kind, indirect_surf_opts](
                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
                         BufferVar<VeachPathHeaderGpu> prop_hdrs,
                         BufferFloat prop_acc,
@@ -152,7 +155,7 @@ public:
         $if(tid < active_n) {
           const UInt c = mut_queues.read(chains * kind + tid);
           const auto info = mut_info.read(c);
-          BidirSurfaceContext surf_ctx{scene, params, proj};
+          BidirSurfaceContext surf_ctx{scene, params, proj, indirect_surf_opts};
           samplers::pcg::Stream rng{};
           rng.state = rng_state.read(c);
           rng.inc = ((c + 1u) << 1u) | 1u;

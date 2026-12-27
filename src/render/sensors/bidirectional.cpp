@@ -109,6 +109,8 @@ namespace {
           cam.cam_to_world, p_cam + make_float3(0.0f, 0.0f, cam.near_clip));
       out.dir = normalize(cam.cam_forward);
     };
+    out.dP = 0.5f * (length(cam.camera_dx) + length(cam.camera_dy)) * cam.differential_scale;
+    out.dD = 0.0f;
     out.pdf_we_dir = 1.0f;
     out.valid = in_full & pupil_ok;
   }
@@ -120,9 +122,16 @@ namespace {
     const Float3 lens_world = select(
         cam.cam_pos, core::transform::point(cam.cam_to_world, pupil_cam), cam.has_dof != 0u);
     const Float z_inv = 1.0f / max(abs(normalize(p_cam).z), 1.0e-6f);
+    const Float3 center = core::transform::direction(cam.cam_to_world, p_cam);
+    const Float3 nc = safe_normalize(center, cam.cam_forward);
+    const Float raw_dD = 0.5f * (length(safe_normalize(center + cam.camera_dx, nc) - nc) +
+                                 length(safe_normalize(center + cam.camera_dy, nc) - nc));
+    const Float near_t = cam.near_clip * z_inv;
     out.lens_pos = lens_world;
-    out.origin = lens_world + d_world * (cam.near_clip * z_inv);
+    out.origin = lens_world + d_world * near_t;
+    out.dP = near_t * raw_dD * cam.differential_scale;
     out.dir = d_world;
+    out.dD = raw_dD * cam.differential_scale;
     const Float cos_t = max(dot(d_world, cam.cam_forward), 1.0e-6f);
     out.pdf_we_dir = 1.0f / (cam.image_area * cos_t * cos_t * cos_t);
     out.valid = in_full & pupil_ok;
@@ -143,6 +152,10 @@ BidirCameraParams build_bidir_camera_params(
   out.world_to_cam = luisa::inverse(out.cam_to_world);
   out.raster_to_cam = params.camera_raster_to_camera;
   out.cam_to_raster = luisa::inverse(out.raster_to_cam);
+  out.camera_dx = params.camera_dx;
+  out.camera_dy = params.camera_dy;
+  out.differential_scale =
+      params.camera_differential_scale > 0.0f ? params.camera_differential_scale : 1.0f;
   out.cam_pos = luisa::make_float3(out.cam_to_world[3].x,
                                    out.cam_to_world[3].y,
                                    out.cam_to_world[3].z);

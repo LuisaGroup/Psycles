@@ -9,15 +9,17 @@ namespace psycles::render::detail::nrc {
 TraceTrainShader compile_training(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const BidirLightMeta &light_meta, const PathKernelExecutorConfig &exec_cfg,
-    const ShaderOption &option) {
+    const ShaderOption &option,
+    bidir::BidirSurfaceContextOptions surf_opts) {
   const bool is_cpu = platform::execution_policy(scene->device).is_scalar_cpu();
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
+  const auto train_surf_opts = surf_opts.without_lod_telemetry();
   TraceTrainShader program;
   program.compile(
       scene, exec_cfg, bidir::ResidencyDomain::rays_and_shading,
       "nrc_trace_train_paths", block_sz,
-      [scene, light_meta, proj](PathCoroutineCutPolicy cuts) {
-        return [scene, light_meta, proj, cuts](
+      [scene, light_meta, proj, train_surf_opts](PathCoroutineCutPolicy cuts) {
+        return [scene, light_meta, proj, train_surf_opts, cuts](
             BufferVar<NrcTrainVertexGpu> chains,
             BufferVar<NrcTrainChainMetaGpu> metas,
             BufferVar<NrcQueryRecordGpu> tail_queries,
@@ -75,8 +77,9 @@ TraceTrainShader compile_training(
       $return();
     };
 
-    BidirSurfaceContext surface{scene, params, proj};
+    BidirSurfaceContext surface{scene, params, proj, train_surf_opts};
     RadianceWalk walk{scene, light_meta, surface, params, max_bounces, tri_area_pdf, light_sel_pdf};
+    const UInt rng_hash = samplers::pcg::hash(tid ^ pass_seed ^ 0xa511e9b3u);
     const UInt chain_base = tid * kMaxChainVerts;
     UInt cur_vert_idx = kInvalidId;
     UInt chain_len = 0u;
@@ -149,7 +152,8 @@ TraceTrainShader compile_training(
           auto v = chains.read(slot);
           v.direct_rad = L_nee;
           chains.write(slot, v);
-        });
+        },
+        rng_hash, UInt{0u}, UInt{0u}, false, true);
     // Miss, emitter, failed scatter or depth limit. A tail query already
     // closed its edge and therefore cannot contribute a second time here.
     close_edge(make_float3(0.0f));

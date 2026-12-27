@@ -30,7 +30,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   const auto di_disp = is_cpu ? di_cap : std::min(di_cap, 131072u);
   const double t0 = commands.profile ? commands.stamp() : 0.0;
   [[maybe_unused]] auto zone = detail::host_profile_zone("psycles.restir_pt.init");
-  batch.push((*aux.init_cam_k)(b.closest.trace_rays,
+  batch.push((*aux.init_cam_k)(b.closest.trace_rays, b.primary.wi_bu,
                                b.current.di_fw, b.di_em_fw, b.current.gi_fw, b.current.m_pair, b.primary.fb,
                                b.gi_init_wsum, b.gi_init_rng, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
                                b.current.x2_nee, b.direct_emit, b.pass_transparency, b.counters,

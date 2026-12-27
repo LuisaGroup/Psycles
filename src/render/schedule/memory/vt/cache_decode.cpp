@@ -723,6 +723,26 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
     decode_sources_batch(pending_sources);
   }
 
+  const bool use_mips =
+      texture_mip_mode_uses_mipmaps(_options.mip_mode) ||
+      texture_mip_mode_uses_mipmaps(scene.direct_texture_mip_mode);
+  const std::size_t mip_desc_count = std::max<std::size_t>(handles.size(), 1u);
+  std::vector<luisa::uint4> mip_descs(
+      mip_desc_count, luisa::make_uint4(1u, 1u, 1u, 0u));
+  if (use_mips) {
+    if (scene.direct_image_mip_descs &&
+        scene.direct_image_mip_descs.size() >= mip_desc_count) {
+      stream << scene.direct_image_mip_descs.view(0u, mip_desc_count)
+                    .copy_to(mip_descs.data())
+             << synchronize();
+    } else {
+      scene.direct_image_mip_descs =
+          scene.device.create_buffer<luisa::uint4>(mip_desc_count);
+    }
+  }
+  std::vector<std::vector<VtUnorm8MipLevel>> extra_unorm8_mips;
+  std::vector<std::vector<VtFloat4MipLevel>> extra_float4_mips;
+
   for (std::uint32_t idx = 0u; idx < _sources.size(); ++idx) {
     auto &src = _sources[idx];
     if (src.load_failed || src.force_direct || src.is_ptex) {
@@ -745,12 +765,56 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
     const auto storage = !is_unorm8 ? PixelStorage::FLOAT4 :
         src.color_space == scene::ImageColorSpace::srgb_linear_filter
             ? PixelStorage::BYTE4_SRGB : PixelStorage::BYTE4;
+    const std::vector<VtUnorm8MipLevel> *unorm8_mips = nullptr;
+    const std::vector<VtFloat4MipLevel> *float4_mips = nullptr;
+    std::uint32_t mip_levels = 1u;
+    if (use_mips) {
+      if (is_unorm8) {
+        if (!src.unorm8_mips.empty()) {
+          unorm8_mips = &src.unorm8_mips;
+        } else if (src.width > 1u || src.height > 1u) {
+          extra_unorm8_mips.push_back(vt_build_unorm8_tail_mips(
+              src.unorm8_pixels, src.width, src.height,
+              src.color_space == scene::ImageColorSpace::srgb ||
+                  src.color_space ==
+                      scene::ImageColorSpace::srgb_linear_filter));
+          unorm8_mips = &extra_unorm8_mips.back();
+        }
+        if (unorm8_mips != nullptr) {
+          mip_levels = static_cast<std::uint32_t>(1u + unorm8_mips->size());
+        }
+      } else {
+        if (!src.float4_mips.empty()) {
+          float4_mips = &src.float4_mips;
+        } else if (src.width > 1u || src.height > 1u) {
+          extra_float4_mips.push_back(vt_build_float4_tail_mips(
+              src.float_pixels, src.width, src.height));
+          float4_mips = &extra_float4_mips.back();
+        }
+        if (float4_mips != nullptr) {
+          mip_levels = static_cast<std::uint32_t>(1u + float4_mips->size());
+        }
+      }
+    }
     auto &resource = scene.images.emplace_back(
-        scene.device.create_image<float>(storage, src.width, src.height));
+        scene.device.create_image<float>(
+            storage, src.width, src.height, mip_levels));
     if (is_unorm8) {
-      stream << resource.copy_from(src.unorm8_pixels.data());
+      stream << resource.view(0u).copy_from(src.unorm8_pixels.data());
+      if (unorm8_mips != nullptr) {
+        for (std::size_t m = 0u; m < unorm8_mips->size(); ++m) {
+          stream << resource.view(static_cast<std::uint32_t>(m + 1u))
+                        .copy_from((*unorm8_mips)[m].rgba.data());
+        }
+      }
     } else {
-      stream << resource.copy_from(src.float_pixels.data());
+      stream << resource.view(0u).copy_from(src.float_pixels.data());
+      if (float4_mips != nullptr) {
+        for (std::size_t m = 0u; m < float4_mips->size(); ++m) {
+          stream << resource.view(static_cast<std::uint32_t>(m + 1u))
+                        .copy_from((*float4_mips)[m].rgba.data());
+        }
+      }
     }
     scene.texture_heap.emplace_on_update(
         static_cast<std::uint32_t>(src.id.value), resource,
@@ -762,12 +826,22 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
         scene.texture_heap.emplace_on_update(
             bindings[h_idx].texture_slot, resource,
             texture_sampler(handle.interpolation, handle.extension));
+        if (use_mips) {
+          mip_descs[h_idx] = luisa::make_uint4(
+              std::max(src.width, 1u), std::max(src.height, 1u),
+              std::max(mip_levels, 1u), bindings[h_idx].sampler);
+        }
       }
     }
     uploaded_any = true;
   }
 
   if (uploaded_any) {
+    if (use_mips && scene.direct_image_mip_descs &&
+        scene.direct_image_mip_descs.size() >= mip_desc_count) {
+      stream << scene.direct_image_mip_descs.view(0u, mip_desc_count)
+                    .copy_from(mip_descs.data());
+    }
     stream << scene.texture_heap.update();
   }
   stream << synchronize();

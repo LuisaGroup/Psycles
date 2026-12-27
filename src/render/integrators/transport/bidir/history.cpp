@@ -12,8 +12,9 @@ static_assert((path::visibility_camera | path::visibility_diffuse |
 
 [[nodiscard]] SurfaceHistory encode(const path::State &state) noexcept {
   const UInt packed_flag =
-      (state.flag & 0xf7u) |
-      select(0u, 0x8u, (state.flag & path_flag::transparent_background) != 0u);
+      (state.flag & 0xd7u) |
+      select(0u, 0x8u, (state.flag & path_flag::transparent_background) != 0u) |
+      select(0u, 0x20u, (state.flag & path_flag::uncorrelated_footprint) != 0u);
   return {(state.visibility & 0xfu) | ((packed_flag & 0xffu) << 4u) |
           (state.diffuse_bounce << 12u) | (state.glossy_bounce << 16u) |
           (state.transmission_bounce << 20u) | (state.transparent_bounce << 24u) |
@@ -27,7 +28,9 @@ static_assert((path::visibility_camera | path::visibility_diffuse |
   const UInt packed_flag = (word >> 4u) & 0xffu;
   const UInt trans_bg =
       select(0u, path_flag::transparent_background, (packed_flag & 0x8u) != 0u);
-  return {.flag = (packed_flag & 0xf7u) | trans_bg,
+  const UInt uncorr =
+      select(0u, path_flag::uncorrelated_footprint, (packed_flag & 0x20u) != 0u);
+  return {.flag = (packed_flag & 0xd7u) | trans_bg | uncorr,
           .visibility = word & 0xfu,
           .bounce = diffuse + glossy + transmit,
           .diffuse_bounce = diffuse,
@@ -44,8 +47,8 @@ SurfaceHistory SurfaceHistory::camera() noexcept {
 }
 
 SurfaceHistory SurfaceHistory::emitter() noexcept {
-  // There is no camera or previous scattering lobe at a light origin.
-  return {path::visibility_none};
+  // Light origins have no film-correlated primary footprint.
+  return {path::visibility_none | (0x20u << 4u)};
 }
 
 shaders::PathState SurfaceHistory::shader_state() const noexcept {
@@ -58,8 +61,25 @@ UInt SurfaceHistory::bounce() const noexcept {
   return decode(bits).bounce;
 }
 
+UInt SurfaceHistory::transparent_bounce() const noexcept {
+  return (bits >> 24u) & 0xfu;
+}
+
+UInt SurfaceHistory::rng_offset() const noexcept {
+  return (bounce() + transparent_bounce() + 1u) * path::bounce_dimension_count;
+}
+
 Bool SurfaceHistory::transparent_background() const noexcept {
   return (bits & (1u << 7u)) != 0u;
+}
+
+Bool SurfaceHistory::uncorrelated_footprint() const noexcept {
+  return (bits & (0x20u << 4u)) != 0u;
+}
+
+Bool SurfaceHistory::is_primary_camera_ray() const noexcept {
+  return ((bits & 0xfu) == path::visibility_camera) &
+         (bounce() == 0u) & !uncorrelated_footprint();
 }
 
 UInt SurfaceHistory::traversal_visibility() const noexcept {
@@ -75,9 +95,15 @@ SurfaceHistory SurfaceHistory::scatter(const UInt &label, const UInt &shader_fla
   // The estimator bounds the subpath. Reuse the normal surface transition
   // for visibility and counters without consuming a sampler dimension.
   constexpr auto bound = kMaxSubpathVerts;
-  return encode(path::next_surface(
+  auto next = path::next_surface(
       decode(bits), label, (shader_flags & unsigned(abi::SD_BSDF_HAS_TRANSMISSION)) != 0u,
-      (shader_flags & unsigned(abi::SD_RAY_PORTAL)) != 0u, {bound, bound, bound, bound, bound}));
+      (shader_flags & unsigned(abi::SD_RAY_PORTAL)) != 0u, {bound, bound, bound, bound, bound});
+  next.flag |= select(
+      0u, path_flag::uncorrelated_footprint,
+      (label & (shaders::closure::label_transparent |
+                shaders::closure::label_ray_portal |
+                shaders::closure::label_singular)) == 0u);
+  return encode(next);
 }
 
 } // namespace psycles::render::detail::bidir

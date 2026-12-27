@@ -140,10 +140,19 @@ class SceneKernelGlobals final
     Bool _caustics_refractive;
     luisa::compute::Float4x4 _camera_to_world;
     luisa::compute::Float4x4 _world_to_camera;
-    Bool _is_primary_camera_ray{false};
+    mutable Bool _is_primary_camera_ray{false};
     const PartitionHitPayload *_partition_hit{nullptr};
 
   public:
+    void set_is_primary_camera_ray(
+        std::optional<luisa::compute::Expr<bool>> value) const noexcept {
+        _is_primary_camera_ray =
+            value.has_value() ? Bool(*value) : Bool(false);
+    }
+    [[nodiscard]] Bool is_primary_camera_ray() const noexcept {
+        return _is_primary_camera_ray;
+    }
+
     // Only the majorant bake supplies a bound. Camera and shadow paths
     // always evaluate the procedural field at the actual point.
     void use_volume_range_endpoint(const Float &value) noexcept {

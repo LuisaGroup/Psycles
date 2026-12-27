@@ -15,10 +15,15 @@ struct BdptWalkStateGpu {
   luisa::uint rng_inc{};
   luisa::uint history{};
   luisa::uint pixel_idx{};
+  float ray_dP{0.0f};
+  float ray_dD{0.0f};
+  luisa::uint rng_hash{0u};
+  luisa::uint sample_id{0u};
 };
 
 } // namespace psycles::render::detail::bdpt
 
 LUISA_STRUCT(psycles::render::detail::bdpt::BdptWalkStateGpu,
              ray_o, pdf_fwd, ray_d, skip_inst, beta, skip_prim,
-             rng_state, rng_inc, history, pixel_idx){};
+             rng_state, rng_inc, history, pixel_idx,
+             ray_dP, ray_dD, rng_hash, sample_id){};

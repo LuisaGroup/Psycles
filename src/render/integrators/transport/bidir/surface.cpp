@@ -75,7 +75,8 @@ ResolvedBidirInstance resolve_bidir_instance(
 BidirSurfaceContext::BidirSurfaceContext(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
-    CameraProjection projection) noexcept
+    CameraProjection projection,
+    BidirSurfaceContextOptions options) noexcept
     : active_vt_miss{initial_vt_miss()},
       active_partition_hit{initial_partition_hit(scene)},
       kg{scene,
@@ -102,7 +103,9 @@ BidirSurfaceContext::BidirSurfaceContext(
           *scene, PathShaderDomain::surface_only)},
       entry_usage{domain_entry_usage(
           *scene, PathShaderDomain::surface_only)},
-      scene{scene} {}
+      scene{scene},
+      projection{projection},
+      options{options} {}
 
 Float3 bidir_triangle_world_pos(
     const std::shared_ptr<SceneData> &scene,
@@ -199,6 +202,64 @@ void eval_surface_svm_nodes(
       svm_policy.strategy);
 }
 
+void emit_lod_telemetry(
+    const BidirSurfaceContext &ctx,
+    const shaders::ShaderData &sd,
+    const Bool &is_primary,
+    const UInt &full_px) noexcept {
+  if (ctx.options.texture_lod_pixel_buffer == nullptr ||
+      ctx.options.texture_lod_stat_buffer == nullptr) {
+    return;
+  }
+  $if(sd.lod_sample_count > 0u) {
+    const Float cnt_f = cast<float>(sd.lod_sample_count);
+    const UInt slot_base = full_px * 4u + select(2u, 0u, is_primary);
+    {
+      auto dst0 = (*ctx.options.texture_lod_pixel_buffer)->atomic(slot_base + 0u);
+      dst0.x.fetch_add(sd.lod_continuous_sum);
+      dst0.y.fetch_add(sd.lod_requested_sum);
+      dst0.z.fetch_add(sd.lod_sampled_sum);
+      dst0.w.fetch_add(cnt_f);
+    }
+    {
+      auto dst1 = (*ctx.options.texture_lod_pixel_buffer)->atomic(slot_base + 1u);
+      dst1.x.fetch_add(sd.lod_aniso_sum);
+      dst1.y.fetch_add(sd.lod_tap_sum);
+      $if(sd.lod_abs_diff_max > 0.0f) {
+        dst1.z.fetch_add(sd.lod_abs_diff_max);
+      };
+      $if(sd.lod_mismatch_count > 0u) {
+        dst1.w.fetch_add(cast<float>(sd.lod_mismatch_count));
+      };
+    }
+    const Float mean_req = sd.lod_requested_sum / cnt_f;
+    const Float mean_samp = sd.lod_sampled_sum / cnt_f;
+    const UInt shard_base = (full_px & 63u) * 66u;
+    const UInt req_bin = cast<luisa::uint>(clamp(floor(mean_req + 0.5f), 0.0f, 15.0f));
+    const UInt samp_bin = cast<luisa::uint>(clamp(floor(mean_samp + 0.5f), 0.0f, 15.0f));
+    const UInt pri_off = select(32u, 0u, is_primary);
+    (*ctx.options.texture_lod_stat_buffer)
+        ->atomic(shard_base + pri_off + req_bin)
+        .fetch_add(sd.lod_sample_count);
+    (*ctx.options.texture_lod_stat_buffer)
+        ->atomic(shard_base + pri_off + 16u + samp_bin)
+        .fetch_add(sd.lod_sample_count);
+    $if(sd.lod_abs_diff_max > 0.0f) {
+      const UInt diff_idx = shard_base + select(65u, 64u, is_primary);
+      (*ctx.options.texture_lod_stat_buffer)
+          ->atomic(diff_idx)
+          .fetch_max(sd.lod_abs_diff_max.as<luisa::uint>());
+    };
+  };
+}
+
+struct PrimaryCameraRayScope {
+  const SceneKernelGlobals &kg;
+  ~PrimaryCameraRayScope() noexcept {
+    kg.set_is_primary_camera_ray(std::nullopt);
+  }
+};
+
 void visit_surface(
     const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
@@ -208,13 +269,51 @@ void visit_surface(
     UInt prim_id,
     Float2 bary,
     Float hit_t,
-    const shaders::PathState &state, const SurfaceCallback &callback) noexcept {
+    const shaders::PathState &state,
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in = {}) noexcept {
   const auto resolved = resolve_bidir_instance(scene, inst_id);
   if (ctx.active_partition_hit.has_value()) {
     *ctx.active_partition_hit = resolved.part;
   }
   const auto *part_ptr =
       ctx.active_partition_hit ? &*ctx.active_partition_hit : nullptr;
+
+  const Bool is_primary =
+      eval_in.has_primary_override
+          ? eval_in.is_primary_camera_ray
+          : (((state.visibility & shaders::path_ray_visibility_camera) != 0u) &
+             (state.bounce == 0u) &
+             ((state.flag & path_flag::uncorrelated_footprint) == 0u));
+  ctx.kg.set_is_primary_camera_ray(is_primary);
+  PrimaryCameraRayScope primary_scope{ctx.kg};
+
+  const Float3 approx_hit_p = ray->origin() + ray->direction() * hit_t;
+  Float setup_dP = eval_in.ray_dP;
+  Float setup_dD = eval_in.ray_dD;
+  if (!eval_in.has_ray_differentials) {
+    setup_dP = bidir_projected_footprint_dP(ctx.projection, parameters, approx_hit_p);
+    setup_dD = 0.0f;
+  } else if (eval_in.dP_is_at_hit) {
+    setup_dP = eval_in.ray_dP;
+    setup_dD = 0.0f;
+  } else if (ctx.options.project_secondary_footprint) {
+    const Bool uncorr = (state.flag & path_flag::uncorrelated_footprint) != 0u;
+    $if(uncorr) {
+      setup_dP = bidir_projected_footprint_dP(ctx.projection, parameters, approx_hit_p);
+      setup_dD = 0.0f;
+    };
+  }
+
+  const UInt init_lcg =
+      eval_in.has_explicit_lcg
+          ? eval_in.lcg_state
+          : (eval_in.has_rng
+                 ? bidir_shader_lcg_state(
+                       eval_in.rng_hash, eval_in.rng_offset, eval_in.sample_index)
+                 : core::device::lookup3::hash(
+                       inst_id ^ 0xb4bc3953u, prim_id, state.bounce));
+
   const auto run_once = [&](bool check_vt_ready) noexcept {
     shaders::ClosurePool closures{ctx.closure_cap, ctx.pool_opts};
     shaders::TriangleVertices vertices{};
@@ -222,17 +321,30 @@ void visit_surface(
     Var<InstanceGpu> inst_gpu{};
     auto setup = setup_ray_shader_data(
         scene, ctx.kg, ray, resolved.template_inst, prim_id, bary, hit_t,
-        0.0f, 0.0f, 0.0f, 1u, parameters,
+        setup_dP, setup_dD, eval_in.ray_time, init_lcg, parameters,
         &inst_gpu, &vertices, &normals, part_ptr);
     auto &sd = setup.shader_data;
+    if (eval_in.has_ray_differentials && eval_in.dP_is_at_hit) {
+      sd.dI = eval_in.ray_dD;
+    }
     sd.closure = &closures;
     const Bool backfacing = (sd.flag & static_cast<unsigned>(abi::SD_BACKFACING)) != 0u;
     eval_surface_svm_nodes(scene, ctx, setup.transforms, sd, state);
     if (check_vt_ready) {
       $if(*ctx.active_vt_miss == vt_invalid_page) {
+        if (eval_in.record_lod_telemetry) {
+          $if(eval_in.lod_telemetry_active) {
+            emit_lod_telemetry(ctx, sd, is_primary, eval_in.full_pixel_idx);
+          };
+        }
         callback(sd, closures, setup.transforms, vertices, normals, backfacing);
       };
     } else {
+      if (eval_in.record_lod_telemetry) {
+        $if(eval_in.lod_telemetry_active) {
+          emit_lod_telemetry(ctx, sd, is_primary, eval_in.full_pixel_idx);
+        };
+      }
       callback(sd, closures, setup.transforms, vertices, normals, backfacing);
     }
   };
@@ -255,9 +367,10 @@ void visit_surface_hit(
     const std::shared_ptr<SceneData> &scene, const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters, const Var<luisa::compute::Ray> &ray,
     UInt instance, UInt primitive, Float2 bary, Float distance, const SurfaceHistory &history,
-    const SurfaceCallback &callback) noexcept {
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in) noexcept {
   visit_surface(scene, ctx, parameters, ray, instance, primitive, bary, distance,
-                history.shader_state(), callback);
+                history.shader_state(), callback, eval_in);
 }
 
 void bidir_with_ray_hit_svm(
@@ -269,12 +382,14 @@ void bidir_with_ray_hit_svm(
     UInt prim_id,
     Float2 bary,
     Float hit_t,
-    const SurfaceCallback &callback) noexcept {
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in) noexcept {
   const shaders::PathState state{
       UInt{shaders::path_ray_visibility_camera | shaders::path_ray_visibility_diffuse |
            shaders::path_ray_visibility_glossy | shaders::path_ray_visibility_transmit},
       0u, 1u, 0u, 0u, 0u, 0u, 0u};
-  visit_surface(scene, ctx, parameters, ray, inst_id, prim_id, bary, hit_t, state, callback);
+  visit_surface(scene, ctx, parameters, ray, inst_id, prim_id, bary, hit_t, state,
+                callback, eval_in);
 }
 
 void bidir_with_surface_svm_at(
@@ -286,11 +401,13 @@ void bidir_with_surface_svm_at(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const SurfaceCallback &callback) noexcept {
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in) noexcept {
   $if((inst_id != kInvalidId) & (prim_id != kInvalidId)) {
     const Float3 w = safe_normalize(wi_world);
     const auto synth_ray = make_ray(world_p + w, -w, 0.0f, kInfDist);
-    bidir_with_ray_hit_svm(scene, ctx, parameters, synth_ray, inst_id, prim_id, bary, 1.0f, callback);
+    bidir_with_ray_hit_svm(scene, ctx, parameters, synth_ray, inst_id, prim_id, bary, 1.0f,
+                           callback, eval_in);
   };
 }
 
@@ -302,10 +419,12 @@ void bidir_with_surface_svm(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const SurfaceCallback &callback) noexcept {
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in) noexcept {
   $if((inst_id != kInvalidId) & (prim_id != kInvalidId)) {
     const Float3 p = bidir_triangle_world_pos(scene, inst_id, prim_id, bary);
-    bidir_with_surface_svm_at(scene, ctx, parameters, p, inst_id, prim_id, bary, wi_world, callback);
+    bidir_with_surface_svm_at(scene, ctx, parameters, p, inst_id, prim_id, bary, wi_world,
+                              callback, eval_in);
   };
 }
 
@@ -334,6 +453,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
           out.weight = max(w, make_float3(0.0f));
           out.pdf_w = ev.pdf;
           out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+          out.roughness_sq = max(ev.average_roughness_squared, 0.0f);
           out.label = s.label;
           out.is_delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
           out.is_transmit = (s.label & cc::label_transmit) != 0u;

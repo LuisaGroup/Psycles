@@ -31,14 +31,16 @@ struct OnlineCache::Impl {
 
   Impl(const std::shared_ptr<SceneData> &scene, CameraProjection projection,
        const BidirLightMeta &lights, const scene::IntegratorConfig &config,
-       const PathKernelExecutorConfig &exec_cfg)
+       const PathKernelExecutorConfig &exec_cfg,
+       bidir::BidirSurfaceContextOptions surf_opts)
       : device{scene->device},
         model{device, lights, config.nrc_hash_table_log2, config.nrc_mode,
               exec_cfg.shader_option.enable_cache},
         trace{compile_training(scene, projection, lights, exec_cfg,
             ShaderOption{.enable_cache = exec_cfg.shader_option.enable_cache,
                          .enable_fast_math = true,
-                         .name = "nrc_trace_train_paths"})},
+                         .name = "nrc_trace_train_paths"},
+            surf_opts.without_lod_telemetry())},
         scalar{platform::execution_policy(scene->device).is_scalar_cpu()},
         requested_batch{config.nrc_train_batch_size},
         suffix_bounces{std::clamp(config.nrc_train_suffix_bounces, 1u, kMaxChainVerts)},
@@ -53,8 +55,9 @@ struct OnlineCache::Impl {
 OnlineCache::OnlineCache(const std::shared_ptr<SceneData> &scene,
                          CameraProjection projection, const BidirLightMeta &lights,
                          const scene::IntegratorConfig &config,
-                         const PathKernelExecutorConfig &exec_cfg)
-    : _impl{std::make_unique<Impl>(scene, projection, lights, config, exec_cfg)} {}
+                         const PathKernelExecutorConfig &exec_cfg,
+                         bidir::BidirSurfaceContextOptions surf_opts)
+    : _impl{std::make_unique<Impl>(scene, projection, lights, config, exec_cfg, surf_opts)} {}
 
 OnlineCache::OnlineCache(const std::shared_ptr<SceneData> &scene,
                          CameraProjection projection, const BidirLightMeta &lights,

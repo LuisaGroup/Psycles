@@ -17,11 +17,12 @@ using WalkProgram = scheduler::SubpathProgram<
 inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &execution,
                           const std::shared_ptr<SceneData> &scene,
                           CameraProjection proj, const BidirLightMeta &light_meta,
-                          bool record_primary_direct = true) {
+                          bool record_primary_direct = true,
+                          BidirSurfaceContextOptions surf_opts = {}) {
   bidir::compile_staged_subpath(
       program, scene, execution, "bdpt_subpaths",
-      [scene, proj, light_meta, record_primary_direct](PathCoroutineCutPolicy cuts) {
-        return [scene, proj, light_meta, record_primary_direct, cuts](
+      [scene, proj, light_meta, record_primary_direct, surf_opts](PathCoroutineCutPolicy cuts) {
+        return [scene, proj, light_meta, record_primary_direct, surf_opts, cuts](
                BufferVar<BidirVertexGpu> vertices, BufferUInt counts,
                BufferFloat cam_transparency, BufferFloat cam_rgb, BufferVar<BdptWalkStateGpu> walk_states,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> cam,
@@ -31,7 +32,8 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
       $if(lane >= num_lanes) { $return(); };
       Var<BdptWalkStateGpu> ws{};
       const Walk path{scene, proj, light_meta, vertices, counts, &cam_transparency,
-                      ws, params, cam, lane, num_lanes, max_v, &cam_rgb, record_primary_direct};
+                      ws, params, cam, lane, num_lanes, max_v, &cam_rgb, record_primary_direct,
+                      surf_opts};
       scheduler::record_subpath_walk(
           cuts, 1u, max_v,
           [&](const auto &emit) noexcept {

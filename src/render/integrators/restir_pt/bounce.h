@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../samplers/pcg.h"
+#include "../../sensors/raster_layout.h"
 #include "../../schedule/coro/residency.h"
 #include "../transport/ris/candidate.h"
 #include "../transport/ris/shift.h"
@@ -57,6 +58,7 @@ struct IndirectBounce {
   UInt &pass_id;
   Float &tau_r;
   Float &d_min;
+  BidirSurfaceContextOptions surf_opts{};
 
   void shade(const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
              const BidirLightMeta &light_meta,
@@ -68,6 +70,9 @@ struct IndirectBounce {
     const UInt rc_bounce = restir_walk_rc_bounce(packed_state);
     const UInt prim_bounce = restir_walk_prim_bounce(packed_state);
     const UInt prev_flags = restir_walk_prev_flags(packed_state);
+    const UInt init_rc_flags = restir_walk_rc_flags(packed_state);
+    const Float cur_dP = ws.mis_origin_pad.w;
+    const Float cur_dD = ws.bary_flags_dist.z;
     const SurfaceHistory cur_hist{ws.bounce_flags_pad.w};
     const UInt path_seed = as<luisa::uint>(ws.beta_after_rc_seed.w);
     const Bool prev_is_delta = (prev_flags & kWalkPrevDelta) != 0u;
@@ -163,7 +168,7 @@ struct IndirectBounce {
             };
           }
           $else {
-            const UInt ws_rc_flags = as<luisa::uint>(ws.bary_flags_dist.z);
+            const UInt ws_rc_flags = init_rc_flags;
             const Bool is_lamb = (ws_rc_flags & kRcFlagX2Lambert) != 0u;
             const Bool one_after_rc = (depth == rc_bounce + 1u);
             $if(one_after_rc & !is_lamb & (l_pdf_w > 0.0f) &
@@ -251,9 +256,11 @@ struct IndirectBounce {
       }
       $elif(opaque_bg | !prev_trans_bg) {
         if (light_meta.has_background) {
+          const UInt env_lcg = bidir_shader_lcg_state(
+              path_seed, cur_hist.rng_offset(), pass_id);
           const Float3 env_L = bidir_eval_env_radiance(
               scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(),
-              cur_hist, BackgroundEvaluation::forward, &fwd_rcvr);
+              cur_hist, BackgroundEvaluation::forward, &fwd_rcvr, cur_dD, env_lcg);
           const UInt env_obj = UInt{scene->source_background_object_index};
           const UInt env_flags = UInt{scene->background_shader_flags};
           const Bool env_linked =
@@ -284,7 +291,21 @@ struct IndirectBounce {
     }
     $else {
       const Float3 wi = -ws.ray_d_skip_inst.xyz();
-      BidirSurfaceContext surf_ctx{scene, params, proj};
+      BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
+      const UInt full_px = sensors::full_raster_pixel(params, pix);
+      const BidirSurfaceEvalInput bounce_eval{
+          .ray_dP = cur_dP,
+          .ray_dD = cur_dD,
+          .has_ray_differentials = true,
+          .dP_is_at_hit = false,
+          .ray_time = kBidirDefaultRayTime,
+          .rng_hash = path_seed,
+          .rng_offset = cur_hist.rng_offset(),
+          .sample_index = pass_id,
+          .has_rng = true,
+          .full_pixel_idx = full_px,
+          .record_lod_telemetry = true,
+      };
       visit_surface_hit(
           scene, surf_ctx, params,
           make_ray(ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), 0.0f, kInfDist),
@@ -629,7 +650,7 @@ struct IndirectBounce {
                   Float3 nb = sanitize_radiance(ws.beta_skip_prim.xyz() * bs.weight);
                   Float3 nb_after = ws.beta_after_rc_seed.xyz();
                   UInt next_rc_bounce = cur_rc_bounce;
-                  UInt next_rc_flags = as<luisa::uint>(ws.bary_flags_dist.z);
+                  UInt next_rc_flags = init_rc_flags;
                   Float3 next_rc_p = ws.rc_p_q0.xyz();
                   Float3 next_rc_ng = ws.rc_ng_inst.xyz();
                   Float3 next_rc_wo = ws.rc_wo_prim.xyz();
@@ -689,17 +710,24 @@ struct IndirectBounce {
                     ws.rc_p_q0 = make_float4(next_rc_p, next_rc_q0p);
                     ws.rc_ng_inst = make_float4(next_rc_ng, as<float>(next_rc_inst));
                     ws.rc_wo_prim = make_float4(next_rc_wo, as<float>(next_rc_prim));
-                    ws.bary_flags_dist = make_float4(
-                        next_rc_bary, as<float>(next_rc_flags), ws.bary_flags_dist.w + hit.t);
                     const auto next_hist = cur_hist.scatter(bs.label, sd.flag);
                     const Bool is_trans_pass =
                         bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                    Float next_dP = cur_dP;
+                    Float next_dD = cur_dD;
+                    advance_bidir_ray_cone(cur_dP, cur_dD, hit.t, bs.roughness_sq,
+                                           is_trans_pass, bs.is_delta, next_dP, next_dD);
+                    ws.bary_flags_dist = make_float4(
+                        next_rc_bary, next_dD, ws.bary_flags_dist.w + hit.t);
                     const Bool next_has_trans =
                         select(has_trans_cur, prev_has_trans, is_trans_pass);
                     const Bool next_valid_mis =
                         select(Bool{true}, prev_valid_mis, is_trans_pass);
                     $if(!is_trans_pass) {
-                      ws.mis_origin_pad = make_float4(sp, 0.0f);
+                      ws.mis_origin_pad = make_float4(sp, next_dP);
+                    }
+                    $else {
+                      ws.mis_origin_pad.w = next_dP;
                     };
                     const UInt next_mis_ns = select(
                         bidir_pack_octahedral_normal(dg.ns),
@@ -713,7 +741,8 @@ struct IndirectBounce {
                         select(0u, kWalkPrevHasTrans, next_has_trans) |
                         select(0u, kWalkPrevValidMis, next_valid_mis);
                     ws.bounce_flags_pad = make_uint4(
-                        restir_walk_pack_state(next_rc_bounce, cur_prim_bounce, next_prev_flags),
+                        restir_walk_pack_state(
+                            next_rc_bounce, cur_prim_bounce, next_prev_flags, next_rc_flags),
                         next_mis_ns, next_mis_obj, next_hist.bits);
                     resume(ws);
                   };
@@ -721,7 +750,8 @@ struct IndirectBounce {
               };
             };
             };
-          });
+          },
+          bounce_eval);
     };
   }
 };

@@ -26,6 +26,10 @@ struct BidirCameraParams {
   luisa::float4x4 world_to_cam{};
   luisa::float4x4 raster_to_cam{};
   luisa::float4x4 cam_to_raster{};
+  luisa::float3 camera_dx{};
+  float differential_scale{1.0f};
+  luisa::float3 camera_dy{};
+  float pad0{0.0f};
   luisa::uint full_width{1u};
   luisa::uint full_height{1u};
   luisa::uint window_x{0u};
@@ -39,12 +43,14 @@ struct BidirCameraParams {
   luisa::uint aperture_blades{0u};
   float aperture_rotation{0.0f};
   luisa::uint has_dof{0u};
-  luisa::uint pad0{0u};
+  luisa::uint pad1{0u};
 };
 
 struct BidirCameraRay {
   luisa::float3 origin{};
+  float dP{0.0f};
   luisa::float3 dir{};
+  float dD{0.0f};
   luisa::float3 lens_pos{};
   float pdf_we_dir{};
   bool valid{};
@@ -67,13 +73,14 @@ struct BidirCameraWiSample {
 LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraParams,
              cam_pos, image_area, cam_right, near_clip, cam_up, far_clip,
              cam_forward, is_ortho, cam_to_world, world_to_cam,
-             raster_to_cam, cam_to_raster, full_width, full_height,
+             raster_to_cam, cam_to_raster, camera_dx, differential_scale,
+             camera_dy, pad0, full_width, full_height,
              window_x, window_y, window_w, window_h,
              aperture_radius, focal_distance, inv_aperture_ratio, lens_area,
-             aperture_blades, aperture_rotation, has_dof, pad0){};
+             aperture_blades, aperture_rotation, has_dof, pad1){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraRay,
-             origin, dir, lens_pos, pdf_we_dir, valid){};
+             origin, dP, dir, dD, lens_pos, pdf_we_dir, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraWiSample,
              wi_from_cam, dist, cam_pos, we_splat, pixel, pdf_wi, px, py, valid){};

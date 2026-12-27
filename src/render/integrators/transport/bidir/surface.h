@@ -15,6 +15,7 @@ struct BidirBsdfSample {
   luisa::float3 weight{}; // f * cos / pdf (already adjoint-corrected if importance)
   float pdf_w{};
   float eta{1.0f};
+  float roughness_sq{0.0f};
   luisa::uint label{};
   bool is_delta{};
   bool is_transmit{};
@@ -42,7 +43,7 @@ struct BidirDiffGeom {
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfSample,
-             wo, weight, pdf_w, eta, label, is_delta, is_transmit, valid){};
+             wo, weight, pdf_w, eta, roughness_sq, label, is_delta, is_transmit, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfEval,
              f_cos, pdf_w, traversal_visibility){};
@@ -67,6 +68,37 @@ struct ResolvedBidirInstance {
     const std::shared_ptr<SceneData> &scene,
     luisa::compute::Expr<luisa::uint> inst_id) noexcept;
 
+struct BidirSurfaceContextOptions {
+  bool project_secondary_footprint{false};
+  const luisa::compute::Buffer<luisa::float4> *texture_lod_pixel_buffer{nullptr};
+  const luisa::compute::Buffer<luisa::uint> *texture_lod_stat_buffer{nullptr};
+
+  [[nodiscard]] BidirSurfaceContextOptions without_lod_telemetry() const noexcept {
+    return {.project_secondary_footprint = project_secondary_footprint,
+            .texture_lod_pixel_buffer = nullptr,
+            .texture_lod_stat_buffer = nullptr};
+  }
+};
+
+struct BidirSurfaceEvalInput {
+  Float ray_dP{0.0f};
+  Float ray_dD{0.0f};
+  bool has_ray_differentials{false};
+  bool dP_is_at_hit{false};
+  Float ray_time{kBidirDefaultRayTime};
+  UInt lcg_state{1u};
+  bool has_explicit_lcg{false};
+  UInt rng_hash{0u};
+  UInt rng_offset{0u};
+  UInt sample_index{0u};
+  bool has_rng{false};
+  Bool is_primary_camera_ray{false};
+  bool has_primary_override{false};
+  UInt full_pixel_idx{0u};
+  bool record_lod_telemetry{false};
+  Bool lod_telemetry_active{true};
+};
+
 struct BidirSurfaceContext {
   mutable std::optional<UInt> active_vt_miss{};
   mutable std::optional<PartitionHitPayload> active_partition_hit{};
@@ -77,10 +109,13 @@ struct BidirSurfaceContext {
   std::vector<std::uint8_t> shader_mask;
   compiler::svm::ShaderEntryUsage entry_usage{};
   std::shared_ptr<SceneData> scene{};
+  CameraProjection projection{CameraProjection::perspective};
+  BidirSurfaceContextOptions options{};
 
   BidirSurfaceContext(const std::shared_ptr<SceneData> &scene,
                       const Var<RenderKernelParameters> &parameters,
-                      CameraProjection projection) noexcept;
+                      CameraProjection projection,
+                      BidirSurfaceContextOptions options = {}) noexcept;
   BidirSurfaceContext(const BidirSurfaceContext &) = delete;
   BidirSurfaceContext &operator=(const BidirSurfaceContext &) = delete;
   BidirSurfaceContext(BidirSurfaceContext &&) = delete;
@@ -97,7 +132,8 @@ void visit_surface_hit(
     const std::shared_ptr<SceneData> &scene, const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters, const Var<luisa::compute::Ray> &ray,
     UInt instance, UInt primitive, Float2 bary, Float distance, const SurfaceHistory &history,
-    const SurfaceCallback &callback) noexcept;
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in = {}) noexcept;
 
 // Compute world-space triangle position for (inst, prim, bary).
 [[nodiscard]] Float3 bidir_triangle_world_pos(
@@ -116,7 +152,8 @@ void bidir_with_surface_svm_at(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const SurfaceCallback &callback) noexcept;
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in = {}) noexcept;
 
 // Evaluate Cycles SVM shader at a surface hit and pass populated ShaderData & ClosurePool to callback.
 void bidir_with_surface_svm(
@@ -127,7 +164,8 @@ void bidir_with_surface_svm(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const SurfaceCallback &callback) noexcept;
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in = {}) noexcept;
 
 // Same, taking a concrete ray + hit distance (used when tracing primary/bounce rays).
 void bidir_with_ray_hit_svm(
@@ -139,7 +177,8 @@ void bidir_with_ray_hit_svm(
     UInt prim_id,
     Float2 bary,
     Float hit_t,
-    const SurfaceCallback &callback) noexcept;
+    const SurfaceCallback &callback,
+    const BidirSurfaceEvalInput &eval_in = {}) noexcept;
 
 [[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_sample(
     const BidirSurfaceContext &ctx,

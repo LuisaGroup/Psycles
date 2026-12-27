@@ -2,6 +2,7 @@
 
 #include "../../samplers/dimensions.h"
 #include "../../samplers/pcg.h"
+#include "../../sensors/pixel_index.h"
 #include "state.h"
 #include "../../schedule/coro/residency.h"
 #include "../transport/bidir/pdf.h"
@@ -21,10 +22,11 @@ struct Walk {
   const UInt &lane;
   const UInt &count;
   float sigma;
+  BidirSurfaceContextOptions surf_opts{};
 
   template<typename Emit>
   void start(float large_prob, const BufferUInt &chain_seeds, const Var<BidirCameraParams> &cam,
-             UInt mode, UInt boot_off, UInt batch_seed, Emit &&emit) const noexcept {
+             UInt mode, UInt boot_off, UInt batch_seed, UInt sample_iter, Emit &&emit) const noexcept {
     prop_L.write(lane * 3u + 0u, 0.0f);
     prop_L.write(lane * 3u + 1u, 0.0f);
     prop_L.write(lane * 3u + 2u, 0.0f);
@@ -114,6 +116,10 @@ struct Walk {
       ws.packed_mis_ns = 0u;
       ws.mis_receiver_obj = kInvalidId;
       ws.prev_flags = 0u;
+      ws.ray_dP = cr.dP;
+      ws.ray_dD = cr.dD;
+      ws.sample_iter = sample_iter;
+      ws.full_pixel_idx = sensors::full_raster_pixel(cam, px, py);
       emit();
     };
   }
@@ -176,9 +182,11 @@ struct Walk {
       }
       $elif(opaque_bg | !history.transparent_background()) {
         if (light_meta.has_background) {
+          const UInt env_lcg = bidir_shader_lcg_state(
+              ws.replay_seed, history.rng_offset(), ws.sample_iter);
           const Float3 env_L = bidir_eval_env_radiance(
               scene, light_meta, params, ray_o, ray_d, history,
-              BackgroundEvaluation::forward, &fwd_rcvr);
+              BackgroundEvaluation::forward, &fwd_rcvr, ws.ray_dD, env_lcg);
           $if(!is_black(env_L)) {
             Float mis_w = 1.0f;
             const Bool env_linked =
@@ -231,8 +239,24 @@ struct Walk {
       UInt next_mis_ns = ws.packed_mis_ns;
       UInt next_mis_obj = ws.mis_receiver_obj;
       UInt next_prev_flags = ws.prev_flags;
+      Float next_dP = ws.ray_dP;
+      Float next_dD = ws.ray_dD;
 
-      BidirSurfaceContext surf_ctx{scene, params, proj};
+      BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
+      const BidirSurfaceEvalInput surf_eval{
+          .ray_dP = ws.ray_dP,
+          .ray_dD = ws.ray_dD,
+          .has_ray_differentials = true,
+          .dP_is_at_hit = false,
+          .ray_time = kBidirDefaultRayTime,
+          .rng_hash = ws.replay_seed,
+          .rng_offset = history.rng_offset(),
+          .sample_index = ws.sample_iter,
+          .has_rng = true,
+          .full_pixel_idx = ws.full_pixel_idx,
+          .record_lod_telemetry = true,
+          .lod_telemetry_active = !is_replay,
+      };
       visit_surface_hit(
           scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t, history,
           [&](shaders::ShaderData &sd,
@@ -309,6 +333,8 @@ struct Walk {
                   ws.history = history.scatter(bs.label, sd.flag).bits;
                   const Bool is_trans_pass =
                       bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                  advance_bidir_ray_cone(ws.ray_dP, ws.ray_dD, hit.t, bs.roughness_sq,
+                                         is_trans_pass, bs.is_delta, next_dP, next_dD);
                   $if(!is_trans_pass) {
                     next_mis_p = hit_p;
                     next_mis_ns = bidir_pack_octahedral_normal(dg.ns);
@@ -320,7 +346,8 @@ struct Walk {
               };
             };
             };
-          });
+          },
+          surf_eval);
 
       $if(keep_going) {
         Bool alive = true;
@@ -341,6 +368,8 @@ struct Walk {
           ws.packed_mis_ns = next_mis_ns;
           ws.mis_receiver_obj = next_mis_obj;
           ws.prev_flags = next_prev_flags;
+          ws.ray_dP = next_dP;
+          ws.ray_dD = next_dD;
           emit();
         };
       };

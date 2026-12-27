@@ -92,12 +92,15 @@ struct SubpathEdge {
       const std::shared_ptr<SceneData> &scene,
       const BidirLightMeta &meta,
       const Var<RenderKernelParameters> &params,
-      const BidirLightReceiverContext *receiver = nullptr) const noexcept {
+      const BidirLightReceiverContext *receiver = nullptr,
+      Float ray_dD = 0.0f,
+      std::optional<UInt> lcg_state = std::nullopt) const noexcept {
     Var<BidirVertexGpu> v{};
     v.p = origin + direction * (meta.scene_radius * 2.0f);
     v.emission = bidir_eval_env_radiance(
         scene, meta, params, origin, direction,
-        SurfaceHistory{previous.scattered_history}, BackgroundEvaluation::forward, receiver);
+        SurfaceHistory{previous.scattered_history}, BackgroundEvaluation::forward,
+        receiver, ray_dD, lcg_state);
     v.ng = -direction;
     v.ns = -direction;
     v.wo = -direction;
@@ -191,6 +194,9 @@ struct SurfaceStep {
   Float3 beta = make_float3(0.0f);
   Float pdf = 0.0f;
   Float transparency_add = 0.0f;
+  Float roughness_sq = 0.0f;
+  Bool is_transparent = false;
+  Bool is_delta = false;
   Bool valid = false;
 
   template<typename Hit, typename Sample>
@@ -201,7 +207,8 @@ struct SurfaceStep {
               const Var<luisa::compute::Ray> &ray, const Hit &hit,
               const Float &distance, const UInt &max_vertices,
               Sample &&sample,
-              const BidirLightReceiverContext *fwd_rcvr = nullptr) noexcept {
+              const BidirLightReceiverContext *fwd_rcvr = nullptr,
+              const BidirSurfaceEvalInput &eval_in = {}) noexcept {
     const Float3 incoming = -edge.direction;
     vertex.p = edge.origin + edge.direction * distance;
     vertex.wo = incoming;
@@ -222,6 +229,10 @@ struct SurfaceStep {
             const shaders::TransformState &transforms,
             const shaders::TriangleVertices &verts,
             const shaders::TriangleNormals &norms, Bool backfacing) noexcept {
+          vertex.incident_dP = sd.dP;
+          vertex.incident_dI = sd.dI;
+          vertex.lcg_hash = eval_in.rng_hash;
+          vertex.sample_idx = eval_in.sample_index;
           const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
           vertex.ng = dg.ng;
           vertex.ns = dg.ns;
@@ -279,11 +290,14 @@ struct SurfaceStep {
                 origin = offset_ray_origin_dir(vertex.p, vertex.ng, direction);
                 beta = weight;
                 pdf = bs.pdf_w;
+                roughness_sq = bs.roughness_sq;
+                is_transparent = (bs.label & shaders::closure::label_transparent) != 0u;
+                is_delta = bs.is_delta;
                 vertex.spec_eta = bs.eta;
                 vertex.scattered_history = history.scatter(bs.label, sd.flag).bits;
                 $if(bs.is_delta) {
                   UInt delta = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
-                  $if((bs.label & shaders::closure::label_transparent) != 0u) {
+                  $if(is_transparent) {
                     delta |= kFlagTransparentPass;
                   };
                   vertex.packed_type_flags = pack_type_flags(kVertSurface, flags | delta);
@@ -294,7 +308,8 @@ struct SurfaceStep {
             };
           };
           };
-        });
+        },
+        eval_in);
   }
 };
 
