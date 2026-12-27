@@ -38,14 +38,7 @@ struct CachedPrefix {
                UInt mode, UInt ready, Float threshold, UInt bounce,
                Float hit_t, Bool prev_delta, Float prev_pdf,
                Float3 p, Float3 wi, Float3 ns, Float3 beta) {
-    // Muller et al. 2021, Eq. 3. Never treat a delta event as a cache hit.
-    const Float cos_i = max(abs(dot(ns, wi)), 0.05f);
-    $if(bounce == 0u) {
-      primary_area = (hit_t * hit_t) / (4.0f * kPi * cos_i);
-    }
-    $elif(!prev_delta) {
-      spread_lin += sqrt((hit_t * hit_t) / (max(prev_pdf, 1.0e-4f) * cos_i));
-    };
+    observe_unqueried(bounce, hit_t, prev_delta, prev_pdf, wi, ns, Bool{false});
     const Bool spread = seen_rough & ((spread_lin * spread_lin) > (threshold * primary_area));
     const auto branch = [](Bool condition, auto yes, auto no) noexcept {
       $if(condition) { yes(); }
@@ -57,6 +50,19 @@ struct CachedPrefix {
                                  feat.specular_albedo, sanitize_radiance(beta));
         },
         [&] { nee(); seen_rough = true; }, scatter);
+  }
+
+  void observe_unqueried(UInt bounce, Float hit_t, Bool prev_delta, Float prev_pdf,
+                         Float3 wi, Float3 ns, Bool mark_rough) {
+    // Muller et al. 2021, Eq. 3. Never treat a delta event as a cache hit.
+    const Float cos_i = max(abs(dot(ns, wi)), 0.05f);
+    $if(bounce == 0u) {
+      primary_area = (hit_t * hit_t) / (4.0f * kPi * cos_i);
+    }
+    $elif(!prev_delta) {
+      spread_lin += sqrt((hit_t * hit_t) / (max(prev_pdf, 1.0e-4f) * cos_i));
+    };
+    seen_rough |= mark_rough;
   }
 
   void finish(BufferVar<Slot> &queries, BufferFloat4 &prefix, BufferFloat4 &normal,

@@ -23,18 +23,21 @@ struct Shape {
   std::uint32_t neighbors;
   bool temporal;
   scheduler::SubpathMode mode;
+  bool subsurface{true};
 
   [[nodiscard]] static Shape for_render(const scene::IntegratorConfig &cfg,
                                         std::uint32_t pixels, std::uint32_t max_depth,
-                                        scheduler::SubpathMode mode) noexcept {
+                                        scheduler::SubpathMode mode,
+                                        bool subsurface = false) noexcept {
     return {pixels, std::clamp(max_depth, 1u, ris::kRestirMaxDepth),
             std::clamp(cfg.restir_spatial_neighbors, 1u, ris::kRestirMaxNeighbors),
-            cfg.restir_temporal_reuse, mode};
+            cfg.restir_temporal_reuse, mode, subsurface};
   }
 
   [[nodiscard]] static Shape for_render(const RenderMemoryRequest &r) noexcept {
     return for_render(r.integrator, r.pixels, r.max_bounces,
-                      scheduler::select_subpath_mode(r.device, r.scheduler));
+                      scheduler::select_subpath_mode(r.device, r.scheduler),
+                      r.has_subsurface);
   }
 
   // Reuse always needs at least two candidate slots. A shift can issue two
@@ -43,7 +46,9 @@ struct Shape {
     return std::uint64_t{pixels} * std::max(neighbors, 2u);
   }
   [[nodiscard]] std::uint64_t visibility() const noexcept { return 2u * shifts(); }
-  [[nodiscard]] std::uint64_t direct() const noexcept { return 2ull * pixels; }
+  [[nodiscard]] std::uint64_t direct() const noexcept {
+    return (subsurface ? 3ull : 2ull) * pixels;
+  }
   [[nodiscard]] std::uint64_t deep() const noexcept {
     return std::uint64_t{pixels} * std::max(depth, 4u);
   }

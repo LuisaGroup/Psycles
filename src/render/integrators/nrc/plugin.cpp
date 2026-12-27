@@ -238,16 +238,17 @@ private:
               std::is_same_v<Destination, CachedPrefix>>(hit.pool);
           $if((walk.bounce == 0u) & (write_aux != 0u)) {
             aux_n = make_float4(hit.dg.ns, 1.0f);
-            aux_a = make_float4(feat.diffuse_albedo + feat.specular_albedo, 1.0f);
+            aux_a = make_float4(
+                feat.diffuse_albedo + feat.specular_albedo + feat.bssrdf_albedo, 1.0f);
           };
 
-          $if(feat.has_bsdf & (walk.bounce < max_bounces)) {
-            const auto nee = [&] {
-              hit.queue_direct_radiance(walk.beta);
-            };
-            const auto scatter = [&] {
-              const auto bs = hit.sample();
-              $if(bs.valid & !is_black(bs.weight)) {
+          $if((feat.has_bsdf | feat.has_bssrdf) & (walk.bounce < max_bounces)) {
+            $if(feat.has_bssrdf) {
+              $if(feat.has_bsdf & !feat.is_delta_only) {
+                hit.queue_direct_radiance(walk.beta);
+              };
+              const auto bs = hit.sample_or_subsurface(rng_hash, pass_id);
+              $if(!hit.pending_sss.req.active & bs.valid & !is_black(bs.weight)) {
                 walk.beta = sanitize_radiance(walk.beta * bs.weight);
                 Float rr_prob = 1.0f;
                 $if(walk.bounce >= 3u) {
@@ -258,17 +259,71 @@ private:
                   hit.advance(bs, bs.is_delta);
                 };
               };
-            };
-            if constexpr (std::is_same_v<Destination, DirectFilm>) {
-              destination.surface(feat, nee, scatter);
-            } else {
-              destination.surface(feat, nee, scatter, nrc_mode, cache_ready,
-                                  area_spread_c, walk.bounce, hit.distance, walk.prev_delta,
-                                  walk.prev_pdf, hit.dg.p, hit.wi, hit.dg.ns, walk.beta);
             }
+            $else {
+              const auto nee = [&] {
+                hit.queue_direct_radiance(walk.beta);
+              };
+              const auto scatter = [&] {
+                const auto bs = hit.sample();
+                $if(bs.valid & !is_black(bs.weight)) {
+                  walk.beta = sanitize_radiance(walk.beta * bs.weight);
+                  Float rr_prob = 1.0f;
+                  $if(walk.bounce >= 3u) {
+                    rr_prob = clamp(max(max(walk.beta.x, walk.beta.y), walk.beta.z), 0.05f, 0.95f);
+                  };
+                  $if(rng() < rr_prob) {
+                    walk.beta = sanitize_radiance(walk.beta / rr_prob);
+                    hit.advance(bs, bs.is_delta);
+                  };
+                };
+              };
+              if constexpr (std::is_same_v<Destination, DirectFilm>) {
+                destination.surface(feat, nee, scatter);
+              } else {
+                destination.surface(feat, nee, scatter, nrc_mode, cache_ready,
+                                    area_spread_c, walk.bounce, hit.distance, walk.prev_delta,
+                                    walk.prev_pdf, hit.dg.p, hit.wi, hit.dg.ns, walk.beta);
+              }
+            };
           };
         },
-        {}, rng_hash, pass_id, full_px, true, true);
+        {}, rng_hash, pass_id, full_px, true, true,
+        [&](const bidir::BidirSubsurfaceExit &exit, const bidir::SurfaceHistory &,
+            const Float &entry_dist, auto &&queue_exit_direct, auto &&sample_exit, auto &&advance_exit) {
+          Var<NrcSurfaceFeatures> exit_feat{};
+          exit_feat.diffuse_albedo = make_float3(1.0f);
+          exit_feat.specular_albedo = make_float3(0.0f);
+          exit_feat.bssrdf_albedo = make_float3(0.0f);
+          exit_feat.roughness = 1.0f;
+          exit_feat.is_delta_only = false;
+          exit_feat.has_bsdf = true;
+          exit_feat.has_bssrdf = false;
+          const auto exit_nee = [&] {
+            queue_exit_direct(walk.beta, UInt{kInvalidId});
+          };
+          const auto exit_scatter = [&] {
+            const auto bs_exit = sample_exit();
+            $if(bs_exit.valid & !is_black(bs_exit.weight)) {
+              walk.beta = sanitize_radiance(walk.beta * bs_exit.weight);
+              Float rr_prob = 1.0f;
+              $if(walk.bounce >= 3u) {
+                rr_prob = clamp(max(max(walk.beta.x, walk.beta.y), walk.beta.z), 0.05f, 0.95f);
+              };
+              $if(rng() < rr_prob) {
+                walk.beta = sanitize_radiance(walk.beta / rr_prob);
+                advance_exit(bs_exit);
+              };
+            };
+          };
+          if constexpr (std::is_same_v<Destination, DirectFilm>) {
+            destination.surface(exit_feat, exit_nee, exit_scatter);
+          } else {
+            destination.surface(exit_feat, exit_nee, exit_scatter, nrc_mode, cache_ready,
+                                area_spread_c, walk.bounce, entry_dist, walk.prev_delta,
+                                walk.prev_pdf, exit.p, exit.walk_dir, exit.normal, walk.beta);
+          }
+        });
 
         destination.finish(target, pass_rad, pass_normal, pass_albedo, pid,
                            make_float4(sanitize_radiance(walk.radiance), bg_alpha), aux_n, aux_a,

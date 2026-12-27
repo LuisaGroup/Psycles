@@ -3,6 +3,7 @@
 #include "../../samplers/pcg.h"
 #include "../../sensors/raster_layout.h"
 #include "../../schedule/coro/residency.h"
+#include "../transport/bidir/subsurface.h"
 #include "../transport/ris/candidate.h"
 #include "../transport/ris/shift.h"
 #include "../transport/shift/visibility.h"
@@ -79,6 +80,7 @@ struct IndirectBounce {
     const Bool prev_is_rough = (prev_flags & kWalkPrevRough) != 0u;
     const Bool prev_has_trans = (prev_flags & kWalkPrevHasTrans) != 0u;
     const Bool prev_valid_mis = (prev_flags & kWalkPrevValidMis) != 0u;
+    const Bool crossed_sss = (prev_flags & kWalkCrossedSubsurface) != 0u;
     const Bool prev_trans_bg = cur_hist.transparent_background();
     const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
     const auto fwd_rcvr = make_forward_receiver_context(
@@ -103,8 +105,8 @@ struct IndirectBounce {
       };
       const Float3 F_em = sanitize_radiance(ws.beta_skip_prim.xyz() * Le * mis_w);
       $if(!is_black(F_em)) {
-        $if(prim_bounce == 0u) {
-          // Still in primary specular chain (e.g. direct sky/light seen through glass/MistBox!)
+        $if((prim_bounce == 0u) | (crossed_sss & (rc_bounce == 0u))) {
+          // Primary specular chain or post-BSSRDF path before any reconnection.
           wf_atomic_add_rgb3(direct_emit, pix, F_em);
         }
         $elif(depth == prim_bounce + 1u) {
@@ -306,6 +308,8 @@ struct IndirectBounce {
           .full_pixel_idx = full_px,
           .record_lod_telemetry = true,
       };
+      BidirSubsurfaceRequest sss_req{};
+      const Float3 sss_entry_beta = ws.beta_skip_prim.xyz();
       visit_surface_hit(
           scene, surf_ctx, params,
           make_ray(ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), 0.0f, kInfDist),
@@ -372,10 +376,12 @@ struct IndirectBounce {
                 };
               };
 
+              Bool landing_primary = false;
               $if(has_bsdf) {
                 // ---- Case A: Primary Specular Chain Landing (d == 2..3 behind MistBox/Water/Glass!) ----
-                const Bool landing_primary =
-                    (prim_bounce == 0u) & (depth <= kRestirMaxPrimBounce) & has_rough;
+                landing_primary =
+                    (prim_bounce == 0u) & !crossed_sss &
+                    (depth <= kRestirMaxPrimBounce) & has_rough;
                 $if(landing_primary) {
                   Bool is_rough_diff = false;
                   Float3 diff_albedo = make_float3(0.0f);
@@ -418,6 +424,7 @@ struct IndirectBounce {
                   restir_detect_pure_lambert(pool, dg.ng, dg.ns, is_pure_lambert, lambert_albedo);
 
                   const Bool trigger_surf_rc =
+                      !crossed_sss & !has_bssrdf &
                       (prim_bounce > 0u) & (depth == prim_bounce + 1u) &
                       (rc_bounce == 0u) & shift::reconnect_surface(
                           prev_is_rough, has_rough, is_curve, hit.t, abs(dot(dg.ng, wi)), d_min);
@@ -590,8 +597,8 @@ struct IndirectBounce {
                         };
                       }
                       $else {
-                        $if(prim_bounce == 0u) {
-                          // Still in primary specular chain -> goes straight to direct_emit!
+                        $if((prim_bounce == 0u) | crossed_sss) {
+                          // Primary specular chain or post-BSSRDF pre-reconnection -> direct_emit!
                           Var<RestirDeepNeePayloadGpu> pl{};
                           pl.F0_pdf = make_float4(sanitize_radiance(F_r + F_s), 0.0f);
                           pl.L_tail_mode = make_float4(
@@ -633,16 +640,46 @@ struct IndirectBounce {
                     rc_meta_valid.write(pix, 1u);
                   };
                 };
+              };
 
-                // ---- BSDF continuation (shared by Case A and Case B!) ----
+              $if(has_bsdf | has_bssrdf) {
+                // ---- BSDF / BSSRDF continuation ----
                 const auto bs = partitioned_bsdf::sample(
                     surf_ctx, sd, pool, restir_rand_bsdf(path_seed, depth), tau_r);
+                if (bidir_scene_has_subsurface(*scene)) {
+                  $if(bs.valid & bs.is_bssrdf) {
+                    const Float3 bw = sanitize_radiance(bs.weight);
+                    $if(!is_black(bw)) {
+                      sss_req.active = true;
+                      sss_req.entry_p = sp;
+                      sss_req.entry_ng = dg.ng;
+                      sss_req.entry_ns = dg.ns;
+                      sss_req.wi = wi;
+                      sss_req.entry_inst = hit.inst;
+                      sss_req.entry_prim = hit.prim;
+                      sss_req.backfacing = backfacing;
+                      sss_req.entry_weight = bw;
+                      sss_req.albedo = bs.bssrdf_albedo;
+                      sss_req.radius = bs.bssrdf_radius;
+                      sss_req.bssrdf_normal = bs.bssrdf_normal;
+                      sss_req.ior = bs.bssrdf_ior;
+                      sss_req.roughness = bs.bssrdf_roughness;
+                      sss_req.anisotropy = bs.bssrdf_anisotropy;
+                      sss_req.method = bs.bssrdf_method;
+                      sss_req.diffusion_table = bs.bssrdf_table;
+                      sss_req.history_bits = cur_hist.bits;
+                      sss_req.rng_hash = path_seed;
+                      sss_req.sample_index = pass_id;
+                    };
+                  };
+                }
                 $if(bs.valid & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
                   // Use live bounce_flags_pad values: landing_primary may update prim_bounce above.
                   const UInt cur_prim_bounce = restir_walk_prim_bounce(ws.bounce_flags_pad.x);
                   const UInt cur_rc_bounce = rc_bounce;
                   const Bool trigger_surf_rc_cont =
-                      !landing_primary & (cur_prim_bounce > 0u) &
+                      !landing_primary & !crossed_sss & !has_bssrdf &
+                      (cur_prim_bounce > 0u) &
                       (depth == cur_prim_bounce + 1u) & (cur_rc_bounce == 0u) &
                       shift::reconnect_surface(prev_is_rough, has_rough, is_curve,
                                                hit.t, abs(dot(dg.ng, wi)), d_min) & bs.is_rough;
@@ -739,7 +776,8 @@ struct IndirectBounce {
                         select(0u, kWalkPrevRough, bs.is_rough) |
                         select(0u, kWalkPrevTransBg, next_hist.transparent_background()) |
                         select(0u, kWalkPrevHasTrans, next_has_trans) |
-                        select(0u, kWalkPrevValidMis, next_valid_mis);
+                        select(0u, kWalkPrevValidMis, next_valid_mis) |
+                        select(0u, kWalkCrossedSubsurface, crossed_sss);
                     ws.bounce_flags_pad = make_uint4(
                         restir_walk_pack_state(
                             next_rc_bounce, cur_prim_bounce, next_prev_flags, next_rc_flags),
@@ -752,6 +790,136 @@ struct IndirectBounce {
             };
           },
           bounce_eval);
+
+      if (bidir_scene_has_subsurface(*scene)) {
+        $if(sss_req.active) {
+          const UInt cur_prim_bounce = restir_walk_prim_bounce(ws.bounce_flags_pad.x);
+          const UInt sss_seed = restir_sss_seed(path_seed, depth);
+          const auto exit = bidir_run_subsurface_transport(
+              scene, surf_ctx, params, sss_req,
+              restir_rand_sss_entry(sss_seed), restir_rand_sss_resample(sss_seed), sss_seed,
+              [&](UInt step, UInt slot) noexcept {
+                return restir_rand_sss_step(sss_seed, step, slot);
+              });
+          $if(exit.valid) {
+            const Float3 walk_w = sanitize_radiance(sss_req.entry_weight * exit.walk_throughput);
+            const Float3 exit_beta = sanitize_radiance(sss_entry_beta * walk_w);
+            const SurfaceHistory exit_hist = SurfaceHistory{sss_req.history_bits}.subsurface_exit();
+            const UInt exit_vis = exit_hist.traversal_visibility();
+            const UInt exit_obj = bidir_instance_source_object(scene, exit.inst);
+
+            if (light_meta.light_dist_count > 0u) {
+              $if(!is_black(exit_beta)) {
+                const auto rcvr = make_shading_receiver_context(
+                    exit.p, exit.normal, Bool{false}, exit_obj,
+                    exit_vis, Bool{true}, exit_hist.bounce() == 0u, exit_hist.bounce());
+                const auto li = bidir_light_sample_li(
+                    scene, light_meta, params, exit.p,
+                    restir_rand_sss_nee_light(sss_seed),
+                    restir_rand_sss_nee_2d(sss_seed), nullptr, &rcvr);
+                $if(li.valid & (li.pdf_solid > 0.0f) & (dot(exit.ng, li.wi) > 0.0f)) {
+                  const auto ev = bidir_eval_subsurface_exit(
+                      surf_ctx, exit.p, exit.ng, exit.ns, exit.normal,
+                      exit.bump_map_correction, exit.diffusion_table, exit.walk_dir,
+                      li.wi, physical_radiance, li.shader_flags, li.light_obj);
+                  $if(!is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
+                    const Float mis_w = select(
+                        li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-20f),
+                        1.0f, li.is_delta | !li.use_mis);
+                    const Float3 unit_L = sanitize_radiance(
+                        ev.f_cos * (li.Le / max(li.pdf_solid, 1.0e-20f)) * mis_w);
+                    const Float3 F_sss = sanitize_radiance(exit_beta * unit_L);
+                    $if(!is_black(F_sss)) {
+                      Float3 sr_ro = offset_ray_origin_dir(exit.p, exit.ng, li.wi);
+                      Float3 sr_rd = li.wi;
+                      Float sr_tmax = kInfDist;
+                      $if(!li.is_infinite) {
+                        const auto seg = shift::offset_segment(
+                            exit.p, exit.ng, li.light_p, li.light_ng, !li.is_delta);
+                        sr_ro = seg.origin;
+                        sr_rd = seg.direction;
+                        sr_tmax = seg.maximum;
+                      };
+                      Var<RestirShadowRayGpu> sr{};
+                      sr.origin_tmax = make_float4(sr_ro, sr_tmax);
+                      sr.dir_pix = make_float4(sr_rd, as<float>(pix));
+                      sr.skip = make_uint4(exit.inst, exit.prim, li.shadow_inst, li.shadow_prim);
+                      Var<RestirDeepNeePayloadGpu> pl{};
+                      $if(rc_bounce > 0u) {
+                        const Float3 lt = sanitize_radiance(
+                            ws.beta_after_rc_seed.xyz() * walk_w * unit_L /
+                            max(ws.rc_p_q0.w, 1.0e-20f));
+                        pl.F0_pdf = make_float4(F_sss, 0.0f);
+                        pl.L_tail_mode = make_float4(lt, as<float>(kInitNeeToGiSum));
+                        pl.wo_seed = make_float4(0.0f);
+                      }
+                      $else {
+                        pl.F0_pdf = make_float4(F_sss, 0.0f);
+                        pl.L_tail_mode = make_float4(make_float3(0.0f), as<float>(kInitNeeToDirectEmit));
+                        pl.wo_seed = make_float4(0.0f);
+                      };
+                      const UInt nslot = counters.atomic(3u).fetch_add(1u);
+                      $if(nslot < deep_cap) {
+                        deep_nee_rays.write(nslot, sr);
+                        deep_nee_payloads.write(nslot, pl);
+                      };
+                    };
+                  };
+                };
+              };
+            }
+
+            const auto bs_exit = bidir_sample_subsurface_exit(
+                surf_ctx, exit, restir_rand_sss_exit_bsdf(sss_seed), physical_radiance);
+            Float3 nb = sanitize_radiance(exit_beta * bs_exit.weight);
+            Float3 nb_after = select(
+                ws.beta_after_rc_seed.xyz(),
+                sanitize_radiance(ws.beta_after_rc_seed.xyz() * walk_w * bs_exit.weight),
+                rc_bounce > 0u);
+            $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !is_black(nb)) {
+              Bool alive = true;
+              $if((depth >= 3u) & (cur_prim_bounce > 0u)) {
+                const Float q_rr = clamp(max(nb.x, max(nb.y, nb.z)), 0.1f, 0.95f);
+                $if(restir_rand_rr(path_seed, depth) < q_rr) {
+                  nb = nb / q_rr;
+                  $if(rc_bounce > 0u) {
+                    nb_after = nb_after / q_rr;
+                  };
+                }
+                $else {
+                  alive = false;
+                };
+              };
+              $if(alive) {
+                const Float3 no = offset_ray_origin_dir(exit.p, exit.ng, bs_exit.wo);
+                ws.ray_o_pdf = make_float4(no, bs_exit.pdf_w);
+                ws.ray_d_skip_inst = make_float4(bs_exit.wo, as<float>(exit.inst));
+                ws.beta_skip_prim = make_float4(nb, as<float>(exit.prim));
+                ws.beta_after_rc_seed = make_float4(nb_after, ws.beta_after_rc_seed.w);
+                const auto next_hist = exit_hist.scatter(bs_exit.label, UInt{0u});
+                Float next_dP = cur_dP;
+                Float next_dD = cur_dD;
+                advance_bidir_ray_cone(cur_dP, cur_dD, hit.t, 1.0f,
+                                       Bool{false}, Bool{false}, next_dP, next_dD);
+                ws.bary_flags_dist = make_float4(
+                    ws.bary_flags_dist.xy(), next_dD, ws.bary_flags_dist.w + hit.t);
+                ws.mis_origin_pad = make_float4(exit.p, next_dP);
+                const UInt next_prev_flags =
+                    kWalkPrevValidMis |
+                    kWalkCrossedSubsurface |
+                    select(0u, kWalkPrevTransBg, next_hist.transparent_background());
+                ws.bounce_flags_pad = make_uint4(
+                    restir_walk_pack_state(
+                        rc_bounce, cur_prim_bounce, next_prev_flags, init_rc_flags),
+                    bidir_pack_octahedral_normal(exit.normal),
+                    exit_obj,
+                    next_hist.bits);
+                resume(ws);
+              };
+            };
+          };
+        };
+      }
     };
   }
 };

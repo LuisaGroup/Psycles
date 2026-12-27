@@ -4,6 +4,7 @@
 
 #include "../../schedule/queues/buffer_clear.h"
 #include "../../sensors/raster_layout.h"
+#include "../transport/bidir/subsurface.h"
 #include "../transport/ris/init.h"
 #include "../transport/ris/replay.h"
 #include "../transport/ris/reuse.h"
@@ -201,7 +202,8 @@ public:
     const std::uint32_t height = std::max(dispatch.height, 1u);
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const auto shape = restir_pt::Shape::for_render(
-        _int_cfg, pixel_count, dispatch.parameters.max_bounces, _mode);
+        _int_cfg, pixel_count, dispatch.parameters.max_bounces, _mode,
+        bidir::bidir_scene_has_subsurface(*_scene));
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
 

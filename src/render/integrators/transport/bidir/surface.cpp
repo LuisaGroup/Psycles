@@ -446,7 +446,10 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
           ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
           transport);
       const auto &ev = s.evaluation;
-      $if(ev.pdf > 0.0f) {
+      const Bool beam_enter =
+          (type == cc::type_scattering_subsurface) &
+          ((s.label & cc::label_transmit) != 0u);
+      $if((ev.pdf > 0.0f) & !beam_enter) {
         const Float3 w = ev.sum / ev.pdf;
         $if(is_finite3(w) & !is_black(w)) {
           out.wo = safe_normalize(s.wo);

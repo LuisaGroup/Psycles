@@ -34,6 +34,9 @@ template<typename Vertices>
     $while(i > 0) {
       const UInt ui = cast<luisa::uint>(i);
       const auto vi = cam_verts[ui];
+      $if(has_flag(vi, kFlagSubsurfaceExit)) {
+        $break;
+      };
       const Float fi = vi.pdf_fwd;
       const Float r_i = select(select(vi.pdf_rev, pt_minus_rev, (t >= 2u) & (ui == t - 2u)),
                                pt_rev, ui == t - 1u);

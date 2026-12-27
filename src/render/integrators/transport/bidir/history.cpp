@@ -106,4 +106,12 @@ SurfaceHistory SurfaceHistory::scatter(const UInt &label, const UInt &shader_fla
   return encode(next);
 }
 
+SurfaceHistory SurfaceHistory::subsurface_exit() const noexcept {
+  auto next = decode(bits);
+  next.visibility &= ~path::visibility_camera;
+  next.flag &= ~path_flag::transparent_background;
+  next.flag |= path_flag::uncorrelated_footprint;
+  return encode(next);
+}
+
 } // namespace psycles::render::detail::bidir

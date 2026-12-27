@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "connection_surface.h"
 #include "pdf.h"
+#include "subsurface.h"
 
 namespace psycles::render::detail::bidir {
 namespace {
+
+struct ReversePdfEval {
+  Float pdf{0.0f};
+  Float camera_branch_prob{1.0f};
+};
 
 // Keep closure storage local to one orientation. In particular, backface
 // tests, normal maps, Fresnel weights and dielectric IOR all depend on wi.
@@ -11,7 +17,8 @@ namespace {
     const ConnectionSurface &surface, const Var<BidirVertexGpu> &v, BsdfTransport transport,
     const Float3 &wi, const Float3 &wo, const Float &distance,
     const UInt &light_shader_flags = UInt{shaders::shader_use_mis},
-    const UInt &light_obj = UInt{kInvalidId}) noexcept {
+    const UInt &light_obj = UInt{kInvalidId},
+    Float *out_bsdf_prob = nullptr) noexcept {
   Var<BidirBsdfEval> result{};
   const auto ray = make_ray(v.p + wi * distance, -wi, 0.0f, kInfDist);
   const SurfaceHistory incident_hist{v.incident_history};
@@ -39,9 +46,42 @@ namespace {
                         const shaders::TriangleNormals &, Bool) noexcept {
                       result = bidir_bsdf_eval(
                           surface.context, sd, pool, wo, transport, light_shader_flags, light_obj);
+                      if (out_bsdf_prob != nullptr && bidir_scene_has_subsurface(*surface.scene)) {
+                        *out_bsdf_prob = bidir_pool_bsdf_selection_prob(*surface.scene, sd, pool);
+                      }
                     },
                     eval_in);
   return result;
+}
+
+[[nodiscard]] ReversePdfEval reverse_pdf_with_branch_prob(
+    const ConnectionSurface &surface,
+    BsdfTransport transport,
+    const Var<BidirVertexGpu> &from,
+    const Var<BidirVertexGpu> &previous,
+    const Float3 &outgoing,
+    const Float3 &to_previous,
+    const Float &distance) noexcept {
+  ReversePdfEval out{};
+  const bool need_cam_prob =
+      (transport.mode == TransportMode::importance) &&
+      surface.scene && bidir_scene_has_subsurface(*surface.scene);
+  transport.mode = transport.mode == TransportMode::radiance ?
+                       TransportMode::importance : TransportMode::radiance;
+  Float cam_pB = 1.0f;
+  auto reverse = evaluate_side(
+      surface, from, transport, outgoing, to_previous, distance,
+      UInt{shaders::shader_use_mis}, UInt{kInvalidId},
+      need_cam_prob ? &cam_pB : nullptr);
+  if (need_cam_prob) {
+    out.camera_branch_prob = cam_pB;
+    reverse.pdf_w = select(0.0f, reverse.pdf_w / max(cam_pB, 1.0e-6f), cam_pB > 1.0e-6f);
+  }
+  out.pdf = bidir_convert_pdf(reverse.pdf_w, from, previous);
+  if (need_cam_prob) {
+    out.pdf *= previous.sss_weight.y;
+  }
+  return out;
 }
 
 } // namespace
@@ -50,10 +90,9 @@ Float ConnectionSurface::reverse_pdf(
     BsdfTransport transport, const Var<BidirVertexGpu> &from,
     const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
     const Float3 &to_previous, const Float &distance) const noexcept {
-  transport.mode = transport.mode == TransportMode::radiance ?
-                       TransportMode::importance : TransportMode::radiance;
-  const auto reverse = evaluate_side(*this, from, transport, outgoing, to_previous, distance);
-  return bidir_convert_pdf(reverse.pdf_w, from, previous);
+  return reverse_pdf_with_branch_prob(
+             *this, transport, from, previous, outgoing, to_previous, distance)
+      .pdf;
 }
 
 ConnectionEvaluation ConnectionSurface::evaluate(
@@ -77,18 +116,42 @@ ConnectionEvaluation ConnectionSurface::evaluate(
     };
   }
   $if(recv_ok) {
-    const auto forward = evaluate_side(
-        *this, from, transport, from.wo, outgoing, from.incident_distance,
-        lmeta.shader_flags, lmeta.light_obj);
+    Var<BidirBsdfEval> forward{};
+    if (bidir_scene_has_subsurface(*scene)) {
+      $if(has_flag(from, kFlagSubsurfaceExit)) {
+        forward = bidir_eval_subsurface_exit(
+            context, from, outgoing, transport, lmeta.shader_flags, lmeta.light_obj);
+      }
+      $else {
+        forward = evaluate_side(
+            *this, from, transport, from.wo, outgoing, from.incident_distance,
+            lmeta.shader_flags, lmeta.light_obj);
+      };
+    } else {
+      forward = evaluate_side(
+          *this, from, transport, from.wo, outgoing, from.incident_distance,
+          lmeta.shader_flags, lmeta.light_obj);
+    }
     result.f_cos = forward.f_cos;
     if (compute_pdfs) {
       $if(!is_black(result.f_cos)) {
         if (target) {
-          result.target_pdf = bidir_convert_pdf(forward.pdf_w, from, *target);
+          Float fwd_pdf_w = forward.pdf_w;
+          if (bidir_scene_has_subsurface(*scene)) {
+            $if(has_flag(from, kFlagBssrdfEntryBsdfBranch)) {
+              fwd_pdf_w *= from.sss_weight.x;
+            };
+          }
+          result.target_pdf = bidir_convert_pdf(fwd_pdf_w, from, *target);
         }
-        // The balance walk stops at the sensor, so it never reads its reverse PDF.
-        $if(unpack_type(previous.packed_type_flags) != kVertCamera) {
-          result.previous_pdf = reverse_pdf(transport, from, previous, outgoing, to_previous, distance);
+        // The balance walk stops at the sensor, so it never reads its reverse PDF,
+        // and stops at a subsurface exit vertex because light paths cannot enter BSSRDFs.
+        $if((unpack_type(previous.packed_type_flags) != kVertCamera) &
+            !has_flag(from, kFlagSubsurfaceExit)) {
+          const auto rev = reverse_pdf_with_branch_prob(
+              *this, transport, from, previous, outgoing, to_previous, distance);
+          result.previous_pdf = rev.pdf;
+          result.camera_branch_prob = rev.camera_branch_prob;
         };
       };
     }
@@ -122,6 +185,7 @@ ConnectionEvaluation ConnectionSurface::evaluate_camera(
     const bool may_holdout = bidir_scene_may_have_holdout(*scene);
     if (compute_pdfs || may_holdout) {
       Var<BidirBsdfEval> cam_eval{};
+      Float cam_pB = 1.0f;
       Bool blocked = false;
       const auto ray = make_ray(
           from.p + wi_to_cam * cam_distance, -wi_to_cam, 0.0f, kInfDist);
@@ -155,6 +219,11 @@ ConnectionEvaluation ConnectionSurface::evaluate_camera(
               if (compute_pdfs) {
                 cam_eval = bidir_bsdf_eval(
                     context, sd, pool, to_previous, physical_radiance);
+                if (bidir_scene_has_subsurface(*scene)) {
+                  cam_pB = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
+                  cam_eval.pdf_w = select(
+                      0.0f, cam_eval.pdf_w / max(cam_pB, 1.0e-6f), cam_pB > 1.0e-6f);
+                }
               }
             };
           },
@@ -162,10 +231,18 @@ ConnectionEvaluation ConnectionSurface::evaluate_camera(
       $if(blocked) {
         result.f_cos = make_float3(0.0f);
       }
-      $elif(unpack_type(previous.packed_type_flags) != kVertCamera) {
+      $else {
         if (compute_pdfs) {
-          result.previous_pdf = bidir_convert_pdf(cam_eval.pdf_w, from, previous);
+          result.camera_branch_prob = cam_pB;
         }
+        $if(unpack_type(previous.packed_type_flags) != kVertCamera) {
+          if (compute_pdfs) {
+            result.previous_pdf = bidir_convert_pdf(cam_eval.pdf_w, from, previous);
+            if (bidir_scene_has_subsurface(*scene)) {
+              result.previous_pdf *= previous.sss_weight.y;
+            }
+          }
+        };
       };
     }
   };

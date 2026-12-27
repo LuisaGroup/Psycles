@@ -2,27 +2,19 @@
 
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/light.h"
+#include "../transport/bidir/subsurface.h"
 #include "../transport/bidir/surface.h"
 #include "../transport/bidir/wavefront.h"
 #include "../../sensors/raster_layout.h"
 #include "types.h"
 
 #include "../transport/surface/partition.h"
-#include "../transport/subsurface/intersection.h"
-#include "../../shaders/context/shadow.h"
-#include "../transport/subsurface/random_walk.h"
-
-#include <psycles/core/constants.h>
-#include <psycles/compiler/svm/closure_usage.h>
-#include <psycles/render/shaders/closures/closure.h>
-#include <psycles/core/device/directions.h>
-#include <psycles/render/integrators/transport/surface/lobes/visible_normal.h>
-#include <psycles/render/integrators/transport/phase/distribution.h>
 
 namespace psycles::render::detail::gdpt {
 
 [[nodiscard]] inline Var<GdptSssWalkItemGpu> make_sss_item(
-    Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
+    Float3 entry_p, UInt entry_inst, Float3 entry_ng, Float3 entry_ns,
+    UInt entry_prim, Float3 wi, Bool backfacing,
     const Var<partitioned_bsdf::Sample> &bs,
     Float3 beta, Float3 beta_sub,
     UInt depth, UInt path_seed, UInt rc_state, UInt history) noexcept {
@@ -30,6 +22,7 @@ namespace psycles::render::detail::gdpt {
   swi.entry_p = entry_p;
   swi.entry_inst = entry_inst;
   swi.entry_ng = entry_ng;
+  swi.entry_ns = entry_ns;
   swi.entry_prim = entry_prim;
   swi.wi = wi;
   swi.bssrdf_ior = bs.bssrdf_ior;
@@ -39,12 +32,14 @@ namespace psycles::render::detail::gdpt {
   swi.bssrdf_anisotropy = bs.bssrdf_anisotropy;
   swi.bssrdf_normal = bs.bssrdf_normal;
   swi.bssrdf_method = bs.bssrdf_method;
+  swi.bssrdf_table = bs.bssrdf_table;
   swi.beta = beta;
   swi.beta_sub = beta_sub;
   swi.depth = depth;
   swi.path_seed = path_seed;
   swi.rc_state = rc_state;
   swi.history = history;
+  swi.backfacing = select(0u, 1u, backfacing);
   return swi;
 }
 
@@ -52,17 +47,21 @@ struct GdptSssExitResult {
   luisa::float3 exit_p{};
   luisa::float3 exit_ng{};
   luisa::float3 exit_ns{};
+  luisa::float3 exit_normal{};
+  luisa::float3 walk_dir{};
   luisa::float3 walk_throughput{};
   luisa::uint exit_inst{kInvalidId};
   luisa::uint exit_prim{kInvalidId};
+  luisa::uint diffusion_table{0u};
+  bool bump_map_correction{false};
   bool valid{};
 };
 
 } // namespace psycles::render::detail::gdpt
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptSssExitResult,
-             exit_p, exit_ng, exit_ns, walk_throughput,
-             exit_inst, exit_prim, valid){};
+             exit_p, exit_ng, exit_ns, exit_normal, walk_dir, walk_throughput,
+             exit_inst, exit_prim, diffusion_table, bump_map_correction, valid){};
 
 namespace psycles::render::detail::gdpt {
 
@@ -71,19 +70,19 @@ namespace psycles::render::detail::gdpt {
 struct ExitLighting {
   const Var<GdptSssExitResult> &exit;
   const Var<bidir::BidirLightLiSample> &light;
-  const Float &pdf;
-  const Float &diff_scale;
-  const Float &mis;
+  Float3 f_cos{};
+  Float mis{};
+  UInt vis_mask{kGdptShadowVisibility};
 
   [[nodiscard]] Float3 unit() const noexcept {
     return bidir::sanitize_radiance(
-        make_float3(pdf * diff_scale) * (light.Le / light.pdf_solid) * mis);
+        f_cos * (light.Le / light.pdf_solid) * mis);
   }
 
   [[nodiscard]] Float3 shifted(const Float3 &beta) const noexcept {
     // Preserve the shifted estimator's multiplication and clamp order.
     return bidir::sanitize_radiance(
-        beta * make_float3(pdf * diff_scale) * (light.Le / light.pdf_solid) * mis);
+        beta * f_cos * (light.Le / light.pdf_solid) * mis);
   }
 
   template<typename Item>
@@ -97,134 +96,67 @@ struct ExitLighting {
     set_ray(ray);
     return bidir::segment_visible(scene, make_ray(ray.origin, ray.dir, 0.0f, ray.t_max),
                                   ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1,
-                                  UInt{kGdptShadowVisibility});
+                                  vis_mask);
   }
 };
 
 template<typename Visit>
 inline void visit_exit_light(const std::shared_ptr<SceneData> &scene,
+                             CameraProjection proj,
                              const bidir::BidirLightMeta &lights,
                              const Var<RenderKernelParameters> &params,
                              const Var<GdptSssExitResult> &exit,
-                             const UInt &seed, UInt bounce, Visit &&visit) noexcept {
+                             const UInt &seed, UInt entry_history_bits, Visit &&visit) noexcept {
   if (lights.light_dist_count == 0u) { return; }
+  const auto exit_hist = bidir::SurfaceHistory{entry_history_bits}.subsurface_exit();
+  const UInt vis_mask = exit_hist.traversal_visibility();
+  const UInt bounce = exit_hist.bounce();
   const Float choice = gdpt_rand_sss_nee_light(seed);
   const Float2 uv = gdpt_rand_sss_nee_2d(seed);
   const auto rcvr = bidir::make_shading_receiver_context(
-      exit.exit_p, exit.exit_ns, Bool{false},
+      exit.exit_p, exit.exit_normal, Bool{false},
       bidir::bidir_instance_source_object(scene, exit.exit_inst),
-      UInt{0xffu}, Bool{true}, Bool{false}, bounce);
+      vis_mask, Bool{true}, bounce == 0u, bounce);
   const auto light = bidir::bidir_light_sample_li(
       scene, lights, params, exit.exit_p, choice, uv, nullptr, &rcvr);
   $if(light.valid & (light.pdf_solid > 0.0f) & (dot(exit.exit_ng, light.wi) > 0.0f)) {
-    const Float cosine = max(dot(exit.exit_ns, light.wi), 0.0f);
-    const Float diff_scale = bidir::bidir_diffuse_light_scale(
-        *scene, light.shader_flags, light.light_obj);
-    $if((cosine > 0.0f) & (diff_scale > 0.0f)) {
-      const Float pdf = cosine * kInvPi;
-      const Float mis = select(light.pdf_solid / max(light.pdf_solid + pdf, 1.0e-12f),
+    const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+    const auto ev = bidir::bidir_eval_subsurface_exit(
+        surf_ctx, exit.exit_p, exit.exit_ng, exit.exit_ns, exit.exit_normal,
+        exit.bump_map_correction, exit.diffusion_table, exit.walk_dir, light.wi,
+        physical_radiance, light.shader_flags, light.light_obj);
+    $if(!bidir::is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
+      const Float mis = select(light.pdf_solid / max(light.pdf_solid + ev.pdf_w, 1.0e-12f),
                                1.0f, light.is_delta | !light.use_mis);
-      visit(ExitLighting{exit, light, pdf, diff_scale, mis});
+      visit(ExitLighting{exit, light, ev.f_cos, mis, vis_mask});
     };
   };
 }
 
-[[nodiscard]] inline Float3 sample_exit_direction(const Float3 &normal, const UInt &seed) noexcept {
-  const Float3 local = bidir::sample_cosine_hemisphere(gdpt_rand_sss_exit_bsdf(seed));
-  Float3 tangent = make_float3(1.0f, 0.0f, 0.0f);
-  Float3 bitangent = make_float3(0.0f, 1.0f, 0.0f);
-  bidir::build_onb(normal, tangent, bitangent);
-  return bidir::safe_normalize(tangent * local.x + bitangent * local.y + normal * local.z);
+[[nodiscard]] inline Var<bidir::BidirBsdfSample> sample_exit_bsdf(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<RenderKernelParameters> &params,
+    CameraProjection proj,
+    const Var<GdptSssExitResult> &res,
+    const UInt &sss_seed) noexcept {
+  const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+  bidir::BidirSubsurfaceExit exit_ctx{};
+  exit_ctx.valid = res.valid;
+  exit_ctx.p = res.exit_p;
+  exit_ctx.ng = res.exit_ng;
+  exit_ctx.ns = res.exit_ns;
+  exit_ctx.normal = res.exit_normal;
+  exit_ctx.walk_dir = res.walk_dir;
+  exit_ctx.walk_throughput = res.walk_throughput;
+  exit_ctx.inst = res.exit_inst;
+  exit_ctx.prim = res.exit_prim;
+  exit_ctx.diffusion_table = res.diffusion_table;
+  exit_ctx.bump_map_correction = res.bump_map_correction;
+  return bidir::bidir_sample_subsurface_exit(
+      surf_ctx, exit_ctx, gdpt_rand_sss_exit_bsdf(sss_seed), physical_radiance);
 }
 
-namespace detail_sss {
-
-inline constexpr std::uint32_t kMaxSssSteps = 64u;
-inline constexpr std::uint32_t kSimilarityLevel = 9u;
-inline constexpr float kThroughputEps = 1.0e-6f;
-
-[[nodiscard]] inline Float component3(Float3 v, UInt ch) noexcept {
-  const Float yz = select(v.z, v.y, ch == 1u);
-  return select(yz, v.x, ch == 0u);
-}
-
-[[nodiscard]] inline Float diffusion_length(Float alpha) noexcept {
-  const Float safe_a = clamp(alpha, 0.2f, 0.999999f);
-  return rsqrt(max(
-      1.0f - pow(safe_a, 2.44294f - 0.0215813f * safe_a + 0.578637f / safe_a),
-      1.0e-12f));
-}
-
-[[nodiscard]] inline Float dwivedi_pdf(Float value, Float phase_log, Float cosine) noexcept {
-  return 1.0f / max((value - cosine) * phase_log, 1.0e-12f);
-}
-
-[[nodiscard]] inline Float sample_dwivedi(Float value, Float phase_log, Float u) noexcept {
-  return value - (value + 1.0f) * exp(-u * phase_log);
-}
-
-[[nodiscard]] inline Float3 distance_pdf3(Float3 sigma_t, Float dist, Bool hit,
-                                          Float3 *trans = nullptr) noexcept {
-  const Float3 t = exp(-min(sigma_t * dist, make_float3(88.0f)));
-  if (trans != nullptr) {
-    *trans = t;
-  }
-  return select(sigma_t * t, t, hit);
-}
-
-inline void sample_sss_channel(Float3 alpha, Float3 thr, Float u,
-                               UInt &out_ch, Float3 &out_pdf) noexcept {
-  const Float3 weights = abs(thr * alpha);
-  const Float sum = weights.x + weights.y + weights.z;
-  const Float3 weighted = weights / max(sum, 1.0e-30f);
-  const Bool use_w = (1.0f - sum) < 1.0f;
-  out_pdf = select(make_float3(1.0f / 3.0f), weighted, use_w);
-  const Bool c0 = u < out_pdf.x;
-  const Bool c1 = !c0 & (u < out_pdf.x + out_pdf.y);
-  out_ch = select(select(UInt{2u}, UInt{1u}, c1), UInt{0u}, c0);
-}
-
-inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
-                             Float bssrdf_ior, Float bssrdf_roughness,
-                             UInt bssrdf_method, Float2 random,
-                             bool may_have_skin,
-                             Float3 &out_dir, Bool &out_valid) noexcept {
-  const Float cosine = dot(bssrdf_normal, wi);
-  const Float inv_ior = 1.0f / max(bssrdf_ior, 1.0e-4f);
-  if (!may_have_skin) {
-    const Float3 half = psycles::render::bsdf::sample_ggx_visible_normal(
-        bssrdf_normal, wi, bssrdf_roughness, random);
-    const Float cos_hi = dot(half, wi);
-    const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);
-    const Float cos_t = max(sqrt(max(arg, 0.0f)), 1.0e-7f);
-    const Float coeff = inv_ior * cos_hi - cos_t;
-    out_dir = -inv_ior * wi + coeff * half;
-    out_valid = (cosine > 0.0f) & (dot(entry_ng, out_dir) < 0.0f);
-    return;
-  }
-  const Bool is_skin = bssrdf_method ==
-                       static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk_skin);
-  const Bool diff_entry = is_skin & (random.x < 0.5f);
-  const Float2 diff_r = make_float2(random.x * 2.0f, random.y);
-  const Float2 refr_r = make_float2(select(random.x, 2.0f * (random.x - 0.5f), is_skin),
-                                    random.y);
-  const Float3 diff_d = core::sampling::sample_cosine_hemisphere(
-                            -bssrdf_normal, diff_r)
-                            .direction;
-  const Float3 half = psycles::render::bsdf::sample_ggx_visible_normal(
-      bssrdf_normal, wi, bssrdf_roughness, refr_r);
-  const Float cos_hi = dot(half, wi);
-  const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);
-  const Float cos_t = max(sqrt(max(arg, 0.0f)), 1.0e-7f);
-  const Float coeff = inv_ior * cos_hi - cos_t;
-  const Float3 refr_d = -inv_ior * wi + coeff * half;
-  out_dir = select(refr_d, diff_d, diff_entry);
-  out_valid = (diff_entry | (cosine > 0.0f)) & (dot(entry_ng, out_dir) < 0.0f);
-}
-
-} // namespace detail_sss
-
-// RT-only Cycles-exact Dwivedi-guided volumetric BSSRDF random walk with deterministic
+// Execute Burley, Dwivedi random walk, or beam diffusion with deterministic
 // primary sample stream for exact neighbor-shift replay in GDPT.
 [[nodiscard]] inline Var<GdptSssExitResult> gdpt_run_sss_random_walk(
     const std::shared_ptr<SceneData> &scene,
@@ -238,265 +170,51 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   out.exit_prim = kInvalidId;
   out.walk_throughput = make_float3(0.0f);
 
-  if (!scene->subsurface_accel) {
+  if (!bidir::bidir_scene_has_subsurface(*scene)) {
     return out;
   }
-  const auto &subsurface_accel = *scene->subsurface_accel;
-  const bool may_have_skin =
-      !scene->shader_runtime ||
-      (scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask &
-       compiler::svm::ClosureUsage::bit(
-           shaders::closure::type_bssrdf_random_walk_skin)) != 0ull;
-  const bool may_have_legacy_or_skin =
-      !scene->shader_runtime ||
-      (scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask &
-       (compiler::svm::ClosureUsage::bit(
-            shaders::closure::type_bssrdf_random_walk_legacy) |
-        compiler::svm::ClosureUsage::bit(
-            shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
 
-  const Float2 entry_u = gdpt_rand_sss_entry(sss_seed);
-  Float3 walk_dir = make_float3(0.0f, 0.0f, 1.0f);
-  Bool entry_valid = false;
-  detail_sss::sample_sss_entry(
-      it.bssrdf_normal, it.entry_ng, it.wi,
-      it.bssrdf_ior, it.bssrdf_roughness, it.bssrdf_method,
-      entry_u, may_have_skin, walk_dir, entry_valid);
+  const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+  bidir::BidirSubsurfaceRequest req{};
+  req.active = true;
+  req.entry_p = it.entry_p;
+  req.entry_ng = it.entry_ng;
+  req.entry_ns = it.entry_ns;
+  req.wi = it.wi;
+  req.entry_inst = it.entry_inst;
+  req.entry_prim = it.entry_prim;
+  req.backfacing = it.backfacing != 0u;
+  // it.beta already includes partitioned_bsdf::Sample::weight.
+  req.entry_weight = make_float3(1.0f);
+  req.albedo = it.bssrdf_albedo;
+  req.radius = it.bssrdf_radius;
+  req.bssrdf_normal = it.bssrdf_normal;
+  req.ior = it.bssrdf_ior;
+  req.roughness = it.bssrdf_roughness;
+  req.anisotropy = it.bssrdf_anisotropy;
+  req.method = it.bssrdf_method;
+  req.diffusion_table = it.bssrdf_table;
+  req.history_bits = it.history;
+  req.rng_hash = it.path_seed;
+  req.sample_index = UInt{0u};
 
-  SubsurfaceRandomWalkComponent rw_comp;
-  const auto mapped = rw_comp.coefficients(
-      it.bssrdf_method, it.bssrdf_albedo, it.bssrdf_radius,
-      it.bssrdf_anisotropy, make_float3(1.0f), may_have_legacy_or_skin);
-
-  Bool walk_active = entry_valid & mapped.valid;
-  const bool can_use_local_id =
-      scene->primary_to_subsurface_local_buffer.has_value() &&
-      scene->traversal_object_instance_buffer.has_value();
-  const UInt entry_primary_inst = it.entry_inst;
-  const UInt entry_prim = it.entry_prim;
-  const Bool entry_is_part =
-      (entry_primary_inst == kInvalidId) |
-      ((entry_primary_inst & ooc_part_source_object_bit) != 0u);
-  walk_active &= !entry_is_part;
-  const UInt safe_entry_inst = select(0u, entry_primary_inst, !entry_is_part);
-  UInt entry_local_inst = kInvalidId;
-  if (can_use_local_id) {
-    const auto table_sz = static_cast<std::uint32_t>(
-        scene->primary_to_subsurface_local_host.size());
-    $if(walk_active & (safe_entry_inst < table_sz)) {
-      entry_local_inst =
-          (*scene->primary_to_subsurface_local_buffer)->read(safe_entry_inst);
-    };
-    walk_active &= (entry_local_inst != kInvalidId);
-  }
-  const auto entry_obj_inst = scene->instance_buffer->read(safe_entry_inst);
-  const UInt entry_obj = select(
-      entry_primary_inst, entry_obj_inst.source_object_index,
-      entry_obj_inst.source_object_index != kInvalidId);
-
-  const Float3 guide_normal = it.bssrdf_normal;
-  const Float3 start_pos = it.entry_p;
-  Float3 walk_pos = start_pos;
-  Float3 walk_thr = mapped.throughput;
-  Float3 sigma_t = mapped.sigma_t;
-  Float3 sigma_s = mapped.sigma_s;
-  Float anisotropy = it.bssrdf_anisotropy;
-  Float guided_fraction = 1.0f - max(0.5f, pow(abs(anisotropy), 0.125f));
-  const Float guide_len = detail_sss::diffusion_length(
-      max(mapped.alpha.x, max(mapped.alpha.y, mapped.alpha.z)));
-  const Float phase_log = log(max(
-      (guide_len + 1.0f) / max(guide_len - 1.0f, 1.0e-7f),
-      1.0f + 1.0e-6f));
-
-  Bool hit_exit = false;
-  Bool have_opp = false;
-  Float opp_dist = 0.0f;
-  Float exit_dist = 0.0f;
-  UInt exit_inst = kInvalidId;
-  UInt exit_prim = kInvalidId;
-  Float2 exit_bary = make_float2(0.0f);
-
-  $if(walk_active) {
-    $for(step, detail_sss::kMaxSssSteps) {
-      const Bool is_first = (step == 0u);
-      $if(step == detail_sss::kSimilarityLevel + 1u) {
-        const Float3 red_s = sigma_s * (1.0f - anisotropy);
-        sigma_t = sigma_t - sigma_s + red_s;
-        sigma_s = red_s;
-        anisotropy = 0.0f;
-        guided_fraction = 0.75f;
-      };
-
-      const UInt step_seed = gdpt_sss_step_seed(sss_seed, step);
-      const Float ch_u = samplers::pcg::sample(step_seed, 0u);
-      const Float dist_u = samplers::pcg::sample(step_seed, 1u);
-      UInt sel_ch = 0u;
-      Float3 ch_pdf = make_float3(1.0f / 3.0f);
-      detail_sss::sample_sss_channel(mapped.alpha, walk_thr, ch_u, sel_ch, ch_pdf);
-      Float sample_sigma_t = max(detail_sss::component3(sigma_t, sel_ch), 1.0e-6f);
-
-      Float backward_frac = 0.0f;
-      Float fwd_pdf_fac = 0.0f;
-      Float fwd_stretch = 1.0f;
-      Float bwd_pdf_fac = 0.0f;
-      Float bwd_stretch = 1.0f;
-
-      $if(!is_first) {
-        const Float strat_u = samplers::pcg::sample(step_seed, 2u);
-        const Bool guided = strat_u < guided_fraction;
-        Bool guide_bwd = false;
-        $if(have_opp) {
-          const Float prog = clamp(dot(walk_pos - start_pos, -guide_normal), 0.0f, opp_dist);
-          backward_frac = 1.0f / (1.0f + exp(clamp((opp_dist - 2.0f * prog) / guide_len, -40.0f, 40.0f)));
-          const Float dir_u = samplers::pcg::sample(step_seed, 3u);
-          guide_bwd = dir_u < backward_frac;
-        };
-        const Float2 sc_u = make_float2(
-            samplers::pcg::sample(step_seed, 4u),
-            samplers::pcg::sample(step_seed, 5u));
-        const Float hg_cos = phase::sample_henyey_greenstein_cosine(
-            anisotropy, sc_u.x);
-        const Float3 hg_dir = phase::sample_direction(
-            walk_dir, hg_cos, sc_u.y);
-        Float g_cos = detail_sss::sample_dwivedi(guide_len, phase_log, sc_u.x);
-        g_cos = select(g_cos, -g_cos, guide_bwd);
-        const Float3 g_dir = phase::sample_direction(
-            guide_normal, g_cos, sc_u.y);
-        const Float3 next_dir = select(hg_dir, g_dir, guided);
-        const Float cos_gn = select(dot(next_dir, guide_normal), g_cos, guided);
-        const Float hg_pdf = max(phase::henyey_greenstein_pdf(
-                                     dot(walk_dir, next_dir), anisotropy),
-                                 1.0e-12f);
-        walk_dir = next_dir;
-        fwd_pdf_fac = core::inverse_two_pi *
-                      detail_sss::dwivedi_pdf(guide_len, phase_log, cos_gn) / hg_pdf;
-        bwd_pdf_fac = core::inverse_two_pi *
-                      detail_sss::dwivedi_pdf(guide_len, phase_log, -cos_gn) / hg_pdf;
-        fwd_stretch = 1.0f - cos_gn / guide_len;
-        bwd_stretch = 1.0f + cos_gn / guide_len;
-        const Float g_sigma_t = sample_sigma_t * select(fwd_stretch, bwd_stretch, guide_bwd);
-        sample_sigma_t = max(select(sample_sigma_t, g_sigma_t, guided), 1.0e-6f);
-      };
-
-      const Float sampled_dist = -log(max(1.0f - dist_u, 1.0e-7f)) / sample_sigma_t;
-      const Float min_sigma_t = max(min(sigma_t.x, min(sigma_t.y, sigma_t.z)), 1.0e-6f);
-      const Float trace_max = select(
-          sampled_dist, max(sampled_dist, 10.0f / min_sigma_t), is_first);
-      const auto qray = make_ray(walk_pos, walk_dir, 0.0f, trace_max);
-
-      Var<CommittedHit> cand_hit{};
-      UInt prim_hit_inst = kInvalidId;
-      if (can_use_local_id) {
-        const UInt inst_mask = 1u << (entry_local_inst & 7u);
-        if (scene->subsurface_instance_count <= 8u) {
-          $if(is_first) {
-            cand_hit = subsurface_accel->traverse(qray, {.visibility_mask = inst_mask})
-                           .on_surface_candidate([&](SurfaceCandidate &c) noexcept {
-                             $if(c.hit()->prim != entry_prim) { c.commit(); };
-                           })
-                           .trace();
-          }
-          $else {
-            const auto tri_hit = subsurface_accel->intersect(qray, {.visibility_mask = inst_mask});
-            cand_hit.inst = tri_hit.inst;
-            cand_hit.prim = tri_hit.prim;
-            cand_hit.bary = tri_hit.bary;
-            cand_hit.hit_type = select(
-                static_cast<std::uint32_t>(HitType::Surface),
-                static_cast<std::uint32_t>(HitType::Miss),
-                tri_hit->miss());
-            cand_hit.committed_ray_t = tri_hit.committed_ray_t;
-          };
-        } else {
-          cand_hit = subsurface_accel->traverse(qray, {.visibility_mask = inst_mask})
-                         .on_surface_candidate([&](SurfaceCandidate &c) noexcept {
-                           const auto cv = c.hit();
-                           $if((cv->inst == entry_local_inst) &
-                               ((!is_first) | (cv->prim != entry_prim))) {
-                             c.commit();
-                           };
-                         })
-                         .trace();
-        }
-        prim_hit_inst = entry_primary_inst;
-      } else {
-        cand_hit = subsurface_accel->traverse(qray, {.visibility_mask = ~0u})
-                       .on_surface_candidate([&](SurfaceCandidate &c) noexcept {
-                         const auto cv = c.hit();
-                         const UInt pinst = subsurface_primary_instance(scene, cv->inst);
-                         const auto inst = scene->instance_buffer->read(pinst);
-                         const UInt obj = select(pinst, inst.source_object_index,
-                                                 inst.source_object_index != kInvalidId);
-                         const Bool self = (pinst == entry_primary_inst) & (cv->prim == entry_prim);
-                         $if((obj == entry_obj) & !(is_first & self)) {
-                           c.commit();
-                         };
-                       })
-                       .trace();
-        $if(!cand_hit->miss()) {
-          prim_hit_inst = subsurface_primary_instance(scene, cand_hit->inst);
-        };
-      }
-
-      const Bool q_hit = !cand_hit->miss();
-      const Float q_dist = select(trace_max, cand_hit->committed_ray_t, q_hit);
-      $if(is_first & q_hit) {
-        have_opp = true;
-        opp_dist = dot(walk_pos + q_dist * walk_dir - start_pos, -guide_normal);
-      };
-      const Bool step_hit = q_hit & select(Bool{true}, q_dist < sampled_dist, is_first);
-      const Float dist = select(sampled_dist, q_dist, step_hit);
-      walk_pos += dist * walk_dir;
-
-      Float3 trans = make_float3(1.0f);
-      Float3 pdf = detail_sss::distance_pdf3(sigma_t, dist, step_hit, &trans);
-      $if(!is_first) {
-        Float3 g_pdf = detail_sss::distance_pdf3(fwd_stretch * sigma_t, dist, step_hit);
-        $if(have_opp) {
-          const Float3 b_pdf = detail_sss::distance_pdf3(bwd_stretch * sigma_t, dist, step_hit);
-          g_pdf = lerp(g_pdf * fwd_pdf_fac, b_pdf * bwd_pdf_fac, backward_frac);
-        }
-        $else {
-          g_pdf *= fwd_pdf_fac;
-        };
-        pdf = lerp(pdf, g_pdf, guided_fraction);
-      };
-      const Float3 num = select(sigma_s * trans, trans, step_hit);
-      const Float denom = max(dot(ch_pdf, pdf), 1.0e-30f);
-      walk_thr = select(make_float3(0.0f), walk_thr * (num / denom), bidir::is_finite3(num));
-
-      $if(step_hit) {
-        hit_exit = true;
-        exit_dist = q_dist;
-        exit_inst = prim_hit_inst;
-        exit_prim = cand_hit->prim;
-        exit_bary = cand_hit->bary;
-        $break;
-      };
-      $if(bidir::max_component(walk_thr) < detail_sss::kThroughputEps) {
-        $break;
-      };
-    };
-  };
-
-  $if(hit_exit & (exit_inst != kInvalidId) & (exit_prim != kInvalidId) &
-      bidir::is_finite3(walk_thr) & !bidir::is_black(walk_thr)) {
-    const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
-    const auto exit_ray = make_ray(
-        walk_pos + walk_dir * (2.0f * exit_dist), -walk_dir, 0.0f, exit_dist);
-    const UInt exit_lcg = bidir::bidir_shader_lcg_state(
-        it.path_seed, bidir::SurfaceHistory{it.history}.rng_offset(), UInt{0u});
-    auto setup = setup_ray_shader_data(
-        scene, surf_ctx.kg, exit_ray, exit_inst, exit_prim, exit_bary,
-        exit_dist, bidir::bidir_projected_footprint_dP(proj, params, walk_pos),
-        0.0f, bidir::kBidirDefaultRayTime, exit_lcg, params);
-    const auto &sd = setup.shader_data;
-    out.exit_p = sd.P;
-    out.exit_ng = bidir::safe_normalize(sd.Ng);
-    out.exit_ns = bidir::safe_normalize(sd.N, out.exit_ng);
-    out.exit_inst = exit_inst;
-    out.exit_prim = exit_prim;
-    out.walk_throughput = max(walk_thr, make_float3(0.0f));
+  const auto exit = bidir::bidir_run_subsurface_transport(
+      scene, surf_ctx, params, req,
+      gdpt_rand_sss_entry(sss_seed), gdpt_rand_sss_resample(sss_seed), sss_seed,
+      [&](UInt step, UInt slot) noexcept {
+        return samplers::pcg::sample(gdpt_sss_step_seed(sss_seed, step), slot);
+      });
+  $if(exit.valid) {
+    out.exit_p = exit.p;
+    out.exit_ng = exit.ng;
+    out.exit_ns = exit.ns;
+    out.exit_normal = exit.normal;
+    out.walk_dir = exit.walk_dir;
+    out.walk_throughput = exit.walk_throughput;
+    out.exit_inst = exit.inst;
+    out.exit_prim = exit.prim;
+    out.diffusion_table = exit.diffusion_table;
+    out.bump_map_correction = exit.bump_map_correction;
     out.valid = true;
   };
   return out;
@@ -583,14 +301,15 @@ inline void gdpt_flush_failed_from(
 }
 
 [[nodiscard]] inline Var<GdptSssWalkItemGpu> make_path_sss_item(
-    Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
+    Float3 entry_p, UInt entry_inst, Float3 entry_ng, Float3 entry_ns,
+    UInt entry_prim, Float3 wi, Bool backfacing,
     const Var<partitioned_bsdf::Sample> &bs,
     Float3 beta, Float3 beta_sub,
     UInt lane_idx, UInt base_lane, UInt pixel_idx, UInt depth,
     UInt path_seed, UInt rc_state, UInt grad_idx, UInt grad_axis_and_sign,
     UInt history) noexcept {
-  auto swi = make_sss_item(entry_p, entry_inst, entry_ng, entry_prim, wi, bs,
-                           beta, beta_sub, depth, path_seed, rc_state, history);
+  auto swi = make_sss_item(entry_p, entry_inst, entry_ng, entry_ns, entry_prim, wi,
+                           backfacing, bs, beta, beta_sub, depth, path_seed, rc_state, history);
   swi.lane_idx = lane_idx;
   swi.base_lane = base_lane;
   swi.pixel_idx = pixel_idx;
@@ -609,8 +328,8 @@ inline void scatter_base(
   $if(res.valid) {
     const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
     const Float3 exit_beta_sub = bidir::sanitize_radiance(it.beta_sub * res.walk_throughput);
-    visit_exit_light(scene, light_meta, params, res, sss_seed,
-                     bidir::SurfaceHistory{it.history}.bounce(), [&](const ExitLighting &light) {
+    visit_exit_light(scene, proj, light_meta, params, res, sss_seed,
+                     it.history, [&](const ExitLighting &light) {
       const Float3 unit_nee = light.unit();
       const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
       $if(!bidir::is_black(contrib_p)) {
@@ -627,11 +346,10 @@ inline void scatter_base(
       };
     });
 
-    const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
-    const Float cos_o = dot(res.exit_ns, wo);
-    $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
-        bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
-      const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
+    const auto bs_exit = sample_exit_bsdf(scene, params, proj, res, sss_seed);
+    const Float3 cont_beta = bidir::sanitize_radiance(exit_beta * bs_exit.weight);
+    $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !bidir::is_black(cont_beta)) {
+      const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, bs_exit.wo);
       Float exit_dP = 0.0f;
       Float exit_dD = 0.0f;
       bidir::advance_bidir_ray_cone(
@@ -639,10 +357,10 @@ inline void scatter_base(
           1.0f, Bool{false}, Bool{false}, exit_dP, exit_dD);
       Var<GdptBaseWalkGpu> nws{};
       nws.ray_o = next_o;
-      nws.ray_d = wo;
-      nws.beta = exit_beta;
-      nws.beta_sub = exit_beta_sub;
-      nws.prev_bsdf_pdf = cos_o * kInvPi;
+      nws.ray_d = bs_exit.wo;
+      nws.beta = cont_beta;
+      nws.beta_sub = bidir::sanitize_radiance(exit_beta_sub * bs_exit.weight);
+      nws.prev_bsdf_pdf = bs_exit.pdf_w;
       nws.prev_p = res.exit_p;
       nws.skip_inst = res.exit_inst;
       nws.skip_prim = res.exit_prim;
@@ -650,14 +368,15 @@ inline void scatter_base(
       nws.pixel_idx = it.pixel_idx;
       nws.rc_state = select(it.rc_state, UInt{3u}, it.rc_state == 2u);
       nws.prev_flags = kGdptPrevValidMis;
-      nws.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_ns);
+      nws.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_normal);
       nws.mis_origin_p = res.exit_p;
       nws.mis_receiver_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
       nws.ray_dP = exit_dP;
       nws.ray_dD = exit_dD;
       nws.full_pixel_idx = sensors::full_raster_pixel(params, it.pixel_idx);
       nws.history = bidir::SurfaceHistory{it.history}
-                        .scatter(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u})
+                        .subsurface_exit()
+                        .scatter(bs_exit.label, UInt{0u})
                         .bits;
       emit(nws);
     };
@@ -696,8 +415,8 @@ inline void scatter_shift(
     const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
     $if(!bidir::is_black(C_sss_x)) {
       Bool enqueued = false;
-      visit_exit_light(scene, light_meta, params, res, sss_seed,
-                       bidir::SurfaceHistory{it.history}.bounce(), [&](const ExitLighting &light) {
+      visit_exit_light(scene, proj, light_meta, params, res, sss_seed,
+                       it.history, [&](const ExitLighting &light) {
         const Float3 C_sss_y = light.shifted(exit_beta);
         $if(!bidir::is_black(C_sss_y)) {
           Var<GdptGradShadowItemGpu> gi{};
@@ -707,7 +426,7 @@ inline void scatter_shift(
           gi.grad_idx = it.grad_idx;
           gi.grad_axis_and_sign = it.grad_axis_and_sign;
           gi.shift_w = 0.5f;
-          gi.vis_mask = kGdptShadowVisibility;
+          gi.vis_mask = light.vis_mask;
           shadow(gi);
           enqueued = true;
         };
@@ -718,12 +437,11 @@ inline void scatter_shift(
     };
 
     $if(it.depth + 1u <= base_max_d) {
-      const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
-      const Float cos_o = dot(res.exit_ns, wo);
+      const auto bs_exit = sample_exit_bsdf(scene, params, proj, res, sss_seed);
+      const Float3 cont_beta = bidir::sanitize_radiance(exit_beta * bs_exit.weight);
       Bool replayed = false;
-      $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
-          bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
-        const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
+      $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !bidir::is_black(cont_beta)) {
+        const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, bs_exit.wo);
         Float exit_dP = 0.0f;
         Float exit_dD = 0.0f;
         bidir::advance_bidir_ray_cone(
@@ -731,9 +449,9 @@ inline void scatter_shift(
             1.0f, Bool{false}, Bool{false}, exit_dP, exit_dD);
         Var<GdptShiftWalkGpu> nsw{};
         nsw.ray_o = next_o;
-        nsw.ray_d = wo;
-        nsw.beta = exit_beta;
-        nsw.prev_bsdf_pdf = cos_o * kInvPi;
+        nsw.ray_d = bs_exit.wo;
+        nsw.beta = cont_beta;
+        nsw.prev_bsdf_pdf = bs_exit.pdf_w;
         nsw.prev_p = res.exit_p;
         nsw.skip_inst = res.exit_inst;
         nsw.skip_prim = res.exit_prim;
@@ -741,14 +459,15 @@ inline void scatter_shift(
         nsw.grad_idx = it.grad_idx;
         nsw.grad_axis_and_sign = it.grad_axis_and_sign;
         nsw.prev_flags = kGdptPrevValidMis;
-        nsw.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_ns);
+        nsw.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_normal);
         nsw.mis_origin_p = res.exit_p;
         nsw.mis_receiver_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
         nsw.ray_dP = exit_dP;
         nsw.ray_dD = exit_dD;
         nsw.path_seed = it.path_seed;
         nsw.history = bidir::SurfaceHistory{it.history}
-                          .scatter(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u})
+                          .subsurface_exit()
+                          .scatter(bs_exit.label, UInt{0u})
                           .bits;
         emit(nsw);
         replayed = true;

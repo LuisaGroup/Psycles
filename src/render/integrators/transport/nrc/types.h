@@ -209,9 +209,11 @@ struct NrcAdamParamsGpu {
 struct NrcSurfaceFeatures {
   luisa::float3 diffuse_albedo{};
   luisa::float3 specular_albedo{};
+  luisa::float3 bssrdf_albedo{};
   float roughness{1.0f};
   bool is_delta_only{false};
   bool has_bsdf{false};
+  bool has_bssrdf{false};
 };
 
 } // namespace psycles::render::detail::nrc
@@ -241,7 +243,8 @@ LUISA_STRUCT(psycles::render::detail::nrc::NrcAdamParamsGpu,
              ema_alpha, weight_decay){};
 
 LUISA_STRUCT(psycles::render::detail::nrc::NrcSurfaceFeatures,
-             diffuse_albedo, specular_albedo, roughness, is_delta_only, has_bsdf){};
+             diffuse_albedo, specular_albedo, bssrdf_albedo, roughness,
+             is_delta_only, has_bsdf, has_bssrdf){};
 
 namespace psycles::render::detail::nrc {
 
@@ -338,9 +341,11 @@ template<bool NeedRoughness = true>
   Var<NrcSurfaceFeatures> out{};
   out.diffuse_albedo = make_float3(0.0f);
   out.specular_albedo = make_float3(0.0f);
+  out.bssrdf_albedo = make_float3(0.0f);
   out.roughness = 1.0f;
   out.is_delta_only = true;
   out.has_bsdf = false;
+  out.has_bssrdf = false;
 
   Float rough_num = 0.0f;
   Float rough_den = 0.0f;
@@ -388,6 +393,11 @@ template<bool NeedRoughness = true>
           has_rough_lobe = true;
         };
       }
+      $elif(c.type == cc::type_scattering_subsurface) {
+        out.has_bssrdf = true;
+        out.bssrdf_albedo += w;
+        out.specular_albedo += w;
+      }
       $else {
         out.specular_albedo += w;
         if constexpr (NeedRoughness) {
@@ -396,12 +406,17 @@ template<bool NeedRoughness = true>
         }
         has_rough_lobe = true;
       };
+    }
+    $elif(cc::is_bssrdf(c.type) & (c.sample_weight > 0.0f)) {
+      out.has_bssrdf = true;
+      out.bssrdf_albedo += max(c.weight, make_float3(0.0f));
     };
     i += 1u;
   };
 
   out.diffuse_albedo = clamp(out.diffuse_albedo, make_float3(0.0f), make_float3(2.0f));
   out.specular_albedo = clamp(out.specular_albedo, make_float3(0.0f), make_float3(2.0f));
+  out.bssrdf_albedo = clamp(out.bssrdf_albedo, make_float3(0.0f), make_float3(2.0f));
   if constexpr (NeedRoughness) {
     out.roughness = select(0.0f, clamp(rough_num / max(rough_den, 1.0e-6f), 0.0f, 1.0f),
                            rough_den > 0.0f);

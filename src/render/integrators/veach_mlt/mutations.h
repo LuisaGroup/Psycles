@@ -513,7 +513,7 @@ inline void veach_retrace_camera_chain(
           Var<VeachVertexGpu> vh = veach_vertex_from_hit(
               scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
               hit->committed_ray_t, cam_hist, is_d, eta, holdout_term);
-          $if(holdout_term) {
+          $if(holdout_term | veach_has_flag(vh, kFlagBssrdfEntryBsdfBranch)) {
             ok = false;
           }
           $elif(vi_idx > cast<int>(target_idx)) {
@@ -757,7 +757,10 @@ inline Float veach_mutate_caustic(
           scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
           hit->committed_ray_t, is_d, eta);
 
-      $if(vi_idx < cast<int>(len) - 2) {
+      $if(veach_has_flag(vh, kFlagBssrdfEntryBsdfBranch)) {
+        ok = false;
+      }
+      $elif(vi_idx < cast<int>(len) - 2) {
         $if(!is_d) {
           ok = false;
         }
@@ -1217,7 +1220,7 @@ inline Float veach_mutate_multichain(
             Var<VeachVertexGpu> vh = veach_vertex_from_hit(
                 scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
                 hit->committed_ray_t, cam_hist, is_d, eta, holdout_term);
-            $if(holdout_term) {
+            $if(holdout_term | veach_has_flag(vh, kFlagBssrdfEntryBsdfBranch)) {
               ok = false;
             }
             $elif(vi_idx > b) {

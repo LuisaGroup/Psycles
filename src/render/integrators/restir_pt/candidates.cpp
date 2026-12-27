@@ -3,6 +3,7 @@
 
 #include "../../schedule/coro/subpath_mode.h"
 #include "../../schedule/coro/subpath_walk.h"
+#include "../transport/bidir/subsurface.h"
 #include "../transport/ris/candidate.h"
 
 #include "../../samplers/pcg.h"
@@ -324,6 +325,8 @@ void CandidateKernels::compile(
               .full_pixel_idx = raster,
               .record_lod_telemetry = true,
           };
+          BidirSubsurfaceRequest sss_req{};
+          const std::uint32_t di_mult = bidir_scene_has_subsurface(*scene) ? 3u : 2u;
           visit_surface_hit(
               scene, surf_ctx, params, make_ray(cr.origin, cr.dir, 0.0f, kInfDist),
               hit.inst, hit.prim, hit.bary, hit.t, cam_hist,
@@ -408,10 +411,39 @@ void CandidateKernels::compile(
                       surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                       make_float3(1.0f), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
                       pix, UInt{0u}, path_seed, pass_id, params, tau_r,
-                      di_rays, di_fw_pl, di_geom_pl, counters, 2u, pixel_count * 2u);
+                      di_rays, di_fw_pl, di_geom_pl, counters, 2u, pixel_count * di_mult);
+                };
 
+                $if(has_bsdf | has_bssrdf) {
                   const auto bs = partitioned_bsdf::sample(
                       surf_ctx, sd, pool, restir_rand_bsdf(path_seed, 1u), tau_r);
+                  if (bidir_scene_has_subsurface(*scene)) {
+                    $if(bs.valid & bs.is_bssrdf) {
+                      const Float3 bw = sanitize_radiance(bs.weight);
+                      $if(!is_black(bw)) {
+                        sss_req.active = true;
+                        sss_req.entry_p = sp;
+                        sss_req.entry_ng = dg.ng;
+                        sss_req.entry_ns = dg.ns;
+                        sss_req.wi = wi;
+                        sss_req.entry_inst = hit.inst;
+                        sss_req.entry_prim = hit.prim;
+                        sss_req.backfacing = backfacing;
+                        sss_req.entry_weight = bw;
+                        sss_req.albedo = bs.bssrdf_albedo;
+                        sss_req.radius = bs.bssrdf_radius;
+                        sss_req.bssrdf_normal = bs.bssrdf_normal;
+                        sss_req.ior = bs.bssrdf_ior;
+                        sss_req.roughness = bs.bssrdf_roughness;
+                        sss_req.anisotropy = bs.bssrdf_anisotropy;
+                        sss_req.method = bs.bssrdf_method;
+                        sss_req.diffusion_table = bs.bssrdf_table;
+                        sss_req.history_bits = cam_hist.bits;
+                        sss_req.rng_hash = path_seed;
+                        sss_req.sample_index = pass_id;
+                      };
+                    };
+                  }
                   $if(bs.valid & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
                     const Float3 nb = sanitize_radiance(bs.weight);
                     $if(!is_black(nb)) {
@@ -457,6 +489,109 @@ void CandidateKernels::compile(
                 };
               },
               prim_eval);
+
+          if (bidir_scene_has_subsurface(*scene)) {
+            $if(sss_req.active) {
+              const UInt sss_seed = restir_sss_seed(path_seed, UInt{0u});
+              const auto exit = bidir_run_subsurface_transport(
+                  scene, surf_ctx, params, sss_req,
+                  restir_rand_sss_entry(sss_seed), restir_rand_sss_resample(sss_seed), sss_seed,
+                  [&](UInt step, UInt slot) noexcept {
+                    return restir_rand_sss_step(sss_seed, step, slot);
+                  });
+              $if(exit.valid) {
+                const Float3 exit_beta = sanitize_radiance(sss_req.entry_weight * exit.walk_throughput);
+                const SurfaceHistory exit_hist = SurfaceHistory{sss_req.history_bits}.subsurface_exit();
+                const UInt exit_vis = exit_hist.traversal_visibility();
+                const UInt exit_obj = bidir_instance_source_object(scene, exit.inst);
+                const UInt di_cap = pixel_count * di_mult;
+                if (light_meta.light_dist_count > 0u) {
+                  $if((max_depth >= 1u) & !is_black(exit_beta)) {
+                    const auto rcvr = make_shading_receiver_context(
+                        exit.p, exit.normal, Bool{false}, exit_obj,
+                        exit_vis, Bool{true}, Bool{true}, exit_hist.bounce());
+                    const auto li = bidir_light_sample_li(
+                        scene, light_meta, params, exit.p,
+                        restir_rand_sss_nee_light(sss_seed),
+                        restir_rand_sss_nee_2d(sss_seed), nullptr, &rcvr);
+                    $if(li.valid & (li.pdf_solid > 0.0f) & (dot(exit.ng, li.wi) > 0.0f)) {
+                      const auto ev = bidir_eval_subsurface_exit(
+                          surf_ctx, exit.p, exit.ng, exit.ns, exit.normal,
+                          exit.bump_map_correction, exit.diffusion_table, exit.walk_dir,
+                          li.wi, physical_radiance, li.shader_flags, li.light_obj);
+                      $if(!is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
+                        const Float mis_w = select(
+                            li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-20f),
+                            1.0f, li.is_delta | !li.use_mis);
+                        const Float3 F_sss = sanitize_radiance(
+                            exit_beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid));
+                        $if(!is_black(F_sss)) {
+                          Float3 base_ro = offset_ray_origin_dir(exit.p, exit.ng, li.wi);
+                          Float3 base_rd = li.wi;
+                          Float base_tmax = kInfDist;
+                          $if(!li.is_infinite) {
+                            const auto seg = shift::offset_segment(
+                                exit.p, exit.ng, li.light_p, li.light_ng, !li.is_delta);
+                            base_ro = seg.origin;
+                            base_rd = seg.direction;
+                            base_tmax = seg.maximum;
+                          };
+                          const UInt nslot = counters.atomic(2u).fetch_add(1u);
+                          $if(nslot < di_cap) {
+                            Var<RestirShadowRayGpu> sr{};
+                            sr.origin_tmax = make_float4(base_ro, base_tmax);
+                            sr.dir_pix = make_float4(base_rd, as<float>(pix));
+                            sr.skip = make_uint4(exit.inst, exit.prim, li.shadow_inst, li.shadow_prim);
+                            di_rays.write(nslot, sr);
+                            di_fw_pl.write(nslot, make_float4(F_sss, -1.0f));
+                          };
+                        };
+                      };
+                    };
+                  };
+                }
+
+                $if((max_depth >= 1u) & !is_black(exit_beta)) {
+                  const auto bs_exit = bidir_sample_subsurface_exit(
+                      surf_ctx, exit, restir_rand_sss_exit_bsdf(sss_seed), physical_radiance);
+                  const Float3 nb = sanitize_radiance(exit_beta * bs_exit.weight);
+                  $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !is_black(nb)) {
+                    const Float3 no = offset_ray_origin_dir(exit.p, exit.ng, bs_exit.wo);
+                    Var<RestirInitWalkGpu> ws{};
+                    ws.ray_o_pdf = make_float4(no, bs_exit.pdf_w);
+                    ws.ray_d_skip_inst = make_float4(bs_exit.wo, as<float>(exit.inst));
+                    ws.beta_skip_prim = make_float4(nb, as<float>(exit.prim));
+                    ws.beta_after_rc_seed = make_float4(make_float3(1.0f), as<float>(path_seed));
+                    ws.rc_p_q0 = make_float4(0.0f);
+                    ws.rc_ng_inst = make_float4(make_float3(0.0f), as<float>(kInvalidId));
+                    ws.rc_wo_prim = make_float4(make_float3(0.0f), as<float>(kInvalidId));
+                    const auto next_hist = exit_hist.scatter(bs_exit.label, UInt{0u});
+                    Float next_dP = cam_diff.x;
+                    Float next_dD = cam_diff.y;
+                    advance_bidir_ray_cone(cam_diff.x, cam_diff.y, hit.t, 1.0f,
+                                           Bool{false}, Bool{false}, next_dP, next_dD);
+                    ws.bary_flags_dist = make_float4(0.0f, 0.0f, next_dD, hit.t);
+                    const UInt walk_prev_flags =
+                        kWalkPrevValidMis |
+                        kWalkCrossedSubsurface |
+                        select(0u, kWalkPrevTransBg, next_hist.transparent_background());
+                    ws.mis_origin_pad = make_float4(exit.p, next_dP);
+                    ws.bounce_flags_pad = make_uint4(
+                        restir_walk_pack_state(UInt{0u}, UInt{0u}, walk_prev_flags, UInt{0u}),
+                        bidir_pack_octahedral_normal(exit.normal),
+                        exit_obj,
+                        next_hist.bits);
+                    walks.write(pix, ws);
+
+                    const UInt oslot = counters.atomic(1u).fetch_add(1u);
+                    $if(oslot < pixel_count) {
+                      active_out.write(oslot, pix);
+                    };
+                  };
+                };
+              };
+            };
+          }
           };
         };
       };

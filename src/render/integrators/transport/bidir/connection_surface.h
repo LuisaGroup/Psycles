@@ -10,6 +10,7 @@ struct ConnectionEvaluation {
   Float3 f_cos = make_float3(0.0f);
   Float target_pdf = 0.0f;
   Float previous_pdf = 0.0f;
+  Float camera_branch_prob = 1.0f;
 };
 
 // Connections replay the recorded incident position, length and shader

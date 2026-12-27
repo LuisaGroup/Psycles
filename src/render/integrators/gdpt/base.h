@@ -504,7 +504,7 @@ inline void step_base(
                       recs.write(rec_idx, rec);
                     };
                     subsurface(make_path_sss_item(
-                        hit_p, hit.inst, dg.ng, hit.prim, wi, bs,
+                        hit_p, hit.inst, dg.ng, dg.ns, hit.prim, wi, backfacing, bs,
                         cb, select(beta_sub, beta_sub * bs.weight, rc_state >= 2u),
                         b, b, ws.pixel_idx, depth, ws.path_seed, rc_state, 0u, 0u,
                         cur_history.bits));

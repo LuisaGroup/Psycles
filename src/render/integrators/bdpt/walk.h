@@ -186,8 +186,9 @@ struct Walk {
     $else {
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
       SurfaceStep step;
+      BidirPcgSubsurfaceDraw sss_draw{rng};
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
-                  [&] { return rng.next_float3(); }, &cam_rcvr.rcvr, cam_eval);
+                  [&] { return rng.next_float3(); }, &cam_rcvr.rcvr, cam_eval, &sss_draw);
       if (cam_transparency != nullptr) {
         $if(step.transparency_add > 0.0f) {
           static_cast<void>(
@@ -195,31 +196,33 @@ struct Walk {
         };
       }
 
-      vertices.write(cur_idx * num_lanes + lane, step.vertex);
-      counts.write(lane, cur_idx + 1u);
+      $if(step.vertex_valid) {
+        vertices.write(cur_idx * num_lanes + lane, step.vertex);
+        counts.write(lane, cur_idx + 1u);
 
-      $if(step.valid) {
-        Bool alive = true;
-        $if(cur_idx >= 3u) {
-          const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(ws.beta), 1.0e-6f)));
-          $if(rng.next_float() > q) { alive = false; }
-          $else { step.beta /= q; };
-        };
-        $if(alive) {
-          Float next_dP = ws.ray_dP;
-          Float next_dD = ws.ray_dD;
-          advance_bidir_ray_cone(ws.ray_dP, ws.ray_dD, hit.t, step.roughness_sq,
-                                 step.is_transparent, step.is_delta, next_dP, next_dD);
-          ws.ray_o = step.origin;
-          ws.ray_d = step.direction;
-          ws.beta = step.beta;
-          ws.pdf_fwd = step.pdf;
-          ws.skip_inst = hit.inst;
-          ws.skip_prim = hit.prim;
-          ws.history = step.vertex.scattered_history;
-          ws.ray_dP = next_dP;
-          ws.ray_dD = next_dD;
-          emit();
+        $if(step.valid) {
+          Bool alive = true;
+          $if(cur_idx >= 3u) {
+            const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(ws.beta), 1.0e-6f)));
+            $if(rng.next_float() > q) { alive = false; }
+            $else { step.beta /= q; };
+          };
+          $if(alive) {
+            Float next_dP = ws.ray_dP;
+            Float next_dD = ws.ray_dD;
+            advance_bidir_ray_cone(ws.ray_dP, ws.ray_dD, hit.t, step.roughness_sq,
+                                   step.is_transparent, step.is_delta, next_dP, next_dD);
+            ws.ray_o = step.origin;
+            ws.ray_d = step.direction;
+            ws.beta = step.beta;
+            ws.pdf_fwd = step.pdf;
+            ws.skip_inst = step.next_skip_inst;
+            ws.skip_prim = step.next_skip_prim;
+            ws.history = step.vertex.scattered_history;
+            ws.ray_dP = next_dP;
+            ws.ray_dD = next_dD;
+            emit();
+          };
         };
       };
     };

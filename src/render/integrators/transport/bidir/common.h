@@ -35,6 +35,9 @@ inline constexpr std::uint32_t kFlagSpecTransmit = 1u << 6u;
 inline constexpr std::uint32_t kFlagCameraOnlyEmission = 1u << 7u;
 inline constexpr std::uint32_t kFlagHasTransmission = 1u << 8u;
 inline constexpr std::uint32_t kFlagTransparentPass = 1u << 9u;
+inline constexpr std::uint32_t kFlagSubsurfaceExit = 1u << 10u;
+inline constexpr std::uint32_t kFlagBssrdfEntryBsdfBranch = 1u << 11u;
+inline constexpr std::uint32_t kFlagBumpMapCorrection = 1u << 12u;
 
 // Invalid sentinel matching surface_ray::invalid_primitive.
 inline constexpr std::uint32_t kInvalidId = 0xffffffffu;
@@ -76,6 +79,8 @@ struct BidirVertexGpu {
   float incident_dI{};
   luisa::uint lcg_hash{};
   luisa::uint sample_idx{};
+  luisa::float3 sss_weight{1.0f};
+  luisa::uint diffusion_table{0u};
 };
 
 } // namespace psycles::render::detail::bidir
@@ -84,7 +89,8 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirVertexGpu,
              p, ng, ns, wo, beta, emission, bary, pdf_fwd, pdf_rev,
              spec_eta, inst_id, prim_id, light_dist_idx, packed_type_flags,
              incident_history, scattered_history, incident_distance,
-             incident_dP, incident_dI, lcg_hash, sample_idx){};
+             incident_dP, incident_dI, lcg_hash, sample_idx,
+             sss_weight, diffusion_table){};
 
 namespace psycles::render::detail::bidir {
 

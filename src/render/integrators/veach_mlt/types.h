@@ -19,6 +19,10 @@ struct VeachVertexGpu {
   luisa::float2 bary{};
   luisa::uint light_dist_idx{kInvalidId};
   luisa::uint packed_type_flags{};
+  luisa::float3 sss_weight{1.0f};
+  luisa::uint diffusion_table{0u};
+  luisa::float3 sss_walk_dir{};
+  luisa::float3 sss_exit_ns{};
 };
 
 struct VeachPathHeaderGpu {
@@ -49,7 +53,8 @@ struct VeachMutProbs {
 
 LUISA_STRUCT(psycles::render::detail::bidir::VeachVertexGpu,
              p, spec_eta, ng, inst_id, ns, prim_id, bary,
-             light_dist_idx, packed_type_flags){};
+             light_dist_idx, packed_type_flags,
+             sss_weight, diffusion_table, sss_walk_dir, sss_exit_ns){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::VeachPathHeaderGpu,
              radiance, lum, pixel, len, pad){};

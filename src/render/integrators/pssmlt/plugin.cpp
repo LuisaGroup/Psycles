@@ -162,14 +162,14 @@ public:
 
     HostAliasTable alias;
     alias.build(host_weights);
-    std::vector<luisa::uint> init_seeds(num_chains, 0u);
+    _init_seeds.resize(num_chains);
     for (std::uint32_t c = 0u; c < num_chains; ++c) {
       const std::uint32_t bi = alias.sample_host(samplers::pcg::sample(batch_seed ^ 0x243f6a88u, c));
-      init_seeds[c] = mlt_boot_seed(batch_seed, bi);
+      _init_seeds[c] = mlt_boot_seed(batch_seed, bi);
     }
 
     // 2. Initialize chains via replay
-    stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(init_seeds.data());
+    stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(_init_seeds.data());
     walk(num_chains, 1u, 0u, 0u);
     stream << (*_finish_init_k)(_buffers.chain_states, _buffers.prop_L, num_chains).dispatch(num_chains);
 
@@ -328,6 +328,7 @@ private:
   std::optional<pssmlt::WalkProgram> _program;
   BidirWavefrontTracer _tracer;
   scheduler::BufferClear<luisa::uint> _clear_counts;
+  std::vector<luisa::uint> _init_seeds;
 
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<luisa::uint>,

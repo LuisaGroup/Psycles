@@ -528,7 +528,7 @@ inline void step_shift(
                         const Float3 cb = sw.beta * bs.weight;
                         $if(is_finite3(cb) & !is_black(cb)) {
                           subsurface(make_path_sss_item(
-                              y_p, hit.inst, dg.ng, hit.prim, wi, bs,
+                              y_p, hit.inst, dg.ng, dg.ns, hit.prim, wi, backfacing, bs,
                               cb, make_float3(0.0f),
                               s_lane, b, 0u, depth, sw.path_seed, 0u,
                               sw.grad_idx, sw.grad_axis_and_sign, cur_history.bits));

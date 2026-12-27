@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../samplers/pcg.h"
 #include "../bidir/common.h"
 #include "reservoir.h"
 
@@ -54,6 +55,7 @@ inline constexpr std::uint32_t kWalkPrevRough = 1u << 1u;
 inline constexpr std::uint32_t kWalkPrevTransBg = 1u << 2u;
 inline constexpr std::uint32_t kWalkPrevHasTrans = 1u << 3u;
 inline constexpr std::uint32_t kWalkPrevValidMis = 1u << 4u;
+inline constexpr std::uint32_t kWalkCrossedSubsurface = 1u << 5u;
 
 // RestirRcVisItemGpu::needs_x2_svm mode
 inline constexpr std::uint32_t kVisModeGiDirect = 0u;
@@ -312,6 +314,37 @@ inline constexpr std::uint32_t kRestirVisMaxSrcPix = 0x3fffffffu;
 
 [[nodiscard]] inline Float restir_rand_rr(UInt path_seed, UInt depth) noexcept {
   return restir_u32_to_f01(restir_hash32(path_seed ^ (depth * 0xbf58476du + 0x3243f6a8u)));
+}
+
+[[nodiscard]] inline UInt restir_sss_seed(UInt path_seed, UInt depth) noexcept {
+  return samplers::pcg::mix(path_seed, 0x517cc1b7u + depth * 131u);
+}
+
+[[nodiscard]] inline Float2 restir_rand_sss_entry(UInt sss_seed) noexcept {
+  return make_float2(samplers::pcg::sample(sss_seed, 0u),
+                     samplers::pcg::sample(sss_seed, 1u));
+}
+
+[[nodiscard]] inline Float restir_rand_sss_nee_light(UInt sss_seed) noexcept {
+  return samplers::pcg::sample(sss_seed, 2u);
+}
+
+[[nodiscard]] inline Float2 restir_rand_sss_nee_2d(UInt sss_seed) noexcept {
+  return make_float2(samplers::pcg::sample(sss_seed, 3u),
+                     samplers::pcg::sample(sss_seed, 4u));
+}
+
+[[nodiscard]] inline Float2 restir_rand_sss_exit_bsdf(UInt sss_seed) noexcept {
+  return make_float2(samplers::pcg::sample(sss_seed, 5u),
+                     samplers::pcg::sample(sss_seed, 6u));
+}
+
+[[nodiscard]] inline Float restir_rand_sss_resample(UInt sss_seed) noexcept {
+  return samplers::pcg::sample(sss_seed, 7u);
+}
+
+[[nodiscard]] inline Float restir_rand_sss_step(UInt sss_seed, UInt step, UInt slot) noexcept {
+  return samplers::pcg::sample(samplers::pcg::mix(sss_seed, 16u + step), slot);
 }
 
 } // namespace psycles::render::detail::ris

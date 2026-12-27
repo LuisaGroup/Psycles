@@ -220,8 +220,10 @@ struct GdptSssWalkItemGpu {
   luisa::uint rc_state{};
   luisa::uint grad_idx{};
   luisa::uint grad_axis_and_sign{};
+  luisa::float3 entry_ns{};
+  luisa::uint bssrdf_table{0u};
   luisa::uint history{};
-  luisa::uint pad1{};
+  luisa::uint backfacing{0u};
 };
 
 } // namespace psycles::render::detail::gdpt
@@ -273,7 +275,7 @@ LUISA_STRUCT(psycles::render::detail::gdpt::GdptSssWalkItemGpu,
              bssrdf_albedo, bssrdf_roughness, bssrdf_radius, bssrdf_anisotropy,
              bssrdf_normal, bssrdf_method, beta, lane_idx, beta_sub, base_lane,
              pixel_idx, depth, path_seed, rc_state, grad_idx, grad_axis_and_sign,
-             history, pad1){};
+             entry_ns, bssrdf_table, history, backfacing){};
 
 namespace psycles::render::detail::gdpt {
 
@@ -331,6 +333,10 @@ namespace psycles::render::detail::gdpt {
 [[nodiscard]] inline Float2 gdpt_rand_sss_exit_bsdf(UInt sss_seed) noexcept {
   return make_float2(samplers::pcg::sample(sss_seed, 5u),
                      samplers::pcg::sample(sss_seed, 6u));
+}
+
+[[nodiscard]] inline Float gdpt_rand_sss_resample(UInt sss_seed) noexcept {
+  return samplers::pcg::sample(sss_seed, 7u);
 }
 
 [[nodiscard]] inline UInt gdpt_sss_step_seed(UInt sss_seed, UInt step) noexcept {

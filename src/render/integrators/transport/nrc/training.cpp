@@ -97,8 +97,18 @@ TraceTrainShader compile_training(
         cr, rng, cuts, nullptr,
         [&](RadianceHit &hit) {
           const auto feat = nrc_extract_surface_features(hit.pool);
-          $if(feat.has_bsdf & (walk.bounce < max_bounces)) {
-            $if(!feat.is_delta_only) {
+          $if((feat.has_bsdf | feat.has_bssrdf) & (walk.bounce < max_bounces)) {
+            $if(feat.has_bssrdf) {
+              $if(feat.has_bsdf & !feat.is_delta_only) {
+                hit.queue_direct_radiance(walk.beta);
+              };
+              const auto bs = hit.sample_or_subsurface(rng_hash, UInt{0u});
+              $if(!hit.pending_sss.req.active & bs.valid & !is_black(bs.weight)) {
+                walk.beta = sanitize_radiance(walk.beta * bs.weight);
+                hit.advance(bs, bs.is_delta);
+              };
+            }
+            $elif(!feat.is_delta_only) {
               close_edge(walk.beta);
               $if(chain_len >= max_chain_verts) {
                 tq = nrc_pack_query(hit.dg.p, hit.wi, hit.dg.ns, feat.roughness,
@@ -153,7 +163,47 @@ TraceTrainShader compile_training(
           v.direct_rad = L_nee;
           chains.write(slot, v);
         },
-        rng_hash, UInt{0u}, UInt{0u}, false, true);
+        rng_hash, UInt{0u}, UInt{0u}, false, true,
+        [&](const bidir::BidirSubsurfaceExit &exit, const bidir::SurfaceHistory &,
+            const Float &, auto &&queue_exit_direct, auto &&sample_exit, auto &&advance_exit) {
+          close_edge(walk.beta);
+          $if(chain_len >= max_chain_verts) {
+            tq = nrc_pack_query(exit.p, exit.walk_dir, exit.normal, 1.0f,
+                                make_float3(1.0f), make_float3(0.0f), make_float3(1.0f));
+            meta.has_tail_query = 1u;
+          }
+          $else {
+            Var<NrcTrainVertexGpu> vertex{};
+            vertex.pos = exit.p;
+            vertex.roughness = 1.0f;
+            vertex.wo = exit.walk_dir;
+            vertex.valid = 1u;
+            vertex.normal = exit.normal;
+            vertex.diffuse_albedo = make_float3(1.0f);
+            vertex.specular_albedo = make_float3(0.0f);
+            vertex.direct_rad = make_float3(0.0f);
+            queue_exit_direct(make_float3(1.0f), chain_base + chain_len);
+            vertex.edge_emit = make_float3(0.0f);
+            vertex.edge_beta = make_float3(0.0f);
+            chains.write(chain_base + chain_len, vertex);
+            cur_vert_idx = chain_len;
+            chain_len += 1u;
+            walk.radiance = make_float3(0.0f);
+
+            const auto bs_exit = sample_exit();
+            $if(bs_exit.valid & !is_black(bs_exit.weight)) {
+              Float rr_prob = 1.0f;
+              $if(chain_len >= 3u) {
+                rr_prob = clamp(max(max(bs_exit.weight.x, bs_exit.weight.y), bs_exit.weight.z),
+                                0.1f, 0.95f);
+              };
+              $if(rng() < rr_prob) {
+                walk.beta = sanitize_radiance(bs_exit.weight / rr_prob);
+                advance_exit(bs_exit);
+              };
+            };
+          };
+        });
     // Miss, emitter, failed scatter or depth limit. A tail query already
     // closed its edge and therefore cannot contribute a second time here.
     close_edge(make_float3(0.0f));

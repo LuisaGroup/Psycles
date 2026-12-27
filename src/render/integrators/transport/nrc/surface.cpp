@@ -32,7 +32,16 @@ public:
     // population without rerunning the shader or drawing any random numbers.
     const auto &sd = native->shader_data;
     const auto features = nrc_extract_surface_features(*sd.closure);
-    $if(!bounce.subsurface_exit & features.has_bsdf) {
+    $if(bounce.subsurface_exit) {
+      _prefix.seen_rough = true;
+    }
+    $elif(features.has_bssrdf) {
+      _prefix.observe_unqueried(
+          sample.path_depth, bounce.hit->committed_ray_t,
+          sample.mis_competition_skipped(), sample.previous_bsdf_pdf,
+          -sample.ray->direction(), shading.shading_normal, Bool{false});
+    }
+    $elif(features.has_bsdf & !sample.terminate_after_transparent_requested()) {
       _prefix.surface(features, [] {}, [] {}, _policy.mode, 1u, _policy.spread_threshold,
                       sample.path_depth, bounce.hit->committed_ray_t,
                       sample.mis_competition_skipped(), sample.previous_bsdf_pdf,

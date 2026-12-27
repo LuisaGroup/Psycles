@@ -304,7 +304,7 @@ struct Walk {
           .ray_time = kBidirDefaultRayTime,
           .rng_hash = ws.replay_seed,
           .rng_offset = cur_hist.rng_offset(),
-          .sample_index = ws.sample_iter,
+          .sample_index = UInt{0u},
           .has_rng = true,
           .full_pixel_idx = ws.full_pixel_idx,
           .record_lod_telemetry = is_cam,
@@ -359,17 +359,64 @@ struct Walk {
         }
         $else {
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
+          struct MmltSubsurfaceDraw {
+            PssSamplerDsl &sampler;
+            const MltWalkStream &next_rand;
+            const Bool &write_pss;
+            const UInt &cur_idx;
+            [[nodiscard]] Float draw_ov(UInt ov_dim) const noexcept {
+              Float u = 0.0f;
+              $if(write_pss) { u = sampler.get_1d(ov_dim); }
+              $else { u = samplers::pcg::sample(sampler.replay_seed, ov_dim); };
+              return u;
+            }
+            [[nodiscard]] Float2 entry_or_disk() noexcept { return samplers::draw_2d(next_rand); }
+            [[nodiscard]] Float resample() noexcept { return next_rand(); }
+            [[nodiscard]] Float2 exit_bsdf() noexcept { return samplers::draw_2d(next_rand); }
+            [[nodiscard]] UInt lcg_seed() const noexcept {
+              const UInt ov_base = kMaxPSSDims + cur_idx * 1540u;
+              return cast<luisa::uint>(draw_ov(ov_base) * 16777216.0f) ^ (cur_idx * 0x9e3779b9u);
+            }
+            [[nodiscard]] Float walk_step(UInt st, UInt sl) const noexcept {
+              const UInt ov_base = kMaxPSSDims + cur_idx * 1540u;
+              return draw_ov(ov_base + 1u + st * 6u + sl);
+            }
+          };
+          MmltSubsurfaceDraw mmlt_sss_draw{sampler, next_rand, write_pss, cur_idx};
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, ws.max_verts,
                       [&] { return samplers::draw_zyx(next_rand); },
-                      is_cam ? &cam_rcvr->rcvr : nullptr, surf_eval);
+                      is_cam ? &cam_rcvr->rcvr : nullptr, surf_eval,
+                      is_cam ? &mmlt_sss_draw : nullptr);
           Bool recv_ok = true;
           if (is_cam) {
             $if((cur_idx == 1u) & has_cam_primary_al) {
-              step.vertex.emission = sanitize_radiance(step.vertex.emission + cam_primary_al);
-              step.vertex.packed_type_flags |= pack_type_flags(
-                  0u, kFlagEmissive | select(0u, kFlagCameraOnlyEmission,
-                                             !has_flag(step.vertex, kFlagEmissive)));
+              $if(!step.vertex_valid | has_flag(step.vertex, kFlagSubsurfaceExit)) {
+                Var<BidirVertexGpu> vl{};
+                vl.p = ray_o + ray_d * hit.t;
+                vl.ng = -ray_d;
+                vl.ns = -ray_d;
+                vl.emission = cam_primary_al;
+                vl.wo = -ray_d;
+                vl.beta = ws.beta;
+                vl.incident_history = ws.history;
+                vl.pdf_fwd = edge.pdf;
+                vl.spec_eta = 1.0f;
+                vl.inst_id = kInvalidId;
+                vl.prim_id = kInvalidId;
+                vl.light_dist_idx = kInvalidId;
+                vl.packed_type_flags = pack_type_flags(
+                    kVertLight, kFlagEmissive | kFlagCameraOnlyEmission);
+                verts.write(cur_idx * num_lanes + lane, vl);
+                counts.write(lane, cur_idx + 1u);
+                $if(!step.vertex_valid) { recv_ok = false; };
+              }
+              $else {
+                step.vertex.emission = sanitize_radiance(step.vertex.emission + cam_primary_al);
+                step.vertex.packed_type_flags |= pack_type_flags(
+                    0u, kFlagEmissive | select(0u, kFlagCameraOnlyEmission,
+                                               !has_flag(step.vertex, kFlagEmissive)));
+              };
             };
           } else {
             recv_ok = bidir_complete_light_first_hit(
@@ -377,7 +424,7 @@ struct Walk {
                 [&](const auto &v0_adj) { verts.write(lane, v0_adj); });
           }
 
-          $if(recv_ok) {
+          $if(recv_ok & step.vertex_valid) {
             verts.write(cur_idx * num_lanes + lane, step.vertex);
             counts.write(lane, cur_idx + 1u);
 
@@ -401,8 +448,8 @@ struct Walk {
                 ws.ray_d = step.direction;
                 ws.beta = step.beta;
                 ws.pdf_fwd = step.pdf;
-                ws.skip_inst = hit.inst;
-                ws.skip_prim = hit.prim;
+                ws.skip_inst = step.next_skip_inst;
+                ws.skip_prim = step.next_skip_prim;
                 ws.history = step.vertex.scattered_history;
                 emit();
               };

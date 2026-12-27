@@ -542,7 +542,7 @@ using GdptCpuMegaShader = Shader1D<
                               base_recs[depth] = rec;
                             };
                             sss_item = make_sss_item(
-                                hit_p, hit_inst, dg.ng, hit_prim, wi, bs,
+                                hit_p, hit_inst, dg.ng, dg.ns, hit_prim, wi, backfacing, bs,
                                 cb, select(beta_sub, beta_sub * bs.weight, rc_state >= 2u),
                                 depth, path_seed, rc_state, history.bits);
                             do_sss_walk = true;
@@ -599,8 +599,8 @@ using GdptCpuMegaShader = Shader1D<
                 $if(res.valid) {
                   const Float3 exit_beta = bidir::sanitize_radiance(sss_item.beta * res.walk_throughput);
                   const Float3 exit_beta_sub = bidir::sanitize_radiance(sss_item.beta_sub * res.walk_throughput);
-                  visit_exit_light(scene, light_meta, params, res, sss_seed,
-                                   bidir::SurfaceHistory{sss_item.history}.bounce(), [&](const ExitLighting &light) {
+                  visit_exit_light(scene, proj, light_meta, params, res, sss_seed,
+                                   sss_item.history, [&](const ExitLighting &light) {
                     const Float3 unit_nee = light.unit();
                     const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
                     $if(!bidir::is_black(contrib_p)) {
@@ -618,25 +618,24 @@ using GdptCpuMegaShader = Shader1D<
                     };
                   });
 
-                  const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
-                  const Float cos_o = dot(res.exit_ns, wo);
-                  $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
-                      bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
-                    next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
-                    next_d = wo;
-                    next_beta = exit_beta;
-                    next_beta_sub = exit_beta_sub;
-                    next_pdf = cos_o * kInvPi;
+                  const auto bs_exit = sample_exit_bsdf(scene, params, proj, res, sss_seed);
+                  const Float3 cont_beta = bidir::sanitize_radiance(exit_beta * bs_exit.weight);
+                  $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !bidir::is_black(cont_beta)) {
+                    next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, bs_exit.wo);
+                    next_d = bs_exit.wo;
+                    next_beta = cont_beta;
+                    next_beta_sub = bidir::sanitize_radiance(exit_beta_sub * bs_exit.weight);
+                    next_pdf = bs_exit.pdf_w;
                     next_prev_p = res.exit_p;
                     next_skip_inst = res.exit_inst;
                     next_skip_prim = res.exit_prim;
                     next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                     next_prev_flags = kGdptPrevValidMis;
-                    next_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_ns);
+                    next_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_normal);
                     next_mis_p = res.exit_p;
                     next_mis_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
-                    next_history = bidir::SurfaceHistory{sss_item.history}.scatter(
-                        UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u});
+                    next_history = bidir::SurfaceHistory{sss_item.history}.subsurface_exit().scatter(
+                        bs_exit.label, UInt{0u});
                     bidir::advance_bidir_ray_cone(
                         bidir::bidir_projected_footprint_dP(proj, params, res.exit_p), 0.0f, 0.0f,
                         1.0f, Bool{false}, Bool{false}, next_dP, next_dD);
@@ -1168,7 +1167,7 @@ using GdptCpuMegaShader = Shader1D<
                                       const Float3 cb = sw_beta * bs.weight;
                                       $if(bidir::is_finite3(cb) & !bidir::is_black(cb)) {
                                         shift_sss_item = make_sss_item(
-                                            y_p, hit_inst, dg.ng, hit_prim, wi, bs,
+                                            y_p, hit_inst, dg.ng, dg.ns, hit_prim, wi, backfacing, bs,
                                             cb, make_float3(0.0f), depth, path_seed, 0u, sw_history.bits);
                                         do_shift_sss = true;
                                         replayed = true;
@@ -1302,8 +1301,8 @@ using GdptCpuMegaShader = Shader1D<
                         const Float3 exit_beta = bidir::sanitize_radiance(shift_sss_item.beta * res.walk_throughput);
                         $if(!bidir::is_black(C_sss_x)) {
                           Bool handled = false;
-                          visit_exit_light(scene, light_meta, params, res, sss_seed,
-                                           bidir::SurfaceHistory{shift_sss_item.history}.bounce(), [&](const ExitLighting &light) {
+                          visit_exit_light(scene, proj, light_meta, params, res, sss_seed,
+                                           shift_sss_item.history, [&](const ExitLighting &light) {
                             const Float3 C_sss_y = light.shifted(exit_beta);
                             $if(!bidir::is_black(C_sss_y)) {
                               const Bool missed = light.visible(scene);
@@ -1317,23 +1316,22 @@ using GdptCpuMegaShader = Shader1D<
                         };
 
                         $if(depth + 1u <= base_max_d) {
-                          const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
-                          const Float cos_o = dot(res.exit_ns, wo);
-                          $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
-                              bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
-                            next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, wo);
-                            next_d = wo;
-                            next_beta = exit_beta;
-                            next_pdf = cos_o * kInvPi;
+                          const auto bs_exit = sample_exit_bsdf(scene, params, proj, res, sss_seed);
+                          const Float3 cont_beta = bidir::sanitize_radiance(exit_beta * bs_exit.weight);
+                          $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !bidir::is_black(cont_beta)) {
+                            next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, bs_exit.wo);
+                            next_d = bs_exit.wo;
+                            next_beta = cont_beta;
+                            next_pdf = bs_exit.pdf_w;
                             next_prev_p = res.exit_p;
                             next_skip_inst = res.exit_inst;
                             next_skip_prim = res.exit_prim;
                             next_prev_flags = kGdptPrevValidMis;
-                            next_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_ns);
+                            next_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_normal);
                             next_mis_p = res.exit_p;
                             next_mis_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
-                            next_sw_history = bidir::SurfaceHistory{shift_sss_item.history}.scatter(
-                                UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u});
+                            next_sw_history = bidir::SurfaceHistory{shift_sss_item.history}.subsurface_exit().scatter(
+                                bs_exit.label, UInt{0u});
                             bidir::advance_bidir_ray_cone(
                                 bidir::bidir_projected_footprint_dP(proj, params, res.exit_p), 0.0f, 0.0f,
                                 1.0f, Bool{false}, Bool{false}, next_sw_dP, next_sw_dD);

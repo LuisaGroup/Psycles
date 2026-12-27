@@ -3,6 +3,7 @@
 #include "types.h"
 #include "../transport/shift/geometry.h"
 #include "../transport/bidir/pdf.h"
+#include "../transport/bidir/subsurface.h"
 #include "../../schedule/coro/coro_transitions.h"
 
 namespace psycles::render::detail::bidir {
@@ -44,6 +45,10 @@ inline void veach_set_flag(Var<VeachVertexGpu> &v,
   v.bary = b.bary;
   v.light_dist_idx = b.light_dist_idx;
   v.packed_type_flags = b.packed_type_flags;
+  v.sss_weight = b.sss_weight;
+  v.diffusion_table = b.diffusion_table;
+  v.sss_walk_dir = b.wo;
+  v.sss_exit_ns = select(b.ns, b.emission, has_flag(b, kFlagSubsurfaceExit));
   return v;
 }
 
@@ -167,6 +172,11 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
         $if(pure_delta) {
           flags |= kFlagDelta;
         };
+        if (bidir_scene_has_subsurface(*scene)) {
+          $if(bidir_pool_has_bssrdf(*scene, pool)) {
+            flags |= kFlagBssrdfEntryBsdfBranch;
+          };
+        }
         out_is_delta = pure_delta;
         out_eta = eta;
         v.spec_eta = eta;
@@ -204,7 +214,15 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   out.mf_c = -1;
   out.mf_b = -1;
 
-  $if(len >= 2u) {
+  Bool has_sss = false;
+  UInt sss_chk = 1u;
+  $while(sss_chk + 1u < len) {
+    has_sss |= veach_has_flag(
+        verts.read(base + sss_chk), kFlagSubsurfaceExit | kFlagBssrdfEntryBsdfBranch);
+    sss_chk += 1u;
+  };
+
+  $if((len >= 2u) & !has_sss) {
     const Int k = cast<int>(len) - 1;
     Int a = k - 1;
     $while((a > 0) & veach_is_delta(verts.read(base + cast<luisa::uint>(a)))) {
@@ -376,7 +394,15 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 
   // Prefix 0 .. l-1 (up to incoming edge into v[l])
   bidir::BidirLightVertexMeta v0_meta{};
-  $if(len >= 2u) {
+  Bool has_sss = false;
+  UInt sss_chk = 1u;
+  $while(sss_chk + 1u < len) {
+    has_sss |= veach_has_flag(
+        verts.read(base + sss_chk), kFlagSubsurfaceExit | kFlagBssrdfEntryBsdfBranch);
+    sss_chk += 1u;
+  };
+
+  $if((len >= 2u) & !has_sss) {
     const auto v0_all = verts.read(base + 0u);
     v0_meta = bidir_light_vertex_meta(
         scene, v0_all.packed_type_flags, v0_all.inst_id, v0_all.prim_id, v0_all.light_dist_idx);

@@ -83,6 +83,10 @@ inline Float3 veach_trace_direct_sample(
       Bool has_trans0 = false;
       Float3 hit0_ns = make_float3(0.0f, 0.0f, 1.0f);
       UInt hit0_obj = kInvalidId;
+      UInt cont_skip_inst = inst0;
+      UInt cont_skip_prim = prim0;
+      Float3 hit0_rcvr_p = hit_p0;
+      BidirSubsurfaceRequest sss_req{};
 
       SurfaceHistory bounce_history{0u};
       Bool has_nee = false;
@@ -158,21 +162,48 @@ inline Float3 veach_trace_direct_sample(
                 };
               }
 
-              // len == 3 (s == 0, t == 3): BSDF sample to check direct emitter/sky hit
-              const auto bs = bidir_bsdf_sample(
-                  surf_ctx, sd, pool, rng.next_float3(), physical_radiance);
-              $if(bs.valid & (bs.pdf_w > 0.0f) & is_finite3(bs.weight) & !is_black(bs.weight)) {
-                next_d = bs.wo;
-                next_o = offset_ray_origin_dir(hit_p0, dg.ng, next_d);
-                next_beta = bs.weight;
-                next_pdf = bs.pdf_w;
-                next_is_delta = bs.is_delta;
-                next_is_trans =
-                    bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
-                advance_bidir_ray_cone(cam_ray.dP, cam_ray.dD, hit_t0, bs.roughness_sq,
-                                       next_is_trans, bs.is_delta, next_dP, next_dD);
-                bounce_history = camera_history.scatter(bs.label, sd.flag);
-                do_bsdf_cont = true;
+              // len == 3 (s == 0, t == 3): BSDF sample or subsurface transport
+              $if(pool.count() > 0u) {
+                const Float3 u3 = rng.next_float3();
+                if (bidir_scene_has_subsurface(*scene)) {
+                  const auto pick = bsdf::pick_closure(sd, u3, physical_radiance.domain);
+                  sss_req = bidir_extract_picked_subsurface(
+                      *scene, sd, pool, pick, hit_p0, dg.ng, dg.ns, -ray_d,
+                      inst0, prim0, backfacing, camera_history.bits, rng_hash, sample_id);
+                  $if(!sss_req.active) {
+                    const auto bs = bidir_bsdf_sample_picked(
+                        surf_ctx, sd, pool, pick, physical_radiance);
+                    $if(bs.valid & (bs.pdf_w > 0.0f) & is_finite3(bs.weight) & !is_black(bs.weight)) {
+                      next_d = bs.wo;
+                      next_o = offset_ray_origin_dir(hit_p0, dg.ng, next_d);
+                      next_beta = bs.weight;
+                      next_pdf = bs.pdf_w;
+                      next_is_delta = bs.is_delta;
+                      next_is_trans =
+                          bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                      advance_bidir_ray_cone(cam_ray.dP, cam_ray.dD, hit_t0, bs.roughness_sq,
+                                             next_is_trans, bs.is_delta, next_dP, next_dD);
+                      bounce_history = camera_history.scatter(bs.label, sd.flag);
+                      do_bsdf_cont = true;
+                    };
+                  };
+                } else {
+                  const auto bs = bidir_bsdf_sample(
+                      surf_ctx, sd, pool, u3, physical_radiance);
+                  $if(bs.valid & (bs.pdf_w > 0.0f) & is_finite3(bs.weight) & !is_black(bs.weight)) {
+                    next_d = bs.wo;
+                    next_o = offset_ray_origin_dir(hit_p0, dg.ng, next_d);
+                    next_beta = bs.weight;
+                    next_pdf = bs.pdf_w;
+                    next_is_delta = bs.is_delta;
+                    next_is_trans =
+                        bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                    advance_bidir_ray_cone(cam_ray.dP, cam_ray.dD, hit_t0, bs.roughness_sq,
+                                           next_is_trans, bs.is_delta, next_dP, next_dD);
+                    bounce_history = camera_history.scatter(bs.label, sd.flag);
+                    do_bsdf_cont = true;
+                  };
+                }
               };
             };
             };
@@ -191,14 +222,82 @@ inline Float3 veach_trace_direct_sample(
         };
       };
 
+      if (bidir_scene_has_subsurface(*scene)) {
+        $if(sss_req.active) {
+          const Float2 u_entry = rng.next_float2();
+          const Float u_res = rng.next_float();
+          const UInt lcg = rng.next_uint();
+          const auto exit = bidir_run_subsurface_transport(
+              scene, surf_ctx, params, sss_req, u_entry, u_res, lcg,
+              [&](UInt, UInt) noexcept { return rng.next_float(); });
+          $if(exit.valid) {
+            const Float3 exit_beta = sanitize_radiance(sss_req.entry_weight * exit.walk_throughput);
+            const SurfaceHistory exit_hist = camera_history.subsurface_exit();
+            const UInt exit_vis = exit_hist.traversal_visibility();
+            const UInt exit_obj = bidir_instance_source_object(scene, exit.inst);
+            if (light_meta.light_dist_count > 0u) {
+              $if(!is_black(exit_beta)) {
+                const Float u_l = rng.next_float();
+                const Float2 u_2d = rng.next_float2();
+                const auto rcvr_sss = make_shading_receiver_context(
+                    exit.p, exit.normal, Bool{false}, exit_obj,
+                    exit_vis, Bool{true}, Bool{true}, exit_hist.bounce());
+                const auto li = bidir_light_sample_li(
+                    scene, light_meta, params, exit.p, u_l, u_2d, nullptr, &rcvr_sss);
+                $if(li.valid & (li.pdf_solid > 0.0f) & (dot(exit.ng, li.wi) > 0.0f)) {
+                  const auto ev = bidir_eval_subsurface_exit(
+                      surf_ctx, exit.p, exit.ng, exit.ns, exit.normal,
+                      exit.bump_map_correction, exit.diffusion_table, exit.walk_dir,
+                      li.wi, physical_radiance, li.shader_flags, li.light_obj);
+                  $if(!is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
+                    const auto weight = connection_transmittance(
+                        scene, params, exit.p, exit.ng, exit.inst, exit.prim, li.light_p,
+                        li.shadow_inst, li.shadow_prim, li.is_infinite, exit_hist);
+                    $if(!is_black(weight)) {
+                      const Float mis_w = select(
+                          li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
+                          1.0f, li.is_delta | !li.use_mis);
+                      L += sanitize_radiance(
+                          exit_beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid) * weight);
+                    };
+                  };
+                };
+              };
+            }
+            const auto bs_exit = bidir_sample_subsurface_exit(
+                surf_ctx, exit, rng.next_float2(), physical_radiance);
+            const Float3 cb = sanitize_radiance(exit_beta * bs_exit.weight);
+            $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !is_black(cb)) {
+              next_d = bs_exit.wo;
+              next_o = offset_ray_origin_dir(exit.p, exit.ng, next_d);
+              next_beta = cb;
+              next_pdf = bs_exit.pdf_w;
+              next_is_delta = false;
+              next_is_trans = false;
+              advance_bidir_ray_cone(cam_ray.dP, cam_ray.dD, hit_t0, 1.0f,
+                                     Bool{false}, Bool{false}, next_dP, next_dD);
+              bounce_history = exit_hist.scatter(bs_exit.label, UInt{0u});
+              cont_skip_inst = exit.inst;
+              cont_skip_prim = exit.prim;
+              hit0_rcvr_p = exit.p;
+              hit0_ns = exit.normal;
+              has_trans0 = false;
+              hit0_obj = exit_obj;
+              do_bsdf_cont = true;
+            };
+          };
+        };
+      }
+
       $if(do_bsdf_cont) {
         const auto ray1 = make_ray(next_o, next_d, 0.0f, kInfDist);
         const auto hit1 = scheduler::record_intersection(
             cuts, path_transition::intersect_bsdf, [&] {
-              return bidir_trace_closest(scene, ray1, inst0, prim0, bounce_history.traversal_visibility());
+              return bidir_trace_closest(
+                  scene, ray1, cont_skip_inst, cont_skip_prim, bounce_history.traversal_visibility());
             });
         const auto fwd_rcvr1 = make_forward_receiver_context(
-            !next_is_trans, hit_p0, hit0_ns, has_trans0, hit0_obj,
+            !next_is_trans, hit0_rcvr_p, hit0_ns, has_trans0, hit0_obj,
             bounce_history.traversal_visibility(), next_is_trans);
         const Float tri_t1 = select(kInfDist, hit1->committed_ray_t, !hit1->miss());
         const auto al_hit1 = bidir_intersect_analytic_area_light(

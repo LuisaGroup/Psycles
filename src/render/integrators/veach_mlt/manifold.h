@@ -458,7 +458,7 @@ inline void mf_walk(
                   Var<VeachVertexGpu> zh = veach_vertex_from_hit(
                       scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary,
                       hit->committed_ray_t, is_d, eta);
-                  $if(!is_d) {
+                  $if(!is_d | veach_has_flag(zh, kFlagBssrdfEntryBsdfBranch)) {
                     proj_ok = false;
                   }
                   $else {

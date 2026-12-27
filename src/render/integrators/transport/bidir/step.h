@@ -3,6 +3,7 @@
 
 #include "connection_surface.h"
 #include "pdf.h"
+#include "subsurface.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -29,7 +30,7 @@ struct SubpathEdge {
   template<typename Vertices>
   void complete(Vertices &&vertices, const ConnectionSurface &surface, const Float &distance) const noexcept {
     const auto first = from_camera() ? 3u : 2u;
-    $if((index >= first) & !has_flag(previous, kFlagDelta)) {
+    $if((index >= first) & !has_flag(previous, kFlagDelta | kFlagSubsurfaceExit)) {
       auto prior = vertices[index - 2u];
       prior.pdf_rev = surface.reverse_pdf(transport, previous, prior, direction, previous.wo, distance);
       vertices.write(index - 2u, prior);
@@ -185,6 +186,15 @@ inline void adjust_infinite_light_first_hit(
   }
 }
 
+struct BidirPcgSubsurfaceDraw {
+  samplers::pcg::Stream &rng;
+  [[nodiscard]] Float2 entry_or_disk() noexcept { return rng.next_float2(); }
+  [[nodiscard]] Float resample() noexcept { return rng.next_float(); }
+  [[nodiscard]] Float2 exit_bsdf() noexcept { return rng.next_float2(); }
+  [[nodiscard]] UInt lcg_seed() noexcept { return rng.next_uint(); }
+  [[nodiscard]] Float walk_step(UInt, UInt) noexcept { return rng.next_float(); }
+};
+
 // All entries are local DSL values. The caller chooses whether the next ray
 // is traced inline, placed in a queue or resumed from a coroutine frame.
 struct SurfaceStep {
@@ -198,8 +208,11 @@ struct SurfaceStep {
   Bool is_transparent = false;
   Bool is_delta = false;
   Bool valid = false;
+  Bool vertex_valid = true;
+  UInt next_skip_inst = kInvalidId;
+  UInt next_skip_prim = kInvalidId;
 
-  template<typename Hit, typename Sample>
+  template<typename Hit, typename Sample, typename SubsurfaceDraw = BidirPcgSubsurfaceDraw>
   void record(const SubpathEdge &edge,
               const std::shared_ptr<SceneData> &scene,
               const BidirSurfaceContext &surface,
@@ -208,7 +221,8 @@ struct SurfaceStep {
               const Float &distance, const UInt &max_vertices,
               Sample &&sample,
               const BidirLightReceiverContext *fwd_rcvr = nullptr,
-              const BidirSurfaceEvalInput &eval_in = {}) noexcept {
+              const BidirSurfaceEvalInput &eval_in = {},
+              SubsurfaceDraw *subsurface_draw = nullptr) noexcept {
     const Float3 incoming = -edge.direction;
     vertex.p = edge.origin + edge.direction * distance;
     vertex.wo = incoming;
@@ -219,10 +233,16 @@ struct SurfaceStep {
     vertex.bary = hit.bary;
     vertex.light_dist_idx = kInvalidId;
     vertex.spec_eta = 1.0f;
+    vertex.sss_weight = make_float3(1.0f);
+    vertex.diffusion_table = 0u;
+    next_skip_inst = hit.inst;
+    next_skip_prim = hit.prim;
+    vertex_valid = true;
 
     const SurfaceHistory history{edge.previous.scattered_history};
     vertex.incident_history = history.bits;
     vertex.incident_distance = distance;
+    BidirSubsurfaceRequest sss_req{};
     visit_surface_hit(
         scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance, history,
         [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
@@ -275,14 +295,14 @@ struct SurfaceStep {
             $if(!connectable & (is_black(emission) | !em_vis)) { flags |= kFlagDelta; };
           } else {
             $if(!connectable) { flags |= kFlagDelta; };
+            if (bidir_scene_has_subsurface(*scene)) {
+              $if(bidir_pool_has_bssrdf(*scene, pool)) {
+                vertex.sss_weight.y = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
+              };
+            }
           }
-          vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
-          vertex.pdf_fwd = edge.forward_density(vertex);
 
-          // Sample only if another vertex fits. A rejected endpoint must
-          // not consume a primary-sample dimension in the MLT streams.
-          $if(edge.index + 1u < max_vertices) {
-            const auto bs = bidir_bsdf_sample(surface, sd, pool, sample(), edge.transport);
+          const auto record_sampled_bsdf = [&](const Var<BidirBsdfSample> &bs) noexcept {
             $if(bs.valid & (bs.pdf_w > 0.0f)) {
               const Float3 weight = edge.beta * bs.weight;
               $if(is_finite3(weight) & !is_black(weight)) {
@@ -307,9 +327,126 @@ struct SurfaceStep {
               };
             };
           };
+
+          if (edge.from_camera() && bidir_scene_has_subsurface(*scene) &&
+              subsurface_draw != nullptr) {
+            $if(bidir_pool_has_bssrdf(*scene, pool)) {
+              const Float3 u3 = sample();
+              const Float p_B = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
+              const auto pick = bsdf::pick_closure(sd, u3, edge.transport.domain);
+              sss_req = bidir_extract_picked_subsurface(
+                  *scene, sd, pool, pick, vertex.p, dg.ng, dg.ns, incoming,
+                  hit.inst, hit.prim, backfacing, history.bits,
+                  eval_in.rng_hash, eval_in.sample_index);
+              $if(!sss_req.active) {
+                $if(p_B <= 1.0e-6f) {
+                  vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
+                  vertex.pdf_fwd = 0.0f;
+                  vertex_valid = false;
+                }
+                $else {
+                  const Float inv_pB = 1.0f / p_B;
+                  flags |= kFlagBssrdfEntryBsdfBranch;
+                  vertex.beta = edge.beta * inv_pB;
+                  vertex.sss_weight = make_float3(inv_pB, p_B, 1.0f);
+                  vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
+                  vertex.pdf_fwd = edge.forward_density(vertex) * p_B;
+                  $if(edge.index + 1u < max_vertices) {
+                    const auto bs = bidir_bsdf_sample_picked(
+                        surface, sd, pool, pick, edge.transport);
+                    record_sampled_bsdf(bs);
+                    $if(valid & !is_delta) {
+                      pdf *= inv_pB;
+                    };
+                  };
+                };
+              };
+            }
+            $else {
+              vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
+              vertex.pdf_fwd = edge.forward_density(vertex);
+              $if(edge.index + 1u < max_vertices) {
+                record_sampled_bsdf(
+                    bidir_bsdf_sample(surface, sd, pool, sample(), edge.transport));
+              };
+            };
+          } else {
+            vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
+            vertex.pdf_fwd = edge.forward_density(vertex);
+
+            // Sample only if another vertex fits. A rejected endpoint must
+            // not consume a primary-sample dimension in the MLT streams.
+            $if(edge.index + 1u < max_vertices) {
+              record_sampled_bsdf(
+                  bidir_bsdf_sample(surface, sd, pool, sample(), edge.transport));
+            };
+          }
           };
         },
         eval_in);
+
+    if (edge.from_camera() && bidir_scene_has_subsurface(*scene) &&
+        subsurface_draw != nullptr) {
+      $if(sss_req.active) {
+        const Float2 u_entry = subsurface_draw->entry_or_disk();
+        const Float u_res = subsurface_draw->resample();
+        const Float2 u_exit = subsurface_draw->exit_bsdf();
+        const UInt lcg = subsurface_draw->lcg_seed();
+        const auto exit = bidir_run_subsurface_transport(
+            scene, surface, params, sss_req, u_entry, u_res, lcg,
+            [&](UInt st, UInt sl) noexcept { return subsurface_draw->walk_step(st, sl); });
+        const Float3 sss_factor = sanitize_radiance(sss_req.entry_weight * exit.walk_throughput);
+        const Float3 exit_beta = sanitize_radiance(edge.beta * sss_factor);
+        $if(!exit.valid | is_black(exit_beta)) {
+          vertex_valid = false;
+          valid = false;
+        }
+        $else {
+          const SurfaceHistory exit_hist = history.subsurface_exit();
+          vertex.p = exit.p;
+          vertex.ng = exit.ng;
+          vertex.ns = exit.normal;
+          vertex.wo = exit.walk_dir;
+          vertex.beta = exit_beta;
+          vertex.emission = exit.ns;
+          vertex.bary = exit.bary;
+          vertex.pdf_fwd = 1.0f;
+          vertex.pdf_rev = 0.0f;
+          vertex.spec_eta = 1.0f;
+          vertex.inst_id = exit.inst;
+          vertex.prim_id = exit.prim;
+          vertex.light_dist_idx = kInvalidId;
+          const UInt exit_flags =
+              kFlagSubsurfaceExit |
+              select(0u, kFlagSmooth, exit.smooth) |
+              select(0u, kFlagBumpMapCorrection, exit.bump_map_correction);
+          vertex.packed_type_flags = pack_type_flags(kVertSurface, exit_flags);
+          vertex.incident_history = exit_hist.bits;
+          vertex.scattered_history = exit_hist.bits;
+          vertex.sss_weight = sss_factor;
+          vertex.diffusion_table = exit.diffusion_table;
+          next_skip_inst = exit.inst;
+          next_skip_prim = exit.prim;
+          vertex_valid = true;
+          $if(edge.index + 1u < max_vertices) {
+            const auto bs_exit = bidir_sample_subsurface_exit(
+                surface, exit, u_exit, edge.transport);
+            const Float3 cb = sanitize_radiance(exit_beta * bs_exit.weight);
+            $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !is_black(cb)) {
+              direction = bs_exit.wo;
+              origin = offset_ray_origin_dir(exit.p, exit.ng, direction);
+              beta = cb;
+              pdf = bs_exit.pdf_w;
+              roughness_sq = 1.0f;
+              is_transparent = false;
+              is_delta = false;
+              vertex.scattered_history = exit_hist.scatter(bs_exit.label, UInt{0u}).bits;
+              valid = true;
+            };
+          };
+        };
+      };
+    }
   }
 };
 

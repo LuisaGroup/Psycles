@@ -1,6 +1,8 @@
 #include "partition.h"
 
 #include "bsdf.h"
+#include "lobes/scattering.h"
+#include "lobes/scattering_ops.h"
 #include "../lighting/links.h"
 #include <psycles/render/integrators/transport/surface/interaction.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -119,7 +121,11 @@ void classify(
     const auto c = pool.common(i);
     $if(cc::is_bsdf(c.type) & (c.sample_weight > 0.0f)) {
       has_any_bsdf = true;
-      $if(closure_is_rough(pool, i, roughness_threshold)) {
+      $if(c.type == cc::type_scattering_subsurface) {
+        has_any_bssrdf = true;
+        has_smooth = true;
+      }
+      $elif(closure_is_rough(pool, i, roughness_threshold)) {
         has_rough = true;
       }
       $else {
@@ -170,6 +176,30 @@ void classify(
       const auto s = bsdf::bsdf_sample(
           ctx.kg, sd, pick.index, pick.random, mask, physical_radiance);
       $if(s.pdf > 0.0f) {
+        const Bool beam_exit =
+            (c_pick.type == cc::type_scattering_subsurface) &
+            ((s.label & cc::label_transmit) != 0u);
+        $if(beam_exit) {
+          const Float entry_scale = s.value.x / max(s.pdf, 1.0e-30f);
+          const Float3 bssrdf_w =
+              bsdf::bssrdf_sample_weight(sd, pick.index) * entry_scale;
+          $if(bidir::is_finite3(bssrdf_w) & !bidir::is_black(bssrdf_w)) {
+            const auto sc_params = pool.scattering(pick.index);
+            out.is_bssrdf = true;
+            out.weight = max(bssrdf_w, make_float3(0.0f));
+            out.bssrdf_albedo = sc_params.primary;
+            out.bssrdf_radius = sc_params.secondary;
+            out.bssrdf_normal = bidir::safe_normalize(c_pick.N, sd.N);
+            out.bssrdf_ior = max(sc_params.ior, 1.0e-4f);
+            out.bssrdf_roughness = 0.0f;
+            out.bssrdf_anisotropy = 0.0f;
+            out.bssrdf_method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::beam_diffusion);
+            out.bssrdf_table = sc_params.optical_table;
+            out.label = cc::label_diffuse | cc::label_reflect;
+            out.valid = true;
+          };
+        }
+        $else {
         const Bool is_delta =
             (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
         const Bool is_rough =
@@ -230,6 +260,7 @@ void classify(
             out.valid = true;
           };
         };
+        };
       };
     }
     $elif(cc::is_bssrdf(c_pick.type) & (c_pick.sample_weight > 0.0f)) {
@@ -239,6 +270,9 @@ void classify(
         const auto bssrdf = pool.bssrdf(pick.index);
         UInt method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk);
         $switch(c_pick.type) {
+          $case(cc::type_bssrdf_burley) {
+            method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::burley);
+          };
           $case(cc::type_bssrdf_random_walk_legacy) {
             method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk_legacy);
           };
@@ -251,11 +285,12 @@ void classify(
         out.weight = max(bssrdf_w, make_float3(0.0f));
         out.bssrdf_albedo = bssrdf.param.albedo;
         out.bssrdf_radius = bssrdf.param.radius;
-        out.bssrdf_normal = c_pick.N;
+        out.bssrdf_normal = bidir::safe_normalize(c_pick.N, sd.N);
         out.bssrdf_ior = max(bssrdf.param.ior, 1.0e-4f);
         out.bssrdf_roughness = bssrdf.param.alpha;
         out.bssrdf_anisotropy = bssrdf.param.anisotropy;
         out.bssrdf_method = method;
+        out.bssrdf_table = 0u;
         out.label = cc::label_diffuse | cc::label_reflect;
         out.valid = true;
       };

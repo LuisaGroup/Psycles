@@ -25,6 +25,7 @@ struct SurfaceHistory {
   [[nodiscard]] Bool is_primary_camera_ray() const noexcept;
   [[nodiscard]] UInt traversal_visibility() const noexcept;
   [[nodiscard]] SurfaceHistory scatter(const UInt &label, const UInt &shader_flags) const noexcept;
+  [[nodiscard]] SurfaceHistory subsurface_exit() const noexcept;
 };
 
 } // namespace psycles::render::detail::bidir

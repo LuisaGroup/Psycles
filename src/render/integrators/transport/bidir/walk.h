@@ -159,14 +159,19 @@ struct SubpathRecorder {
           eval_in.full_pixel_idx = full_pixel_idx;
           eval_in.record_lod_telemetry = record_lod_telemetry;
           SurfaceStep step;
+          BidirPcgSubsurfaceDraw sss_draw{rng};
           step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
-                      [&] { return rng.next_float3(); }, &fwd_rcvr, eval_in);
+                      [&] { return rng.next_float3(); }, &fwd_rcvr, eval_in, &sss_draw);
           if (out_transparency != nullptr) {
             $if(step.transparency_add > 0.0f) {
               *out_transparency += step.transparency_add;
             };
           }
 
+          $if(!step.vertex_valid) {
+            active = false;
+          }
+          $else {
           cam_verts.write(cur_idx, step.vertex);
           cam_cnt = cur_idx + 1u;
 
@@ -191,7 +196,7 @@ struct SubpathRecorder {
                 mis_origin_p = step.vertex.p;
                 mis_origin_ns = step.vertex.ns;
                 mis_origin_has_trans = has_flag(step.vertex, kFlagHasTransmission);
-                mis_origin_obj = bidir_instance_source_object(scene, hit.inst);
+                mis_origin_obj = bidir_instance_source_object(scene, step.next_skip_inst);
               };
               advance_bidir_ray_cone(
                   ray_dP, ray_dD, hit_t, step.roughness_sq,
@@ -200,12 +205,13 @@ struct SubpathRecorder {
               ray_d = step.direction;
               beta = step.beta;
               pdf_fwd = step.pdf;
-              skip_inst = hit.inst;
-              skip_prim = hit.prim;
+              skip_inst = step.next_skip_inst;
+              skip_prim = step.next_skip_prim;
               history.bits = step.vertex.scattered_history;
               cur_idx += 1u;
               active = cur_idx < max_verts;
             };
+          };
           };
         };
         }; // $if(!terminated_primary)

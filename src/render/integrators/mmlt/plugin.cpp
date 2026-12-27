@@ -280,8 +280,8 @@ public:
     }
     depth_cdf[last_nonzero_d] = 1.0;
 
-    std::vector<luisa::uint> init_seeds(num_chains, 0u);
-    std::vector<luisa::uint> init_depths(num_chains, last_nonzero_d);
+    _init_seeds.resize(num_chains);
+    _init_depths.assign(num_chains, last_nonzero_d);
     for (std::uint32_t c = 0u; c < num_chains; ++c) {
       const double u_d =
           (static_cast<double>(c) + static_cast<double>(samplers::pcg::sample(batch_seed ^ 0x13198a2eu, c))) /
@@ -294,14 +294,14 @@ public:
         }
       }
       const std::uint32_t pick = alias_by_depth[depth].sample_host(samplers::pcg::sample(batch_seed ^ 0x03707344u, c));
-      init_depths[c] = depth;
-      init_seeds[c] = mlt_boot_seed(batch_seed, seed_idx_by_depth[depth][pick]);
+      _init_depths[c] = depth;
+      _init_seeds[c] = mlt_boot_seed(batch_seed, seed_idx_by_depth[depth][pick]);
     }
 
     // 2. Initialize chains via replay
     _clear_values(stream, _buffers.prop_L, num_chains * 3u);
-    stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(init_seeds.data())
-           << paths.chain_depths.view(0u, num_chains).copy_from(init_depths.data());
+    stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(_init_seeds.data())
+           << paths.chain_depths.view(0u, num_chains).copy_from(_init_depths.data());
     walk_pair(num_chains, 1u, 0u, 0u);
     traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
       _connect_chain_k->dispatch(
@@ -680,6 +680,8 @@ private:
       Buffer<float>, Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>, Buffer<float>,
       BidirCameraParams, std::uint32_t, float>> _mh_step_k;
   std::uint32_t _prepared_depth{};
+  std::vector<luisa::uint> _init_seeds;
+  std::vector<luisa::uint> _init_depths;
 };
 
 } // namespace

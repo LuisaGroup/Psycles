@@ -47,6 +47,7 @@ struct VeachFullSplitCache {
   Bool t1_cw_ok{};
   Float3 f_y_cos_t1{};
   Float t1_scale{};
+  UInt max_s_add{};
 };
 
 // Exact full-path strategy evaluation C_full(s_add) using precomputed per-vertex tables (no SVM here).
@@ -63,7 +64,7 @@ struct VeachFullSplitCache {
   out_pdf_pos = false;
   Float3 result = make_float3(0.0f);
   const Int ilen = cast<int>(len);
-  $if((len >= 2u) & veach_bidir_split_allowed_full(len, s_add)) {
+  $if((len >= 2u) & veach_bidir_split_allowed_full(len, s_add) & (s_add <= cache.max_s_add)) {
     const UInt t_add = len - s_add;
     const auto v0 = verts.read(base + 0u);
     const auto v0_meta = bidir_light_vertex_meta(
@@ -253,9 +254,12 @@ struct VeachFullSplitCache {
 
     // Precompute split-independent endpoint terms and per-vertex BSDF factors once.
     VeachFullSplitCache cache{};
+    cache.max_s_add = len - 1u;
     cache.v0_emissive = veach_has_flag(verts.read(base + 0u), kFlagEmissive);
     const auto vcam = verts.read(base + len - 1u);
-    cache.cam_ok = veach_camera_edge_valid(cam, vcam, verts.read(base + len - 2u));
+    const auto vcam_prev = verts.read(base + len - 2u);
+    cache.cam_ok = veach_has_flag(vcam_prev, kFlagSubsurfaceExit) |
+                   veach_camera_edge_valid(cam, vcam, vcam_prev);
 
     const auto v0_meta = [&] {
       const auto v0 = verts.read(base + 0u);
@@ -304,7 +308,8 @@ struct VeachFullSplitCache {
     $if(len >= 3u) {
       const auto qs = verts.read(base + len - 2u);
       const auto cw = bidir_camera_eval_wi_at_pupil(cam, qs.p, vcam.p);
-      $if(cw.valid & (cw.dist > 1.0e-5f) & bidir_instance_camera_visible(scene, qs.inst_id)) {
+      $if(!veach_has_flag(qs, kFlagSubsurfaceExit) &
+          cw.valid & (cw.dist > 1.0e-5f) & bidir_instance_camera_visible(scene, qs.inst_id)) {
         $if(!bidir_analytic_light_occludes_camera(
                 scene, light_meta, cw.cam_pos, cw.wi_from_cam,
                 max(cw.dist - kRayEps, 0.0f))) {
@@ -349,6 +354,43 @@ struct VeachFullSplitCache {
       cache.step_C_w[u] = make_float3(1.0f);
       cache.step_C_ok[u] = 1u;
       cache.f_cam_cos[u] = make_float3(0.0f);
+      cache.step_L_w[u] = make_float3(1.0f);
+      cache.step_L_ok[u] = 1u;
+      cache.f_light_cos[u] = make_float3(0.0f);
+
+      Bool is_sss_exit_u = false;
+      if (bidir_scene_has_subsurface(*scene)) {
+        is_sss_exit_u = veach_has_flag(vi, kFlagSubsurfaceExit);
+      }
+      $if(is_sss_exit_u) {
+        cache.max_s_add = min(cache.max_s_add, u);
+        cache.step_L_ok[u] = 0u;
+        Bool exit_ok = true;
+        if (scene->has_receiver_links) {
+          $if((u == 1u) & excludes_light_path(
+                             *scene, v0_meta.light_obj,
+                             bidir_instance_source_object(scene, vi.inst_id), false)) {
+            cache.step_C_ok[u] = 0u;
+            exit_ok = false;
+          };
+        }
+        $if(exit_ok) {
+          const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, u == 1u);
+          const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, u == 1u);
+          const auto ev = bidir_eval_subsurface_exit(
+              surf_ctx, vi.p, vi.ng, vi.sss_exit_ns, vi.ns,
+              veach_has_flag(vi, kFlagBumpMapCorrection), vi.diffusion_table,
+              vi.sss_walk_dir, w_light, physical_radiance, l_flags, l_obj);
+          cache.f_cam_cos[u] = sanitize_radiance(vi.sss_weight * ev.f_cos);
+          $if((ev.pdf_w <= 1.0e-12f) | is_black(cache.f_cam_cos[u])) {
+            cache.step_C_ok[u] = 0u;
+          }
+          $else {
+            cache.step_C_w[u] = cache.f_cam_cos[u] / ev.pdf_w;
+          };
+        };
+      }
+      $else {
       const Bool is_cam_vertex = (u == len - 2u);
       const Bool cam_vis_ok = !is_cam_vertex | bidir_instance_camera_visible(scene, vi.inst_id);
       $if(!cam_vis_ok) {
@@ -404,16 +446,19 @@ struct VeachFullSplitCache {
                 const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, u == 1u);
                 const auto ev = bidir_bsdf_eval(
                     surf_ctx, sd, pool, w_light, physical_radiance, l_flags, l_obj);
-                cache.f_cam_cos[u] = ev.f_cos;
+                if (bidir_scene_has_subsurface(*scene)) {
+                  const Float p_B = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
+                  cache.f_cam_cos[u] = select(
+                      make_float3(0.0f), ev.f_cos / max(p_B, 1.0e-6f), p_B > 1.0e-6f);
+                } else {
+                  cache.f_cam_cos[u] = ev.f_cos;
+                }
                 $if((ev.pdf_w <= 1.0e-12f) | is_black(ev.f_cos)) { cache.step_C_ok[u] = 0u; }
                 $else { cache.step_C_w[u] = ev.f_cos / ev.pdf_w; };
               };
             });
       };
 
-      cache.step_L_w[u] = make_float3(1.0f);
-      cache.step_L_ok[u] = 1u;
-      cache.f_light_cos[u] = make_float3(0.0f);
       if (scene->has_receiver_links) {
         $if((u == 1u) & excludes_light_path(
                            *scene, v0_meta.light_obj,
@@ -457,6 +502,7 @@ struct VeachFullSplitCache {
               $else { cache.step_L_w[u] = ev.f_cos / ev.pdf_w; };
             };
           });
+      };
       u += 1u;
     };
 

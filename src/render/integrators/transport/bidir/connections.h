@@ -72,47 +72,49 @@ struct ConnectionRecorder {
 
   template<typename Emit>
   void emission(const Var<BidirVertexGpu> &pt, const UInt &t, Emit emit) const noexcept {
-    const Float3 L_raw = sanitize_radiance(pt.emission * pt.beta);
-    $if(!is_black(L_raw)) {
-      Float mis_w = 1.0f;
-      if (apply_mis) {
-        const auto pt_meta = bidir_light_vertex_meta(scene, pt);
-        Bool valid_mis = false;
-        Var<BidirVertexGpu> pt_mis{};
-        Int j = cast<int>(t) - 2;
-        $while(j > 0) {
-          const auto cand = cam_verts[cast<luisa::uint>(j)];
-          $if(!has_flag(cand, kFlagTransparentPass)) {
-            pt_mis = cand;
-            valid_mis = true;
-            $break;
+    $if(has_flag(pt, kFlagEmissive)) {
+      const Float3 L_raw = sanitize_radiance(pt.emission * pt.beta);
+      $if(!is_black(L_raw)) {
+        Float mis_w = 1.0f;
+        if (apply_mis) {
+          const auto pt_meta = bidir_light_vertex_meta(scene, pt);
+          Bool valid_mis = false;
+          Var<BidirVertexGpu> pt_mis{};
+          Int j = cast<int>(t) - 2;
+          $while(j > 0) {
+            const auto cand = cam_verts[cast<luisa::uint>(j)];
+            $if(!has_flag(cand, kFlagTransparentPass)) {
+              pt_mis = cand;
+              valid_mis = true;
+              $break;
+            };
+            j -= 1;
           };
-          j -= 1;
-        };
-        const auto rcvr = make_shading_receiver_context(
-            pt_mis.p, pt_mis.ns, has_flag(pt_mis, kFlagHasTransmission),
-            bidir_instance_source_object(scene, pt_mis.inst_id),
-            UInt{0xffu}, valid_mis, Bool{false},
-            SurfaceHistory{pt.incident_history}.bounce());
-        const auto pt_minus = cam_verts[t - 2u];
-        const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_mis, &rcvr);
-        const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus, &rcvr);
-        const UInt cam_bounces = SurfaceHistory{pt.incident_history}.bounce();
-        $if((cam_bounces >= 1u) &
-            lighting::select_reached_max_bounces(cam_bounces - 1u, pt_meta.max_bounces)) {
-          $if(!unguided_camera_emission(light_meta, 0u, pt) & !has_flag(pt, kFlagDelta)) {
-            mis_w = select(1.0f, pt.pdf_fwd / max(pt.pdf_fwd + pt_rev, 1.0e-20f), pt_rev > 0.0f);
+          const auto rcvr = make_shading_receiver_context(
+              pt_mis.p, pt_mis.ns, has_flag(pt_mis, kFlagHasTransmission),
+              bidir_instance_source_object(scene, pt_mis.inst_id),
+              UInt{0xffu}, valid_mis, Bool{false},
+              SurfaceHistory{pt.incident_history}.bounce());
+          const auto pt_minus = cam_verts[t - 2u];
+          const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_mis, &rcvr);
+          const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus, &rcvr);
+          const UInt cam_bounces = SurfaceHistory{pt.incident_history}.bounce();
+          $if((cam_bounces >= 1u) &
+              lighting::select_reached_max_bounces(cam_bounces - 1u, pt_meta.max_bounces)) {
+            $if(!unguided_camera_emission(light_meta, 0u, pt) & !has_flag(pt, kFlagDelta)) {
+              mis_w = select(1.0f, pt.pdf_fwd / max(pt.pdf_fwd + pt_rev, 1.0e-20f), pt_rev > 0.0f);
+            };
+          }
+          $else {
+            Var<BidirVertexGpu> dummy_end{};
+            mis_w = connection_weight(
+                light_meta, light_verts, cam_verts, dummy_end, 0u, t,
+                pt_rev, pt_minus_rev, 0.0f, 0.0f,
+                has_flag(pt, kFlagDelta), Bool{false});
           };
         }
-        $else {
-          Var<BidirVertexGpu> dummy_end{};
-          mis_w = connection_weight(
-              light_meta, light_verts, cam_verts, dummy_end, 0u, t,
-              pt_rev, pt_minus_rev, 0.0f, 0.0f,
-              has_flag(pt, kFlagDelta), Bool{false});
-        };
-      }
-      emit(Contribution::emission(L_raw * mis_w, SurfaceHistory{pt.incident_history}));
+        emit(Contribution::emission(L_raw * mis_w, SurfaceHistory{pt.incident_history}));
+      };
     };
   }
 
@@ -152,7 +154,8 @@ struct ConnectionRecorder {
                   if (apply_mis) {
                     Var<BidirVertexGpu> sampled_end{};
                     set_camera_endpoint(sampled_end, cam, cw.cam_pos);
-                    const Float qs_rev = camera_pdf_area(cam, sampled_end, qs);
+                    const Float qs_rev =
+                        camera_pdf_area(cam, sampled_end, qs) * at_qs.camera_branch_prob;
                     mis_w = connection_weight(
                         light_meta, light_verts, cam_verts, sampled_end, s, 1u,
                         0.0f, 0.0f, qs_rev, at_qs.previous_pdf,
@@ -180,7 +183,8 @@ struct ConnectionRecorder {
                   if (apply_mis) {
                     Var<BidirVertexGpu> sampled_end{};
                     set_camera_endpoint(sampled_end, cam, cw.cam_pos);
-                    const Float qs_rev = camera_pdf_area(cam, sampled_end, qs);
+                    const Float qs_rev =
+                        camera_pdf_area(cam, sampled_end, qs) * at_qs.camera_branch_prob;
                     mis_w = connection_weight(
                         light_meta, light_verts, cam_verts, sampled_end, s, 1u,
                         0.0f, 0.0f, qs_rev, at_qs.previous_pdf,
@@ -202,10 +206,13 @@ struct ConnectionRecorder {
     const Float u_light = rng.next_float();
     const Float2 u_2d = rng.next_float2();
     const UInt cam_bounce = SurfaceHistory{pt.incident_history}.bounce();
+    const UInt rcvr_vis = select(
+        UInt{0xffu}, SurfaceHistory{pt.incident_history}.traversal_visibility(),
+        has_flag(pt, kFlagSubsurfaceExit));
     const auto rcvr = make_shading_receiver_context(
         pt.p, pt.ns, has_flag(pt, kFlagHasTransmission),
         bidir_instance_source_object(scene, pt.inst_id),
-        UInt{0xffu}, Bool{true}, Bool{true}, cam_bounce);
+        rcvr_vis, Bool{true}, Bool{true}, cam_bounce);
     const auto li = bidir_light_sample_li(scene, light_meta, params, pt.p, u_light, u_2d, nullptr, &rcvr);
     $if(li.valid & (li.pdf_solid > 0.0f)) {
       Var<BidirVertexGpu> sampled_end{};
@@ -268,9 +275,10 @@ struct ConnectionRecorder {
                 Float mis_w = 1.0f;
                 if (apply_mis) {
                   Var<BidirVertexGpu> dummy_end{};
+                  const Float qs_rev = at_pt.target_pdf * at_qs.camera_branch_prob;
                   mis_w = connection_weight(
                       light_meta, light_verts, cam_verts, dummy_end, s, t,
-                      at_qs.target_pdf, at_pt.previous_pdf, at_pt.target_pdf, at_qs.previous_pdf,
+                      at_qs.target_pdf, at_pt.previous_pdf, qs_rev, at_qs.previous_pdf,
                       Bool{false}, Bool{false});
                 }
                 return L_raw * mis_w;
