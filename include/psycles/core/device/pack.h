@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/core/device/pack.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/core/math.h>
 #include <luisa/core/basic_types.h>
 

@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/samplers/tabulated_sobol.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <psycles/render/samplers/address.h>

@@ -4,10 +4,6 @@
 
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/shaders/context/shader.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/scene/abi.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/compiler/svm/node_types.h>

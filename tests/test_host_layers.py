@@ -411,7 +411,7 @@ class ModuleBoundaries(unittest.TestCase):
         for path, text in self.files.items():
             rel = relative(path)
             if rel.startswith("core/") and not rel.startswith("core/device/"):
-                self.assertNotRegex(text, r"\b(?:PSYCLES_WITH_LUISA|luisa::)|#\s*include\s*[<\"]luisa/", rel)
+                self.assertNotRegex(text, r"\bluisa\s*::|#\s*include\s*[<\"]luisa/", rel)
             if rel.startswith("core/device/"):
                 self.assertNotIn("_device.", path.name, rel)
         device_src = SOURCE / "core/device"

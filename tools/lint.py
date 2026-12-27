@@ -26,7 +26,7 @@ TRIVIA = re.compile(
     r"|(?<=\w)'(?=\w)")
 NAME = re.compile(r"\b(?:(?:\w+_)?(?:cycles|luisa|CYCLES)_\w+|(?:Cycles|Luisa)[A-Z]\w*)\b")
 INCLUDE = re.compile(r'(?m)^[ \t]*#[ \t]*include[ \t]*[<"]([^">\n]+)[">]')
-CORE_DEVICE = re.compile(r"\b(?:PSYCLES_WITH_LUISA\b|luisa\s*::|LUISA_(?:STRUCT|ASSERT|WARNING|ERROR)\b)")
+CORE_DEVICE = re.compile(r"\b(?:luisa\s*::|LUISA_(?:STRUCT|ASSERT|WARNING|ERROR)\b)")
 LEGACY_NAMESPACE = re.compile(
     r"\b(?:namespace\s+|psycles\s*::\s*)(?:frontend_\w+|cycles_\w+|luisa_backend)\b")
 FROZEN_ENV = re.compile(

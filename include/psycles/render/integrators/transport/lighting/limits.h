@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/lighting/limits.h> through the Psycles::luisa target."
-#endif
-
 #include <limits>
 
 #include <luisa/dsl/sugar.h>

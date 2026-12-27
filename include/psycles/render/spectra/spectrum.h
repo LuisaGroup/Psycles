@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/spectra/spectrum.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/core/plugin_registry.h>
 #include <psycles/render/spectra/value.h>
 #include <psycles/scene/render.h>

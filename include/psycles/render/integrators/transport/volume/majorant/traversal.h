@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/volume/majorant/traversal.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/core/device/types.h>
 #include <psycles/render/integrators/transport/volume/majorant/hierarchy.h>
 

@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/sensors/filter_sampling.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <psycles/render/sensors/pixel_filter.h>

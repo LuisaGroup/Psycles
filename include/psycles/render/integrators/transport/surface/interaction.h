@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/surface/interaction.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 #include <optional>
 

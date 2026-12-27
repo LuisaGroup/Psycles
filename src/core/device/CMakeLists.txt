@@ -6,7 +6,6 @@ add_library(psycles_device_core_objects OBJECT
     transform.cpp
     vector_math.cpp)
 target_link_libraries(psycles_device_core_objects PRIVATE psycles_host_headers luisa-compute-dsl)
-target_compile_definitions(psycles_device_core_objects PRIVATE PSYCLES_WITH_LUISA=1)
 set_target_properties(psycles_device_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 psycles_render_warnings(psycles_device_core_objects)
 if(MSVC)

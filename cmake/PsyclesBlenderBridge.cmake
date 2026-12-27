@@ -1,9 +1,4 @@
-set(_psycles_import_default OFF)
-if(PSYCLES_ENABLE_LUISA OR _psycles_json_target)
-    set(_psycles_import_default ON)
-endif()
-option(PSYCLES_ENABLE_BLENDER_IMPORT "Build Blender scene JSON import and its CLI"
-    ${_psycles_import_default})
+option(PSYCLES_ENABLE_BLENDER_IMPORT "Build Blender scene JSON import and its CLI" ON)
 
 # The normalized Cycles adapter and Blender JSON reader are independent clients.
 add_library(psycles_bridge_cycles STATIC
@@ -46,6 +41,6 @@ if(PSYCLES_ENABLE_BLENDER_IMPORT)
         target_compile_options(psycles_bridge_blender_import PRIVATE
             -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
     endif()
-elseif(PSYCLES_BUILD_BLENDER_PLUGIN AND PSYCLES_ENABLE_LUISA)
+elseif(PSYCLES_BUILD_BLENDER_PLUGIN)
     message(FATAL_ERROR "PSYCLES_BUILD_BLENDER_PLUGIN requires PSYCLES_ENABLE_BLENDER_IMPORT.")
 endif()

@@ -16,7 +16,6 @@ option(PSYCLES_ENABLE_USD
     "Build Psycles USD and Hydra bridges (Psycles::bridge_usd_import)" ON)
 option(PSYCLES_ENABLE_OPENIMAGEIO
     "Use OpenImageIO for Cycles-compatible multilayer OpenEXR output" ON)
-option(PSYCLES_ENABLE_LUISA "Build the LuisaCompute DSL interface when available" ON)
 option(PSYCLES_COST_MODEL_ENABLE
     "Enable LuisaCompute shader cost model JSON output to cost_model/" OFF)
 option(PSYCLES_ENABLE_LUISA_FALLBACK
@@ -110,519 +109,507 @@ elseif(TARGET Ptex::Ptex_static)
 endif()
 
 include(cmake/PsyclesJson.cmake)
-if(NOT PSYCLES_ENABLE_LUISA)
-    psycles_select_yyjson()
-endif()
 include(cmake/PsyclesBridges.cmake)
 
 set(_psycles_backends)
 set(_psycles_backend_targets)
-if(PSYCLES_ENABLE_LUISA)
-    # Psycles uses the platform C++20 library throughout its host-side graph
-    # compiler. Keep the Luisa public ABI on the same STL implementation and
-    # avoid exposing bundled EASTL types through Luisa headers.
-    set(LUISA_COMPUTE_USE_SYSTEM_STL ON CACHE BOOL
-        "Use system STL for Psycles' LuisaCompute dependency" FORCE)
-    set(_psycles_luisa_source_dir "")
-    if(NOT "${PSYCLES_LUISA_DIR}" STREQUAL "")
-        get_filename_component(_psycles_luisa_source_dir
-            "${PSYCLES_LUISA_DIR}" ABSOLUTE)
-        if(NOT EXISTS "${_psycles_luisa_source_dir}/CMakeLists.txt")
-            message(FATAL_ERROR
-                "PSYCLES_LUISA_DIR='${PSYCLES_LUISA_DIR}' does not contain "
-                "a LuisaCompute CMakeLists.txt. Point PSYCLES_LUISA_DIR to "
-                "a valid LuisaCompute source tree or leave it empty to "
-                "auto-detect third_party/LuisaCompute or ./LuisaCompute.")
+# Psycles uses the platform C++20 library throughout its host-side graph
+# compiler. Keep the Luisa public ABI on the same STL implementation and
+# avoid exposing bundled EASTL types through Luisa headers.
+set(LUISA_COMPUTE_USE_SYSTEM_STL ON CACHE BOOL
+    "Use system STL for Psycles' LuisaCompute dependency" FORCE)
+set(_psycles_luisa_source_dir "")
+if(NOT "${PSYCLES_LUISA_DIR}" STREQUAL "")
+    get_filename_component(_psycles_luisa_source_dir
+        "${PSYCLES_LUISA_DIR}" ABSOLUTE)
+    if(NOT EXISTS "${_psycles_luisa_source_dir}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "PSYCLES_LUISA_DIR='${PSYCLES_LUISA_DIR}' does not contain "
+            "a LuisaCompute CMakeLists.txt. Point PSYCLES_LUISA_DIR to "
+            "a valid LuisaCompute source tree or leave it empty to "
+            "auto-detect third_party/LuisaCompute or ./LuisaCompute.")
+    endif()
+    message(STATUS
+        "Using LuisaCompute from PSYCLES_LUISA_DIR: "
+        "${_psycles_luisa_source_dir}")
+elseif(EXISTS "${PSYCLES_LUISA_SUBMODULE_DIR}/CMakeLists.txt")
+    set(_psycles_luisa_source_dir "${PSYCLES_LUISA_SUBMODULE_DIR}")
+    message(STATUS
+        "Using bundled LuisaCompute submodule: "
+        "${_psycles_luisa_source_dir}")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LuisaCompute/CMakeLists.txt")
+    get_filename_component(_psycles_luisa_source_dir
+        "${CMAKE_CURRENT_SOURCE_DIR}/LuisaCompute" ABSOLUTE)
+    message(STATUS
+        "Using LuisaCompute from source-root LuisaCompute: "
+        "${_psycles_luisa_source_dir}")
+endif()
+
+if(_psycles_luisa_source_dir)
+    set(LUISA_COMPUTE_ENABLE_DSL ON CACHE BOOL "" FORCE)
+    # LuisaCompute's legacy Rust CPU backend is retired. The supported
+    # no-GPU execution path is the fallback backend, which consumes the
+    # same Luisa DSL AST/JIT program as every other device backend.
+    set(LUISA_COMPUTE_ENABLE_RUST OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_CPU OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_FALLBACK
+        ${PSYCLES_ENABLE_LUISA_FALLBACK} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_SIMD
+        ${PSYCLES_ENABLE_LUISA_SIMD} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_METAL
+        ${PSYCLES_ENABLE_LUISA_METAL} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_METAL4
+        ${PSYCLES_ENABLE_LUISA_METAL4} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_HIP
+        ${PSYCLES_ENABLE_LUISA_HIP} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_CUDA
+        ${PSYCLES_ENABLE_LUISA_CUDA} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_EXPERIMENTAL_CUDA_LLVM_CODEGEN
+        ${PSYCLES_ENABLE_LUISA_CUDA_LLVM_CODEGEN} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_DX
+        ${PSYCLES_ENABLE_LUISA_DX} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_VULKAN
+        ${PSYCLES_ENABLE_LUISA_VULKAN} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_VK_XIR_SPIRV
+        ${PSYCLES_ENABLE_LUISA_VULKAN} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_VK_AST_LLVM_SPIRV
+        OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_VULKAN_ENABLE_DXC_COMPATIBILITY
+        OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_CLANG_CXX OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_GUI OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    add_subdirectory(
+        "${_psycles_luisa_source_dir}"
+        "${CMAKE_CURRENT_BINARY_DIR}/_deps/luisa-compute"
+        EXCLUDE_FROM_ALL)
+elseif(PSYCLES_FETCH_LUISA_NEXT AND NOT TARGET luisa::compute)
+    set(LUISA_COMPUTE_ENABLE_DSL ON CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_RUST OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_CPU OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_FALLBACK
+        ${PSYCLES_ENABLE_LUISA_FALLBACK} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_SIMD
+        ${PSYCLES_ENABLE_LUISA_SIMD} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_METAL
+        ${PSYCLES_ENABLE_LUISA_METAL} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_METAL4
+        ${PSYCLES_ENABLE_LUISA_METAL4} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_HIP
+        ${PSYCLES_ENABLE_LUISA_HIP} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_CUDA
+        ${PSYCLES_ENABLE_LUISA_CUDA} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_EXPERIMENTAL_CUDA_LLVM_CODEGEN
+        ${PSYCLES_ENABLE_LUISA_CUDA_LLVM_CODEGEN} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_DX
+        ${PSYCLES_ENABLE_LUISA_DX} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_VULKAN
+        ${PSYCLES_ENABLE_LUISA_VULKAN} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_VK_XIR_SPIRV
+        ${PSYCLES_ENABLE_LUISA_VULKAN} CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_VK_AST_LLVM_SPIRV
+        OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_VULKAN_ENABLE_DXC_COMPATIBILITY
+        OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_CLANG_CXX OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_ENABLE_GUI OFF CACHE BOOL "" FORCE)
+    set(LUISA_COMPUTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    include(FetchContent)
+    FetchContent_Declare(
+        psycles_luisa_compute
+        GIT_REPOSITORY https://github.com/LuisaGroup/LuisaCompute.git
+        GIT_TAG next
+        GIT_SHALLOW TRUE
+        GIT_PROGRESS TRUE)
+    FetchContent_MakeAvailable(psycles_luisa_compute)
+elseif(NOT TARGET luisa::compute)
+    message(FATAL_ERROR
+        "LuisaCompute was not found. Run "
+        "'git submodule update --init --recursive', set "
+        "-DPSYCLES_LUISA_DIR=/path/to/LuisaCompute (or place a "
+        "LuisaCompute checkout/symlink in third_party/LuisaCompute or "
+        "the source root), enable PSYCLES_FETCH_LUISA_NEXT, or "
+        "the source root), or enable PSYCLES_FETCH_LUISA_NEXT.")
+endif()
+
+if(PSYCLES_ENABLE_LUISA_FALLBACK AND
+   NOT TARGET luisa-compute-backend-fallback)
+    message(FATAL_ERROR
+        "PSYCLES_ENABLE_LUISA_FALLBACK=ON requires a real Luisa fallback "
+        "backend, but LuisaCompute did not create "
+        "luisa-compute-backend-fallback. Install compatible LLVM and "
+        "Embree development packages, set LLVM_DIR and embree_DIR when "
+        "needed, and reconfigure.")
+endif()
+if(PSYCLES_ENABLE_LUISA_SIMD AND
+   NOT TARGET luisa-compute-backend-simd)
+    message(FATAL_ERROR
+        "PSYCLES_ENABLE_LUISA_SIMD=ON requires LuisaCompute's SIMD "
+        "backend, but LuisaCompute did not create "
+        "luisa-compute-backend-simd. Install compatible LLVM and "
+        "Embree development packages, set LLVM_DIR and embree_DIR when "
+        "needed, and reconfigure.")
+endif()
+if(PSYCLES_ENABLE_LUISA_METAL AND
+   NOT TARGET luisa-compute-backend-metal)
+    message(FATAL_ERROR
+        "PSYCLES_ENABLE_LUISA_METAL=ON requires LuisaCompute's Metal "
+        "backend, but LuisaCompute did not create "
+        "luisa-compute-backend-metal. Configure on an Apple platform "
+        "with the Metal developer tools available, or configure with "
+        "PSYCLES_ENABLE_LUISA_METAL=OFF.")
+endif()
+if(PSYCLES_ENABLE_LUISA_METAL4 AND
+   NOT TARGET luisa-compute-backend-metal4)
+    message(FATAL_ERROR
+        "PSYCLES_ENABLE_LUISA_METAL4=ON requires LuisaCompute's Metal 4 "
+        "AIR backend, but LuisaCompute did not create "
+        "luisa-compute-backend-metal4. Configure on an Apple platform "
+        "with macOS 26+ SDK and LLVM available, or configure with "
+        "PSYCLES_ENABLE_LUISA_METAL4=OFF.")
+endif()
+if(PSYCLES_ENABLE_LUISA_HIP AND
+   NOT TARGET luisa-compute-backend-hip)
+    message(FATAL_ERROR
+        "PSYCLES_ENABLE_LUISA_HIP=ON requires LuisaCompute's HIP "
+        "backend, but LuisaCompute did not create "
+        "luisa-compute-backend-hip. Install the HIP backend "
+        "prerequisites or configure with "
+        "PSYCLES_ENABLE_LUISA_HIP=OFF.")
+endif()
+if(PSYCLES_ENABLE_LUISA_VULKAN AND
+   NOT TARGET luisa-compute-backend-vk)
+    message(FATAL_ERROR
+        "PSYCLES_ENABLE_LUISA_VULKAN=ON requires LuisaCompute's "
+        "Vulkan backend, but LuisaCompute did not create "
+        "luisa-compute-backend-vk. Install the Vulkan SDK/runtime "
+        "prerequisites or configure with "
+        "PSYCLES_ENABLE_LUISA_VULKAN=OFF.")
+endif()
+if(PSYCLES_ENABLE_LUISA_CUDA AND
+   NOT TARGET luisa-compute-backend-cuda)
+    message(FATAL_ERROR
+        "PSYCLES_ENABLE_LUISA_CUDA=ON requires LuisaCompute's "
+        "CUDA backend, but LuisaCompute did not create "
+        "luisa-compute-backend-cuda. Install the CUDA toolkit or "
+        "configure with PSYCLES_ENABLE_LUISA_CUDA=OFF.")
+endif()
+if(PSYCLES_ENABLE_LUISA_DX AND
+   NOT TARGET luisa-compute-backend-dx)
+    message(FATAL_ERROR
+        "PSYCLES_ENABLE_LUISA_DX=ON requires LuisaCompute's "
+        "DirectX 12 backend, but LuisaCompute did not create "
+        "luisa-compute-backend-dx. Configure on Windows with the "
+        "DirectX prerequisites or configure with "
+        "PSYCLES_ENABLE_LUISA_DX=OFF.")
+endif()
+
+if(TARGET luisa::compute)
+    # Keep the names used by CTest and the dynamically loaded targets
+    # in the same order for applications, plugins and packaging.
+    foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+        if(TARGET luisa-compute-backend-${_backend})
+            list(APPEND _psycles_backends ${_backend})
+            list(APPEND _psycles_backend_targets luisa-compute-backend-${_backend})
         endif()
-        message(STATUS
-            "Using LuisaCompute from PSYCLES_LUISA_DIR: "
-            "${_psycles_luisa_source_dir}")
-    elseif(EXISTS "${PSYCLES_LUISA_SUBMODULE_DIR}/CMakeLists.txt")
-        set(_psycles_luisa_source_dir "${PSYCLES_LUISA_SUBMODULE_DIR}")
-        message(STATUS
-            "Using bundled LuisaCompute submodule: "
-            "${_psycles_luisa_source_dir}")
-    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LuisaCompute/CMakeLists.txt")
-        get_filename_component(_psycles_luisa_source_dir
-            "${CMAKE_CURRENT_SOURCE_DIR}/LuisaCompute" ABSOLUTE)
-        message(STATUS
-            "Using LuisaCompute from source-root LuisaCompute: "
-            "${_psycles_luisa_source_dir}")
+    endforeach()
+    include(cmake/PsyclesRenderTargets.cmake)
+
+    add_subdirectory(src/bridge/capi)
+    if(PSYCLES_BUILD_TESTS AND TARGET Python3::Interpreter)
+        add_test(NAME psycles.capi_exports
+            COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
+                    "$<TARGET_FILE:psycles_capi>")
+    endif()
+    if(_psycles_backend_targets)
+        add_dependencies(psycles_capi ${_psycles_backend_targets})
     endif()
 
-    if(_psycles_luisa_source_dir)
-        set(LUISA_COMPUTE_ENABLE_DSL ON CACHE BOOL "" FORCE)
-        # LuisaCompute's legacy Rust CPU backend is retired. The supported
-        # no-GPU execution path is the fallback backend, which consumes the
-        # same Luisa DSL AST/JIT program as every other device backend.
-        set(LUISA_COMPUTE_ENABLE_RUST OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_CPU OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_FALLBACK
-            ${PSYCLES_ENABLE_LUISA_FALLBACK} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_SIMD
-            ${PSYCLES_ENABLE_LUISA_SIMD} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_METAL
-            ${PSYCLES_ENABLE_LUISA_METAL} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_METAL4
-            ${PSYCLES_ENABLE_LUISA_METAL4} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_HIP
-            ${PSYCLES_ENABLE_LUISA_HIP} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_CUDA
-            ${PSYCLES_ENABLE_LUISA_CUDA} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_EXPERIMENTAL_CUDA_LLVM_CODEGEN
-            ${PSYCLES_ENABLE_LUISA_CUDA_LLVM_CODEGEN} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_DX
-            ${PSYCLES_ENABLE_LUISA_DX} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_VULKAN
-            ${PSYCLES_ENABLE_LUISA_VULKAN} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_VK_XIR_SPIRV
-            ${PSYCLES_ENABLE_LUISA_VULKAN} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_VK_AST_LLVM_SPIRV
-            OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_VULKAN_ENABLE_DXC_COMPATIBILITY
-            OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_CLANG_CXX OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_GUI OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-        add_subdirectory(
-            "${_psycles_luisa_source_dir}"
-            "${CMAKE_CURRENT_BINARY_DIR}/_deps/luisa-compute"
-            EXCLUDE_FROM_ALL)
-    elseif(PSYCLES_FETCH_LUISA_NEXT AND NOT TARGET luisa::compute)
-        set(LUISA_COMPUTE_ENABLE_DSL ON CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_RUST OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_CPU OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_FALLBACK
-            ${PSYCLES_ENABLE_LUISA_FALLBACK} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_SIMD
-            ${PSYCLES_ENABLE_LUISA_SIMD} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_METAL
-            ${PSYCLES_ENABLE_LUISA_METAL} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_METAL4
-            ${PSYCLES_ENABLE_LUISA_METAL4} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_HIP
-            ${PSYCLES_ENABLE_LUISA_HIP} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_CUDA
-            ${PSYCLES_ENABLE_LUISA_CUDA} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_EXPERIMENTAL_CUDA_LLVM_CODEGEN
-            ${PSYCLES_ENABLE_LUISA_CUDA_LLVM_CODEGEN} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_DX
-            ${PSYCLES_ENABLE_LUISA_DX} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_VULKAN
-            ${PSYCLES_ENABLE_LUISA_VULKAN} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_VK_XIR_SPIRV
-            ${PSYCLES_ENABLE_LUISA_VULKAN} CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_VK_AST_LLVM_SPIRV
-            OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_VULKAN_ENABLE_DXC_COMPATIBILITY
-            OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_CLANG_CXX OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_ENABLE_GUI OFF CACHE BOOL "" FORCE)
-        set(LUISA_COMPUTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-        include(FetchContent)
-        FetchContent_Declare(
-            psycles_luisa_compute
-            GIT_REPOSITORY https://github.com/LuisaGroup/LuisaCompute.git
-            GIT_TAG next
-            GIT_SHALLOW TRUE
-            GIT_PROGRESS TRUE)
-        FetchContent_MakeAvailable(psycles_luisa_compute)
-    elseif(NOT TARGET luisa::compute AND
-           EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.gitmodules")
-        message(FATAL_ERROR
-            "LuisaCompute was not found. Run "
-            "'git submodule update --init --recursive', set "
-            "-DPSYCLES_LUISA_DIR=/path/to/LuisaCompute (or place a "
-            "LuisaCompute checkout/symlink in third_party/LuisaCompute or "
-            "the source root), enable PSYCLES_FETCH_LUISA_NEXT, or "
-            "configure with PSYCLES_ENABLE_LUISA=OFF for the contract core.")
-    endif()
+    if(PSYCLES_BUILD_TESTS)
+        add_executable(psycles_indexed_quad_packing_tests tests/test_indexed_quad_packing.cpp)
+        target_compile_features(psycles_indexed_quad_packing_tests PRIVATE cxx_std_20)
+        set_target_properties(psycles_indexed_quad_packing_tests PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+        add_test(NAME psycles.indexed_quad_packing COMMAND psycles_indexed_quad_packing_tests)
 
-    if(PSYCLES_ENABLE_LUISA_FALLBACK AND
-       NOT TARGET luisa-compute-backend-fallback)
-        message(FATAL_ERROR
-            "PSYCLES_ENABLE_LUISA_FALLBACK=ON requires a real Luisa fallback "
-            "backend, but LuisaCompute did not create "
-            "luisa-compute-backend-fallback. Install compatible LLVM and "
-            "Embree development packages, set LLVM_DIR and embree_DIR when "
-            "needed, and reconfigure.")
-    endif()
-    if(PSYCLES_ENABLE_LUISA_SIMD AND
-       NOT TARGET luisa-compute-backend-simd)
-        message(FATAL_ERROR
-            "PSYCLES_ENABLE_LUISA_SIMD=ON requires LuisaCompute's SIMD "
-            "backend, but LuisaCompute did not create "
-            "luisa-compute-backend-simd. Install compatible LLVM and "
-            "Embree development packages, set LLVM_DIR and embree_DIR when "
-            "needed, and reconfigure.")
-    endif()
-    if(PSYCLES_ENABLE_LUISA_METAL AND
-       NOT TARGET luisa-compute-backend-metal)
-        message(FATAL_ERROR
-            "PSYCLES_ENABLE_LUISA_METAL=ON requires LuisaCompute's Metal "
-            "backend, but LuisaCompute did not create "
-            "luisa-compute-backend-metal. Configure on an Apple platform "
-            "with the Metal developer tools available, or configure with "
-            "PSYCLES_ENABLE_LUISA_METAL=OFF.")
-    endif()
-    if(PSYCLES_ENABLE_LUISA_METAL4 AND
-       NOT TARGET luisa-compute-backend-metal4)
-        message(FATAL_ERROR
-            "PSYCLES_ENABLE_LUISA_METAL4=ON requires LuisaCompute's Metal 4 "
-            "AIR backend, but LuisaCompute did not create "
-            "luisa-compute-backend-metal4. Configure on an Apple platform "
-            "with macOS 26+ SDK and LLVM available, or configure with "
-            "PSYCLES_ENABLE_LUISA_METAL4=OFF.")
-    endif()
-    if(PSYCLES_ENABLE_LUISA_HIP AND
-       NOT TARGET luisa-compute-backend-hip)
-        message(FATAL_ERROR
-            "PSYCLES_ENABLE_LUISA_HIP=ON requires LuisaCompute's HIP "
-            "backend, but LuisaCompute did not create "
-            "luisa-compute-backend-hip. Install the HIP backend "
-            "prerequisites or configure with "
-            "PSYCLES_ENABLE_LUISA_HIP=OFF.")
-    endif()
-    if(PSYCLES_ENABLE_LUISA_VULKAN AND
-       NOT TARGET luisa-compute-backend-vk)
-        message(FATAL_ERROR
-            "PSYCLES_ENABLE_LUISA_VULKAN=ON requires LuisaCompute's "
-            "Vulkan backend, but LuisaCompute did not create "
-            "luisa-compute-backend-vk. Install the Vulkan SDK/runtime "
-            "prerequisites or configure with "
-            "PSYCLES_ENABLE_LUISA_VULKAN=OFF.")
-    endif()
-    if(PSYCLES_ENABLE_LUISA_CUDA AND
-       NOT TARGET luisa-compute-backend-cuda)
-        message(FATAL_ERROR
-            "PSYCLES_ENABLE_LUISA_CUDA=ON requires LuisaCompute's "
-            "CUDA backend, but LuisaCompute did not create "
-            "luisa-compute-backend-cuda. Install the CUDA toolkit or "
-            "configure with PSYCLES_ENABLE_LUISA_CUDA=OFF.")
-    endif()
-    if(PSYCLES_ENABLE_LUISA_DX AND
-       NOT TARGET luisa-compute-backend-dx)
-        message(FATAL_ERROR
-            "PSYCLES_ENABLE_LUISA_DX=ON requires LuisaCompute's "
-            "DirectX 12 backend, but LuisaCompute did not create "
-            "luisa-compute-backend-dx. Configure on Windows with the "
-            "DirectX prerequisites or configure with "
-            "PSYCLES_ENABLE_LUISA_DX=OFF.")
-    endif()
+        add_executable(psycles_triangle_packing_tests tests/test_triangle_packing.cpp)
+        target_compile_features(psycles_triangle_packing_tests PRIVATE cxx_std_20)
+        target_include_directories(psycles_triangle_packing_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        set_target_properties(psycles_triangle_packing_tests PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+        add_test(NAME psycles.triangle_packing COMMAND psycles_triangle_packing_tests)
 
-    if(TARGET luisa::compute)
-        # Keep the names used by CTest and the dynamically loaded targets
-        # in the same order for applications, plugins and packaging.
-        foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-            if(TARGET luisa-compute-backend-${_backend})
-                list(APPEND _psycles_backends ${_backend})
-                list(APPEND _psycles_backend_targets luisa-compute-backend-${_backend})
-            endif()
-        endforeach()
-        include(cmake/PsyclesRenderTargets.cmake)
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_coro_compile_cache_tests
+            SOURCE
+                tests/test_luisa_coro_compile_cache.cpp
+            TEST_STEM
+                luisa_coro_compile_cache
+            LIBRARIES
+                Psycles::engine
+                luisa-compute-xir)
 
-        add_subdirectory(src/bridge/capi)
-        if(PSYCLES_BUILD_TESTS AND TARGET Python3::Interpreter)
-            add_test(NAME psycles.capi_exports
-                COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
-                        "$<TARGET_FILE:psycles_capi>")
-        endif()
-        if(_psycles_backend_targets)
-            add_dependencies(psycles_capi ${_psycles_backend_targets})
-        endif()
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_scene_delta_tests
+            SOURCE
+                tests/test_luisa_scene_delta.cpp
+            TEST_STEM
+                luisa_scene_delta
+            LIBRARIES
+                Psycles::engine)
 
-        if(PSYCLES_BUILD_TESTS)
-            add_executable(psycles_indexed_quad_packing_tests tests/test_indexed_quad_packing.cpp)
-            target_compile_features(psycles_indexed_quad_packing_tests PRIVATE cxx_std_20)
-            set_target_properties(psycles_indexed_quad_packing_tests PROPERTIES
-                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-            add_test(NAME psycles.indexed_quad_packing COMMAND psycles_indexed_quad_packing_tests)
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_multi_session_isolation_tests
+            SOURCE
+                tests/test_luisa_multi_session_isolation.cpp
+            TEST_STEM
+                luisa_multi_session_isolation
+            LIBRARIES
+                Psycles::engine)
 
-            add_executable(psycles_triangle_packing_tests tests/test_triangle_packing.cpp)
-            target_compile_features(psycles_triangle_packing_tests PRIVATE cxx_std_20)
-            target_include_directories(psycles_triangle_packing_tests PRIVATE
-                "${CMAKE_CURRENT_SOURCE_DIR}/include")
-            set_target_properties(psycles_triangle_packing_tests PROPERTIES
-                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-            add_test(NAME psycles.triangle_packing COMMAND psycles_triangle_packing_tests)
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_device_features_tests
+            SOURCE
+                tests/test_luisa_device_features.cpp
+            TEST_STEM
+                luisa_device_features
+            LIBRARIES
+                Psycles::luisa)
 
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_fallback_parity_tests
+            SOURCE
+                tests/test_luisa_fallback_parity.cpp
+            TEST_STEM
+                luisa_fallback_parity
+            LIBRARIES
+                Psycles::engine Psycles::host_lights)
+
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_dstorage_support_tests
+            SOURCE
+                tests/test_luisa_dstorage_support.cpp
+            TEST_STEM
+                luisa_dstorage_support
+            LIBRARIES
+                Psycles::luisa)
+
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_scattering_tests
+            SOURCE
+                tests/test_luisa_scattering.cpp
+            TEST_STEM
+                luisa_scattering
+            LIBRARIES
+                Psycles::luisa)
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_scattering_packets_tests
+            SOURCE
+                tests/test_luisa_scattering_packets.cpp
+            TEST_STEM
+                luisa_scattering_packets
+            LIBRARIES
+                Psycles::engine)
+
+        psycles_add_luisa_backend_test(
+            TARGET
+                psycles_luisa_usd_material_frontend_tests
+            SOURCE
+                tests/test_luisa_usd_material_frontend.cpp
+            TEST_STEM
+                luisa_usd_material_frontend
+            LIBRARIES
+                Psycles::engine Psycles::usd_graph)
+
+        if(TARGET Psycles::bridge_usd_import)
             psycles_add_luisa_backend_test(
                 TARGET
-                    psycles_luisa_coro_compile_cache_tests
+                    psycles_luisa_usd_import_tests
                 SOURCE
-                    tests/test_luisa_coro_compile_cache.cpp
+                    tests/test_luisa_usd_geometry.cpp
+                    tests/test_luisa_usd_animation.cpp
+                    tests/test_luisa_usd_materials.cpp
+                    tests/test_luisa_usd_curves.cpp
+                    tests/test_luisa_usd_primvars_and_instances.cpp
+                    tests/test_luisa_usd_volumes_and_lighting.cpp
+                    tests/test_luisa_usd_partition_parity.cpp
+                    tests/test_luisa_usd_import.cpp
                 TEST_STEM
-                    luisa_coro_compile_cache
+                    luisa_usd_import
                 LIBRARIES
                     Psycles::engine
-                    luisa-compute-xir)
-
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_scene_delta_tests
-                SOURCE
-                    tests/test_luisa_scene_delta.cpp
-                TEST_STEM
-                    luisa_scene_delta
-                LIBRARIES
-                    Psycles::engine)
-
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_multi_session_isolation_tests
-                SOURCE
-                    tests/test_luisa_multi_session_isolation.cpp
-                TEST_STEM
-                    luisa_multi_session_isolation
-                LIBRARIES
-                    Psycles::engine)
-
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_device_features_tests
-                SOURCE
-                    tests/test_luisa_device_features.cpp
-                TEST_STEM
-                    luisa_device_features
-                LIBRARIES
-                    Psycles::luisa)
-
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_fallback_parity_tests
-                SOURCE
-                    tests/test_luisa_fallback_parity.cpp
-                TEST_STEM
-                    luisa_fallback_parity
-                LIBRARIES
-                    Psycles::engine Psycles::host_lights)
-
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_dstorage_support_tests
-                SOURCE
-                    tests/test_luisa_dstorage_support.cpp
-                TEST_STEM
-                    luisa_dstorage_support
-                LIBRARIES
-                    Psycles::luisa)
-
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_scattering_tests
-                SOURCE
-                    tests/test_luisa_scattering.cpp
-                TEST_STEM
-                    luisa_scattering
-                LIBRARIES
-                    Psycles::luisa)
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_scattering_packets_tests
-                SOURCE
-                    tests/test_luisa_scattering_packets.cpp
-                TEST_STEM
-                    luisa_scattering_packets
-                LIBRARIES
-                    Psycles::engine)
-
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_usd_material_frontend_tests
-                SOURCE
-                    tests/test_luisa_usd_material_frontend.cpp
-                TEST_STEM
-                    luisa_usd_material_frontend
-                LIBRARIES
-                    Psycles::engine Psycles::usd_graph)
-
-            if(TARGET Psycles::bridge_usd_import)
-                psycles_add_luisa_backend_test(
-                    TARGET
-                        psycles_luisa_usd_import_tests
-                    SOURCE
-                        tests/test_luisa_usd_geometry.cpp
-                        tests/test_luisa_usd_animation.cpp
-                        tests/test_luisa_usd_materials.cpp
-                        tests/test_luisa_usd_curves.cpp
-                        tests/test_luisa_usd_primvars_and_instances.cpp
-                        tests/test_luisa_usd_volumes_and_lighting.cpp
-                        tests/test_luisa_usd_partition_parity.cpp
-                        tests/test_luisa_usd_import.cpp
-                    TEST_STEM
-                        luisa_usd_import
-                    LIBRARIES
-                        Psycles::engine
-                        Psycles::bridge_usd_import)
-                if(TARGET OpenImageIO::OpenImageIO)
-                    target_link_libraries(psycles_luisa_usd_import_tests
-                        PRIVATE OpenImageIO::OpenImageIO)
-                endif()
+                    Psycles::bridge_usd_import)
+            if(TARGET OpenImageIO::OpenImageIO)
+                target_link_libraries(psycles_luisa_usd_import_tests
+                    PRIVATE OpenImageIO::OpenImageIO)
             endif()
+        endif()
 
-            if(TARGET psycles_capi)
-                add_executable(psycles_capi_tests tests/test_psycles_capi.cpp)
-                target_link_libraries(psycles_capi_tests PRIVATE Psycles::bridge_capi)
-                target_compile_features(psycles_capi_tests PRIVATE cxx_std_20)
-                set_target_properties(
-                    psycles_capi_tests
-                    PROPERTIES
-                        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-                if(TARGET luisa-compute-backend-fallback)
-                    add_dependencies(psycles_capi_tests luisa-compute-backend-fallback)
-                endif()
-                if(TARGET luisa-compute-backend-dx)
-                    add_dependencies(psycles_capi_tests luisa-compute-backend-dx)
-                endif()
-                add_test(NAME psycles.capi COMMAND psycles_capi_tests)
-
-                find_package(Python3 COMPONENTS Interpreter QUIET)
-                if(Python3_Interpreter_FOUND AND _psycles_backends)
-                    add_test(
-                        NAME psycles.python_direct_material_builder
-                        COMMAND
-                            "${Python3_EXECUTABLE}"
-                            -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_direct_material_builder.py"
-                            "$<TARGET_FILE_DIR:psycles_capi>"
-                            ${_psycles_backends})
-                endif()
-            endif()
-
-            add_executable(
-                psycles_luisa_sample_dispatch_film_tests
-                tests/test_luisa_sample_dispatch_film.cpp)
-            target_link_libraries(
-                psycles_luisa_sample_dispatch_film_tests
-                PRIVATE Psycles::engine)
-            target_compile_features(
-                psycles_luisa_sample_dispatch_film_tests
-                PRIVATE cxx_std_20)
+        if(TARGET psycles_capi)
+            add_executable(psycles_capi_tests tests/test_psycles_capi.cpp)
+            target_link_libraries(psycles_capi_tests PRIVATE Psycles::bridge_capi)
+            target_compile_features(psycles_capi_tests PRIVATE cxx_std_20)
             set_target_properties(
-                psycles_luisa_sample_dispatch_film_tests
+                psycles_capi_tests
                 PROPERTIES
-                    RUNTIME_OUTPUT_DIRECTORY
-                        "${CMAKE_BINARY_DIR}/bin")
-            foreach(_backend IN LISTS _psycles_backends)
-                add_dependencies(psycles_luisa_sample_dispatch_film_tests
-                    luisa-compute-backend-${_backend})
-                if(_backend MATCHES "^(fallback|cuda|dx|vk)$")
-                    if(Python3_Interpreter_FOUND AND LUISA_COMPUTE_ENABLE_TRACY)
-                        # Verify the trace from the full scheduler test without a second run.
-                        add_test(NAME psycles.luisa_sample_dispatch_film_${_backend}
-                            COMMAND "${Python3_EXECUTABLE}" -B
-                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_profile.py"
-                                "$<TARGET_FILE:psycles_luisa_sample_dispatch_film_tests>"
-                                ${_backend} 1 workflow)
-                    else()
-                        add_test(NAME psycles.luisa_sample_dispatch_film_${_backend}
-                            COMMAND psycles_luisa_sample_dispatch_film_tests ${_backend})
-                    endif()
-                endif()
-                if(Python3_Interpreter_FOUND)
-                    add_test(NAME psycles.host_profile_${_backend}
+                    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+            if(TARGET luisa-compute-backend-fallback)
+                add_dependencies(psycles_capi_tests luisa-compute-backend-fallback)
+            endif()
+            if(TARGET luisa-compute-backend-dx)
+                add_dependencies(psycles_capi_tests luisa-compute-backend-dx)
+            endif()
+            add_test(NAME psycles.capi COMMAND psycles_capi_tests)
+
+            find_package(Python3 COMPONENTS Interpreter QUIET)
+            if(Python3_Interpreter_FOUND AND _psycles_backends)
+                add_test(
+                    NAME psycles.python_direct_material_builder
+                    COMMAND
+                        "${Python3_EXECUTABLE}"
+                        -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_direct_material_builder.py"
+                        "$<TARGET_FILE_DIR:psycles_capi>"
+                        ${_psycles_backends})
+            endif()
+        endif()
+
+        add_executable(
+            psycles_luisa_sample_dispatch_film_tests
+            tests/test_luisa_sample_dispatch_film.cpp)
+        target_link_libraries(
+            psycles_luisa_sample_dispatch_film_tests
+            PRIVATE Psycles::engine)
+        target_compile_features(
+            psycles_luisa_sample_dispatch_film_tests
+            PRIVATE cxx_std_20)
+        set_target_properties(
+            psycles_luisa_sample_dispatch_film_tests
+            PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY
+                    "${CMAKE_BINARY_DIR}/bin")
+        foreach(_backend IN LISTS _psycles_backends)
+            add_dependencies(psycles_luisa_sample_dispatch_film_tests
+                luisa-compute-backend-${_backend})
+            if(_backend MATCHES "^(fallback|cuda|dx|vk)$")
+                if(Python3_Interpreter_FOUND AND LUISA_COMPUTE_ENABLE_TRACY)
+                    # Verify the trace from the full scheduler test without a second run.
+                    add_test(NAME psycles.luisa_sample_dispatch_film_${_backend}
                         COMMAND "${Python3_EXECUTABLE}" -B
                             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_profile.py"
                             "$<TARGET_FILE:psycles_luisa_sample_dispatch_film_tests>"
-                            ${_backend} "$<BOOL:${LUISA_COMPUTE_ENABLE_TRACY}>")
+                            ${_backend} 1 workflow)
+                else()
+                    add_test(NAME psycles.luisa_sample_dispatch_film_${_backend}
+                        COMMAND psycles_luisa_sample_dispatch_film_tests ${_backend})
                 endif()
-            endforeach()
+            endif()
+            if(Python3_Interpreter_FOUND)
+                add_test(NAME psycles.host_profile_${_backend}
+                    COMMAND "${Python3_EXECUTABLE}" -B
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_profile.py"
+                        "$<TARGET_FILE:psycles_luisa_sample_dispatch_film_tests>"
+                        ${_backend} "$<BOOL:${LUISA_COMPUTE_ENABLE_TRACY}>")
+            endif()
+        endforeach()
 
-            include(cmake/PsyclesLuisaVolumeTests.cmake)
+        include(cmake/PsyclesLuisaVolumeTests.cmake)
 
-            add_executable(
-                psycles_volume_scene_metadata_tests
-                tests/test_volume_scene_metadata.cpp)
-            target_link_libraries(
-                psycles_volume_scene_metadata_tests
-                PRIVATE Psycles::engine)
-            target_compile_features(
-                psycles_volume_scene_metadata_tests
-                PRIVATE cxx_std_20)
-            add_test(
-                NAME psycles.volume_scene_metadata
-                COMMAND
-                    psycles_volume_scene_metadata_tests)
+        add_executable(
+            psycles_volume_scene_metadata_tests
+            tests/test_volume_scene_metadata.cpp)
+        target_link_libraries(
+            psycles_volume_scene_metadata_tests
+            PRIVATE Psycles::engine)
+        target_compile_features(
+            psycles_volume_scene_metadata_tests
+            PRIVATE cxx_std_20)
+        add_test(
+            NAME psycles.volume_scene_metadata
+            COMMAND
+                psycles_volume_scene_metadata_tests)
 
-            add_executable(
-                psycles_generated_coordinates_tests
-                tests/test_generated_coordinates.cpp)
-            target_link_libraries(
-                psycles_generated_coordinates_tests
-                PRIVATE Psycles::engine)
-            target_compile_features(
-                psycles_generated_coordinates_tests
-                PRIVATE cxx_std_20)
-            add_test(
-                NAME psycles.generated_coordinates
-                COMMAND
-                    psycles_generated_coordinates_tests)
+        add_executable(
+            psycles_generated_coordinates_tests
+            tests/test_generated_coordinates.cpp)
+        target_link_libraries(
+            psycles_generated_coordinates_tests
+            PRIVATE Psycles::engine)
+        target_compile_features(
+            psycles_generated_coordinates_tests
+            PRIVATE cxx_std_20)
+        add_test(
+            NAME psycles.generated_coordinates
+            COMMAND
+                psycles_generated_coordinates_tests)
 
-            include(cmake/PsyclesLuisaFallbackTests.cmake)
+        include(cmake/PsyclesLuisaFallbackTests.cmake)
 
-            include(cmake/PsyclesLuisaRenderTests.cmake)
+        include(cmake/PsyclesLuisaRenderTests.cmake)
+    endif()
+
+    if(PSYCLES_BUILD_BLENDER_PLUGIN)
+        add_library(psycles_blender SHARED
+            src/bridge/blender/plugin/api.cpp
+            src/bridge/blender/plugin/viewport.cpp)
+        add_library(Psycles::bridge_blender_plugin ALIAS psycles_blender)
+        target_compile_definitions(psycles_blender
+            PRIVATE PSYCLES_BLENDER_BUILD=1)
+        target_include_directories(psycles_blender
+            PUBLIC
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+                $<INSTALL_INTERFACE:include>)
+        target_link_libraries(psycles_blender
+            PRIVATE
+                Psycles::engine
+                Psycles::bridge_blender_import)
+        target_compile_features(psycles_blender
+            PUBLIC cxx_std_20)
+        set_target_properties(
+            psycles_blender
+            PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+                LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+        if(MSVC)
+            target_compile_options(psycles_blender PRIVATE /W4 /permissive-)
+        else()
+            target_compile_options(psycles_blender PRIVATE
+                -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+        endif()
+        if(_psycles_backend_targets)
+            add_dependencies(psycles_blender ${_psycles_backend_targets})
         endif()
 
-        if(PSYCLES_BUILD_BLENDER_PLUGIN)
-            add_library(psycles_blender SHARED
-                src/bridge/blender/plugin/api.cpp
-                src/bridge/blender/plugin/viewport.cpp)
-            add_library(Psycles::bridge_blender_plugin ALIAS psycles_blender)
-            target_compile_definitions(psycles_blender
-                PRIVATE PSYCLES_BLENDER_BUILD=1)
-            target_include_directories(psycles_blender
-                PUBLIC
-                    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-                    $<INSTALL_INTERFACE:include>)
-            target_link_libraries(psycles_blender
-                PRIVATE
-                    Psycles::engine
-                    Psycles::bridge_blender_import)
-            target_compile_features(psycles_blender
-                PUBLIC cxx_std_20)
+        if(PSYCLES_BUILD_TESTS)
+            add_executable(psycles_blender_capi_tests
+                tests/test_blender_capi.cpp)
+            target_include_directories(psycles_blender_capi_tests
+                PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+            target_link_libraries(psycles_blender_capi_tests
+                PRIVATE Psycles::bridge_blender_plugin)
+            target_compile_features(psycles_blender_capi_tests
+                PRIVATE cxx_std_20)
             set_target_properties(
-                psycles_blender
+                psycles_blender_capi_tests
                 PROPERTIES
-                    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-                    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-            if(MSVC)
-                target_compile_options(psycles_blender PRIVATE /W4 /permissive-)
-            else()
-                target_compile_options(psycles_blender PRIVATE
-                    -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
-            endif()
-            if(_psycles_backend_targets)
-                add_dependencies(psycles_blender ${_psycles_backend_targets})
-            endif()
-
-            if(PSYCLES_BUILD_TESTS)
-                add_executable(psycles_blender_capi_tests
-                    tests/test_blender_capi.cpp)
-                target_include_directories(psycles_blender_capi_tests
-                    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-                target_link_libraries(psycles_blender_capi_tests
-                    PRIVATE Psycles::bridge_blender_plugin)
-                target_compile_features(psycles_blender_capi_tests
-                    PRIVATE cxx_std_20)
-                set_target_properties(
-                    psycles_blender_capi_tests
-                    PROPERTIES
-                        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-                add_test(
-                    NAME psycles.blender_capi
-                    COMMAND psycles_blender_capi_tests)
-            endif()
+                    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+            add_test(
+                NAME psycles.blender_capi
+                COMMAND psycles_blender_capi_tests)
         endif()
-    else()
-        message(STATUS
-            "LuisaCompute target luisa::compute is unavailable; "
-            "building contract core only")
     endif()
 endif()
 
 # Device builds may obtain the C sources from the selected FetchContent tree.
-if(PSYCLES_ENABLE_LUISA)
-    psycles_select_yyjson()
-endif()
+psycles_select_yyjson()
 psycles_link_json_readers()
 
 if(PSYCLES_BUILD_APPS)
@@ -643,7 +630,7 @@ if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND AND
         cmake_file_api(QUERY API_VERSION 1 CODEMODEL 2)
     endif()
     set(_graph_options)
-    if(PSYCLES_ENABLE_LUISA AND TARGET luisa::compute)
+    if(TARGET luisa::compute)
         list(APPEND _graph_options --engine)
         if(NOT PSYCLES_ENABLE_OSL)
             list(APPEND _graph_options --no-osl)

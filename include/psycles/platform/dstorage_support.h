@@ -4,10 +4,6 @@
 
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/platform/dstorage_support.h> through the Psycles::luisa target."
-#endif
-
 #include <atomic>
 #include <cstddef>
 #include <cstdint>

@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/volume/heterogeneous/shadow.h> through the Psycles::luisa target."
-#endif
-
 #include <memory>
 
 #include <psycles/render/integrators/transport/volume/heterogeneous/transmittance.h>

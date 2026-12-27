@@ -1,10 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error \
-    "Include <psycles/render/shaders/nodes/voronoi.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/compiler/svm/types.h>
 
 #include <cstdint>

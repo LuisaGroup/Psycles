@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/ray_differential.h> through the Psycles::luisa target."
-#endif
-
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::render::integrators::transport::differentials {

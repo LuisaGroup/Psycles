@@ -1,10 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error                                                                         \
-    "Include <psycles/render/shaders/closures/closure.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <psycles/scene/surface.h>

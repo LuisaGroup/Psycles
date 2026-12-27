@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/volume/homogeneous/segment.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/render/integrators/transport/volume/coefficients.h>
 #include <cstddef>
 #include <memory>

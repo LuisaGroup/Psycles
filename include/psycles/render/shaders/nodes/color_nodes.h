@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/shaders/nodes/color_nodes.h> through the Psycles::luisa target."
-#endif
-
 #include <array>
 #include <vector>
 

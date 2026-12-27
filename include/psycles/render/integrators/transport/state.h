@@ -3,10 +3,6 @@
 #include <psycles/render/path_flags.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/state.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <psycles/scene/scene.h>

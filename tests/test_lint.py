@@ -68,8 +68,7 @@ float cycles_eval();
         host = "include/psycles/core/transform.h"
         device = "include/psycles/core/device/transform.h"
         for line in ("#include <luisa/dsl/syntax.h>", '#include "device/pack.h"',
-                     "#include <psycles/core/device/frame.h>", "using T = luisa :: float2;",
-                     "#ifdef PSYCLES_WITH_LUISA"):
+                     "#include <psycles/core/device/frame.h>", "using T = luisa :: float2;"):
             code = line + "\nvoid foo();"
             with self.subTest(line=line):
                 self.assertIn("device-core", [x.rule for x in issues(code, host)])

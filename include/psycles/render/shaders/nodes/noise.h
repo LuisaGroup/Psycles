@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/shaders/nodes/noise.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/core/device/recording.h>
 #include <psycles/core/device/types.h>
 #include <cstdint>

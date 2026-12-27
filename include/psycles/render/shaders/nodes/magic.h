@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/shaders/nodes/magic.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <psycles/core/device/types.h>

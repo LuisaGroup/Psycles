@@ -4,10 +4,6 @@
 
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/compiler/translator.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/render/shaders/context/shader.h>
 

@@ -4,10 +4,6 @@
 
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/shaders/closures/parameters.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <luisa/dsl/syntax.h>

@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/samplers/sampler.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/core/plugin_registry.h>
 #include <psycles/scene/render.h>
 

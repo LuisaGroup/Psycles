@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/volume/direct_sampling.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/render/integrators/transport/volume/stack.h>
 
 #include <luisa/dsl/sugar.h>

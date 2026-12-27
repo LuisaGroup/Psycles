@@ -91,7 +91,6 @@ cmake -S . -B build -G Ninja
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `PSYCLES_ENABLE_OPENIMAGEIO` | `ON` | Multilayer OpenEXR output support (`ViewLayer.<pass>.<component>`) |
-| `PSYCLES_ENABLE_LUISA` | `ON` | Build the LuisaCompute DSL compiler and runtime renderer (`psycles_luisa`, `psycles_engine`) |
 | `PSYCLES_PRECOMPILE_DSL` | `ON` with clang-cl | Share one private Luisa syntax header across renderer object libraries. Host-only targets and standalone header checks stay independent. Set `CMAKE_DISABLE_PRECOMPILE_HEADERS=ON` to disable all PCH use. |
 | `PSYCLES_ENABLE_LUISA_FALLBACK` | `ON` | Build LLVM/Embree scalar CPU backend (`fallback`) |
 | `PSYCLES_ENABLE_LUISA_SIMD` | `OFF` | Build LLVM/Embree W8 packet-vectorized CPU backend (`simd`) |
@@ -102,7 +101,7 @@ cmake -S . -B build -G Ninja
 | `PSYCLES_ENABLE_LUISA_METAL` | `ON` on Apple | Build Apple Metal backend |
 | `PSYCLES_ENABLE_LUISA_METAL4` | `OFF` | Build Apple Metal 4 AIR backend |
 | `PSYCLES_ENABLE_USD` | `ON` | Build the USD reader and, when the imaging SDK provides `hd`, the Hydra delegate |
-| `PSYCLES_ENABLE_BLENDER_IMPORT` | ON with Luisa or a host yyjson package | Build the Blender JSON scene importer and allow the Blender scene CLI and extension bridge |
+| `PSYCLES_ENABLE_BLENDER_IMPORT` | `ON` | Build the Blender JSON scene importer and allow the Blender scene CLI and extension bridge |
 | `PSYCLES_BUILD_BLENDER_PLUGIN` | `ON` | Build `psycles_blender` C ABI v2 shared library for the Blender extension |
 | `PSYCLES_BUILD_TESTS` | `ON` | Build C++ test targets and register CTest gates |
 | `PSYCLES_BUILD_APPS` | `ON` | Build the host PBRT inspector and available scene renderers |
@@ -114,8 +113,8 @@ CMake enforces strict backend postconditions: if an enabled `PSYCLES_ENABLE_LUIS
 ### Common Configure Presets
 
 ```bash
-# Host scene and compiler without a rendering backend or DCC
-cmake -S . -B build-core -G Ninja -DPSYCLES_ENABLE_LUISA=OFF \
+# Host scene and compiler targets
+cmake -S . -B build-core -G Ninja \
   -DPSYCLES_ENABLE_USD=OFF -DPSYCLES_ENABLE_BLENDER_IMPORT=OFF \
   -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF -DPSYCLES_ENABLE_OPENIMAGEIO=OFF -DPSYCLES_ENABLE_OCIO=OFF
 cmake --build build-core --target psycles_scene_link_tests psycles_cycles_svm_compiler_color_tests psycles_path_scheduler_tests

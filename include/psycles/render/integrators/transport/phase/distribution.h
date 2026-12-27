@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/phase/distribution.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/platform/fast_math.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/closures/phase.h>

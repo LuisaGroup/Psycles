@@ -1,10 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error                                                                         \
-    "Include <psycles/render/integrators/transport/lighting/background_sampling.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <psycles/core/constants.h>

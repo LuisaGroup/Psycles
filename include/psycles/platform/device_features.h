@@ -4,10 +4,6 @@
 
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/platform/device_features.h> through the Psycles::luisa target."
-#endif
-
 #include <cstddef>
 #include <cstdint>
 #include <string>

@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/shaders/nodes/nishita.h> through the Psycles::luisa target."
-#endif
-
 #include <array>
 #include <cstddef>
 #include <cstdint>

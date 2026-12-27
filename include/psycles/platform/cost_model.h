@@ -4,10 +4,6 @@
 
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/platform/cost_model.h> through a Psycles Luisa target."
-#endif
-
 #include <luisa/runtime/device.h>
 #include <luisa/runtime/rhi/resource.h>
 #include <string>

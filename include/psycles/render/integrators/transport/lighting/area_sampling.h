@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/lighting/area_sampling.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 
 namespace psycles::render {

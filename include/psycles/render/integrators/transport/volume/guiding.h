@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/volume/guiding.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <luisa/dsl/sugar.h>

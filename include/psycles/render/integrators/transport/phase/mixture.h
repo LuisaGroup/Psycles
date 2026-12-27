@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/phase/mixture.h> through the Psycles::luisa target."
-#endif
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>

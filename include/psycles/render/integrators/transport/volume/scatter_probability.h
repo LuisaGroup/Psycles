@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/integrators/transport/volume/scatter_probability.h> through the Psycles::luisa target."
-#endif
-
 #include <psycles/render/integrators/transport/volume/coefficients.h>
 
 namespace psycles::render {

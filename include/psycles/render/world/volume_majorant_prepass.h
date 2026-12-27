@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/world/volume_majorant_prepass.h> through the Psycles::luisa target."
-#endif
-
 #include <cstdint>
 
 #include <psycles/render/integrators/transport/volume/majorant/hierarchy.h>
