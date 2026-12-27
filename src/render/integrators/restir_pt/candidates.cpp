@@ -27,27 +27,21 @@ void CandidateKernels::compile(
     const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
     bool is_cpu, bool has_non_lambertian,
     const PathKernelExecutorConfig &execution,
-    std::shared_ptr<const BackgroundSamplingDistribution> background_sampling) {
+    std::shared_ptr<const BackgroundSamplingDistribution> background_sampling,
+    bool use_light_tree) {
   const ShaderOption opt{.enable_cache = execution.shader_option.enable_cache};
-  const auto light_meta = build_bidir_light_meta(*scene, std::move(background_sampling));
-  const bool use_lt =
-      (scene->light_tree_node_count > 0u) &&
-      (scene->light_tree_emitter_count > 0u) &&
-      (scene->light_tree_root != ~std::uint32_t{0u}) &&
-      (light_meta.light_dist_count >= 8u);
-  const auto m_di_cands = use_lt
-                              ? std::min<std::uint32_t>(light_meta.light_dist_count, 8u)
-                              : ((light_meta.light_dist_count >= 4u)
-                                     ? std::min<std::uint32_t>(light_meta.light_dist_count, 16u)
-                                     : 1u);
+  const auto light_meta =
+      build_bidir_light_meta(scene, std::move(background_sampling), use_light_tree);
+  const auto m_di_cands =
+      (light_meta.use_light_tree && light_meta.light_tree.has_value())
+          ? std::min<std::uint32_t>(light_meta.light_dist_count, 8u)
+          : ((light_meta.light_dist_count >= 4u)
+                 ? std::min<std::uint32_t>(light_meta.light_dist_count, 16u)
+                 : 1u);
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
-  std::optional<LightTreeCallables> lt_callables;
-  if (use_lt) {
-    lt_callables = make_light_tree_callables(scene, false);
-  }
 
   // Select a light at the first rough vertex, then evaluate the chosen BSDF once.
-  auto emit_di_nee_at_primary = [scene, light_meta, m_di_cands, use_lt, lt_callables](
+  auto emit_di_nee_at_primary = [scene, light_meta, m_di_cands](
                                     const BidirSurfaceContext &surf_ctx,
                                     shaders::ShaderData &sd,
                                     const shaders::ClosurePool &pool,
@@ -56,7 +50,7 @@ void CandidateKernels::compile(
                                     Float3 prim_beta,
                                     Bool is_rough_diff, Bool is_pure_rough,
                                     Float3 diff_albedo, Float diff_pdf_scale,
-                                    UInt pix, UInt path_seed, UInt pass_id,
+                                    UInt pix, UInt cur_bounce, UInt path_seed, UInt pass_id,
                                     const Var<RenderKernelParameters> &params,
                                     Float tau_r,
                                     BufferVar<RestirShadowRayGpu> &di_rays,
@@ -66,6 +60,10 @@ void CandidateKernels::compile(
                                     UInt cnt_idx,
                                     UInt di_cap) noexcept {
     const Bool pure_diff_surface = is_rough_diff & is_pure_rough;
+    const Bool has_trans = !pure_diff_surface & bidir_pool_has_transmission(pool);
+    const UInt hit_obj = bidir_instance_source_object(scene, hit_inst);
+    const auto rcvr = make_shading_receiver_context(
+        sp, ns, has_trans, hit_obj, UInt{0xffu}, Bool{true}, cur_bounce == 0u, cur_bounce);
     UInt di_rng = samplers::pcg::mix(path_seed ^ 0x3c6ef372u, pass_id + 3u);
     Float di_wsum = 0.0f;
     Float best_q = 0.0f;
@@ -78,7 +76,8 @@ void CandidateKernels::compile(
       const UInt raster = sensors::full_raster_pixel(params, pix);
       const Float2 u_2d = restir_r2_2d(params.seed, raster, pass_id, 0x2468ace0u);
       Float unif_ps = 0.0f;
-      auto li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d, &unif_ps);
+      auto li = bidir_light_sample_li(
+          scene, light_meta, params, sp, u_l, u_2d, &unif_ps, &rcvr);
       $if(li.valid & (li.pdf_solid > 0.0f)) {
         best_li = li;
         best_unif_pdf_s = unif_ps;
@@ -91,13 +90,8 @@ void CandidateKernels::compile(
         const Float u_l = restir_next_u(di_rng);
         const Float2 u_2d = make_float2(restir_next_u(di_rng), restir_next_u(di_rng));
         Float unif_ps = 0.0f;
-        Var<BidirLightLiSample> li{};
-        if (use_lt) {
-          const auto sel = lt_callables->surface_sample(u_l, sp, ns, 0.0f, !pure_diff_surface);
-          li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
-        } else {
-          li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d, &unif_ps);
-        }
+        const auto li = bidir_light_sample_li(
+            scene, light_meta, params, sp, u_l, u_2d, &unif_ps, &rcvr);
         $if(li.valid & (li.pdf_solid > 0.0f)) {
           const Float ndl = dot(ns, li.wi);
           const Float cos_p = select(max(ndl, 0.05f), max(ndl, 0.0f), pure_diff_surface);
@@ -126,11 +120,15 @@ void CandidateKernels::compile(
       Float pdf_s = 0.0f;
       $if(pure_diff_surface) {
         const Float cos_o = max(dot(ns, best_li.wi), 0.0f);
-        f_r = diff_albedo * (kInvPi * cos_o);
+        const Float diff_scale = bidir_diffuse_light_scale(
+            *scene, best_li.shader_flags, best_li.light_obj);
+        f_r = diff_albedo * (kInvPi * cos_o * diff_scale);
         pdf_r = diff_pdf_scale * (kInvPi * cos_o);
       }
       $else {
-        const auto ev_b = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, best_li.wi, tau_r);
+        const auto ev_b = partitioned_bsdf::evaluate_both(
+            surf_ctx, sd, pool, best_li.wi, tau_r,
+            best_li.shader_flags, best_li.light_obj);
         f_r = ev_b.f_rough;
         pdf_r = ev_b.pdf_rough;
         f_s = ev_b.f_smooth;
@@ -229,7 +227,8 @@ void CandidateKernels::compile(
                     select(0u, kRcFlagIsDeltaLight, best_li.is_delta) |
                     select(0u, kRcFlagTwoSided, best_li.two_sided) |
                     select(0u, kRcFlagNoMis, !best_li.use_mis & !best_li.is_delta),
-                select(UInt{kInvalidId}, best_li.light_prim, is_analytic_const), 0u, 0u);
+                select(UInt{kInvalidId}, best_li.light_prim, is_analytic_const),
+                best_li.shader_flags, best_li.light_obj);
             di_geom_pl.write(nslot, dg_pl);
           };
         };
@@ -328,8 +327,15 @@ void CandidateKernels::compile(
                 const Bool is_curve =
                     (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
 
-                const Float3 em = sanitize_radiance(bidir_shader_emission_radiance(sd));
-                $if(!is_black(em)) {
+                const UInt hit_obj = bidir_instance_source_object(scene, hit.inst);
+                const auto hs = cam_hist.shader_state();
+                const Bool em_vis = bidir_forward_emission_visible(
+                    *scene, sd.shader, hit_obj, hs.visibility, hs.flag, nullptr);
+                const Float3 em = sanitize_radiance(
+                    bidir_shader_emission_radiance(sd) *
+                    bidir_apply_forward_light_contribution(
+                        *scene, hit_obj, hs.visibility, hs.flag));
+                $if(em_vis & !is_black(em)) {
                   const Float3 c0_tot = em + c0_al;
                   direct_emit.write(pix * 3u + 0u, c0_tot.x);
                   direct_emit.write(pix * 3u + 1u, c0_tot.y);
@@ -383,7 +389,7 @@ void CandidateKernels::compile(
                   emit_di_nee_at_primary(
                       surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                       make_float3(1.0f), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
-                      pix, path_seed, pass_id, params, tau_r,
+                      pix, UInt{0u}, path_seed, pass_id, params, tau_r,
                       di_rays, di_fw_pl, di_geom_pl, counters, 2u, pixel_count * 2u);
 
                   const auto bs = partitioned_bsdf::sample(
@@ -400,12 +406,23 @@ void CandidateKernels::compile(
                       ws.rc_wo_prim = make_float4(make_float3(0.0f), as<float>(kInvalidId));
                       ws.bary_flags_dist = make_float4(0.0f, 0.0f, 0.0f, hit.t); // bary=0, rc_flags=0
                       const auto next_hist = cam_hist.scatter(bs.label, sd.flag);
-                      ws.bounce_flags_pad = make_uint4(
-                          0u,
+                      const Bool is_trans_pass =
+                          bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                      const Bool has_trans =
+                          !is_trans_pass & bidir_pool_has_transmission(pool);
+                      const UInt walk_prev_flags =
                           select(0u, kWalkPrevDelta, bs.is_delta) |
-                              select(0u, kWalkPrevRough, bs.is_rough) |
-                              select(0u, kWalkPrevTransBg, next_hist.transparent_background()),
-                          prim_bounce, next_hist.bits);
+                          select(0u, kWalkPrevRough, bs.is_rough) |
+                          select(0u, kWalkPrevTransBg, next_hist.transparent_background()) |
+                          select(0u, kWalkPrevHasTrans, has_trans) |
+                          select(0u, kWalkPrevValidMis, !is_trans_pass);
+                      ws.mis_origin_pad = make_float4(
+                          select(make_float3(0.0f), sp, !is_trans_pass), 0.0f);
+                      ws.bounce_flags_pad = make_uint4(
+                          restir_walk_pack_state(UInt{0u}, prim_bounce, walk_prev_flags),
+                          select(UInt{0u}, bidir_pack_octahedral_normal(dg.ns), !is_trans_pass),
+                          select(UInt{kInvalidId}, hit_obj, !is_trans_pass),
+                          next_hist.bits);
                       walks.write(pix, ws);
 
                       const UInt oslot = counters.atomic(1u).fetch_add(1u);
@@ -432,7 +449,7 @@ void CandidateKernels::compile(
     bidir::compile_staged_subpath(
         *program, scene, config, "restir_candidates",
         [&](PathCoroutineCutPolicy cuts) {
-      return [scene, proj, light_meta, lt_callables, is_cpu, cuts, emit_di_nee_at_primary,
+      return [scene, proj, light_meta, is_cpu, cuts, emit_di_nee_at_primary,
               delayed_di = has_non_lambertian](
                  BufferVar<RestirInitWalkGpu> walks,
                  BufferUInt active_in,
@@ -501,7 +518,7 @@ void CandidateKernels::compile(
                   [&](const auto &shadow) noexcept {
                     auto ws = vertex.walk;
                     bounce.shade(
-                        scene, proj, light_meta, lt_callables, delayed_di, emit_di_nee_at_primary,
+                        scene, proj, light_meta, delayed_di, emit_di_nee_at_primary,
                         pix, depth, vertex.hit, ws,
                         [&](const auto &sr, const auto &pl) noexcept {
                           value_meta = make_float4(pl.F0_pdf.xyz(), pl.wo_seed.w);
@@ -526,7 +543,7 @@ void CandidateKernels::compile(
 
   // Queue reference for indirect bounces, including the primary specular chain.
   {
-    Kernel1D k = [scene, proj, light_meta, lt_callables, block_sz,
+    Kernel1D k = [scene, proj, light_meta, block_sz,
                   emit_di_nee_at_primary, delayed_di = has_non_lambertian](
                      BufferVar<RestirInitWalkGpu> walks,
                      BufferUInt active_in,
@@ -586,7 +603,7 @@ void CandidateKernels::compile(
         const auto hit = trace_hits.read(tid);
         auto ws = walks.read(pix);
         bounce.shade(
-            scene, proj, light_meta, lt_callables, delayed_di, emit_di_nee_at_primary,
+            scene, proj, light_meta, delayed_di, emit_di_nee_at_primary,
             pix, depth, hit, ws,
             [&](const auto &sr, const auto &pl) noexcept {
               const UInt nslot = counters.atomic(2u).fetch_add(1u);

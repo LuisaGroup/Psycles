@@ -52,6 +52,8 @@ inline constexpr std::uint32_t kRcFlagNoMis = 1u << 11u;
 inline constexpr std::uint32_t kWalkPrevDelta = 1u << 0u;
 inline constexpr std::uint32_t kWalkPrevRough = 1u << 1u;
 inline constexpr std::uint32_t kWalkPrevTransBg = 1u << 2u;
+inline constexpr std::uint32_t kWalkPrevHasTrans = 1u << 3u;
+inline constexpr std::uint32_t kWalkPrevValidMis = 1u << 4u;
 
 // RestirRcVisItemGpu::needs_x2_svm mode
 inline constexpr std::uint32_t kVisModeGiDirect = 0u;
@@ -71,7 +73,7 @@ struct RestirDiGeomGpu {
   luisa::float4 rc_p_pdf{};   // (rc_p.xyz, rc_pdf_pos)
   luisa::float4 rc_ng_inst{}; // (rc_ng.xyz, as<float>(rc_inst))
   luisa::float4 L_tail_prim{};// (L_tail.xyz, as<float>(rc_prim))
-  luisa::uint4 flags_pad{};   // (rc_flags, analytic_light_prim, 0, 0)
+  luisa::uint4 flags_pad{};   // (rc_flags, analytic_light_prim, shader_flags, light_obj)
 };
 static_assert(sizeof(RestirDiGeomGpu) == 64u);
 
@@ -101,7 +103,7 @@ struct RestirRcMetaGpu {
 };
 static_assert(sizeof(RestirRcMetaGpu) == 64u);
 
-// Packed 144-byte walk state for init bounces (only written on active bounce pixels, never bulk-zeroed!).
+// Packed 160-byte walk state for init bounces (only written on active bounce pixels, never bulk-zeroed!).
 struct RestirInitWalkGpu {
   luisa::float4 ray_o_pdf{};          // (ray_o.xyz, prev_bsdf_pdf)
   luisa::float4 ray_d_skip_inst{};    // (ray_d.xyz, as<float>(skip_inst))
@@ -111,9 +113,10 @@ struct RestirInitWalkGpu {
   luisa::float4 rc_ng_inst{};         // (rc_ng.xyz, as<float>(rc_inst))
   luisa::float4 rc_wo_prim{};         // (rc_wo.xyz, as<float>(rc_prim))
   luisa::float4 bary_flags_dist{};    // (rc_bary.x, rc_bary.y, as<float>(rc_flags), prim_dist)
-  luisa::uint4 bounce_flags_pad{};    // (rc_bounce, prev_flags, prim_bounce, 0)
+  luisa::float4 mis_origin_pad{};     // (mis_origin_p.xyz, 0.0f)
+  luisa::uint4 bounce_flags_pad{};    // (packed rc_b|prim_b|prev_flags, packed_mis_ns, mis_receiver_obj, history.bits)
 };
-static_assert(sizeof(RestirInitWalkGpu) == 144u);
+static_assert(sizeof(RestirInitWalkGpu) == 160u);
 
 // Packed 48-byte shadow ray + skip IDs.
 struct RestirShadowRayGpu {
@@ -184,7 +187,7 @@ LUISA_STRUCT(psycles::render::detail::ris::RestirRcMetaGpu,
 LUISA_STRUCT(psycles::render::detail::ris::RestirInitWalkGpu,
              ray_o_pdf, ray_d_skip_inst, beta_skip_prim, beta_after_rc_seed,
              rc_p_q0, rc_ng_inst, rc_wo_prim, bary_flags_dist,
-             bounce_flags_pad){};
+             mis_origin_pad, bounce_flags_pad){};
 
 LUISA_STRUCT(psycles::render::detail::ris::RestirShadowRayGpu,
              origin_tmax, dir_pix, skip){};
@@ -230,6 +233,17 @@ inline constexpr std::uint32_t kRestirVisMaxSrcPix = 0x3fffffffu;
 
 [[nodiscard]] inline UInt restir_prim_flags(UInt fb) noexcept { return fb & 0xffu; }
 [[nodiscard]] inline UInt restir_prim_bounce(UInt fb) noexcept { return (fb >> 8u) & 0xfu; }
+
+[[nodiscard]] inline UInt restir_walk_pack_state(
+    UInt rc_bounce, UInt prim_bounce, UInt prev_flags) noexcept {
+  return (rc_bounce & 0xffu) | ((prim_bounce & 0xffu) << 8u) | ((prev_flags & 0xffffu) << 16u);
+}
+[[nodiscard]] inline UInt restir_walk_rc_bounce(UInt packed) noexcept { return packed & 0xffu; }
+[[nodiscard]] inline UInt restir_walk_prim_bounce(UInt packed) noexcept { return (packed >> 8u) & 0xffu; }
+[[nodiscard]] inline UInt restir_walk_prev_flags(UInt packed) noexcept { return packed >> 16u; }
+[[nodiscard]] inline UInt restir_walk_set_prim_bounce(UInt packed, UInt prim_bounce) noexcept {
+  return (packed & ~0xff00u) | ((prim_bounce & 0xffu) << 8u);
+}
 
 [[nodiscard]] inline Float restir_target_pdf(Float3 F) noexcept {
   const Float l = bidir::luminance(max(F, make_float3(0.0f)));

@@ -75,13 +75,17 @@ void classify(
     const shaders::ClosurePool &pool,
     Float3 wo,
     Bool want_rough,
-    Float roughness_threshold) noexcept;
+    Float roughness_threshold,
+    UInt light_shader_flags = UInt{shaders::shader_use_mis},
+    UInt light_object = UInt{bidir::kInvalidId}) noexcept;
 
 [[nodiscard]] Var<Evaluation> evaluate_both(
     const bidir::BidirSurfaceContext &ctx,
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     Float3 wo,
-    Float roughness_threshold) noexcept;
+    Float roughness_threshold,
+    UInt light_shader_flags = UInt{shaders::shader_use_mis},
+    UInt light_object = UInt{bidir::kInvalidId}) noexcept;
 
 } // namespace psycles::render::detail::partitioned_bsdf

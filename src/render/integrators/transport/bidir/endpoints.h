@@ -38,9 +38,13 @@ inline void set_light_endpoint(Var<BidirVertexGpu> &v, const LightSample &sample
   v.ns = ng;
   v.emission = sample.Le;
   v.pdf_fwd = select(sample.pdf_pos, sample.pdf_dir, sample.is_infinite);
-  v.inst_id = kInvalidId;
-  v.prim_id = sample.light_prim;
-  v.light_dist_idx = sample.shader_id;
+  v.inst_id = sample.shadow_inst;
+  v.prim_id = select(sample.light_prim, sample.shadow_prim, sample.shadow_inst != kInvalidId);
+  v.light_dist_idx = select(
+      sample.shader_flags,
+      (sample.shader_id & UInt{shaders::shader_mask}) |
+          (sample.shader_flags & UInt{~shaders::shader_mask}),
+      sample.shader_id != kInvalidId);
   v.packed_type_flags = pack_type_flags(kVertLight, flags);
 }
 
@@ -66,19 +70,25 @@ inline void start_emitter(const std::shared_ptr<SceneData> &scene, const BidirLi
                           const Float2 &u_p, const Float2 &u_d, Begin &&begin) noexcept {
   const auto le = bidir_light_sample_le(scene, light_meta, params, u_l, u_p, u_d);
   $if(le.valid & (le.pdf_pos > 0.0f) & (le.pdf_dir > 0.0f)) {
-    const Float cos_l = select(max(0.0f, dot(le.ng, le.dir)),
-                               abs(dot(le.ng, le.dir)), le.two_sided);
-    const Float cos_f = select(cos_l, 1.0f, le.is_infinite | le.is_delta);
-    const Float3 beta0 = le.Le * (cos_f / (le.pdf_pos * le.pdf_dir));
-    $if(is_finite3(beta0) & !is_black(beta0)) {
-      Var<BidirVertexGpu> lv0{};
-      set_light_endpoint(lv0, le, le.origin, le.ng);
-      lv0.scattered_history = SurfaceHistory::emitter().bits;
-      lv0.wo = le.dir;
-      lv0.beta = beta0;
-      lv0.pdf_rev = 0.0f;
-      lv0.spec_eta = 1.0f;
-      begin(le, lv0);
+    const Bool linked_shadow =
+        scene->has_shadow_links
+            ? ((le.light_obj != kInvalidId) & uses_linked_shadows(*scene, le.light_obj))
+            : Bool{false};
+    $if(!linked_shadow) {
+      const Float cos_l = select(max(0.0f, dot(le.ng, le.dir)),
+                                 abs(dot(le.ng, le.dir)), le.two_sided);
+      const Float cos_f = select(cos_l, 1.0f, le.is_infinite | le.is_delta);
+      const Float3 beta0 = le.Le * (cos_f / (le.pdf_pos * le.pdf_dir));
+      $if(is_finite3(beta0) & !is_black(beta0)) {
+        Var<BidirVertexGpu> lv0{};
+        set_light_endpoint(lv0, le, le.origin, le.ng);
+        lv0.scattered_history = SurfaceHistory::emitter().bits;
+        lv0.wo = le.dir;
+        lv0.beta = beta0;
+        lv0.pdf_rev = 0.0f;
+        lv0.spec_eta = 1.0f;
+        begin(le, lv0);
+      };
     };
   };
 }

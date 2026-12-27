@@ -26,7 +26,8 @@ struct CandidateKernels {
   void compile(const std::shared_ptr<SceneData> &scene, scene::CameraProjection projection,
                bool is_cpu, bool has_non_lambertian,
                const PathKernelExecutorConfig &execution,
-               std::shared_ptr<const BackgroundSamplingDistribution> background_sampling = {});
+               std::shared_ptr<const BackgroundSamplingDistribution> background_sampling = {},
+               bool use_light_tree = false);
 
   std::optional<bidir::ResidencyProgram1D<
       Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, Buffer<ris::RestirInitWalkGpu>,

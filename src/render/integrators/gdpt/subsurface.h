@@ -71,15 +71,18 @@ struct ExitLighting {
   const Var<GdptSssExitResult> &exit;
   const Var<bidir::BidirLightLiSample> &light;
   const Float &pdf;
+  const Float &diff_scale;
   const Float &mis;
 
   [[nodiscard]] Float3 unit() const noexcept {
-    return bidir::sanitize_radiance(make_float3(pdf) * (light.Le / light.pdf_solid) * mis);
+    return bidir::sanitize_radiance(
+        make_float3(pdf * diff_scale) * (light.Le / light.pdf_solid) * mis);
   }
 
   [[nodiscard]] Float3 shifted(const Float3 &beta) const noexcept {
     // Preserve the shifted estimator's multiplication and clamp order.
-    return bidir::sanitize_radiance(beta * make_float3(pdf) * (light.Le / light.pdf_solid) * mis);
+    return bidir::sanitize_radiance(
+        beta * make_float3(pdf * diff_scale) * (light.Le / light.pdf_solid) * mis);
   }
 
   template<typename Item>
@@ -102,18 +105,25 @@ inline void visit_exit_light(const std::shared_ptr<SceneData> &scene,
                              const bidir::BidirLightMeta &lights,
                              const Var<RenderKernelParameters> &params,
                              const Var<GdptSssExitResult> &exit,
-                             const UInt &seed, Visit &&visit) noexcept {
+                             const UInt &seed, UInt bounce, Visit &&visit) noexcept {
   if (lights.light_dist_count == 0u) { return; }
   const Float choice = gdpt_rand_sss_nee_light(seed);
   const Float2 uv = gdpt_rand_sss_nee_2d(seed);
-  const auto light = bidir::bidir_light_sample_li(scene, lights, params, exit.exit_p, choice, uv);
+  const auto rcvr = bidir::make_shading_receiver_context(
+      exit.exit_p, exit.exit_ns, Bool{false},
+      bidir::bidir_instance_source_object(scene, exit.exit_inst),
+      UInt{0xffu}, Bool{true}, Bool{false}, bounce);
+  const auto light = bidir::bidir_light_sample_li(
+      scene, lights, params, exit.exit_p, choice, uv, nullptr, &rcvr);
   $if(light.valid & (light.pdf_solid > 0.0f) & (dot(exit.exit_ng, light.wi) > 0.0f)) {
     const Float cosine = max(dot(exit.exit_ns, light.wi), 0.0f);
-    $if(cosine > 0.0f) {
+    const Float diff_scale = bidir::bidir_diffuse_light_scale(
+        *scene, light.shader_flags, light.light_obj);
+    $if((cosine > 0.0f) & (diff_scale > 0.0f)) {
       const Float pdf = cosine * kInvPi;
       const Float mis = select(light.pdf_solid / max(light.pdf_solid + pdf, 1.0e-12f),
-                               1.0f, light.is_delta);
-      visit(ExitLighting{exit, light, pdf, mis});
+                               1.0f, light.is_delta | !light.use_mis);
+      visit(ExitLighting{exit, light, pdf, diff_scale, mis});
     };
   };
 }
@@ -595,7 +605,8 @@ inline void scatter_base(
   $if(res.valid) {
     const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
     const Float3 exit_beta_sub = bidir::sanitize_radiance(it.beta_sub * res.walk_throughput);
-    visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
+    visit_exit_light(scene, light_meta, params, res, sss_seed,
+                     bidir::SurfaceHistory{it.history}.bounce(), [&](const ExitLighting &light) {
       const Float3 unit_nee = light.unit();
       const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
       $if(!bidir::is_black(contrib_p)) {
@@ -629,7 +640,10 @@ inline void scatter_base(
       nws.path_seed = it.path_seed;
       nws.pixel_idx = it.pixel_idx;
       nws.rc_state = select(it.rc_state, UInt{3u}, it.rc_state == 2u);
-      nws.prev_flags = 0u;
+      nws.prev_flags = kGdptPrevValidMis;
+      nws.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_ns);
+      nws.mis_origin_p = res.exit_p;
+      nws.mis_receiver_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
       nws.history = bidir::SurfaceHistory{it.history}
                         .scatter(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u})
                         .bits;
@@ -670,7 +684,8 @@ inline void scatter_shift(
     const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
     $if(!bidir::is_black(C_sss_x)) {
       Bool enqueued = false;
-      visit_exit_light(scene, light_meta, params, res, sss_seed, [&](const ExitLighting &light) {
+      visit_exit_light(scene, light_meta, params, res, sss_seed,
+                       bidir::SurfaceHistory{it.history}.bounce(), [&](const ExitLighting &light) {
         const Float3 C_sss_y = light.shifted(exit_beta);
         $if(!bidir::is_black(C_sss_y)) {
           Var<GdptGradShadowItemGpu> gi{};
@@ -708,7 +723,10 @@ inline void scatter_shift(
         nsw.base_lane = b;
         nsw.grad_idx = it.grad_idx;
         nsw.grad_axis_and_sign = it.grad_axis_and_sign;
-        nsw.prev_flags = 0u;
+        nsw.prev_flags = kGdptPrevValidMis;
+        nsw.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_ns);
+        nsw.mis_origin_p = res.exit_p;
+        nsw.mis_receiver_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
         nsw.path_seed = it.path_seed;
         nsw.history = bidir::SurfaceHistory{it.history}
                           .scatter(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect}, UInt{0u})

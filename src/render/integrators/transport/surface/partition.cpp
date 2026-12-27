@@ -1,12 +1,66 @@
 #include "partition.h"
 
+#include "../lighting/links.h"
 #include <psycles/render/integrators/transport/surface/interaction.h>
+#include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::render::detail::partitioned_bsdf {
 
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 namespace cc = shaders::closure;
+
+namespace {
+
+[[nodiscard]] Bool closure_excluded_by_light(
+    Expr<std::uint32_t> type,
+    Expr<std::uint32_t> light_shader_flags) noexcept {
+  Bool result = false;
+  $if((light_shader_flags & shaders::shader_exclude_any) != 0u) {
+    $if(((light_shader_flags & shaders::shader_exclude_diffuse) != 0u) &
+        cc::is_bsdf_diffuse(type)) {
+      result = true;
+    };
+    $if(((light_shader_flags & shaders::shader_exclude_glossy) != 0u) &
+        cc::is_bsdf_glossy(type)) {
+      result = true;
+    };
+    $if(((light_shader_flags & shaders::shader_exclude_transmit) != 0u) &
+        cc::is_bsdf_transmission(type)) {
+      result = true;
+    };
+    constexpr auto exclude_glass =
+        shaders::shader_exclude_transmit | shaders::shader_exclude_glossy;
+    $if(((light_shader_flags & exclude_glass) == exclude_glass) &
+        (cc::is_glass(type) | cc::is_scattering_glass(type))) {
+      result = true;
+    };
+  };
+  return result;
+}
+
+[[nodiscard]] Float closure_light_contrib_scale(
+    const bidir::BidirSurfaceContext &ctx,
+    const shaders::ShaderClosureCommon &common,
+    const Float3 &wo,
+    const UInt &light_object) noexcept {
+  if (!ctx.scene || !ctx.scene->light_contributions) {
+    return Float{1.0f};
+  }
+  Float scale = 1.0f;
+  $if(light_object != bidir::kInvalidId) {
+    const Float2 w = light_contribution_weights(*ctx.scene, light_object);
+    $if(cc::is_bsdf_diffuse(common.type)) { scale = w.x; }
+    $elif(cc::is_bsdf_glossy(common.type) |
+          ((cc::is_glass(common.type) | cc::is_scattering_glass(common.type)) &
+           (dot(common.N, wo) > 0.0f))) {
+      scale = w.y;
+    };
+  };
+  return scale;
+}
+
+} // namespace
 
 // Roughness classification matching ReSTIR PT hybrid shift mapping.
 // Non-delta diffuse/sheen/velvet/toon are rough; microfacet closures are rough
@@ -210,7 +264,9 @@ void classify(
     const shaders::ClosurePool &pool,
     Float3 wo,
     Bool want_rough,
-    Float roughness_threshold) noexcept {
+    Float roughness_threshold,
+    UInt light_shader_flags,
+    UInt light_object) noexcept {
   Var<bidir::BidirBsdfEval> out{};
   out.f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
@@ -233,7 +289,11 @@ void classify(
           const auto ev = bsdf::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
-            const Float3 weighted_val = ev.value * cj.weight;
+            const Bool excluded = closure_excluded_by_light(cj.type, light_shader_flags);
+            const Float contrib_scale =
+                closure_light_contrib_scale(ctx, cj, wo_n, light_object);
+            const Float3 weighted_val = select(
+                make_float3(0.0f), ev.value * cj.weight * contrib_scale, !excluded);
             f_cos += weighted_val;
             sum_pdf += ev.pdf * cj.sample_weight;
             // Per Cycles to_contract_traversal_visibility (state.h), transmit clears diffuse|glossy.
@@ -280,7 +340,9 @@ void classify(
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     Float3 wo,
-    Float roughness_threshold) noexcept {
+    Float roughness_threshold,
+    UInt light_shader_flags,
+    UInt light_object) noexcept {
   Var<Evaluation> out{};
   out.f_rough = make_float3(0.0f);
   out.pdf_rough = 0.0f;
@@ -305,7 +367,11 @@ void classify(
           const auto ev = bsdf::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
-            const Float3 contrib = ev.value * cj.weight;
+            const Bool excluded = closure_excluded_by_light(cj.type, light_shader_flags);
+            const Float contrib_scale =
+                closure_light_contrib_scale(ctx, cj, wo_n, light_object);
+            const Float3 contrib = select(
+                make_float3(0.0f), ev.value * cj.weight * contrib_scale, !excluded);
             const Float wpdf = ev.pdf * cj.sample_weight;
             $if(is_r) {
               f_r += contrib;

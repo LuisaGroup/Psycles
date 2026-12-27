@@ -2,7 +2,6 @@
 
 #include "../../samplers/pcg.h"
 #include "../../schedule/coro/residency.h"
-#include "../transport/lighting/tree.h"
 #include "../transport/ris/candidate.h"
 #include "../transport/ris/shift.h"
 #include "../transport/shift/visibility.h"
@@ -60,30 +59,39 @@ struct IndirectBounce {
   Float &d_min;
 
   void shade(const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
-             const BidirLightMeta &light_meta, const std::optional<LightTreeCallables> &lt_callables,
+             const BidirLightMeta &light_meta,
              bool delayed_di, const auto &emit_di_nee_at_primary, UInt pix, UInt depth,
              const Var<WfTraceHitGpu> &hit, Var<RestirInitWalkGpu> &ws,
              const auto &enqueue_smooth, const auto &resume) const noexcept {
-    const bool use_lt = lt_callables.has_value();
     const std::uint32_t m_gi_cands = 1u;
-    const UInt prev_flags = ws.bounce_flags_pad.y;
-    const UInt prim_bounce = ws.bounce_flags_pad.z;
-    const UInt rc_bounce = ws.bounce_flags_pad.x;
+    const UInt packed_state = ws.bounce_flags_pad.x;
+    const UInt rc_bounce = restir_walk_rc_bounce(packed_state);
+    const UInt prim_bounce = restir_walk_prim_bounce(packed_state);
+    const UInt prev_flags = restir_walk_prev_flags(packed_state);
     const SurfaceHistory cur_hist{ws.bounce_flags_pad.w};
     const UInt path_seed = as<luisa::uint>(ws.beta_after_rc_seed.w);
     const Bool prev_is_delta = (prev_flags & kWalkPrevDelta) != 0u;
     const Bool prev_is_rough = (prev_flags & kWalkPrevRough) != 0u;
+    const Bool prev_has_trans = (prev_flags & kWalkPrevHasTrans) != 0u;
+    const Bool prev_valid_mis = (prev_flags & kWalkPrevValidMis) != 0u;
     const Bool prev_trans_bg = cur_hist.transparent_background();
     const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+    const auto fwd_rcvr = make_forward_receiver_context(
+        prev_valid_mis, ws.mis_origin_pad.xyz(),
+        bidir_unpack_octahedral_normal(ws.bounce_flags_pad.y),
+        prev_has_trans, ws.bounce_flags_pad.z, cur_hist.traversal_visibility(), depth == 0u);
 
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     const auto al_hit = bidir_intersect_analytic_area_light(
-        scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), tri_t, cur_hist);
+        scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), tri_t,
+        cur_hist, prev_has_trans, &fwd_rcvr);
 
     auto handle_em_hit = [&](Float3 Le, Float l_pdf_w, Float3 hp, Float3 hng, Float ht,
                              UInt em_inst, UInt em_prim,
                              Bool is_env, Bool two_sided, Float em_pdf_pos,
-                             Bool em_use_mis, UInt analytic_prim) noexcept {
+                             Bool em_use_mis, UInt analytic_prim,
+                             UInt em_shader_flags = UInt{shaders::shader_use_mis},
+                             UInt em_light_obj = UInt{kInvalidId}) noexcept {
       Float mis_w = 1.0f;
       $if(!prev_is_delta & em_use_mis & (l_pdf_w > 0.0f)) {
         mis_w = ws.ray_o_pdf.w / max(ws.ray_o_pdf.w + l_pdf_w, 1.0e-20f);
@@ -120,12 +128,14 @@ struct IndirectBounce {
             Var<RestirDiGeomGpu> dg_em{};
             dg_em.rc_p_pdf = make_float4(em_rc_p, em_pdf);
             dg_em.rc_ng_inst = make_float4(hng, as<float>(em_inst));
-            dg_em.L_tail_prim = make_float4(em_lt, as<float>(em_prim));
+            dg_em.L_tail_prim = make_float4(
+                em_lt, as<float>(select(em_prim, em_light_obj, em_inst == kInvalidId)));
             dg_em.flags_pad = make_uint4(
                 select(0u, kRcFlagIsInfinite, is_env) |
                     select(0u, kRcFlagTwoSided, two_sided) |
                     select(0u, kRcFlagNoMis, !em_use_mis),
-                select(UInt{kInvalidId}, analytic_prim, !is_env), 0u, 0u);
+                select(UInt{kInvalidId}, analytic_prim, !is_env),
+                em_shader_flags, em_light_obj);
             di_em_geom.write(pix, dg_em);
           }
           $else {
@@ -156,7 +166,9 @@ struct IndirectBounce {
             const UInt ws_rc_flags = as<luisa::uint>(ws.bary_flags_dist.z);
             const Bool is_lamb = (ws_rc_flags & kRcFlagX2Lambert) != 0u;
             const Bool one_after_rc = (depth == rc_bounce + 1u);
-            $if(one_after_rc & !is_lamb & (l_pdf_w > 0.0f)) {
+            $if(one_after_rc & !is_lamb & (l_pdf_w > 0.0f) &
+                ((em_shader_flags & shaders::shader_exclude_any) == 0u) &
+                !Bool{scene->light_contributions.has_value()}) {
               Float4 gfw = gi_fw.read(pix);
               Float wsum = gi_init_wsum.read(pix);
               UInt grng = gi_init_rng.read(pix);
@@ -201,9 +213,18 @@ struct IndirectBounce {
       const UInt analytic_prim = select(
           kInvalidId, kAnalyticLightTag | al_hit.light_idx,
           bidir_analytic_light_is_constant_emission(scene, light_meta, al_hit.light_idx));
+      UInt al_shader_flags = UInt{shaders::shader_use_mis};
+      UInt al_light_obj = UInt{kInvalidId};
+      if (scene->light_count > 0u) {
+        const auto al_light =
+            scene->light_buffer->read(min(al_hit.light_idx, scene->light_count - 1u));
+        al_shader_flags = al_light.source_shader_flags;
+        al_light_obj = al_light.source_object_index;
+      }
       handle_em_hit(al_hit.Le, l_pdf_w, al_hit.hit_p, al_hit.ng, al_hit.t,
-                    kInvalidId, kInvalidId, Bool{false}, Bool{false}, canon_pdf_pos,
-                    al_hit.use_mis, analytic_prim);
+                    kInvalidId, kInvalidId, Bool{false}, Bool{false},
+                    select(0.0f, canon_pdf_pos, al_hit.use_mis),
+                    al_hit.use_mis, analytic_prim, al_shader_flags, al_light_obj);
     }
     $elif(hit.hit == 0u) {
       $if(!opaque_bg & prev_trans_bg) {
@@ -211,33 +232,53 @@ struct IndirectBounce {
             pix, pass_transparency.read(pix) + average_transparency(ws.beta_skip_prim.xyz()));
       };
       const auto dist_hit = bidir_intersect_distant_light(
-          scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), cur_hist);
+          scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(),
+          cur_hist, &fwd_rcvr);
       $if(dist_hit.valid) {
-        handle_em_hit(dist_hit.Le, dist_hit.pdf_dir, ws.ray_o_pdf.xyz(),
+        UInt dist_flags = dist_hit.shader_id;
+        UInt dist_obj = UInt{kInvalidId};
+        if (scene->light_count > 0u) {
+          const auto dl =
+              scene->light_buffer->read(min(dist_hit.light_idx, scene->light_count - 1u));
+          dist_flags = dl.source_shader_flags;
+          dist_obj = dl.source_object_index;
+        }
+        const Float dist_l_pdf_w = select(0.0f, dist_hit.unif_pdf_dir, dist_hit.use_mis);
+        handle_em_hit(dist_hit.Le, dist_l_pdf_w, ws.ray_o_pdf.xyz(),
                       -ws.ray_d_skip_inst.xyz(), kInfDist,
                       kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f,
-                      Bool{true}, kInvalidId);
+                      dist_hit.use_mis, kInvalidId, dist_flags, dist_obj);
       }
       $elif(opaque_bg | !prev_trans_bg) {
         if (light_meta.has_background) {
           const Float3 env_L = bidir_eval_env_radiance(
               scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(),
-              cur_hist, BackgroundEvaluation::forward);
+              cur_hist, BackgroundEvaluation::forward, &fwd_rcvr);
+          const UInt env_obj = UInt{scene->source_background_object_index};
+          const UInt env_flags = UInt{scene->background_shader_flags};
+          const Bool env_linked =
+              scene->has_shadow_links ? uses_linked_shadows(*scene, env_obj) : Bool{false};
+          const Bool env_use_mis =
+              Bool{(light_meta.has_env_in_dist != 0u) &&
+                   ((scene->background_shader_flags & shaders::shader_use_mis) != 0u)} &
+              !env_linked;
           const Float env_sel = std::max(light_meta.light_selection_pdf, 0.0f);
           // Match NEE `unif_pdf_solid` canonical measure on position-independent shifts
           // whenever portals make NEE position-dependent.
           const Float pos_pdf = bidir_env_pdf_dir(
               scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), env_sel);
-          const Float l_pdf_w =
+          const Float l_pdf_w = select(
+              0.0f,
               (scene->background_portal_weight > 0.0f)
                   ? select(0.0f,
                            bidir_env_pdf_dir_infinite(scene, light_meta, params,
                                                       ws.ray_d_skip_inst.xyz(), env_sel),
                            pos_pdf > 0.0f)
-                  : pos_pdf;
+                  : pos_pdf,
+              env_use_mis);
           handle_em_hit(env_L, l_pdf_w, ws.ray_o_pdf.xyz(), -ws.ray_d_skip_inst.xyz(), kInfDist,
                         kInvalidId, kInvalidId, Bool{true}, Bool{false}, 0.0f,
-                        Bool{true}, kInvalidId);
+                        env_use_mis, kInvalidId, env_flags, env_obj);
         }
       };
     }
@@ -265,18 +306,31 @@ struct IndirectBounce {
             const Float3 sp = dg.p;
             const Bool is_curve =
                 (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
-
-            const Float3 em = bidir_shader_emission_radiance(sd);
-            $if(!is_black(em)) {
+            const UInt hit_obj = bidir_instance_source_object(scene, hit.inst);
+            const auto hs = cur_hist.shader_state();
+            const Bool em_vis = bidir_forward_emission_visible(
+                *scene, sd.shader, hit_obj, hs.visibility, hs.flag, &fwd_rcvr);
+            const Float3 em = bidir_shader_emission_radiance(sd) *
+                              bidir_apply_forward_light_contribution(
+                                  *scene, hit_obj, hs.visibility, hs.flag);
+            $if(em_vis & !is_black(em)) {
+              const auto faces = sampled_faces(scene, sd, hit.inst);
+              const Bool tri_linked =
+                  scene->has_shadow_links ? uses_linked_shadows(*scene, hit_obj) : Bool{false};
+              const Bool tri_use_mis = faces.samples(backfacing) & !tri_linked;
               const Float cos_l = max(abs(dot(dg.ng, wi)), 1.0e-6f);
-              const Float l_pdf_w =
+              const Float l_pdf_w = select(
+                  0.0f,
                   (light_meta.triangle_area_pdf > 0.0f)
                       ? (light_meta.triangle_area_pdf * (hit.t * hit.t) / cos_l)
-                      : 0.0f;
+                      : 0.0f,
+                  tri_use_mis);
+              const UInt em_shader_flags =
+                  bidir_surface_emissive_shader_flags(scene, hit.inst, sd.shader, tri_use_mis);
               handle_em_hit(em, l_pdf_w, sp, dg.ng, hit.t,
-                            hit.inst, hit.prim, Bool{false}, Bool{true},
-                            std::max(light_meta.triangle_area_pdf, 0.0f),
-                            Bool{true}, kInvalidId);
+                            hit.inst, hit.prim, Bool{false}, faces.front & faces.back,
+                            select(0.0f, std::max(light_meta.triangle_area_pdf, 0.0f), tri_use_mis),
+                            tri_use_mis, kInvalidId, em_shader_flags, hit_obj);
             };
 
             $if(depth <= max_depth) {
@@ -284,6 +338,7 @@ struct IndirectBounce {
               Bool has_bssrdf = false;
               Bool is_pure_rough = false;
               partitioned_bsdf::classify(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
+              const Bool has_trans_cur = bidir_pool_has_transmission(pool);
 
               Bool has_rough = is_pure_rough;
               $if(!has_rough & has_bsdf) {
@@ -327,12 +382,13 @@ struct IndirectBounce {
                     emit_di_nee_at_primary(
                         surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                         ws.beta_skip_prim.xyz(), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
-                        pix, path_seed, pass_id, params, tau_r,
+                        pix, cur_hist.bounce(), path_seed, pass_id, params, tau_r,
                         delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl,
                         counters, 4u, di_cap);
                   }
 
-                  ws.bounce_flags_pad.z = depth; // prim_bounce = depth
+                  ws.bounce_flags_pad.x =
+                      restir_walk_set_prim_bounce(ws.bounce_flags_pad.x, depth); // prim_bounce = depth
                 }
                 $else {
                   // ---- Case B: Standard Indirect GI Bounce ----
@@ -348,6 +404,9 @@ struct IndirectBounce {
                   const Float q0_xk = shift::area_pdf(ws.ray_o_pdf.w, cos_kx, max(hit.t * hit.t, 1.0e-20f));
 
                   // Light-Tree / Fast-proxy M_gi pre-shadow RIS + 1 exact BSDF eval
+                  const auto rcvr = make_shading_receiver_context(
+                      sp, dg.ns, has_trans_cur, hit_obj, cur_hist.traversal_visibility(),
+                      Bool{true}, depth == 0u, cur_hist.bounce());
                   const Bool use_multi_nee =
                       (m_gi_cands > 1u) & ((rc_bounce > 0u) | trigger_surf_rc);
                   const UInt n_cands = select(1u, m_gi_cands, use_multi_nee);
@@ -362,13 +421,8 @@ struct IndirectBounce {
                     const Float u_l = restir_rand_nee_light(path_seed, depth);
                     const Float2 u_2d = restir_rand_nee_2d(path_seed, depth);
                     Float unif_ps = 0.0f;
-                    Var<BidirLightLiSample> li{};
-                    if (use_lt) {
-                      const auto sel = lt_callables->surface_sample(u_l, sp, dg.ns, 0.0f, !is_pure_lambert);
-                      li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
-                    } else {
-                      li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d, &unif_ps);
-                    }
+                    const auto li = bidir_light_sample_li(
+                        scene, light_meta, params, sp, u_l, u_2d, &unif_ps, &rcvr);
                     $if(li.valid & (li.pdf_solid > 0.0f)) {
                       best_li = li;
                       best_unif_pdf_s = unif_ps;
@@ -382,13 +436,8 @@ struct IndirectBounce {
                       const Float u_l = restir_next_u(nee_rng);
                       const Float2 u_2d = make_float2(restir_next_u(nee_rng), restir_next_u(nee_rng));
                       Float unif_ps = 0.0f;
-                      Var<BidirLightLiSample> li{};
-                      if (use_lt) {
-                        const auto sel = lt_callables->surface_sample(u_l, sp, dg.ns, 0.0f, !is_pure_lambert);
-                        li = bidir_light_sample_li_selected(scene, light_meta, params, sp, sel, u_2d, unif_ps);
-                      } else {
-                        li = bidir_light_sample_li(scene, light_meta, params, sp, u_l, u_2d, &unif_ps);
-                      }
+                      const auto li = bidir_light_sample_li(
+                          scene, light_meta, params, sp, u_l, u_2d, &unif_ps, &rcvr);
                       $if(li.valid & (li.pdf_solid > 0.0f)) {
                         const Float ndl = dot(dg.ns, li.wi);
                         const Float cos_p = select(max(ndl, 0.05f), max(ndl, 0.0f), is_pure_lambert);
@@ -417,12 +466,15 @@ struct IndirectBounce {
                     Float pdf_s = 0.0f;
                     $if(is_pure_lambert) {
                       const Float cos_o = max(dot(dg.ns, best_li.wi), 0.0f);
-                      f_r = lambert_albedo * (kInvPi * cos_o);
+                      const Float diff_scale = bidir_diffuse_light_scale(
+                          *scene, best_li.shader_flags, best_li.light_obj);
+                      f_r = lambert_albedo * (kInvPi * cos_o * diff_scale);
                       pdf_r = cos_o * kInvPi;
                     }
                     $else {
                       const auto ev_b = partitioned_bsdf::evaluate_both(
-                          surf_ctx, sd, pool, best_li.wi, tau_r);
+                          surf_ctx, sd, pool, best_li.wi, tau_r,
+                          best_li.shader_flags, best_li.light_obj);
                       f_r = ev_b.f_rough;
                       pdf_r = ev_b.pdf_rough;
                       f_s = ev_b.f_smooth;
@@ -458,7 +510,7 @@ struct IndirectBounce {
                       sr.dir_pix = make_float4(sr_rd, as<float>(pix));
                       sr.skip = make_uint4(hit.inst, hit.prim, best_li.shadow_inst, best_li.shadow_prim);
 
-                      $if(ws.bounce_flags_pad.x > 0u) {
+                      $if(rc_bounce > 0u) {
                         Var<RestirDeepNeePayloadGpu> pl{};
                         const Float3 unit_L = sanitize_radiance(
                             (f_r * mis_r + f_s * mis_s) *
@@ -477,7 +529,11 @@ struct IndirectBounce {
                       $elif(trigger_surf_rc) {
                         $if(ok_r) {
                           Var<RestirDeepNeePayloadGpu> pl{};
-                          $if(is_pure_lambert) {
+                          const Bool sum_only_rc =
+                              is_pure_lambert |
+                              ((best_li.shader_flags & shaders::shader_exclude_any) != 0u) |
+                              Bool{scene->light_contributions.has_value()};
+                          $if(sum_only_rc) {
                             const Float3 lt = sanitize_radiance(
                                 (f_r * mis_r * best_li.Le * W_nee) /
                                 max(q0_xk * best_li.pdf_solid, 1.0e-20f));
@@ -562,8 +618,8 @@ struct IndirectBounce {
                     surf_ctx, sd, pool, restir_rand_bsdf(path_seed, depth), tau_r);
                 $if(bs.valid & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
                   // Use live bounce_flags_pad values: landing_primary may update prim_bounce above.
-                  const UInt cur_prim_bounce = ws.bounce_flags_pad.z;
-                  const UInt cur_rc_bounce = ws.bounce_flags_pad.x;
+                  const UInt cur_prim_bounce = restir_walk_prim_bounce(ws.bounce_flags_pad.x);
+                  const UInt cur_rc_bounce = rc_bounce;
                   const Bool trigger_surf_rc_cont =
                       !landing_primary & (cur_prim_bounce > 0u) &
                       (depth == cur_prim_bounce + 1u) & (cur_rc_bounce == 0u) &
@@ -636,12 +692,29 @@ struct IndirectBounce {
                     ws.bary_flags_dist = make_float4(
                         next_rc_bary, as<float>(next_rc_flags), ws.bary_flags_dist.w + hit.t);
                     const auto next_hist = cur_hist.scatter(bs.label, sd.flag);
-                    ws.bounce_flags_pad = make_uint4(
-                        next_rc_bounce,
+                    const Bool is_trans_pass =
+                        bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                    const Bool next_has_trans =
+                        select(has_trans_cur, prev_has_trans, is_trans_pass);
+                    const Bool next_valid_mis =
+                        select(Bool{true}, prev_valid_mis, is_trans_pass);
+                    $if(!is_trans_pass) {
+                      ws.mis_origin_pad = make_float4(sp, 0.0f);
+                    };
+                    const UInt next_mis_ns = select(
+                        bidir_pack_octahedral_normal(dg.ns),
+                        ws.bounce_flags_pad.y, is_trans_pass);
+                    const UInt next_mis_obj = select(
+                        hit_obj, ws.bounce_flags_pad.z, is_trans_pass);
+                    const UInt next_prev_flags =
                         select(0u, kWalkPrevDelta, bs.is_delta) |
-                            select(0u, kWalkPrevRough, bs.is_rough) |
-                            select(0u, kWalkPrevTransBg, next_hist.transparent_background()),
-                        cur_prim_bounce, next_hist.bits);
+                        select(0u, kWalkPrevRough, bs.is_rough) |
+                        select(0u, kWalkPrevTransBg, next_hist.transparent_background()) |
+                        select(0u, kWalkPrevHasTrans, next_has_trans) |
+                        select(0u, kWalkPrevValidMis, next_valid_mis);
+                    ws.bounce_flags_pad = make_uint4(
+                        restir_walk_pack_state(next_rc_bounce, cur_prim_bounce, next_prev_flags),
+                        next_mis_ns, next_mis_obj, next_hist.bits);
                     resume(ws);
                   };
                 };

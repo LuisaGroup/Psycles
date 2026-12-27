@@ -225,10 +225,15 @@ struct Walk {
       Float3 cam_primary_al = make_float3(0.0f);
       Bool has_cam_primary_al = false;
       Var<BidirDistantLightHit> dist_hit{};
+      const StridedVertices sv{verts, lane, num_lanes};
+      std::optional<BidirCameraWalkReceiver> cam_rcvr;
       if (is_cam) {
+        cam_rcvr.emplace(bidir_camera_walk_receiver(
+            scene, sv, cur_idx, SurfaceHistory{ws.history}));
         $if(cur_idx == 1u) {
           const auto al = bidir_accumulate_forward_analytic_lights(
-              scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history});
+              scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history},
+              Bool{false}, &cam_rcvr->rcvr);
           cam_primary_al = sanitize_radiance(al.radiance);
           has_cam_primary_al = !is_black(cam_primary_al);
           $if(al.terminated) {
@@ -255,7 +260,8 @@ struct Walk {
         }
         $else {
           const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history});
+              scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history},
+              cam_rcvr->prev_had_transmission, &cam_rcvr->rcvr);
           $if(al_hit.valid) {
             const auto vl = edge.analytic_light(al_hit);
             verts.write(cur_idx * num_lanes + lane, vl);
@@ -266,7 +272,7 @@ struct Walk {
         };
         $if(!handled & (hit.hit == 0u)) {
           dist_hit = bidir_intersect_distant_light(
-              scene, light_meta, params, ray_o, ray_d, SurfaceHistory{ws.history});
+              scene, light_meta, params, ray_o, ray_d, SurfaceHistory{ws.history}, &cam_rcvr->rcvr);
         };
       }
 
@@ -275,7 +281,7 @@ struct Walk {
           Bool{is_cam && light_meta.has_background} &
           (opaque_bg | !SurfaceHistory{ws.history}.transparent_background());
       $if(handled | (hit.hit != 0u) | dist_hit.valid | allow_env | has_cam_primary_al) {
-        edge.complete(StridedVertices{verts, lane, num_lanes}, {scene, surf_ctx, params}, distance);
+        edge.complete(sv, {scene, surf_ctx, params}, distance);
       };
       $if(!handled) {
         $if(hit.hit == 0u) {
@@ -287,10 +293,12 @@ struct Walk {
               counts.write(lane, cur_idx + 1u);
             }
             $elif(allow_env) {
-              auto venv = edge.environment(scene, light_meta, params);
+              auto venv = edge.environment(scene, light_meta, params, &cam_rcvr->rcvr);
               venv.emission = sanitize_radiance(venv.emission + cam_primary_al);
-              verts.write(cur_idx * num_lanes + lane, venv);
-              counts.write(lane, cur_idx + 1u);
+              $if(!is_black(venv.emission)) {
+                verts.write(cur_idx * num_lanes + lane, venv);
+                counts.write(lane, cur_idx + 1u);
+              };
             }
             $elif(has_cam_primary_al) {
               Var<BidirVertexGpu> vl{};
@@ -317,7 +325,9 @@ struct Walk {
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, ws.max_verts,
-                      [&] { return samplers::draw_zyx(next_rand); });
+                      [&] { return samplers::draw_zyx(next_rand); },
+                      is_cam ? &cam_rcvr->rcvr : nullptr);
+          Bool recv_ok = true;
           if (is_cam) {
             $if((cur_idx == 1u) & has_cam_primary_al) {
               step.vertex.emission = sanitize_radiance(step.vertex.emission + cam_primary_al);
@@ -326,30 +336,32 @@ struct Walk {
                                              !has_flag(step.vertex, kFlagEmissive)));
             };
           } else {
-            adjust_infinite_light_first_hit(
-                scene, light_meta, params, cur_idx, prev, ray_d, step.vertex,
+            recv_ok = bidir_complete_light_first_hit(
+                scene, light_meta, params, sv, cur_idx, hit.inst, ray_d, step,
                 [&](const auto &v0_adj) { verts.write(lane, v0_adj); });
           }
 
-          verts.write(cur_idx * num_lanes + lane, step.vertex);
-          counts.write(lane, cur_idx + 1u);
+          $if(recv_ok) {
+            verts.write(cur_idx * num_lanes + lane, step.vertex);
+            counts.write(lane, cur_idx + 1u);
 
-          $if(step.valid) {
-            Bool alive = true;
-            $if(cur_idx >= 3u) {
-              const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(ws.beta), 1.0e-6f)));
-              $if(next_rand() > q) { alive = false; }
-              $else { step.beta /= q; };
-            };
-            $if(alive) {
-              ws.ray_o = step.origin;
-              ws.ray_d = step.direction;
-              ws.beta = step.beta;
-              ws.pdf_fwd = step.pdf;
-              ws.skip_inst = hit.inst;
-              ws.skip_prim = hit.prim;
-              ws.history = step.vertex.scattered_history;
-              emit();
+            $if(step.valid) {
+              Bool alive = true;
+              $if(cur_idx >= 3u) {
+                const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(ws.beta), 1.0e-6f)));
+                $if(next_rand() > q) { alive = false; }
+                $else { step.beta /= q; };
+              };
+              $if(alive) {
+                ws.ray_o = step.origin;
+                ws.ray_d = step.direction;
+                ws.beta = step.beta;
+                ws.pdf_fwd = step.pdf;
+                ws.skip_inst = hit.inst;
+                ws.skip_prim = hit.prim;
+                ws.history = step.vertex.scattered_history;
+                emit();
+              };
             };
           };
         };

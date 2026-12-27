@@ -115,6 +115,20 @@ inline Float3 veach_perturb_direction(
             ok = false;
           }
           $else {
+            const auto v0 = verts.read(base + 0u);
+            const auto v0_meta = bidir_light_vertex_meta(
+                scene, v0.packed_type_flags, v0.inst_id, v0.prim_id, v0.light_dist_idx);
+            const UInt bounce_chk = select(UInt{0u}, len - 3u, len >= 3u);
+            if (scene->has_receiver_links) {
+              $if((a == 1) & excludes_light_path(
+                                 *scene, v0_meta.light_obj,
+                                 bidir_instance_source_object(scene, va.inst_id), false)) {
+                ok = false;
+              };
+            }
+            $if((a >= 1) & lighting::select_reached_max_bounces(bounce_chk, v0_meta.max_bounces)) {
+              ok = false;
+            };
             const Float3 w_to_cam = veach_dir_between(va, verts.read(base + cast<luisa::uint>(a + 1)));
             const Float3 w_to_prev = veach_dir_between(va, vp);
             Float3 f_a_cos = make_float3(0.0f);
@@ -127,8 +141,10 @@ inline Float3 veach_perturb_direction(
                     const shaders::TriangleNormals &,
                     Bool) noexcept {
                   // physical_radiance already includes |dot(w_to_prev, ns_a)|!
+                  const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, a == 1);
+                  const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, a == 1);
                   f_a_cos = bidir_bsdf_eval(
-                      surf_ctx, sd, pool, w_to_prev, physical_radiance).f_cos;
+                      surf_ctx, sd, pool, w_to_prev, physical_radiance, l_flags, l_obj).f_cos;
                 });
             $if(is_black(f_a_cos)) { ok = false; }
             $else {
@@ -199,9 +215,26 @@ inline Float3 veach_perturb_direction(
     Bool ok = true;
     const auto va = verts.read(base + cast<luisa::uint>(a));
     const auto va_next = verts.read(base + cast<luisa::uint>(a + 1));
+    const auto v0_ca = verts.read(base + 0u);
+    const auto v0_meta = bidir_light_vertex_meta(
+        scene, v0_ca.packed_type_flags, v0_ca.inst_id, v0_ca.prim_id, v0_ca.light_dist_idx);
+    const auto v1_ca = verts.read(base + 1u);
+    const UInt bounce_chk = select(UInt{0u}, len - 3u, len >= 3u);
+    $if(lighting::select_reached_max_bounces(bounce_chk, v0_meta.max_bounces)) {
+      ok = false;
+    };
+    if (scene->has_receiver_links) {
+      $if(excludes_light_path(
+              *scene, v0_meta.light_obj,
+              bidir_instance_source_object(scene, v1_ca.inst_id), false)) {
+        ok = false;
+      };
+    }
     const Float3 w_a = veach_dir_between(va, va_next);
 
-    $if(a == 0) {
+    $if(!ok) {
+    }
+    $elif(a == 0) {
       $if(veach_is_infinite(va)) { ok = false; }
       $elif(veach_is_delta(va)) {
         Q = bidir_eval_finite_vertex_emission(
@@ -232,8 +265,10 @@ inline Float3 veach_perturb_direction(
               const shaders::TriangleNormals &,
               Bool) noexcept {
             // adjoint_importance already includes |dot(w_a, ng_a)|!
+            const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, a == 1);
+            const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, a == 1);
             const auto ev = bidir_bsdf_eval(
-                surf_ctx, sd, pool, w_a, adjoint_importance);
+                surf_ctx, sd, pool, w_a, adjoint_importance, l_flags, l_obj);
             Q = ev.f_cos / wo_ng;
           });
     };
@@ -256,7 +291,18 @@ inline Float3 veach_perturb_direction(
               const auto sp = bidir_bsdf_eval_specular_existing(
                   surf_ctx, sd, pool, w_out, adjoint_importance);
               $if(!sp.valid) { ok = false; }
-              $else { Q *= sp.weight * sp.pdf_w; };
+              $else {
+                Float lc = 1.0f;
+                $if(i == 1) {
+                  const auto sh = SurfaceHistory::camera().scatter(sp.label, sd.flag).shader_state();
+                  $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
+                    ok = false;
+                  };
+                  lc = bidir_apply_forward_light_contribution(
+                      *scene, v0_meta.light_obj, sh.visibility, sh.flag);
+                };
+                Q *= sp.weight * sp.pdf_w * lc;
+              };
             });
         i += 1;
       };
@@ -294,8 +340,10 @@ inline Float3 veach_perturb_direction(
                   const shaders::TriangleVertices &,
                   const shaders::TriangleNormals &,
                   Bool) noexcept {
+                const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, len == 4u);
+                const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, len == 4u);
                 fr_cos = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, w_to_cam, adjoint_importance).f_cos;
+                    surf_ctx, sd, pool, w_to_cam, adjoint_importance, l_flags, l_obj).f_cos;
               });
           const Float d2 = cw.dist * cw.dist;
           // adjoint_importance fr_cos already includes |cos_in_ns|/|cos_in_ng| * |cos_to_cam_ng|.
@@ -342,6 +390,11 @@ inline void veach_retrace_camera_chain(
       UInt skip_inst = kInvalidId;
       UInt skip_prim = kInvalidId;
       SurfaceHistory cam_hist = SurfaceHistory::camera();
+      Bool has_mis_origin = false;
+      Float3 mis_origin_p = make_float3(0.0f);
+      Float3 mis_origin_ns = make_float3(0.0f, 0.0f, 1.0f);
+      Bool mis_origin_has_trans = false;
+      UInt mis_origin_obj = kInvalidId;
 
       Var<VeachVertexGpu> vcam = cur_verts.read(cur_base + len - 1u);
       vcam.p = cam_ray.origin;
@@ -355,6 +408,10 @@ inline void veach_retrace_camera_chain(
         const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
         const auto hit = bidir_trace_closest(
             scene, ray, skip_inst, skip_prim, cam_hist.traversal_visibility());
+        const auto fwd_rcvr = make_forward_receiver_context(
+            has_mis_origin, mis_origin_p, mis_origin_ns,
+            mis_origin_has_trans, mis_origin_obj,
+            cam_hist.traversal_visibility(), vi_idx == (cast<int>(len) - 2));
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
         const Bool cam_primary = vi_idx == (cast<int>(len) - 2);
         Bool al_handled = false;
@@ -367,7 +424,8 @@ inline void veach_retrace_camera_chain(
         }
         $else {
           const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, params, ray_o, ray_d, tri_t, cam_hist);
+              scene, light_meta, params, ray_o, ray_d, tri_t, cam_hist,
+              mis_origin_has_trans, &fwd_rcvr);
           $if(al_hit.valid) {
             $if((vi_idx == 0) & (target_idx == 0u)) {
               Var<VeachVertexGpu> vl{};
@@ -392,7 +450,7 @@ inline void veach_retrace_camera_chain(
         $if(!al_handled) {
         $if(!!hit->miss()) {
           const auto dist_hit = bidir_intersect_distant_light(
-              scene, light_meta, params, ray_o, ray_d, cam_hist);
+              scene, light_meta, params, ray_o, ray_d, cam_hist, &fwd_rcvr);
           $if((vi_idx == 0) & (target_idx == 0u) & dist_hit.valid) {
             Var<VeachVertexGpu> vdist{};
             vdist.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
@@ -402,20 +460,44 @@ inline void veach_retrace_camera_chain(
             vdist.prim_id = kAnalyticLightTag | dist_hit.light_idx;
             vdist.light_dist_idx = dist_hit.shader_id;
             vdist.spec_eta = 1.0f;
-            vdist.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+            vdist.packed_type_flags = pack_type_flags(
+                kVertLight,
+                kFlagInfiniteLight | kFlagEmissive | select(0u, kFlagCameraOnlyEmission, !dist_hit.use_mis));
             prop_verts.write(prop_base + 0u, vdist);
           }
           $elif((vi_idx == 0) & (target_idx == 0u) & Bool{light_meta.has_background}) {
-            Var<VeachVertexGpu> venv{};
-            venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
-            venv.ng = -ray_d;
-            venv.ns = -ray_d;
-            venv.inst_id = kInvalidId;
-            venv.prim_id = kInvalidId;
-            venv.light_dist_idx = 0u;
-            venv.spec_eta = 1.0f;
-            venv.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
-            prop_verts.write(prop_base + 0u, venv);
+            const auto hs = cam_hist.shader_state();
+            const Bool env_vis =
+                ((UInt{scene->world_visibility_mask} & cam_hist.traversal_visibility()) != 0u) &
+                bidir_forward_emission_visible(
+                    *scene, UInt{scene->background_shader_flags},
+                    UInt{scene->source_background_object_index},
+                    hs.visibility, hs.flag, &fwd_rcvr);
+            $if(!env_vis) {
+              ok = false;
+            }
+            $else {
+              UInt env_mis_flag =
+                  ((scene->background_shader_flags & shaders::shader_use_mis) == 0u)
+                      ? UInt{kFlagCameraOnlyEmission}
+                      : UInt{0u};
+              if (scene->has_shadow_links) {
+                $if(uses_linked_shadows(*scene, UInt{scene->source_background_object_index})) {
+                  env_mis_flag |= kFlagCameraOnlyEmission;
+                };
+              }
+              Var<VeachVertexGpu> venv{};
+              venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
+              venv.ng = -ray_d;
+              venv.ns = -ray_d;
+              venv.inst_id = kInvalidId;
+              venv.prim_id = kInvalidId;
+              venv.light_dist_idx = 0u;
+              venv.spec_eta = 1.0f;
+              venv.packed_type_flags = pack_type_flags(
+                  kVertLight, UInt{kFlagInfiniteLight | kFlagEmissive} | env_mis_flag);
+              prop_verts.write(prop_base + 0u, venv);
+            };
           }
           $else {
             ok = false;
@@ -469,6 +551,13 @@ inline void veach_retrace_camera_chain(
                 ok = false;
               }
               $else {
+                $if((next_label & shaders::closure::label_transparent) == 0u) {
+                  has_mis_origin = true;
+                  mis_origin_p = vh.p;
+                  mis_origin_ns = vh.ns;
+                  mis_origin_has_trans = veach_has_flag(vh, kFlagHasTransmission);
+                  mis_origin_obj = bidir_instance_source_object(scene, hit.inst);
+                };
                 prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
                 cam_hist = cam_hist.scatter(next_label, next_flag);
                 ray_d = next_d;
@@ -510,13 +599,30 @@ inline void veach_retrace_camera_chain(
     visible = scheduler::record_intersection(cuts, stage, [&] {
       const auto vp = vertices.read(base + cast<luisa::uint>(endpoint - 1));
       const auto v = vertices.read(base + cast<luisa::uint>(endpoint));
-      const Bool infinite = veach_is_infinite(vp);
-      const Bool analytic = (vp.prim_id != kInvalidId) & ((vp.prim_id & kAnalyticLightTag) != 0u);
-      const Float3 target = select(vp.p, v.p + safe_normalize(-vp.ng) * 100.0f, infinite);
-      const UInt inst = select(vp.inst_id, UInt{kInvalidId}, infinite | analytic);
-      const UInt prim = select(vp.prim_id, UInt{kInvalidId}, infinite | analytic);
-      return bidir_test_visibility(scene, v.p, v.ng, v.inst_id, v.prim_id,
-                                   target, vp.ng, inst, prim, infinite);
+      Bool link_ok = true;
+      const auto vp_meta = bidir_light_vertex_meta(
+          scene, vp.packed_type_flags, vp.inst_id, vp.prim_id, vp.light_dist_idx);
+      if (scene->has_receiver_links) {
+        $if((endpoint == 1) & excludes_light_path(
+                                  *scene, vp_meta.light_obj,
+                                  bidir_instance_source_object(scene, v.inst_id), false)) {
+          link_ok = false;
+        };
+      }
+      Bool vis = false;
+      $if(link_ok) {
+        const Bool infinite = veach_is_infinite(vp);
+        const Bool analytic = (vp.prim_id != kInvalidId) & ((vp.prim_id & kAnalyticLightTag) != 0u);
+        const Float3 target = select(vp.p, v.p + safe_normalize(-vp.ng) * 100.0f, infinite);
+        const UInt inst = select(vp.inst_id, UInt{kInvalidId}, infinite | analytic);
+        UInt prim = select(vp.prim_id, UInt{kInvalidId}, infinite | analytic);
+        $if((endpoint == 1) & (infinite | analytic)) {
+          prim = vp_meta.light_obj;
+        };
+        vis = bidir_test_visibility(scene, v.p, v.ng, v.inst_id, v.prim_id,
+                                    target, vp.ng, inst, prim, infinite);
+      };
+      return vis;
     });
   };
   return visible;
@@ -800,15 +906,31 @@ inline Float veach_mutate_caustic(
                 const shaders::TriangleVertices &,
                 const shaders::TriangleNormals &,
                 Bool) noexcept {
+              const auto v0_mc = verts.read(base + 0u);
+              const auto v0_meta_mc = bidir_light_vertex_meta(
+                  scene, v0_mc.packed_type_flags, v0_mc.inst_id, v0_mc.prim_id, v0_mc.light_dist_idx);
               $if(veach_is_delta(vi)) {
                 const auto sp = bidir_bsdf_eval_specular_existing(
                     surf_ctx, sd, pool, w_out, physical_radiance);
                 $if(!sp.valid) { ok = false; }
-                $else { Q *= sp.weight * sp.pdf_w; };
+                $else {
+                  Float lc = 1.0f;
+                  $if(i == 1) {
+                    const auto sh = SurfaceHistory::camera().scatter(sp.label, sd.flag).shader_state();
+                    $if(!light_shader_visible(v0_meta_mc.shader_flags, sh.visibility, sh.flag)) {
+                      ok = false;
+                    };
+                    lc = bidir_apply_forward_light_contribution(
+                        *scene, v0_meta_mc.light_obj, sh.visibility, sh.flag);
+                  };
+                  Q *= sp.weight * sp.pdf_w * lc;
+                };
               }
               $else {
+                const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta_mc.shader_flags, i == 1);
+                const UInt l_obj = select(UInt{kInvalidId}, v0_meta_mc.light_obj, i == 1);
                 const auto ev = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, w_out, physical_radiance);
+                    surf_ctx, sd, pool, w_out, physical_radiance, l_flags, l_obj);
                 $if(is_black(ev.f_cos)) { ok = false; }
                 $else { Q *= ev.f_cos; };
               };
@@ -844,8 +966,22 @@ inline Float veach_mutate_caustic(
         $else {
           const auto vb = verts.read(base + cast<luisa::uint>(b));
           const auto vp = verts.read(base + cast<luisa::uint>(b - 1));
+          const auto v0_mc = verts.read(base + 0u);
+          const auto v0_meta = bidir_light_vertex_meta(
+              scene, v0_mc.packed_type_flags, v0_mc.inst_id, v0_mc.prim_id, v0_mc.light_dist_idx);
+          const UInt bounce_chk = select(UInt{0u}, len - 3u, len >= 3u);
+          $if(lighting::select_reached_max_bounces(bounce_chk, v0_meta.max_bounces)) {
+            ok = false;
+          };
+          if (scene->has_receiver_links) {
+            $if((b == 1) & excludes_light_path(
+                               *scene, v0_meta.light_obj,
+                               bidir_instance_source_object(scene, vb.inst_id), false)) {
+              ok = false;
+            };
+          }
           const Float d2 = veach_dist2_between(vb, vp);
-          $if(!veach_is_infinite(vp) & (d2 <= 1.0e-12f)) {
+          $if(!ok | (!veach_is_infinite(vp) & (d2 <= 1.0e-12f))) {
             ok = false;
           }
           $else {
@@ -860,8 +996,10 @@ inline Float veach_mutate_caustic(
                     const shaders::TriangleVertices &,
                     const shaders::TriangleNormals &,
                     Bool) noexcept {
+                  const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, b == 1);
+                  const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, b == 1);
                   f_b_cos = bidir_bsdf_eval(
-                      surf_ctx, sd, pool, w_to_prev, physical_radiance).f_cos;
+                      surf_ctx, sd, pool, w_to_prev, physical_radiance, l_flags, l_obj).f_cos;
                 });
             $if(is_black(f_b_cos)) { ok = false; }
             $else {
@@ -954,6 +1092,11 @@ inline Float veach_mutate_multichain(
         UInt skip_inst = kInvalidId;
         UInt skip_prim = kInvalidId;
         SurfaceHistory cam_hist = SurfaceHistory::camera();
+        Bool has_mis_origin = false;
+        Float3 mis_origin_p = make_float3(0.0f);
+        Float3 mis_origin_ns = make_float3(0.0f, 0.0f, 1.0f);
+        Bool mis_origin_has_trans = false;
+        UInt mis_origin_obj = kInvalidId;
 
         Var<VeachVertexGpu> vcam = cur_verts.read(cur_base + len - 1u);
         vcam.p = cam_ray.origin;
@@ -967,6 +1110,10 @@ inline Float veach_mutate_multichain(
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           const auto hit = bidir_trace_closest(
               scene, ray, skip_inst, skip_prim, cam_hist.traversal_visibility());
+          const auto fwd_rcvr = make_forward_receiver_context(
+              has_mis_origin, mis_origin_p, mis_origin_ns,
+              mis_origin_has_trans, mis_origin_obj,
+              cam_hist.traversal_visibility(), vi_idx == (cast<int>(len) - 2));
           const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
           const Bool cam_primary = vi_idx == (cast<int>(len) - 2);
           Bool al_handled = false;
@@ -979,7 +1126,8 @@ inline Float veach_mutate_multichain(
           }
           $else {
             const auto al_hit = bidir_intersect_analytic_area_light(
-                scene, light_meta, params, ray_o, ray_d, tri_t, cam_hist);
+                scene, light_meta, params, ray_o, ray_d, tri_t, cam_hist,
+                mis_origin_has_trans, &fwd_rcvr);
             $if(al_hit.valid) {
               $if((vi_idx == 0) & (b == 0)) {
                 Var<VeachVertexGpu> vl{};
@@ -1004,7 +1152,7 @@ inline Float veach_mutate_multichain(
           $if(!al_handled) {
           $if(!!hit->miss()) {
             const auto dist_hit = bidir_intersect_distant_light(
-                scene, light_meta, params, ray_o, ray_d, cam_hist);
+                scene, light_meta, params, ray_o, ray_d, cam_hist, &fwd_rcvr);
             $if((vi_idx == 0) & (b == 0) & dist_hit.valid) {
               Var<VeachVertexGpu> vdist{};
               vdist.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
@@ -1014,20 +1162,44 @@ inline Float veach_mutate_multichain(
               vdist.prim_id = kAnalyticLightTag | dist_hit.light_idx;
               vdist.light_dist_idx = dist_hit.shader_id;
               vdist.spec_eta = 1.0f;
-              vdist.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+              vdist.packed_type_flags = pack_type_flags(
+                  kVertLight,
+                  kFlagInfiniteLight | kFlagEmissive | select(0u, kFlagCameraOnlyEmission, !dist_hit.use_mis));
               prop_verts.write(prop_base + 0u, vdist);
             }
             $elif((vi_idx == 0) & (b == 0) & Bool{light_meta.has_background}) {
-              Var<VeachVertexGpu> venv{};
-              venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
-              venv.ng = -ray_d;
-              venv.ns = -ray_d;
-              venv.inst_id = kInvalidId;
-              venv.prim_id = kInvalidId;
-              venv.light_dist_idx = 0u;
-              venv.spec_eta = 1.0f;
-              venv.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
-              prop_verts.write(prop_base + 0u, venv);
+              const auto hs = cam_hist.shader_state();
+              const Bool env_vis =
+                  ((UInt{scene->world_visibility_mask} & cam_hist.traversal_visibility()) != 0u) &
+                  bidir_forward_emission_visible(
+                      *scene, UInt{scene->background_shader_flags},
+                      UInt{scene->source_background_object_index},
+                      hs.visibility, hs.flag, &fwd_rcvr);
+              $if(!env_vis) {
+                ok = false;
+              }
+              $else {
+                UInt env_mis_flag =
+                    ((scene->background_shader_flags & shaders::shader_use_mis) == 0u)
+                        ? UInt{kFlagCameraOnlyEmission}
+                        : UInt{0u};
+                if (scene->has_shadow_links) {
+                  $if(uses_linked_shadows(*scene, UInt{scene->source_background_object_index})) {
+                    env_mis_flag |= kFlagCameraOnlyEmission;
+                  };
+                }
+                Var<VeachVertexGpu> venv{};
+                venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
+                venv.ng = -ray_d;
+                venv.ns = -ray_d;
+                venv.inst_id = kInvalidId;
+                venv.prim_id = kInvalidId;
+                venv.light_dist_idx = 0u;
+                venv.spec_eta = 1.0f;
+                venv.packed_type_flags = pack_type_flags(
+                    kVertLight, UInt{kFlagInfiniteLight | kFlagEmissive} | env_mis_flag);
+                prop_verts.write(prop_base + 0u, venv);
+              };
             }
             $else {
               ok = false;
@@ -1080,6 +1252,13 @@ inline Float veach_mutate_multichain(
                     ok = false;
                   }
                   $else {
+                    $if((next_label & shaders::closure::label_transparent) == 0u) {
+                      has_mis_origin = true;
+                      mis_origin_p = vh.p;
+                      mis_origin_ns = vh.ns;
+                      mis_origin_has_trans = veach_has_flag(vh, kFlagHasTransmission);
+                      mis_origin_obj = bidir_instance_source_object(scene, hit.inst);
+                    };
                     prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
                     cam_hist = cam_hist.scatter(next_label, next_flag);
                     ray_d = next_d;
@@ -1104,6 +1283,11 @@ inline Float veach_mutate_multichain(
                            shaders::closure::label_reflect},
                       UInt{shaders::closure::label_diffuse | shaders::closure::label_transmit},
                       is_tr_mc);
+                  has_mis_origin = true;
+                  mis_origin_p = vh.p;
+                  mis_origin_ns = vh.ns;
+                  mis_origin_has_trans = veach_has_flag(vh, kFlagHasTransmission);
+                  mis_origin_obj = bidir_instance_source_object(scene, hit.inst);
                   prop_verts.write(prop_base + cast<luisa::uint>(vi_idx), vh);
                   cam_hist = cam_hist.scatter(mc_lbl, UInt{0u});
                   ray_d = w_out;
@@ -1260,9 +1444,23 @@ inline Float veach_mutate_manifold(
         maybe_suspend(cuts, path_transition::veach_manifold_connect);
         const auto vc = prop_verts.read(prop_base + uc);
         const auto vc1 = prop_verts.read(prop_base + uc + 1u);
-        const Bool vis_ca = bidir_test_visibility(
-            scene, vc.p, vc.ng, vc.inst_id, vc.prim_id,
-            vc1.p, vc1.ng, vc1.inst_id, vc1.prim_id, false);
+        const auto vc_meta = bidir_light_vertex_meta(
+            scene, vc.packed_type_flags, vc.inst_id, vc.prim_id, vc.light_dist_idx);
+        Bool anchor_link_ok = true;
+        if (scene->has_receiver_links) {
+          $if((uc == 0u) & excludes_light_path(
+                               *scene, vc_meta.light_obj,
+                               bidir_instance_source_object(scene, vc1.inst_id), false)) {
+            anchor_link_ok = false;
+          };
+        }
+        const UInt vc_prim1 = select(
+            vc.prim_id, vc_meta.light_obj, (uc == 0u) & (vc.inst_id == kInvalidId));
+        const Bool vis_ca =
+            anchor_link_ok &
+            bidir_test_visibility(
+                scene, vc1.p, vc1.ng, vc1.inst_id, vc1.prim_id,
+                vc.p, vc.ng, vc.inst_id, vc_prim1, false);
         $if(vis_ca) {
           maybe_suspend(cuts, path_transition::veach_manifold_reverse);
           // 4. Two-way reversibility check: reverse manifold walk back to cur.v[b]

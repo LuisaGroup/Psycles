@@ -65,7 +65,11 @@ inline Float3 veach_trace_direct_sample(
       Float3 next_beta = make_float3(0.0f);
       Float next_pdf = 0.0f;
       Bool next_is_delta = false;
+      Bool next_is_trans = false;
       Bool do_bsdf_cont = false;
+      Bool has_trans0 = false;
+      Float3 hit0_ns = make_float3(0.0f, 0.0f, 1.0f);
+      UInt hit0_obj = kInvalidId;
 
       SurfaceHistory bounce_history{0u};
       Bool has_nee = false;
@@ -85,11 +89,22 @@ inline Float3 veach_trace_direct_sample(
                 bidir_apply_surface_holdout(*scene, sd, camera_history, make_float3(1.0f));
             $if(!holdout.terminated) {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
+            const UInt obj0 = bidir_instance_source_object(scene, inst0);
+            const auto hs0 = camera_history.shader_state();
             // len == 2: directly visible emissive surface
-            const Float3 em0 = bidir_shader_emission_radiance(sd);
-            $if(!is_black(em0)) {
+            const Bool em_vis0 = bidir_forward_emission_visible(
+                *scene, sd.shader, obj0, hs0.visibility, hs0.flag, nullptr);
+            const Float3 em0 = bidir_shader_emission_radiance(sd) *
+                               bidir_apply_forward_light_contribution(
+                                   *scene, obj0, hs0.visibility, hs0.flag);
+            $if(em_vis0 & !is_black(em0)) {
               L += sanitize_radiance(em0);
             };
+
+            const Bool ht0 = bidir_pool_has_transmission(pool);
+            has_trans0 = ht0;
+            hit0_ns = dg.ns;
+            hit0_obj = obj0;
 
             $if(allow_bounce1) {
               // len == 3 (s == 1, t == 2): NEE direct lighting with MIS (trace outside closure scope)
@@ -97,9 +112,15 @@ inline Float3 veach_trace_direct_sample(
                 $if(bidir_pool_has_connectable_bsdf(pool)) {
                   const Float u_l = rng.next_float();
                   const Float2 u_2d = rng.next_float2();
-                  const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p0, u_l, u_2d);
+                  const auto rcvr0 = make_shading_receiver_context(
+                      hit_p0, dg.ns, ht0, obj0, camera_history.traversal_visibility(),
+                      Bool{true}, Bool{true}, UInt{0u});
+                  const auto li = bidir_light_sample_li(
+                      scene, light_meta, params, hit_p0, u_l, u_2d, nullptr, &rcvr0);
                   $if(li.valid & (li.pdf_solid > 0.0f)) {
-                    const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
+                    const auto ev = bidir_bsdf_eval(
+                        surf_ctx, sd, pool, li.wi, physical_radiance,
+                        li.shader_flags, li.light_obj);
                     $if(!is_black(ev.f_cos)) {
                       has_nee = true;
                       nee_li = li;
@@ -120,6 +141,8 @@ inline Float3 veach_trace_direct_sample(
                 next_beta = bs.weight;
                 next_pdf = bs.pdf_w;
                 next_is_delta = bs.is_delta;
+                next_is_trans =
+                    bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
                 bounce_history = camera_history.scatter(bs.label, sd.flag);
                 do_bsdf_cont = true;
               };
@@ -145,9 +168,12 @@ inline Float3 veach_trace_direct_sample(
             cuts, path_transition::intersect_bsdf, [&] {
               return bidir_trace_closest(scene, ray1, inst0, prim0, bounce_history.traversal_visibility());
             });
+        const auto fwd_rcvr1 = make_forward_receiver_context(
+            !next_is_trans, hit_p0, hit0_ns, has_trans0, hit0_obj,
+            bounce_history.traversal_visibility(), next_is_trans);
         const Float tri_t1 = select(kInfDist, hit1->committed_ray_t, !hit1->miss());
         const auto al_hit1 = bidir_intersect_analytic_area_light(
-            scene, light_meta, params, next_o, next_d, tri_t1, bounce_history);
+            scene, light_meta, params, next_o, next_d, tri_t1, bounce_history, has_trans0, &fwd_rcvr1);
         $if(al_hit1.valid) {
           Float mis_w = 1.0f;
           $if(!next_is_delta & al_hit1.use_mis & (al_hit1.pdf_pos > 0.0f)) {
@@ -159,10 +185,10 @@ inline Float3 veach_trace_direct_sample(
         }
         $elif(!!hit1->miss()) {
           const auto dist_hit1 = bidir_intersect_distant_light(
-              scene, light_meta, params, next_o, next_d, bounce_history);
+              scene, light_meta, params, next_o, next_d, bounce_history, &fwd_rcvr1);
           $if(dist_hit1.valid) {
             Float mis_w = 1.0f;
-            $if(!next_is_delta & (dist_hit1.pdf_dir > 0.0f)) {
+            $if(!next_is_delta & dist_hit1.use_mis & (dist_hit1.pdf_dir > 0.0f)) {
               mis_w = next_pdf / max(next_pdf + dist_hit1.pdf_dir, 1.0e-12f);
             };
             L += sanitize_radiance(next_beta * dist_hit1.Le * mis_w);
@@ -171,13 +197,20 @@ inline Float3 veach_trace_direct_sample(
             $if(opaque_bg | !bounce_history.transparent_background()) {
               const Float3 env_L = bidir_eval_env_radiance(
                   scene, light_meta, params, next_o, next_d, bounce_history,
-                  BackgroundEvaluation::forward);
+                  BackgroundEvaluation::forward, &fwd_rcvr1);
               Float mis_w = 1.0f;
-              $if(!next_is_delta & (light_meta.has_env_in_dist != 0u)) {
-                const Float l_pdf = bidir_env_pdf_dir(
-                    scene, light_meta, params, next_o, next_d,
-                    std::max(light_meta.light_selection_pdf, 0.0f));
-                mis_w = next_pdf / max(next_pdf + l_pdf, 1.0e-12f);
+              const Bool env_linked =
+                  scene->has_shadow_links
+                      ? uses_linked_shadows(*scene, UInt{scene->source_background_object_index})
+                      : Bool{false};
+              $if(!next_is_delta & (light_meta.has_env_in_dist != 0u) &
+                  ((scene->background_shader_flags & shaders::shader_use_mis) != 0u) &
+                  !env_linked) {
+                const Float l_pdf = bidir_env_forward_pdf_dir(
+                    scene, light_meta, params, next_o, next_d, &fwd_rcvr1);
+                $if(l_pdf > 0.0f) {
+                  mis_w = next_pdf / max(next_pdf + l_pdf, 1.0e-12f);
+                };
               };
               L += sanitize_radiance(next_beta * env_L * mis_w);
             };
@@ -197,15 +230,27 @@ inline Float3 veach_trace_direct_sample(
                   const auto holdout1 = bidir_apply_surface_holdout(
                       *scene, sd, bounce_history, next_beta);
                   $if(!holdout1.terminated) {
-                  const Float3 em1 = bidir_shader_emission_radiance(sd);
-                  $if(!is_black(em1)) {
+                  const auto hs1 = bounce_history.shader_state();
+                  const UInt obj1 = bidir_instance_source_object(scene, hit1.inst);
+                  const Bool em_vis1 = bidir_forward_emission_visible(
+                      *scene, sd.shader, obj1, hs1.visibility, hs1.flag, &fwd_rcvr1);
+                  const Float3 em1 = bidir_shader_emission_radiance(sd) *
+                                     bidir_apply_forward_light_contribution(
+                                         *scene, obj1, hs1.visibility, hs1.flag);
+                  $if(em_vis1 & !is_black(em1)) {
                     const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                     Float mis_w = 1.0f;
                     const auto faces = sampled_faces(scene, sd, hit1.inst);
-                    $if(!next_is_delta & faces.samples(backfacing) & (light_meta.triangle_area_pdf > 0.0f)) {
-                      const Float cos_l = max(abs(dot(dg.ng, -next_d)), 1.0e-6f);
-                      const Float l_pdf_w = light_meta.triangle_area_pdf * (hit_t1 * hit_t1) / cos_l;
-                      mis_w = next_pdf / max(next_pdf + l_pdf_w, 1.0e-12f);
+                    const Bool tri_linked =
+                        scene->has_shadow_links ? uses_linked_shadows(*scene, obj1) : Bool{false};
+                    $if(!next_is_delta & faces.samples(backfacing) & !tri_linked) {
+                      const Float tri_area_p = bidir_emissive_triangle_area_pdf(
+                          scene, light_meta, hit1.inst, hit1.prim, &fwd_rcvr1);
+                      $if(tri_area_p > 0.0f) {
+                        const Float cos_l = max(abs(dot(dg.ng, -next_d)), 1.0e-6f);
+                        const Float l_pdf_w = tri_area_p * (hit_t1 * hit_t1) / cos_l;
+                        mis_w = next_pdf / max(next_pdf + l_pdf_w, 1.0e-12f);
+                      };
                     };
                     L += sanitize_radiance(next_beta * em1 * mis_w);
                   };

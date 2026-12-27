@@ -34,6 +34,8 @@ inline void start_base(
   rc0.flags = 0u;
   rc0.x_k_inst = kInvalidId;
   rc0.x_k_prim = kInvalidId;
+  rc0.rc_nee_shader_flags = shaders::shader_use_mis;
+  rc0.rc_nee_light_obj = kInvalidId;
   rc_recs.write(b, rc0);
 
   const UInt rbase = b * s_d;
@@ -43,6 +45,8 @@ inline void start_base(
     empty_r.flags = 0u;
     empty_r.em_rc_inst = kInvalidId;
     empty_r.em_rc_prim = kInvalidId;
+    empty_r.em_rc_shader_flags = shaders::shader_use_mis;
+    empty_r.em_rc_light_obj = kInvalidId;
     recs.write(rbase + i, empty_r);
     i += 1u;
   };
@@ -67,6 +71,7 @@ inline void start_base(
     ws.rc_state = 0u;
     ws.prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
     ws.history = SurfaceHistory::camera().bits;
+    ws.mis_receiver_obj = kInvalidId;
     emit(ws);
   };
 }
@@ -89,10 +94,15 @@ inline void step_base(
   const Float3 beta_sub = ws.beta_sub;
   const Bool prev_is_delta = (ws.prev_flags & kGdptPrevDelta) != 0u;
   const Bool prev_is_rough = (ws.prev_flags & kGdptPrevRough) != 0u;
+  const Bool prev_has_trans = (ws.prev_flags & kGdptPrevHasTrans) != 0u;
+  const Bool prev_valid_mis = (ws.prev_flags & kGdptPrevValidMis) != 0u;
   const SurfaceHistory cur_history{ws.history};
   const Bool prev_trans_bg = cur_history.transparent_background();
   const UInt rc_state = ws.rc_state;
   const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+  const auto fwd_rcvr = make_forward_receiver_context(
+      prev_valid_mis, ws.mis_origin_p, bidir_unpack_octahedral_normal(ws.packed_mis_ns),
+      prev_has_trans, ws.mis_receiver_obj, cur_history.traversal_visibility(), depth == 0u);
 
   $if(rc_state == 0u) {
     auto rc = rc_recs.read(b);
@@ -106,7 +116,7 @@ inline void step_base(
   Bool terminated_by_analytic = false;
   $if(depth == 0u) {
     const auto al = bidir_accumulate_forward_analytic_lights(
-        scene, light_meta, params, ray_o, ray_d, tri_t, cur_history);
+        scene, light_meta, params, ray_o, ray_d, tri_t, cur_history, Bool{false}, &fwd_rcvr);
     const Float3 C_al = sanitize_radiance(beta * al.radiance);
     $if(!is_black(C_al)) {
       gdpt_atomic_add_signed_rgb3(accum_primal, ws.pixel_idx, C_al);
@@ -121,14 +131,16 @@ inline void step_base(
   }
   $else {
     al_hit = bidir_intersect_analytic_area_light(
-        scene, light_meta, params, ray_o, ray_d, tri_t, cur_history);
+        scene, light_meta, params, ray_o, ray_d, tri_t, cur_history, prev_has_trans, &fwd_rcvr);
   };
 
   auto handle_emission_hit = [&](Float3 Le, Float l_pdf_w, Float3 hit_p,
                                  Float3 hit_ng, Float hit_t,
                                  UInt em_inst, UInt em_prim,
                                  Bool is_finite_em, Bool is_env,
-                                 Bool two_sided, Float em_pdf_pos) noexcept {
+                                 Bool two_sided, Float em_pdf_pos,
+                                 UInt em_shader_flags = UInt{shaders::shader_use_mis},
+                                 UInt em_light_obj = UInt{kInvalidId}) noexcept {
     Float mis_w = 1.0f;
     $if(!prev_is_delta & (l_pdf_w > 0.0f)) {
       mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf_w, 1.0e-12f);
@@ -152,6 +164,8 @@ inline void step_base(
           rec.em_rc_prev_pdf = ws.prev_bsdf_pdf;
           rec.em_rc_inst = em_inst;
           rec.em_rc_prim = em_prim;
+          rec.em_rc_shader_flags = em_shader_flags;
+          rec.em_rc_light_obj = em_light_obj;
           rec.flags |= kGdptBounceEmRcValid | select(0u, kGdptBounceEmRcTwoSided, two_sided);
         }
         $else {
@@ -184,18 +198,27 @@ inline void step_base(
     const UInt em_prim = select(
         kInvalidId, kAnalyticLightTag | al_hit.light_idx,
         bidir_analytic_light_is_constant_emission(scene, light_meta, al_hit.light_idx));
+    UInt al_shader_flags = UInt{shaders::shader_use_mis};
+    UInt al_light_obj = UInt{kInvalidId};
+    if (scene->light_count > 0u) {
+      const auto al_light = scene->light_buffer->read(min(al_hit.light_idx, scene->light_count - 1u));
+      al_shader_flags = al_light.source_shader_flags;
+      al_light_obj = al_light.source_object_index;
+    }
     handle_emission_hit(al_hit.Le, l_pdf_w, al_hit.hit_p, al_hit.ng, al_hit.t,
                         kInvalidId, em_prim, Bool{true}, Bool{false}, Bool{false},
-                        select(0.0f, al_hit.pdf_pos, al_hit.use_mis));
+                        select(0.0f, al_hit.pdf_pos, al_hit.use_mis),
+                        al_shader_flags, al_light_obj);
   }
   $elif(hit.hit == 0u) {
     $if(!opaque_bg & prev_trans_bg) {
       accum_transparency.atomic(ws.pixel_idx).fetch_add(average_transparency(beta));
     };
     const auto dist_hit = bidir_intersect_distant_light(
-        scene, light_meta, params, ray_o, ray_d, cur_history);
+        scene, light_meta, params, ray_o, ray_d, cur_history, &fwd_rcvr);
     $if(dist_hit.valid) {
-      handle_emission_hit(dist_hit.Le, dist_hit.pdf_dir, ray_o, -ray_d, kInfDist,
+      handle_emission_hit(dist_hit.Le, select(0.0f, dist_hit.pdf_dir, dist_hit.use_mis),
+                          ray_o, -ray_d, kInfDist,
                           kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
                           0.0f);
     }
@@ -203,10 +226,18 @@ inline void step_base(
       if (light_meta.has_background) {
         const Float3 env_L = bidir_eval_env_radiance(
             scene, light_meta, params, ray_o, ray_d, cur_history,
-            BackgroundEvaluation::forward);
-        const Float l_pdf_w = bidir_env_pdf_dir(
-            scene, light_meta, params, ray_o, ray_d,
-            std::max(light_meta.light_selection_pdf, 0.0f));
+            BackgroundEvaluation::forward, &fwd_rcvr);
+        const Bool env_linked =
+            scene->has_shadow_links
+                ? uses_linked_shadows(*scene, UInt{scene->source_background_object_index})
+                : Bool{false};
+        const Bool env_use_mis =
+            Bool{(light_meta.has_env_in_dist != 0u) &&
+                 ((scene->background_shader_flags & shaders::shader_use_mis) != 0u)} &
+            !env_linked;
+        const Float l_pdf_w = select(
+            0.0f, bidir_env_forward_pdf_dir(scene, light_meta, params, ray_o, ray_d, &fwd_rcvr),
+            env_use_mis);
         handle_emission_hit(env_L, l_pdf_w, ray_o, -ray_d, kInfDist,
                             kInvalidId, kInvalidId, Bool{false}, Bool{true}, Bool{false},
                             0.0f);
@@ -225,6 +256,9 @@ inline void step_base(
     UInt next_prev_flags = 0u;
     UInt next_rc_state = rc_state;
     UInt next_history = ws.history;
+    Float3 next_mis_p = ws.mis_origin_p;
+    UInt next_mis_ns = ws.packed_mis_ns;
+    UInt next_mis_obj = ws.mis_receiver_obj;
     Bool keep_going = false;
 
     BidirSurfaceContext surf_ctx{scene, params, proj};
@@ -245,22 +279,57 @@ inline void step_base(
           hit_p = dg.p;
           const Bool is_curve =
               (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
-          const Float3 em = bidir_shader_emission_radiance(sd);
-          $if(!is_black(em)) {
+          const UInt hit_obj = bidir_instance_source_object(scene, hit.inst);
+          const Bool has_trans = bidir_pool_has_transmission(pool);
+          const auto hs = cur_history.shader_state();
+          const Bool em_vis = bidir_forward_emission_visible(
+              *scene, sd.shader, hit_obj, hs.visibility, hs.flag, &fwd_rcvr);
+          const Float3 em = bidir_shader_emission_radiance(sd) *
+                            bidir_apply_forward_light_contribution(
+                                *scene, hit_obj, hs.visibility, hs.flag);
+          $if(em_vis & !is_black(em)) {
+            const auto faces = sampled_faces(scene, sd, hit.inst);
+            const Bool tri_linked =
+                scene->has_shadow_links ? uses_linked_shadows(*scene, hit_obj) : Bool{false};
+            const Bool tri_use_mis = faces.samples(backfacing) & !tri_linked;
+            const Float tri_area_p = select(
+                0.0f,
+                bidir_emissive_triangle_area_pdf(scene, light_meta, hit.inst, hit.prim, &fwd_rcvr),
+                tri_use_mis);
             const Float cos_l = max(abs(dot(dg.ng, wi)), 1.0e-6f);
-            const Float l_pdf_w =
-                (light_meta.triangle_area_pdf > 0.0f)
-                    ? (light_meta.triangle_area_pdf * (hit.t * hit.t) / cos_l)
-                    : 0.0f;
+            const Float l_pdf_w = tri_area_p * (hit.t * hit.t) / cos_l;
+            const UInt em_shader_flags =
+                bidir_surface_emissive_shader_flags(scene, hit.inst, sd.shader, tri_use_mis);
             handle_emission_hit(em, l_pdf_w, hit_p, dg.ng, hit.t,
-                                hit.inst, hit.prim, Bool{true}, Bool{false}, Bool{true},
-                                std::max(light_meta.triangle_area_pdf, 0.0f));
+                                hit.inst, hit.prim, Bool{true}, Bool{false},
+                                faces.front & faces.back, tri_area_p, em_shader_flags, hit_obj);
           };
 
           Bool has_bsdf = false;
           Bool has_bssrdf = false;
           Bool is_pure_rough = false;
           partitioned_bsdf::classify(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
+
+          const auto rcvr = make_shading_receiver_context(
+              hit_p, dg.ns, has_trans, hit_obj, cur_history.traversal_visibility(),
+              Bool{true}, depth == 0u, cur_history.bounce());
+
+          const auto record_mis_step = [&](const Var<partitioned_bsdf::Sample> &bs,
+                                           UInt &out_flags,
+                                           Float3 &out_p, UInt &out_ns, UInt &out_obj) noexcept {
+            const Bool is_trans_pass =
+                bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+            $if(is_trans_pass) {
+              out_flags |= select(0u, kGdptPrevHasTrans, prev_has_trans) |
+                           select(0u, kGdptPrevValidMis, prev_valid_mis);
+            }
+            $else {
+              out_flags |= kGdptPrevValidMis | select(0u, kGdptPrevHasTrans, has_trans);
+              out_p = hit_p;
+              out_ns = bidir_pack_octahedral_normal(dg.ns);
+              out_obj = hit_obj;
+            };
+          };
 
           const Bool do_rc = (rc_state == 0u) & (depth >= 1u) &
                              shift::reconnect_surface(prev_is_rough, is_pure_rough, is_curve,
@@ -276,15 +345,19 @@ inline void step_base(
             rc.x_k_bary = hit.bary;
             rc.x_prev_p = ws.prev_p;
             rc.prev_bsdf_pdf = ws.prev_bsdf_pdf;
+            rc.rc_nee_shader_flags = shaders::shader_use_mis;
+            rc.rc_nee_light_obj = kInvalidId;
             rc.flags &= ~(kGdptRcHasBsdfCont | kGdptRcNeeIsDelta);
 
             $if((depth < max_d) & (light_meta.light_dist_count > 0u)) {
               const Float u_l = gdpt_rand_nee_light(ws.path_seed, depth);
               const Float2 u_2d = gdpt_rand_nee_2d(ws.path_seed, depth);
-              const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p, u_l, u_2d);
+              const auto li = bidir_light_sample_li(
+                  scene, light_meta, params, hit_p, u_l, u_2d, nullptr, &rcvr);
               $if(li.valid & (li.pdf_solid > 0.0f)) {
                 const auto ev_r = partitioned_bsdf::evaluate_partition(
-                    surf_ctx, sd, pool, li.wi, Bool{true}, tau_r);
+                    surf_ctx, sd, pool, li.wi, Bool{true}, tau_r,
+                    li.shader_flags, li.light_obj);
                 $if(!is_black(ev_r.f_cos)) {
                   const Float mis_w = select(
                       li.pdf_solid / max(li.pdf_solid + ev_r.pdf_w, 1.0e-12f),
@@ -296,6 +369,8 @@ inline void step_base(
                     rc.rc_nee_Le_over_pdf = Le_over_pdf;
                     rc.rc_nee_pdf_solid = li.pdf_solid;
                     rc.rc_nee_base_C = contrib_p;
+                    rc.rc_nee_shader_flags = li.shader_flags;
+                    rc.rc_nee_light_obj = li.light_obj;
                     rc.flags |= select(0u, kGdptRcNeeIsDelta, li.is_delta | !li.use_mis);
 
                     const Float3 o = offset_ray_origin_dir(hit_p, dg.ng, li.wi);
@@ -338,6 +413,7 @@ inline void step_base(
                   next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                     select(0u, kGdptPrevRough, bs.is_rough) |
                                     select(0u, kGdptPrevTransBg, nh.transparent_background());
+                  record_mis_step(bs, next_prev_flags, next_mis_p, next_mis_ns, next_mis_obj);
                   next_history = nh.bits;
                   next_rc_state = 2u;
                   keep_going = true;
@@ -351,9 +427,11 @@ inline void step_base(
               $if(has_bsdf) {
                 const Float u_l = gdpt_rand_nee_light(ws.path_seed, depth);
                 const Float2 u_2d = gdpt_rand_nee_2d(ws.path_seed, depth);
-                const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p, u_l, u_2d);
+                const auto li = bidir_light_sample_li(
+                    scene, light_meta, params, hit_p, u_l, u_2d, nullptr, &rcvr);
                 $if(li.valid & (li.pdf_solid > 0.0f)) {
-                  const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
+                  const auto ev = partitioned_bsdf::evaluate_both(
+                      surf_ctx, sd, pool, li.wi, tau_r, li.shader_flags, li.light_obj);
                   const Float mis_r = select(
                       li.pdf_solid / max(li.pdf_solid + ev.pdf_rough, 1.0e-12f),
                       1.0f, li.is_delta | !li.use_mis);
@@ -417,6 +495,7 @@ inline void step_base(
                     next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                       select(0u, kGdptPrevRough, bs.is_rough) |
                                       select(0u, kGdptPrevTransBg, nh.transparent_background());
+                    record_mis_step(bs, next_prev_flags, next_mis_p, next_mis_ns, next_mis_obj);
                     next_history = nh.bits;
                     next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                     keep_going = true;
@@ -435,6 +514,7 @@ inline void step_base(
                     next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
                                       select(0u, kGdptPrevRough, bs.is_rough) |
                                       select(0u, kGdptPrevTransBg, nh.transparent_background());
+                    record_mis_step(bs, next_prev_flags, next_mis_p, next_mis_ns, next_mis_obj);
                     next_history = nh.bits;
                     next_rc_state = select(rc_state, UInt{3u}, rc_state == 2u);
                     keep_going = true;
@@ -458,6 +538,9 @@ inline void step_base(
       ws.rc_state = next_rc_state;
       ws.prev_flags = next_prev_flags;
       ws.history = next_history;
+      ws.mis_origin_p = next_mis_p;
+      ws.packed_mis_ns = next_mis_ns;
+      ws.mis_receiver_obj = next_mis_obj;
       emit(ws);
     };
   };

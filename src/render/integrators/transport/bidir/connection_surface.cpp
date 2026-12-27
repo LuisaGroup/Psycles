@@ -9,7 +9,9 @@ namespace {
 // tests, normal maps, Fresnel weights and dielectric IOR all depend on wi.
 [[nodiscard]] Var<BidirBsdfEval> evaluate_side(
     const ConnectionSurface &surface, const Var<BidirVertexGpu> &v, BsdfTransport transport,
-    const Float3 &wi, const Float3 &wo, const Float &distance) noexcept {
+    const Float3 &wi, const Float3 &wo, const Float &distance,
+    const UInt &light_shader_flags = UInt{shaders::shader_use_mis},
+    const UInt &light_obj = UInt{kInvalidId}) noexcept {
   Var<BidirBsdfEval> result{};
   const auto ray = make_ray(v.p + wi * distance, -wi, 0.0f, kInfDist);
   visit_surface_hit(surface.scene, surface.context, surface.params, ray,
@@ -17,7 +19,8 @@ namespace {
                     [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
                         const shaders::TransformState &, const shaders::TriangleVertices &,
                         const shaders::TriangleNormals &, Bool) noexcept {
-                      result = bidir_bsdf_eval(surface.context, sd, pool, wo, transport);
+                      result = bidir_bsdf_eval(
+                          surface.context, sd, pool, wo, transport, light_shader_flags, light_obj);
                     });
   return result;
 }
@@ -40,19 +43,37 @@ ConnectionEvaluation ConnectionSurface::evaluate(
     const Float3 &to_previous, const Float &distance,
     const Var<BidirVertexGpu> *target) const noexcept {
   ConnectionEvaluation result;
-  const auto forward = evaluate_side(*this, from, transport, from.wo, outgoing, from.incident_distance);
-  result.f_cos = forward.f_cos;
-  if (compute_pdfs) {
-    $if(!is_black(result.f_cos)) {
-      if (target) {
-        result.target_pdf = bidir_convert_pdf(forward.pdf_w, from, *target);
-      }
-      // The balance walk stops at the sensor, so it never reads its reverse PDF.
-      $if(unpack_type(previous.packed_type_flags) != kVertCamera) {
-        result.previous_pdf = reverse_pdf(transport, from, previous, outgoing, to_previous, distance);
-      };
+  BidirLightVertexMeta lmeta{};
+  Bool recv_ok = true;
+  $if(unpack_type(previous.packed_type_flags) == kVertLight) {
+    lmeta = bidir_light_vertex_meta(*scene, previous);
+    if (scene->has_receiver_links) {
+      recv_ok = !excludes_light_path(
+          *scene, lmeta.light_obj, bidir_instance_source_object(scene, from.inst_id), false);
+    }
+  };
+  if (target != nullptr) {
+    $if(unpack_type(target->packed_type_flags) == kVertLight) {
+      lmeta = bidir_light_vertex_meta(*scene, *target);
     };
   }
+  $if(recv_ok) {
+    const auto forward = evaluate_side(
+        *this, from, transport, from.wo, outgoing, from.incident_distance,
+        lmeta.shader_flags, lmeta.light_obj);
+    result.f_cos = forward.f_cos;
+    if (compute_pdfs) {
+      $if(!is_black(result.f_cos)) {
+        if (target) {
+          result.target_pdf = bidir_convert_pdf(forward.pdf_w, from, *target);
+        }
+        // The balance walk stops at the sensor, so it never reads its reverse PDF.
+        $if(unpack_type(previous.packed_type_flags) != kVertCamera) {
+          result.previous_pdf = reverse_pdf(transport, from, previous, outgoing, to_previous, distance);
+        };
+      };
+    }
+  };
   return result;
 }
 
@@ -64,8 +85,19 @@ ConnectionEvaluation ConnectionSurface::evaluate_camera(
     const Float &cam_distance,
     const SurfaceHistory &camera_history) const noexcept {
   ConnectionEvaluation result;
+  BidirLightVertexMeta lmeta{};
+  Bool recv_ok = true;
+  $if(unpack_type(previous.packed_type_flags) == kVertLight) {
+    lmeta = bidir_light_vertex_meta(*scene, previous);
+    if (scene->has_receiver_links) {
+      recv_ok = !excludes_light_path(
+          *scene, lmeta.light_obj, bidir_instance_source_object(scene, from.inst_id), false);
+    }
+  };
+  $if(recv_ok) {
   const auto forward = evaluate_side(
-      *this, from, adjoint_importance, from.wo, wi_to_cam, from.incident_distance);
+      *this, from, adjoint_importance, from.wo, wi_to_cam, from.incident_distance,
+      lmeta.shader_flags, lmeta.light_obj);
   result.f_cos = forward.f_cos;
   $if(!is_black(result.f_cos)) {
     const bool may_holdout = bidir_scene_may_have_holdout(*scene);
@@ -106,6 +138,7 @@ ConnectionEvaluation ConnectionSurface::evaluate_camera(
         }
       };
     }
+  };
   };
   return result;
 }

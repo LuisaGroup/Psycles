@@ -140,7 +140,7 @@ inline void restir_compile_reuse_kernels(
                               const BufferVar<RestirDiGeomGpu> &di_geom,
                               Float4 sgi_fw,
                               const BufferVar<RestirGiGeomGpu> &gi_geom,
-                              const std::function<void(Float3, Float3 &, Float &, UInt &)> &eval_dst_rough,
+                              const std::function<void(Float3, UInt, UInt, Float3 &, Float &, UInt &)> &eval_dst_rough,
                               BufferVar<RestirRcVisItemGpu> &rc_vis_items,
                               BufferUInt &counters,
                               UInt vis_cap,
@@ -151,7 +151,12 @@ inline void restir_compile_reuse_kernels(
       Float3 f_r = make_float3(0.0f);
       Float pdf_r = 0.0f;
       UInt vis_r = 0u;
-      eval_dst_rough(dir_y, f_r, pdf_r, vis_r);
+      eval_dst_rough(
+          dir_y, sdi.flags_pad.z,
+          select(UInt{bidir::kInvalidId}, sdi.flags_pad.w,
+                 ((sdi.flags_pad.x & kRcFlagIsNee) != 0u) |
+                     (sdi.flags_pad.y != bidir::kInvalidId)),
+          f_r, pdf_r, vis_r);
       Bool v_ok = false;
       Float3 A_val = make_float3(0.0f);
       Float3 ro = make_float3(0.0f);
@@ -159,7 +164,8 @@ inline void restir_compile_reuse_kernels(
       Float rtmax = 0.0f;
       shifted_prefix<RestirDiGeomGpu>(
           scene, light_meta, y_p, y_ng, y_beta, f_r, pdf_r, sdi, 0.0f,
-          v_ok, A_val, ro, rd, rtmax);
+          v_ok, A_val, ro, rd, rtmax,
+          bidir::bidir_instance_source_object(scene, y_inst));
       $if(v_ok) {
         const UInt vslot = counters.atomic(0u).fetch_add(1u);
         $if(vslot < vis_cap) {
@@ -186,7 +192,8 @@ inline void restir_compile_reuse_kernels(
         Float3 f_r = make_float3(0.0f);
         Float pdf_r = 0.0f;
         UInt vis_r = 0u;
-        eval_dst_rough(dir_y, f_r, pdf_r, vis_r);
+        eval_dst_rough(
+            dir_y, UInt{shaders::shader_use_mis}, UInt{kInvalidId}, f_r, pdf_r, vis_r);
         Bool v_ok = false;
         Float3 A_val = make_float3(0.0f);
         Float3 ro = make_float3(0.0f);
@@ -302,9 +309,10 @@ inline void restir_compile_reuse_kernels(
                         y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                         nbr, slot_base + k2,
                         di_fw.read(nbr), di_geom, gi_fw.read(nbr), gi_geom,
-                        [&](Float3 dir_y, Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
+                        [&](Float3 dir_y, UInt l_flags, UInt l_obj,
+                            Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
                           const auto ev = partitioned_bsdf::evaluate_partition(
-                              surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
+                              surf_ctx, sd, pool, dir_y, Bool{true}, tau_r, l_flags, l_obj);
                           f_r = ev.f_cos;
                           pdf_r = ev.pdf_w;
                           vis_r = ev.traversal_visibility;
@@ -590,9 +598,11 @@ inline void restir_compile_reuse_kernels(
             emit_nonlamb_pair(
                 y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                 pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
-                [&](Float3 dir_y, Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
+                [&](Float3 dir_y, UInt l_flags, UInt l_obj,
+                    Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
                   const Float cos_o = max(dot(ns_sc.xyz(), dir_y), 0.0f);
-                  f_r = y_alb * (kInvPi * cos_o);
+                  const Float diff_scale = bidir::bidir_diffuse_light_scale(*scene, l_flags, l_obj);
+                  f_r = y_alb * (kInvPi * cos_o * diff_scale);
                   pdf_r = ns_sc.w * (kInvPi * cos_o);
                   vis_r = UInt{kRestirDiffuseVisibility};
                 },
@@ -613,9 +623,10 @@ inline void restir_compile_reuse_kernels(
                   emit_nonlamb_pair(
                       y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                       pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
-                      [&](Float3 dir_y, Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
+                      [&](Float3 dir_y, UInt l_flags, UInt l_obj,
+                          Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
                         const auto ev = partitioned_bsdf::evaluate_partition(
-                            surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
+                            surf_ctx, sd, pool, dir_y, Bool{true}, tau_r, l_flags, l_obj);
                         f_r = ev.f_cos;
                         pdf_r = ev.pdf_w;
                         vis_r = ev.traversal_visibility;

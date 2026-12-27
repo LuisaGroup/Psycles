@@ -76,14 +76,41 @@ struct ConnectionRecorder {
     $if(!is_black(L_raw)) {
       Float mis_w = 1.0f;
       if (apply_mis) {
+        const auto pt_meta = bidir_light_vertex_meta(scene, pt);
+        Bool valid_mis = false;
+        Var<BidirVertexGpu> pt_mis{};
+        Int j = cast<int>(t) - 2;
+        $while(j > 0) {
+          const auto cand = cam_verts[cast<luisa::uint>(j)];
+          $if(!has_flag(cand, kFlagTransparentPass)) {
+            pt_mis = cand;
+            valid_mis = true;
+            $break;
+          };
+          j -= 1;
+        };
+        const auto rcvr = make_shading_receiver_context(
+            pt_mis.p, pt_mis.ns, has_flag(pt_mis, kFlagHasTransmission),
+            bidir_instance_source_object(scene, pt_mis.inst_id),
+            UInt{0xffu}, valid_mis, Bool{false},
+            SurfaceHistory{pt.incident_history}.bounce());
         const auto pt_minus = cam_verts[t - 2u];
-        const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_minus);
-        const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus);
-        Var<BidirVertexGpu> dummy_end{};
-        mis_w = connection_weight(
-            light_meta, light_verts, cam_verts, dummy_end, 0u, t,
-            pt_rev, pt_minus_rev, 0.0f, 0.0f,
-            has_flag(pt, kFlagDelta), Bool{false});
+        const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_mis, &rcvr);
+        const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus, &rcvr);
+        const UInt cam_bounces = SurfaceHistory{pt.incident_history}.bounce();
+        $if((cam_bounces >= 1u) &
+            lighting::select_reached_max_bounces(cam_bounces - 1u, pt_meta.max_bounces)) {
+          $if(!unguided_camera_emission(light_meta, 0u, pt) & !has_flag(pt, kFlagDelta)) {
+            mis_w = select(1.0f, pt.pdf_fwd / max(pt.pdf_fwd + pt_rev, 1.0e-20f), pt_rev > 0.0f);
+          };
+        }
+        $else {
+          Var<BidirVertexGpu> dummy_end{};
+          mis_w = connection_weight(
+              light_meta, light_verts, cam_verts, dummy_end, 0u, t,
+              pt_rev, pt_minus_rev, 0.0f, 0.0f,
+              has_flag(pt, kFlagDelta), Bool{false});
+        };
       }
       emit(Contribution::emission(L_raw * mis_w, SurfaceHistory{pt.incident_history}));
     };
@@ -91,15 +118,17 @@ struct ConnectionRecorder {
 
   template<typename Emit>
   void camera(const UInt &s, Emit emit) const noexcept {
+    const auto v0_meta = bidir_light_vertex_meta(scene, light_verts[0u]);
     const auto qs = light_verts[s - 1u];
+    const UInt depth = SurfaceHistory{qs.incident_history}.bounce();
     $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta) &
-        bidir_instance_camera_visible(scene, qs.inst_id)) {
+        bidir_instance_camera_visible(scene, qs.inst_id) &
+        !lighting::select_reached_max_bounces(depth, v0_meta.max_bounces)) {
       const auto cw = bidir_camera_sample_wi(cam, qs.p);
       $if(cw.valid & (cw.dist > 1.0e-5f)) {
         const Float3 wi_to_cam = -cw.wi_from_cam;
         const auto qs_minus = light_verts[s - 2u];
         const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
-        const UInt depth = SurfaceHistory{qs.incident_history}.bounce();
         if (bidir_scene_may_have_transparent_surface(*scene, surf_ctx)) {
           SurfaceHistory cam_hist = SurfaceHistory::camera();
           const Float3 seg_T = bidir_camera_segment_transmittance(
@@ -168,7 +197,12 @@ struct ConnectionRecorder {
              const Float3 &dir_to_ptm, const UInt &t, Sampler &rng, Emit emit) const noexcept {
     const Float u_light = rng.next_float();
     const Float2 u_2d = rng.next_float2();
-    const auto li = bidir_light_sample_li(scene, light_meta, params, pt.p, u_light, u_2d);
+    const UInt cam_bounce = SurfaceHistory{pt.incident_history}.bounce();
+    const auto rcvr = make_shading_receiver_context(
+        pt.p, pt.ns, has_flag(pt, kFlagHasTransmission),
+        bidir_instance_source_object(scene, pt.inst_id),
+        UInt{0xffu}, Bool{true}, Bool{true}, cam_bounce);
+    const auto li = bidir_light_sample_li(scene, light_meta, params, pt.p, u_light, u_2d, nullptr, &rcvr);
     $if(li.valid & (li.pdf_solid > 0.0f)) {
       Var<BidirVertexGpu> sampled_end{};
       set_light_endpoint(sampled_end, li, li.light_p, li.light_ng);
@@ -179,10 +213,10 @@ struct ConnectionRecorder {
         const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * li.Le / li.pdf_solid);
         $if(!is_black(L_raw)) {
           submit({pt, li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite,
-                  SurfaceHistory{pt.incident_history}.bounce()}, [&] {
+                  cam_bounce}, [&] {
             Float mis_w = 1.0f;
             if (apply_mis) {
-              const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, sampled_end, pt);
+              const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, sampled_end, pt, &rcvr);
               mis_w = connection_weight(
                   light_meta, light_verts, cam_verts, sampled_end, 1u, t,
                   pt_rev, at_pt.previous_pdf, at_pt.target_pdf, 0.0f,
@@ -199,8 +233,13 @@ struct ConnectionRecorder {
   template<typename Emit>
   void surfaces(const Var<BidirVertexGpu> &pt, const Var<BidirVertexGpu> &pt_minus,
                 const Float3 &dir_to_ptm, const UInt &s, const UInt &t, Emit emit) const noexcept {
+    const auto v0_meta = bidir_light_vertex_meta(scene, light_verts[0u]);
     const auto qs = light_verts[s - 1u];
-    $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta)) {
+    const UInt total_bounce =
+        SurfaceHistory{pt.incident_history}.bounce() +
+        SurfaceHistory{qs.incident_history}.bounce() + 1u;
+    $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta) &
+        !lighting::select_reached_max_bounces(total_bounce, v0_meta.max_bounces)) {
       const shift::Edge edge{pt.p, qs.p};
       const Float d2 = edge.distance_squared;
       $if(d2 > 1.0e-10f) {

@@ -1,5 +1,6 @@
 #include "surface.h"
 #include "residency.h"
+#include "../lighting/links.h"
 #include "../../../shaders/closures/prepare.h"
 
 #include "../manifold/walk.h"
@@ -100,7 +101,8 @@ BidirSurfaceContext::BidirSurfaceContext(
       shader_mask{domain_shader_mask(
           *scene, PathShaderDomain::surface_only)},
       entry_usage{domain_entry_usage(
-          *scene, PathShaderDomain::surface_only)} {}
+          *scene, PathShaderDomain::surface_only)},
+      scene{scene} {}
 
 Float3 bidir_triangle_world_pos(
     const std::shared_ptr<SceneData> &scene,
@@ -348,17 +350,27 @@ Var<BidirBsdfEval> bidir_bsdf_eval(
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     Float3 wo,
-    BsdfTransport transport) noexcept {
+    BsdfTransport transport,
+    UInt light_shader_flags,
+    UInt light_object) noexcept {
   Var<BidirBsdfEval> out{};
   out.f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
   $if(pool.count() > 0u) {
     const auto ev = bsdf::evaluate_mixture(
-        ctx.kg, sd, safe_normalize(wo), shaders::shader_use_mis,
+        ctx.kg, sd, safe_normalize(wo),
+        light_shader_flags | UInt{shaders::shader_use_mis},
         ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
         transport);
-    $if(is_finite3(ev.sum) & !isnan(ev.pdf) & !isinf(ev.pdf)) {
-      out.f_cos = max(ev.sum, make_float3(0.0f));
+    Float3 sum = ev.sum;
+    if (ctx.scene && ctx.scene->light_contributions) {
+      $if(light_object != kInvalidId) {
+        const Float2 w = light_contribution_weights(*ctx.scene, light_object);
+        sum += ev.diffuse * (w.x - 1.0f) + ev.glossy * (w.y - 1.0f);
+      };
+    }
+    $if(is_finite3(sum) & !isnan(ev.pdf) & !isinf(ev.pdf)) {
+      out.f_cos = max(sum, make_float3(0.0f));
       out.pdf_w = max(ev.pdf, 0.0f);
     };
   };
@@ -498,6 +510,25 @@ TriangleEmissionSides sampled_faces(const std::shared_ptr<SceneData> &scene,
                         ((visibility & mesh_light_sampling_visibility) != 0u) & !curve;
   return {eligible & ((sd.flag & unsigned(abi::SD_MIS_FRONT)) != 0u),
           eligible & ((sd.flag & unsigned(abi::SD_MIS_BACK)) != 0u)};
+}
+
+UInt bidir_surface_emissive_shader_flags(
+    const std::shared_ptr<SceneData> &scene,
+    const UInt &inst_id,
+    const UInt &raw_sd_shader,
+    const Bool &use_mis) noexcept {
+  if (!scene) {
+    return (raw_sd_shader & UInt{shaders::shader_mask}) |
+           bidir_instance_visibility_shader_flags(
+               UInt{scene::all_ray_visibility}, use_mis);
+  }
+  if (scene->ooc_instance_partition_cache != nullptr) {
+    const auto resolved = resolve_bidir_instance(scene, inst_id);
+    return bidir_surface_emissive_shader_flags(
+        *scene, resolved.template_inst, raw_sd_shader, use_mis);
+  }
+  return bidir_surface_emissive_shader_flags(
+      *scene, inst_id, raw_sd_shader, use_mis);
 }
 
 Float3 bidir_shader_emission_radiance(const shaders::ShaderData &sd) noexcept {

@@ -1,6 +1,7 @@
 #include "traversal.h"
 #include "residency.h"
 #include "surface.h"
+#include "../lighting/links.h"
 #include "../shift/visibility.h"
 #include "../traversal/primitives.h"
 
@@ -89,11 +90,22 @@ Bool segment_visible(
     UInt skip_inst1,
     UInt skip_prim1,
     UInt visibility) noexcept {
+  const bool check_shadow_links = scene->has_shadow_links;
+  UInt light_obj = kInvalidId;
+  if (check_shadow_links) {
+    const Bool is_shadow_ray = (visibility & shadow_visibility) != 0u;
+    const Bool valid_light_obj =
+        is_shadow_ray & (skip_inst1 == kInvalidId) &
+        (skip_prim1 != kInvalidId) & ((skip_prim1 & kAnalyticLightTag) == 0u);
+    light_obj = select(UInt{kInvalidId}, skip_prim1, valid_light_obj);
+  }
   auto *res = current_coro_residency();
   Bool part_occluded = false;
   if (scene->ooc_instance_partition_cache != nullptr) {
     const auto src = bidir_endpoint_object_prim(scene, skip_inst0, skip_prim0);
     const auto dst = bidir_endpoint_object_prim(scene, skip_inst1, skip_prim1);
+    const UInt dst_obj = check_shadow_links ? select(dst.x, light_obj, light_obj != kInvalidId) : dst.x;
+    const UInt dst_prim = check_shadow_links ? select(dst.y, UInt{kInvalidId}, light_obj != kInvalidId) : dst.y;
     std::function<void(Expr<luisa::uint>)> part_wait;
     if (res != nullptr && res->stages.partitions) {
       part_wait = [cache = scene->ooc_instance_partition_cache](Expr<luisa::uint> cell) noexcept {
@@ -101,7 +113,7 @@ Bool segment_visible(
       };
     }
     scene->ooc_instance_partition_cache->emit_trace_shadow_any_blocking(
-        ray, visibility, src.x, src.y, part_occluded, part_wait, ~0u, dst.x, dst.y);
+        ray, visibility, src.x, src.y, part_occluded, part_wait, light_obj, dst_obj, dst_prim);
   }
 
   Bool visible = !part_occluded;
@@ -112,6 +124,16 @@ Bool segment_visible(
     const bool page_ooc = res != nullptr && res->stages.geometry &&
                           scene->ooc_accel_cache &&
                           scene->ooc_accel_cache->has_ooc_geometries();
+    const auto surface_allowed = [&](const Expr<luisa::uint> &inst_id) noexcept {
+      return !check_shadow_links
+                 ? Bool{true}
+                 : ((light_obj == kInvalidId) | !excluded_shadow_instance(*scene, light_obj, inst_id));
+    };
+    const auto procedural_allowed = [&](const Expr<luisa::uint> &source_obj) noexcept {
+      return !check_shadow_links
+                 ? Bool{true}
+                 : ((light_obj == kInvalidId) | !excludes_light_path(*scene, light_obj, source_obj, true));
+    };
     if (page_ooc) {
       Bool occluded = false;
       UInt pending = ooc_invalid_geometry;
@@ -123,7 +145,8 @@ Bool segment_visible(
           UInt missing_geom = ooc_invalid_geometry;
           const auto on_surface = [&](auto &candidate) noexcept {
             const auto h = candidate.hit();
-            $if(accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1)) {
+            $if(accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1) &
+                surface_allowed(h->inst)) {
               scene->ooc_accel_cache->record_resident_hit(
                   scene->instance_buffer->read(h->inst).geometry_index);
               occluded = true;
@@ -134,6 +157,7 @@ Bool segment_visible(
           const auto on_procedural = [&](auto &candidate) noexcept {
             const auto h = candidate.hit();
             const auto inst_gpu = scene->instance_buffer->read(h->inst);
+            $if(procedural_allowed(inst_gpu.source_object_index)) {
             const auto geom_gpu = scene->geometry_buffer->read(inst_gpu.geometry_index);
             auto handle_curve_or_proxy = [&] {
               if (has_curves) {
@@ -183,6 +207,7 @@ Bool segment_visible(
             } else {
               handle_curve_or_proxy();
             }
+            };
           };
           static_cast<void>(
               scene->accel->traverse(ray, {.visibility_mask = visibility})
@@ -200,7 +225,8 @@ Bool segment_visible(
     } else {
       const auto on_surface = [&](auto &candidate) noexcept {
         const auto h = candidate.hit();
-        $if(accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1)) {
+        $if(accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1) &
+            surface_allowed(h->inst)) {
           candidate.commit();
         };
       };
@@ -208,6 +234,7 @@ Bool segment_visible(
         const auto on_procedural = [&](auto &candidate) noexcept {
           const auto h = candidate.hit();
           const auto inst_gpu = scene->instance_buffer->read(h->inst);
+          $if(procedural_allowed(inst_gpu.source_object_index)) {
           const auto geom_gpu = scene->geometry_buffer->read(inst_gpu.geometry_index);
           if (has_indexed) {
             $if((geom_gpu.primitive_kind != geometry_kind_curve) &
@@ -240,6 +267,7 @@ Bool segment_visible(
                   skip_inst0, skip_prim0, skip_inst1, skip_prim1);
             };
           }
+          };
         };
         visible = scene->accel->traverse_any(ray, {.visibility_mask = visibility})
                       .on_surface_candidate(on_surface)

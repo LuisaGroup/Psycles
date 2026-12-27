@@ -81,9 +81,13 @@ struct Walk {
     Var<BidirAnalyticAreaHit> al_hit{};
     al_hit.valid = false;
     Bool terminated_primary = false;
+    const StridedVertices camera{vertices, lane, num_lanes};
+    const auto cam_rcvr = bidir_camera_walk_receiver(
+        scene, camera, cur_idx, SurfaceHistory{ws.history});
     $if(cur_idx == 1u) {
       const auto al = bidir_accumulate_forward_analytic_lights(
-          scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history});
+          scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history},
+          Bool{false}, &cam_rcvr.rcvr);
       if (record_primary_direct && cam_rgb != nullptr) {
         const auto value = Contribution::emission(
             sanitize_radiance(ws.beta * al.radiance), SurfaceHistory{ws.history});
@@ -96,13 +100,14 @@ struct Walk {
     }
     $else {
       al_hit = bidir_intersect_analytic_area_light(
-          scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history});
+          scene, light_meta, params, ray_o, ray_d, tri_t, SurfaceHistory{ws.history},
+          cam_rcvr.prev_had_transmission, &cam_rcvr.rcvr);
     };
     $if(!terminated_primary) {
     Var<BidirDistantLightHit> dist_hit{};
     $if(!al_hit.valid & (hit.hit == 0u)) {
       dist_hit = bidir_intersect_distant_light(
-          scene, light_meta, params, ray_o, ray_d, SurfaceHistory{ws.history});
+          scene, light_meta, params, ray_o, ray_d, SurfaceHistory{ws.history}, &cam_rcvr.rcvr);
     };
     Var<BidirVertexGpu> prev = vertices.read((cur_idx - 1u) * num_lanes + lane);
     const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
@@ -117,7 +122,7 @@ struct Walk {
         SurfaceHistory{ws.history}.transparent_background();
     $if(al_hit.valid | (hit.hit != 0u) | dist_hit.valid |
         (Bool{light_meta.has_background} & !trans_bg_miss)) {
-      edge.complete(StridedVertices{vertices, lane, num_lanes}, {scene, surf_ctx, params}, distance);
+      edge.complete(camera, {scene, surf_ctx, params}, distance);
     };
     $if(al_hit.valid) {
       const auto vl = edge.analytic_light(al_hit);
@@ -140,9 +145,11 @@ struct Walk {
       $elif(opaque_bg |
             !SurfaceHistory{ws.history}.transparent_background()) {
         if (light_meta.has_background) {
-          const auto venv = edge.environment(scene, light_meta, params);
-          vertices.write(cur_idx * num_lanes + lane, venv);
-          counts.write(lane, cur_idx + 1u);
+          const auto venv = edge.environment(scene, light_meta, params, &cam_rcvr.rcvr);
+          $if(!is_black(venv.emission)) {
+            vertices.write(cur_idx * num_lanes + lane, venv);
+            counts.write(lane, cur_idx + 1u);
+          };
         }
       };
     }
@@ -150,7 +157,7 @@ struct Walk {
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
-                  [&] { return rng.next_float3(); });
+                  [&] { return rng.next_float3(); }, &cam_rcvr.rcvr);
       if (cam_transparency != nullptr) {
         $if(step.transparency_add > 0.0f) {
           static_cast<void>(
@@ -229,39 +236,42 @@ struct Walk {
       const SubpathEdge edge{adjoint_importance, has_flag(prev, kFlagInfiniteLight),
           cur_idx, prev, ws.ray_o, ws.ray_d, ws.beta, ws.pdf_fwd};
       BidirSurfaceContext surf_ctx{scene, params, proj};
-      edge.complete(StridedVertices{vertices, lane, num_lanes}, {scene, surf_ctx, params}, hit.t);
+      const StridedVertices light{vertices, lane, num_lanes};
+      edge.complete(light, {scene, surf_ctx, params}, hit.t);
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
                   [&] { return rng.next_float3(); });
-      adjust_infinite_light_first_hit(
-          scene, light_meta, params, cur_idx, prev, ws.ray_d, step.vertex,
+      const Bool recv_ok = bidir_complete_light_first_hit(
+          scene, light_meta, params, light, cur_idx, hit.inst, ws.ray_d, step,
           [&](const auto &v0_adj) { vertices.write(lane, v0_adj); });
-      if (cam_transparency != nullptr) {
-        $if(step.transparency_add > 0.0f) {
-          static_cast<void>(
-              cam_transparency->atomic(ws.pixel_idx).fetch_add(step.transparency_add));
-        };
-      }
+      $if(recv_ok) {
+        if (cam_transparency != nullptr) {
+          $if(step.transparency_add > 0.0f) {
+            static_cast<void>(
+                cam_transparency->atomic(ws.pixel_idx).fetch_add(step.transparency_add));
+          };
+        }
 
-      vertices.write(cur_idx * num_lanes + lane, step.vertex);
-      counts.write(lane, cur_idx + 1u);
+        vertices.write(cur_idx * num_lanes + lane, step.vertex);
+        counts.write(lane, cur_idx + 1u);
 
-      $if(step.valid) {
-        Bool alive = true;
-        $if(cur_idx >= 3u) {
-          const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(ws.beta), 1.0e-6f)));
-          $if(rng.next_float() > q) { alive = false; }
-          $else { step.beta /= q; };
-        };
-        $if(alive) {
-          ws.ray_o = step.origin;
-          ws.ray_d = step.direction;
-          ws.beta = step.beta;
-          ws.pdf_fwd = step.pdf;
-          ws.skip_inst = hit.inst;
-          ws.skip_prim = hit.prim;
-          ws.history = step.vertex.scattered_history;
-          emit();
+        $if(step.valid) {
+          Bool alive = true;
+          $if(cur_idx >= 3u) {
+            const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(ws.beta), 1.0e-6f)));
+            $if(rng.next_float() > q) { alive = false; }
+            $else { step.beta /= q; };
+          };
+          $if(alive) {
+            ws.ray_o = step.origin;
+            ws.ray_d = step.direction;
+            ws.beta = step.beta;
+            ws.pdf_fwd = step.pdf;
+            ws.skip_inst = hit.inst;
+            ws.skip_prim = hit.prim;
+            ws.history = step.vertex.scattered_history;
+            emit();
+          };
         };
       };
       ws.rng_state = rng.state;

@@ -83,19 +83,21 @@ struct SubpathEdge {
     v.inst_id = kInvalidId;
     v.prim_id = kAnalyticLightTag | hit.light_idx;
     v.light_dist_idx = hit.shader_id;
-    v.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+    v.packed_type_flags = pack_type_flags(
+        kVertLight, kFlagInfiniteLight | kFlagEmissive | select(0u, kFlagCameraOnlyEmission, !hit.use_mis));
     return v;
   }
 
   [[nodiscard]] Var<BidirVertexGpu> environment(
       const std::shared_ptr<SceneData> &scene,
       const BidirLightMeta &meta,
-      const Var<RenderKernelParameters> &params) const noexcept {
+      const Var<RenderKernelParameters> &params,
+      const BidirLightReceiverContext *receiver = nullptr) const noexcept {
     Var<BidirVertexGpu> v{};
     v.p = origin + direction * (meta.scene_radius * 2.0f);
     v.emission = bidir_eval_env_radiance(
         scene, meta, params, origin, direction,
-        SurfaceHistory{previous.scattered_history}, BackgroundEvaluation::forward);
+        SurfaceHistory{previous.scattered_history}, BackgroundEvaluation::forward, receiver);
     v.ng = -direction;
     v.ns = -direction;
     v.wo = -direction;
@@ -107,29 +109,41 @@ struct SubpathEdge {
     v.inst_id = kInvalidId;
     v.prim_id = kInvalidId;
     v.light_dist_idx = 0u;
-    v.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+    UInt env_mis_flag =
+        ((scene->background_shader_flags & shaders::shader_use_mis) == 0u)
+            ? UInt{kFlagCameraOnlyEmission}
+            : UInt{0u};
+    if (scene->has_shadow_links) {
+      $if(uses_linked_shadows(*scene, UInt{scene->source_background_object_index})) {
+        env_mis_flag |= kFlagCameraOnlyEmission;
+      };
+    }
+    v.packed_type_flags = pack_type_flags(
+        kVertLight, UInt{kFlagInfiniteLight | kFlagEmissive} | env_mis_flag);
     return v;
   }
 };
 
-// When portals weight s=1 NEE by local geometry, adjust v0/v1 forward PDFs so
-// ui=1 yields p_{s=1}/p_{s=2} while v0.pdf_fwd * v1.pdf_fwd stays p_inf*cos/world_area.
+// When portals, analytic lights, or LightTree weight s=1 NEE by local geometry,
+// adjust v0/v1 forward PDFs so ui=1 yields p_{s=1}/p_{s=2} while v0.pdf_fwd * v1.pdf_fwd stays invariant.
 template<typename WriteV0>
 inline void adjust_infinite_light_first_hit(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     const Var<RenderKernelParameters> &params,
-    const UInt &cur_idx,
+    const Bool &is_first_nontrans,
     const Var<BidirVertexGpu> &prev,
     const Float3 &ray_d,
     Var<BidirVertexGpu> &step_vertex,
     WriteV0 &&write_v0) noexcept {
-  if (scene->background_portal_weight > 0.0f && meta.has_env_in_dist != 0u) {
-    $if((cur_idx == 1u) & has_flag(prev, kFlagInfiniteLight) &
+  const auto rcvr = make_shading_receiver_context(
+      step_vertex.p, step_vertex.ns, has_flag(step_vertex, kFlagHasTransmission),
+      bidir_instance_source_object(scene, step_vertex.inst_id));
+  if ((scene->background_portal_weight > 0.0f || meta.use_light_tree) && meta.has_env_in_dist != 0u) {
+    $if(is_first_nontrans & has_flag(prev, kFlagInfiniteLight) &
         (prev.prim_id == kInvalidId) & !has_flag(prev, kFlagDelta)) {
-      const Float p_pos = bidir_env_pdf_dir(
-          scene, meta, params, step_vertex.p, -ray_d,
-          std::max(meta.light_selection_pdf, 0.0f));
+      const Float p_pos = bidir_light_pdf_le(
+          scene, meta, params, prev, ray_d, &step_vertex.p, &rcvr).pdf_dir;
       $if(p_pos > 0.0f) {
         auto v0 = prev;
         v0.pdf_fwd = p_pos;
@@ -138,16 +152,31 @@ inline void adjust_infinite_light_first_hit(
       };
     };
   }
-  if (meta.has_analytic_lights) {
-    $if((cur_idx == 1u) & !has_flag(prev, kFlagInfiniteLight) & !has_flag(prev, kFlagDelta) &
-        (prev.prim_id != kInvalidId) & ((prev.prim_id & kAnalyticLightTag) != 0u)) {
-      const Float p_nee = bidir_light_pdf_le(
-          scene, meta, params, prev, ray_d, &step_vertex.p).pdf_pos;
-      $if(p_nee > 0.0f) {
-        auto v0 = prev;
-        v0.pdf_fwd = p_nee;
-        write_v0(v0);
-        step_vertex.pdf_fwd *= prev.pdf_fwd / max(p_nee, 1.0e-20f);
+  if (meta.has_analytic_lights || meta.use_light_tree) {
+    $if(is_first_nontrans & !has_flag(prev, kFlagDelta)) {
+      const Bool is_analytic = (prev.prim_id != kInvalidId) & ((prev.prim_id & kAnalyticLightTag) != 0u);
+      const Bool finite_ok = !has_flag(prev, kFlagInfiniteLight) &
+                             (is_analytic | Bool{meta.use_light_tree});
+      const Bool distant_lt = has_flag(prev, kFlagInfiniteLight) & is_analytic & Bool{meta.use_light_tree};
+      $if(finite_ok) {
+        const Float p_nee = bidir_light_pdf_le(
+            scene, meta, params, prev, ray_d, &step_vertex.p, &rcvr).pdf_pos;
+        $if(p_nee > 0.0f) {
+          auto v0 = prev;
+          v0.pdf_fwd = p_nee;
+          write_v0(v0);
+          step_vertex.pdf_fwd *= prev.pdf_fwd / max(p_nee, 1.0e-20f);
+        };
+      }
+      $elif(distant_lt) {
+        const Float p_nee = bidir_light_pdf_le(
+            scene, meta, params, prev, ray_d, &step_vertex.p, &rcvr).pdf_dir;
+        $if(p_nee > 0.0f) {
+          auto v0 = prev;
+          v0.pdf_fwd = p_nee;
+          write_v0(v0);
+          step_vertex.pdf_fwd *= prev.pdf_fwd / max(p_nee, 1.0e-20f);
+        };
       };
     };
   }
@@ -171,7 +200,8 @@ struct SurfaceStep {
               const Var<RenderKernelParameters> &params,
               const Var<luisa::compute::Ray> &ray, const Hit &hit,
               const Float &distance, const UInt &max_vertices,
-              Sample &&sample) noexcept {
+              Sample &&sample,
+              const BidirLightReceiverContext *fwd_rcvr = nullptr) noexcept {
     const Float3 incoming = -edge.direction;
     vertex.p = edge.origin + edge.direction * distance;
     vertex.wo = incoming;
@@ -205,20 +235,33 @@ struct SurfaceStep {
           UInt flags = 0u;
           $if(backfacing) { flags |= kFlagBackfacing; };
           $if(dg.smooth) { flags |= kFlagSmooth; };
+          const Bool has_trans = bidir_pool_has_transmission(pool);
+          $if(has_trans) { flags |= kFlagHasTransmission; };
           const Bool connectable = bidir_pool_has_connectable_bsdf(pool);
           if (edge.from_camera()) {
-            const Float3 emission = bidir_shader_emission_radiance(sd);
-            $if(!is_black(emission)) {
+            const UInt hit_obj = bidir_instance_source_object(scene, hit.inst);
+            const auto hs = history.shader_state();
+            const Bool em_vis = bidir_forward_emission_visible(
+                *scene, sd.shader, hit_obj, hs.visibility, hs.flag, fwd_rcvr);
+            const Float3 emission =
+                bidir_shader_emission_radiance(sd) *
+                bidir_apply_forward_light_contribution(*scene, hit_obj, hs.visibility, hs.flag);
+            $if(!is_black(emission) & em_vis) {
               const auto faces = sampled_faces(scene, sd, hit.inst);
               flags |= kFlagEmissive;
               $if(faces.front & faces.back) { flags |= kFlagTwoSidedLight; };
-              $if(!faces.samples(backfacing)) { flags |= kFlagCameraOnlyEmission; };
+              const Bool linked_shadows =
+                  scene->has_shadow_links ? uses_linked_shadows(*scene, hit_obj) : Bool{false};
+              $if(!faces.samples(backfacing) | linked_shadows) {
+                flags |= kFlagCameraOnlyEmission;
+              };
               // The graph may depend on UVs, ray direction or backfacing.
               // A shader index alone cannot reproduce this camera hit.
               vertex.emission = emission;
-              vertex.light_dist_idx = sd.shader;
+              vertex.light_dist_idx = bidir_surface_emissive_shader_flags(
+                  scene, hit.inst, sd.shader, (flags & kFlagCameraOnlyEmission) == 0u);
             };
-            $if(!connectable & is_black(emission)) { flags |= kFlagDelta; };
+            $if(!connectable & (is_black(emission) | !em_vis)) { flags |= kFlagDelta; };
           } else {
             $if(!connectable) { flags |= kFlagDelta; };
           }
@@ -239,7 +282,10 @@ struct SurfaceStep {
                 vertex.spec_eta = bs.eta;
                 vertex.scattered_history = history.scatter(bs.label, sd.flag).bits;
                 $if(bs.is_delta) {
-                  const UInt delta = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
+                  UInt delta = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
+                  $if((bs.label & shaders::closure::label_transparent) != 0u) {
+                    delta |= kFlagTransparentPass;
+                  };
                   vertex.packed_type_flags = pack_type_flags(kVertSurface, flags | delta);
                   pdf = 0.0f;
                 };
@@ -251,5 +297,89 @@ struct SurfaceStep {
         });
   }
 };
+
+struct BidirCameraWalkReceiver {
+  BidirLightReceiverContext rcvr{};
+  Bool prev_had_transmission{false};
+};
+
+template<typename Vertices>
+[[nodiscard]] inline BidirCameraWalkReceiver bidir_camera_walk_receiver(
+    const std::shared_ptr<SceneData> &scene,
+    const Vertices &cam_verts,
+    const UInt &cur_idx,
+    const SurfaceHistory &history) noexcept {
+  Bool valid = false;
+  Float3 origin = make_float3(0.0f);
+  Float3 ns = make_float3(0.0f, 0.0f, 1.0f);
+  Bool has_trans = false;
+  UInt obj = kInvalidId;
+  Int j = cast<int>(cur_idx) - 1;
+  $while(j > 0) {
+    const auto cand = cam_verts[cast<luisa::uint>(j)];
+    $if(!has_flag(cand, kFlagTransparentPass)) {
+      valid = true;
+      origin = cand.p;
+      ns = cand.ns;
+      has_trans = has_flag(cand, kFlagHasTransmission);
+      obj = bidir_instance_source_object(scene, cand.inst_id);
+      $break;
+    };
+    j -= 1;
+  };
+  return {.rcvr = make_forward_receiver_context(
+              valid, origin, ns, has_trans, obj, history.traversal_visibility(), cur_idx == 1u),
+          .prev_had_transmission = has_trans};
+}
+
+template<typename Vertices, typename WriteV0>
+[[nodiscard]] inline Bool bidir_complete_light_first_hit(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &light_meta,
+    const Var<RenderKernelParameters> &params,
+    const Vertices &light_verts,
+    const UInt &cur_idx,
+    const UInt &hit_inst,
+    const Float3 &ray_d,
+    SurfaceStep &step,
+    WriteV0 &&write_v0) noexcept {
+  Bool prior_nontrans = false;
+  UInt k = 1u;
+  $while((k < cur_idx) & !prior_nontrans) {
+    prior_nontrans = !has_flag(light_verts[k], kFlagTransparentPass);
+    k += 1u;
+  };
+  const Bool first_nontrans = !prior_nontrans & !has_flag(step.vertex, kFlagTransparentPass);
+  Bool recv_ok = true;
+  $if(first_nontrans) {
+    const auto v0 = light_verts[0u];
+    const auto v0_meta = bidir_light_vertex_meta(scene, v0);
+    if (scene->has_receiver_links) {
+      recv_ok = !excludes_light_path(
+          *scene, v0_meta.light_obj, bidir_instance_source_object(scene, hit_inst), false);
+    }
+    $if(recv_ok) {
+      adjust_infinite_light_first_hit(
+          scene, light_meta, params, Bool{true}, v0, ray_d, step.vertex, write_v0);
+      $if(step.valid) {
+        const auto nh = SurfaceHistory{step.vertex.scattered_history}.shader_state();
+        $if(!light_shader_visible(v0_meta.shader_flags, nh.visibility, nh.flag)) {
+          step.valid = false;
+        }
+        $else {
+          step.beta *= bidir_apply_forward_light_contribution(
+              *scene, v0_meta.light_obj, nh.visibility, nh.flag);
+          $if(is_black(step.beta)) {
+            step.valid = false;
+          };
+        };
+      };
+    }
+    $else {
+      step.valid = false;
+    };
+  };
+  return recv_ok;
+}
 
 } // namespace psycles::render::detail::bidir

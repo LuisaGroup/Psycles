@@ -166,6 +166,7 @@ inline void restir_xor_pair_pixel(
     UInt skip_prim1,
     UInt visibility = UInt{kRestirShadowVisibility}) noexcept {
   if (!scene->curve_geometries.empty() ||
+      scene->has_shadow_links ||
       platform::execution_policy(scene->device).is_scalar_cpu() ||
       (scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries()) ||
       scene->ooc_instance_partition_cache != nullptr) {
@@ -202,7 +203,8 @@ inline void shifted_prefix(
     const bidir::BidirLightMeta &light_meta,
     Float3 y_p, Float3 y_ng, Float3 beta, Float3 f_rough, Float pdf_rough,
     const Var<Record> &source, Float d_min,
-    Bool &valid, Float3 &value, Float3 &ray_o, Float3 &ray_d, Float &ray_tmax) noexcept {
+    Bool &valid, Float3 &value, Float3 &ray_o, Float3 &ray_d, Float &ray_tmax,
+    UInt dst_obj = UInt{kInvalidId}) noexcept {
   constexpr bool direct = std::is_same_v<Record, RestirDiGeomGpu>;
   static_assert(direct || std::is_same_v<Record, RestirGiGeomGpu>);
   valid = false;
@@ -213,8 +215,16 @@ inline void shifted_prefix(
 
   UInt flags = 0u;
   Bool light = true;
+  Bool link_ok = true;
   if constexpr (direct) {
     flags = source.flags_pad.x;
+    if (scene->has_receiver_links) {
+      const UInt light_obj = source.flags_pad.w;
+      $if((dst_obj != kInvalidId) & (light_obj != kInvalidId) &
+          excludes_light_path(*scene, light_obj, dst_obj, false)) {
+        link_ok = false;
+      };
+    }
   } else {
     flags = as<luisa::uint>(source.bary_flags_seed.z);
     const UInt type = restir_meta_type(as<luisa::uint>(source.L_tail_meta.w));
@@ -228,7 +238,7 @@ inline void shifted_prefix(
   const Bool no_mis = (flags & kRcFlagNoMis) != 0u;
   const Bool infinite = (flags & kRcFlagIsInfinite) != 0u;
   const Float3 prefix = beta * f_rough;
-  $if(!bidir::is_black(prefix) & bidir::is_finite3(prefix) & (pdf_rough > 0.0f)) {
+  $if(link_ok & !bidir::is_black(prefix) & bidir::is_finite3(prefix) & (pdf_rough > 0.0f)) {
     $if(light & infinite) {
       const Float3 direction = bidir::safe_normalize(position);
       const auto radiance = bidir::sanitize_radiance(

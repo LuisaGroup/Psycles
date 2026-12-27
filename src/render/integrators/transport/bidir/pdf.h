@@ -54,31 +54,41 @@ namespace psycles::render::detail::bidir {
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
     const Var<BidirVertexGpu> &v_light,
-    const Var<BidirVertexGpu> &target) noexcept {
+    const Var<BidirVertexGpu> &target,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept {
   Float pdf_area = 0.0f;
   const shift::Edge edge{v_light.p, target.p};
   $if(edge.distance_squared > 1.0e-12f) {
     const Float3 dir = edge.direction();
-    const auto lp = bidir_light_pdf_le(scene, light_meta, params, v_light, dir, nullptr);
+    const auto owned_rcvr = make_shading_receiver_context(
+        target.p, target.ns, has_flag(target, kFlagHasTransmission),
+        bidir_instance_source_object(scene, target.inst_id));
+    const BidirLightReceiverContext *eff_rcvr =
+        (receiver != nullptr) ? receiver : &owned_rcvr;
+    const auto lp_flat = bidir_light_pdf_le(scene, light_meta, params, v_light, dir, nullptr, nullptr);
+    const auto lp_nee = bidir_light_pdf_le(
+        scene, light_meta, params, v_light, dir, &eff_rcvr->origin, eff_rcvr);
     $if(has_flag(v_light, kFlagInfiniteLight)) {
-      pdf_area = lp.pdf_pos * abs(dot(target.ng, dir));
-      if (scene->background_portal_weight > 0.0f && light_meta.has_env_in_dist != 0u) {
-        const Bool is_env = (v_light.prim_id == kInvalidId) & !has_flag(v_light, kFlagDelta);
-        $if(is_env) {
-          const Float p_pos = bidir_env_pdf_dir(
-              scene, light_meta, params, target.p, -dir,
-              std::max(light_meta.light_selection_pdf, 0.0f));
-          pdf_area = select(0.0f, pdf_area * (lp.pdf_dir / max(p_pos, 1.0e-20f)), p_pos > 0.0f);
-        };
-      }
+      pdf_area = lp_flat.pdf_pos * abs(dot(target.ng, dir));
+      const Bool is_env = (v_light.prim_id == kInvalidId) & !has_flag(v_light, kFlagDelta);
+      const Bool is_dist = (v_light.prim_id != kInvalidId) & ((v_light.prim_id & kAnalyticLightTag) != 0u) &
+                           !has_flag(v_light, kFlagDelta);
+      const Bool adjust_inf =
+          (Bool{scene->background_portal_weight > 0.0f && light_meta.has_env_in_dist != 0u} & is_env) |
+          (Bool{light_meta.use_light_tree} & (is_env | is_dist));
+      $if(adjust_inf & eff_rcvr->valid_origin) {
+        pdf_area = select(0.0f, pdf_area * (lp_flat.pdf_dir / max(lp_nee.pdf_dir, 1.0e-20f)),
+                          lp_nee.pdf_dir > 0.0f);
+      };
     }
     $else {
-      pdf_area = bidir_convert_pdf(lp.pdf_dir, v_light, target);
-      if (light_meta.has_analytic_lights) {
-        $if((v_light.prim_id != kInvalidId) & ((v_light.prim_id & kAnalyticLightTag) != 0u)) {
-          const Float p_nee = bidir_light_pdf_le(
-              scene, light_meta, params, v_light, dir, &target.p).pdf_pos;
-          pdf_area = select(0.0f, pdf_area * (lp.pdf_pos / max(p_nee, 1.0e-20f)), p_nee > 0.0f);
+      pdf_area = bidir_convert_pdf(lp_flat.pdf_dir, v_light, target);
+      if (light_meta.has_analytic_lights || light_meta.use_light_tree) {
+        const Bool is_analytic = (v_light.prim_id != kInvalidId) & ((v_light.prim_id & kAnalyticLightTag) != 0u);
+        $if(!has_flag(v_light, kFlagDelta) & (is_analytic | Bool{light_meta.use_light_tree}) &
+            eff_rcvr->valid_origin) {
+          pdf_area = select(0.0f, pdf_area * (lp_flat.pdf_pos / max(lp_nee.pdf_pos, 1.0e-20f)),
+                            lp_nee.pdf_pos > 0.0f);
         };
       }
     };
@@ -91,14 +101,27 @@ namespace psycles::render::detail::bidir {
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
     const Var<BidirVertexGpu> &v_light,
-    const Var<BidirVertexGpu> &prev_on_cam) noexcept {
+    const Var<BidirVertexGpu> &prev_on_cam,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept {
   Float3 dir = -prev_on_cam.wo;
   const shift::Edge edge{v_light.p, prev_on_cam.p};
   $if(edge.distance_squared > 1.0e-12f) {
     dir = edge.direction();
   };
+  if (receiver != nullptr) {
+    Float origin_pdf = 0.0f;
+    $if(receiver->valid_origin) {
+      const auto lp = bidir_light_pdf_le(
+          scene, light_meta, params, v_light, dir, &receiver->origin, receiver);
+      origin_pdf = select(lp.pdf_pos, lp.pdf_dir, has_flag(v_light, kFlagInfiniteLight));
+    };
+    return origin_pdf;
+  }
+  const auto owned_rcvr = make_shading_receiver_context(
+      prev_on_cam.p, prev_on_cam.ns, has_flag(prev_on_cam, kFlagHasTransmission),
+      bidir_instance_source_object(scene, prev_on_cam.inst_id));
   const auto lp = bidir_light_pdf_le(
-      scene, light_meta, params, v_light, dir, &prev_on_cam.p);
+      scene, light_meta, params, v_light, dir, &prev_on_cam.p, &owned_rcvr);
   return select(lp.pdf_pos, lp.pdf_dir, has_flag(v_light, kFlagInfiniteLight));
 }
 

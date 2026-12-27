@@ -1541,3 +1541,30 @@ if(TEST psycles.luisa_custom_integrators_analytic_lights_vk)
         PROPERTIES ENVIRONMENT
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
+
+psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_custom_integrators_light_tree_linking_tests
+    SOURCE tests/test_luisa_custom_integrators_light_tree_linking.cpp
+    TEST_STEM luisa_custom_integrators_light_tree_linking
+    TIMEOUT 1200
+    LIBRARIES Psycles::engine)
+target_include_directories(
+    psycles_luisa_custom_integrators_light_tree_linking_tests
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+if(PSYCLES_ENABLE_OPENIMAGEIO)
+    target_link_libraries(
+        psycles_luisa_custom_integrators_light_tree_linking_tests
+        PRIVATE OpenImageIO::OpenImageIO)
+endif()
+foreach(_backend IN LISTS _psycles_backends)
+    set(_lt_link_case "psycles.luisa_custom_integrators_light_tree_linking_${_backend}")
+    if(TEST "${_lt_link_case}" AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
+        set_tests_properties("${_lt_link_case}" PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
+    endif()
+endforeach()
+if(TEST psycles.luisa_custom_integrators_light_tree_linking_vk)
+    set_tests_properties(
+        psycles.luisa_custom_integrators_light_tree_linking_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()

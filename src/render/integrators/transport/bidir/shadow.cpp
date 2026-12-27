@@ -20,6 +20,14 @@ Float3 connection_transmittance(
   }
   const auto source = bidir_endpoint_object_prim(scene, source_instance, source_primitive);
   const auto target = bidir_endpoint_object_prim(scene, target_instance, target_primitive);
+  const Bool target_is_light_obj =
+      (target_instance == kInvalidId) & (target_primitive != kInvalidId) &
+      ((target_primitive & kAnalyticLightTag) == 0u);
+  const UInt target_obj = select(target.x, target_primitive, target_is_light_obj);
+  const UInt target_prim = select(target.y, UInt{kInvalidId}, target_is_light_obj);
+  const UInt shadow_link_obj = scene->has_shadow_links
+                                   ? select(UInt{kInvalidId}, target_primitive, target_is_light_obj)
+                                   : UInt{kInvalidId};
   auto *res = current_coro_residency();
   Bool part_occluded = false;
   if (scene->ooc_instance_partition_cache != nullptr) {
@@ -31,7 +39,7 @@ Float3 connection_transmittance(
     }
     scene->ooc_instance_partition_cache->emit_trace_shadow_any_blocking(
         ray, shadow_visibility, source.x, source.y, part_occluded, part_wait,
-        ~0u, target.x, target.y);
+        shadow_link_obj, target_obj, target_prim);
   }
 
   Float3 out_transmittance = make_float3(0.0f);
@@ -64,7 +72,7 @@ Float3 connection_transmittance(
         Bool vt_loop = true;
         $while(vt_loop) {
           const auto result = emitter(
-              ray, 0.0f, 0.0f, source.x, source.y, target.x, target.y, params.transparent_max_bounces,
+              ray, 0.0f, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
               0u, 0u, make_float3(1.0f), context, params);
           $if(result->vt_miss_page == vt_invalid_page) {
             out_transmittance = result.transmittance;
@@ -76,7 +84,7 @@ Float3 connection_transmittance(
         };
       } else {
         const auto result = emitter(
-            ray, 0.0f, 0.0f, source.x, source.y, target.x, target.y, params.transparent_max_bounces,
+            ray, 0.0f, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
             0u, 0u, make_float3(1.0f), context, params);
         out_transmittance = result.transmittance;
       }
@@ -85,7 +93,7 @@ Float3 connection_transmittance(
       // batch. The normal path's external queue storage belongs to its executor.
       const auto shadow = make_shadow_trace_callables(scene);
       const auto result = shadow.trace(
-          ray, 0.0f, 0.0f, source.x, source.y, target.x, target.y, params.transparent_max_bounces,
+          ray, 0.0f, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
           0u, 0u, make_float3(1.0f), context, params);
       out_transmittance = result.transmittance;
     }

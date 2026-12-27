@@ -140,10 +140,25 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
         UInt flags = 0u;
         $if(backfacing) { flags |= kFlagBackfacing; };
         $if(dg.smooth) { flags |= kFlagSmooth; };
-        const Float3 em = bidir_shader_emission_radiance(sd);
-        $if(!is_black(em)) {
-          flags |= kFlagEmissive | kFlagTwoSidedLight;
-          v.light_dist_idx = sd.shader;
+        $if(bidir_pool_has_transmission(pool)) { flags |= kFlagHasTransmission; };
+        const UInt hit_obj = bidir_instance_source_object(scene, inst_id);
+        const auto hs = history.shader_state();
+        const Bool em_vis = bidir_forward_emission_visible(
+            *scene, sd.shader, hit_obj, hs.visibility, hs.flag, nullptr);
+        const Float3 em = bidir_shader_emission_radiance(sd) *
+                          bidir_apply_forward_light_contribution(
+                              *scene, hit_obj, hs.visibility, hs.flag);
+        $if(em_vis & !is_black(em)) {
+          const auto faces = sampled_faces(scene, sd, inst_id);
+          flags |= kFlagEmissive;
+          $if(faces.front & faces.back) { flags |= kFlagTwoSidedLight; };
+          const Bool linked_shadows =
+              scene->has_shadow_links ? uses_linked_shadows(*scene, hit_obj) : Bool{false};
+          $if(!faces.samples(backfacing) | linked_shadows) {
+            flags |= kFlagCameraOnlyEmission;
+          };
+          v.light_dist_idx = bidir_surface_emissive_shader_flags(
+              scene, inst_id, sd.shader, (flags & kFlagCameraOnlyEmission) == 0u);
         };
         Bool pure_delta = false;
         Float eta = 1.0f;
@@ -360,14 +375,28 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   Bool ok = true;
 
   // Prefix 0 .. l-1 (up to incoming edge into v[l])
+  bidir::BidirLightVertexMeta v0_meta{};
+  $if(len >= 2u) {
+    const auto v0_all = verts.read(base + 0u);
+    v0_meta = bidir_light_vertex_meta(
+        scene, v0_all.packed_type_flags, v0_all.inst_id, v0_all.prim_id, v0_all.light_dist_idx);
+  };
   $if(l >= 1) {
     const auto v0 = verts.read(base + 0u);
     const auto v1 = verts.read(base + 1u);
+    if (scene->has_receiver_links) {
+      $if(excludes_light_path(
+              *scene, v0_meta.light_obj, bidir_instance_source_object(scene, v1.inst_id), false)) {
+        ok = false;
+      };
+    }
     const Float3 w0 = veach_dir_between(v0, v1);
     const Float3 Le = bidir_eval_vertex_emission(
         scene, light_meta, params, v0.prim_id, v0.light_dist_idx, v1.p,
         v0.ng, w0, veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
-    $if(veach_is_infinite(v0)) {
+    $if(!ok) {
+    }
+    $elif(veach_is_infinite(v0)) {
       S *= Le;
     }
     $elif(veach_is_delta(v0)) {
@@ -409,13 +438,24 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
                     surf_ctx, sd, pool, w_prev, physical_radiance);
                 $if(!sp.valid) { ok = false; }
                 $else {
+                  Float lc = 1.0f;
+                  $if(i == 1) {
+                    const auto sh = SurfaceHistory::camera().scatter(sp.label, sd.flag).shader_state();
+                    $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
+                      ok = false;
+                    };
+                    lc = bidir_apply_forward_light_contribution(
+                        *scene, v0_meta.light_obj, sh.visibility, sh.flag);
+                  };
                   const Float cos_out = abs(dot(w_next, vi.ng));
-                  S *= (sp.weight * sp.pdf_w) * (cos_out / d2);
+                  S *= (sp.weight * sp.pdf_w * lc) * (cos_out / d2);
                 };
               }
               $else {
+                const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, i == 1);
+                const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, i == 1);
                 const auto ev = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, w_prev, physical_radiance);
+                    surf_ctx, sd, pool, w_prev, physical_radiance, l_flags, l_obj);
                 const Float cos_out = abs(dot(w_next, vi.ng));
                 S *= ev.f_cos * (cos_out / d2);
               };
@@ -473,13 +513,24 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
                     surf_ctx, sd, pool, w_prev, physical_radiance);
                 $if(!sp.valid) { ok = false; }
                 $else {
+                  Float lc = 1.0f;
+                  $if(i == 1) {
+                    const auto sh = SurfaceHistory::camera().scatter(sp.label, sd.flag).shader_state();
+                    $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
+                      ok = false;
+                    };
+                    lc = bidir_apply_forward_light_contribution(
+                        *scene, v0_meta.light_obj, sh.visibility, sh.flag);
+                  };
                   const Float cos_out = abs(dot(w_next, vi.ng));
-                  S *= (sp.weight * sp.pdf_w) * (cos_out / d2);
+                  S *= (sp.weight * sp.pdf_w * lc) * (cos_out / d2);
                 };
               }
               $else {
+                const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, i == 1);
+                const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, i == 1);
                 const auto ev = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, w_prev, physical_radiance);
+                    surf_ctx, sd, pool, w_prev, physical_radiance, l_flags, l_obj);
                 const Float cos_out = abs(dot(w_next, vi.ng));
                 S *= ev.f_cos * (cos_out / d2);
               };

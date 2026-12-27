@@ -43,6 +43,8 @@ inline constexpr std::uint32_t kGdptRcNeeIsDelta = 1u << 2u;
 inline constexpr std::uint32_t kGdptPrevDelta = 1u << 0u;
 inline constexpr std::uint32_t kGdptPrevRough = 1u << 1u;
 inline constexpr std::uint32_t kGdptPrevTransBg = 1u << 2u;
+inline constexpr std::uint32_t kGdptPrevHasTrans = 1u << 3u;
+inline constexpr std::uint32_t kGdptPrevValidMis = 1u << 4u;
 
 // Reconstruction modes
 inline constexpr std::uint32_t kGdptReconL2 = 0u;
@@ -65,7 +67,9 @@ struct GdptBaseWalkGpu {
   luisa::uint rc_state{}; // 0=prefix, 2=at x_{k+1}, 3=deeper than x_{k+1}
   luisa::uint prev_flags{};
   luisa::uint history{};
-  luisa::uint pad1{};
+  luisa::uint packed_mis_ns{};
+  luisa::float3 mis_origin_p{};
+  luisa::uint mis_receiver_obj{kInvalidId};
 };
 
 struct GdptBaseBounceRecGpu {
@@ -80,7 +84,8 @@ struct GdptBaseBounceRecGpu {
   luisa::float3 em_rc_prev_p{};
   luisa::uint flags{};
   luisa::float3 em_rc_base_C{};
-  luisa::uint pad0{};
+  luisa::uint em_rc_shader_flags{0u};
+  luisa::uint em_rc_light_obj{kInvalidId};
 };
 
 struct GdptReconnectRecGpu {
@@ -98,9 +103,9 @@ struct GdptReconnectRecGpu {
   float rc_next_em_l_pdf_w{};
   luisa::float2 x_k_bary{};
   float rc_nee_pdf_solid{};
-  luisa::uint pad0{};
+  luisa::uint rc_nee_shader_flags{0u};
   luisa::float3 rc_next_em_Le{};
-  float pad1{};
+  luisa::uint rc_nee_light_obj{kInvalidId};
   luisa::float3 rc_next_em_base_C{};
   float pad2{};
   luisa::float3 rc_nee_wi{};
@@ -144,6 +149,9 @@ struct GdptShiftWalkGpu {
   luisa::uint prev_flags{};
   luisa::uint path_seed{};
   luisa::uint history{};
+  luisa::uint packed_mis_ns{};
+  luisa::float3 mis_origin_p{};
+  luisa::uint mis_receiver_obj{kInvalidId};
 };
 
 struct GdptGradShadowItemGpu {
@@ -213,19 +221,20 @@ struct GdptSssWalkItemGpu {
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseWalkGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              beta_sub, path_seed, prev_p, pixel_idx, rc_state, prev_flags,
-             history, pad1){};
+             history, packed_mis_ns, mis_origin_p, mis_receiver_obj){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseBounceRecGpu,
              C_em_replay, em_rc_pdf_pos, em_rc_p, em_rc_prev_pdf,
              em_rc_ng, em_rc_inst, em_rc_Le, em_rc_prim,
-             em_rc_prev_p, flags, em_rc_base_C, pad0){};
+             em_rc_prev_p, flags, em_rc_base_C, em_rc_shader_flags,
+             em_rc_light_obj){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptReconnectRecGpu,
              rc_depth, base_max_d, flags, x_k_inst,
              x_k_p, x_k_prim, x_k_ng, prev_bsdf_pdf,
              x_prev_p, x_k_bsdf_pdf, x_k_wo, rc_next_em_l_pdf_w,
-             x_k_bary, rc_nee_pdf_solid, pad0,
-             rc_next_em_Le, pad1, rc_next_em_base_C, pad2,
+             x_k_bary, rc_nee_pdf_solid, rc_nee_shader_flags,
+             rc_next_em_Le, rc_nee_light_obj, rc_next_em_base_C, pad2,
              rc_nee_wi, pad3, rc_nee_Le_over_pdf, pad4,
              rc_nee_base_C, pad5){};
 
@@ -237,7 +246,7 @@ LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseShadowItemGpu,
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptShiftWalkGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              prev_p, base_lane, grad_idx, grad_axis_and_sign, prev_flags,
-             path_seed, history){};
+             path_seed, history, packed_mis_ns, mis_origin_p, mis_receiver_obj){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptGradShadowItemGpu,
              origin, t_max, dir, skip_inst0, C_base, skip_prim0,

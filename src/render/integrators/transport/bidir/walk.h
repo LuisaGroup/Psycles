@@ -49,6 +49,11 @@ struct SubpathRecorder {
       UInt skip_inst = kInvalidId;
       UInt skip_prim = kInvalidId;
       SurfaceHistory history{v0.scattered_history};
+      Bool has_mis_origin = false;
+      Float3 mis_origin_p = make_float3(0.0f);
+      Float3 mis_origin_ns = make_float3(0.0f, 0.0f, 1.0f);
+      Bool mis_origin_has_trans = false;
+      UInt mis_origin_obj = kInvalidId;
       const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
 
       UInt cur_idx = 1u;
@@ -60,13 +65,17 @@ struct SubpathRecorder {
             [&] {
               return bidir_trace_closest(scene, ray, skip_inst, skip_prim, history.traversal_visibility());
             });
+        const auto fwd_rcvr = make_forward_receiver_context(
+            has_mis_origin, mis_origin_p, mis_origin_ns,
+            mis_origin_has_trans, mis_origin_obj,
+            history.traversal_visibility(), cur_idx == 1u);
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
         Var<BidirAnalyticAreaHit> al_hit{};
         al_hit.valid = false;
         Bool terminated_primary = false;
         $if(cur_idx == 1u) {
           const auto al = bidir_accumulate_forward_analytic_lights(
-              scene, light_meta, params, ray_o, ray_d, tri_t, history);
+              scene, light_meta, params, ray_o, ray_d, tri_t, history, Bool{false}, &fwd_rcvr);
           if (out_direct_light != nullptr) {
             *out_direct_light += sanitize_radiance(beta * al.radiance);
           }
@@ -74,7 +83,7 @@ struct SubpathRecorder {
         }
         $else {
           al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, params, ray_o, ray_d, tri_t, history);
+              scene, light_meta, params, ray_o, ray_d, tri_t, history, mis_origin_has_trans, &fwd_rcvr);
         };
         $if(terminated_primary) {
           active = false;
@@ -82,7 +91,7 @@ struct SubpathRecorder {
         $else {
         Var<BidirDistantLightHit> dist_hit{};
         $if(!al_hit.valid & !!hit->miss()) {
-          dist_hit = bidir_intersect_distant_light(scene, light_meta, params, ray_o, ray_d, history);
+          dist_hit = bidir_intersect_distant_light(scene, light_meta, params, ray_o, ray_d, history, &fwd_rcvr);
         };
         Var<BidirVertexGpu> prev = cam_verts[cur_idx - 1u];
         const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
@@ -116,9 +125,11 @@ struct SubpathRecorder {
           }
           $elif(opaque_bg | !history.transparent_background()) {
             if (light_meta.has_background) {
-              const auto venv = edge.environment(scene, light_meta, params);
-              cam_verts.write(cur_idx, venv);
-              cam_cnt = cur_idx + 1u;
+              const auto venv = edge.environment(scene, light_meta, params, &fwd_rcvr);
+              $if(!is_black(venv.emission)) {
+                cam_verts.write(cur_idx, venv);
+                cam_cnt = cur_idx + 1u;
+              };
             }
           };
           active = false;
@@ -127,7 +138,7 @@ struct SubpathRecorder {
           const Float hit_t = hit->committed_ray_t;
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
-                      [&] { return rng.next_float3(); });
+                      [&] { return rng.next_float3(); }, &fwd_rcvr);
           if (out_transparency != nullptr) {
             $if(step.transparency_add > 0.0f) {
               *out_transparency += step.transparency_add;
@@ -153,6 +164,13 @@ struct SubpathRecorder {
               };
             }
             $if(active) {
+              $if(!has_flag(step.vertex, kFlagTransparentPass)) {
+                has_mis_origin = true;
+                mis_origin_p = step.vertex.p;
+                mis_origin_ns = step.vertex.ns;
+                mis_origin_has_trans = has_flag(step.vertex, kFlagHasTransmission);
+                mis_origin_obj = bidir_instance_source_object(scene, hit.inst);
+              };
               ray_o = step.origin;
               ray_d = step.direction;
               beta = step.beta;
@@ -192,6 +210,8 @@ struct SubpathRecorder {
         UInt skip_prim = kInvalidId;
         SurfaceHistory history{v0.scattered_history};
         Bool prev_is_inf = le.is_infinite;
+        Bool adjusted_v0 = false;
+        const auto v0_meta = bidir_light_vertex_meta(scene, v0);
 
         UInt cur_idx = 1u;
         Bool active = cur_idx < max_verts;
@@ -214,39 +234,71 @@ struct SubpathRecorder {
             SurfaceStep step;
             step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
                         [&] { return rng.next_float3(); });
-            adjust_infinite_light_first_hit(
-                scene, light_meta, params, cur_idx, prev, ray_d, step.vertex,
-                [&](const auto &v0_adj) { light_verts.write(0u, v0_adj); });
-
-            light_verts.write(cur_idx, step.vertex);
-            light_cnt = cur_idx + 1u;
-
-            $if(!step.valid) {
-              active = false;
-            }
-            $else {
-              if (roulette) {
-                $if(cur_idx >= 3u) {
-                  const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
-                  $if(rng.next_float() > q) {
-                    active = false;
+            const Bool first_nontrans = !adjusted_v0 & !has_flag(step.vertex, kFlagTransparentPass);
+            Bool recv_ok = true;
+            $if(first_nontrans) {
+              adjusted_v0 = true;
+              if (scene->has_receiver_links) {
+                recv_ok = !excludes_light_path(
+                    *scene, v0_meta.light_obj, bidir_instance_source_object(scene, hit.inst), false);
+              }
+              $if(recv_ok) {
+                adjust_infinite_light_first_hit(
+                    scene, light_meta, params, Bool{true}, light_verts[0u], ray_d, step.vertex,
+                    [&](const auto &v0_adj) { light_verts.write(0u, v0_adj); });
+                $if(step.valid) {
+                  const auto nh = SurfaceHistory{step.vertex.scattered_history}.shader_state();
+                  $if(!light_shader_visible(v0_meta.shader_flags, nh.visibility, nh.flag)) {
+                    step.valid = false;
                   }
                   $else {
-                    step.beta /= q;
+                    step.beta *= bidir_apply_forward_light_contribution(
+                        *scene, v0_meta.light_obj, nh.visibility, nh.flag);
+                    $if(is_black(step.beta)) {
+                      step.valid = false;
+                    };
                   };
                 };
               }
-              $if(active) {
-                ray_o = step.origin;
-                ray_d = step.direction;
-                beta = step.beta;
-                pdf_fwd = step.pdf;
-                skip_inst = hit.inst;
-                skip_prim = hit.prim;
-                history.bits = step.vertex.scattered_history;
-                prev_is_inf = false;
-                cur_idx += 1u;
-                active = cur_idx < max_verts;
+              $else {
+                step.valid = false;
+              };
+            };
+
+            $if(!recv_ok) {
+              active = false;
+            }
+            $else {
+              light_verts.write(cur_idx, step.vertex);
+              light_cnt = cur_idx + 1u;
+
+              $if(!step.valid) {
+                active = false;
+              }
+              $else {
+                if (roulette) {
+                  $if(cur_idx >= 3u) {
+                    const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
+                    $if(rng.next_float() > q) {
+                      active = false;
+                    }
+                    $else {
+                      step.beta /= q;
+                    };
+                  };
+                }
+                $if(active) {
+                  ray_o = step.origin;
+                  ray_d = step.direction;
+                  beta = step.beta;
+                  pdf_fwd = step.pdf;
+                  skip_inst = hit.inst;
+                  skip_prim = hit.prim;
+                  history.bits = step.vertex.scattered_history;
+                  prev_is_inf = false;
+                  cur_idx += 1u;
+                  active = cur_idx < max_verts;
+                };
               };
             };
           };

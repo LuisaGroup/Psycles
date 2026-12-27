@@ -2,7 +2,12 @@
 
 #include "common.h"
 #include "history.h"
+#include "light_linking.h"
+#include "../lighting/tree.h"
 #include "../../../shaders/context/environment.h"
+#include <psycles/render/shaders/context/shader.h>
+
+#include <optional>
 
 namespace psycles::render::detail {
 struct BackgroundSamplingDistribution;
@@ -25,6 +30,8 @@ struct BidirLightMeta {
   bool has_forward_analytic_lights{false};
   bool has_camera_opaque_analytic_lights{false};
   bool has_analytic_lights{false};
+  bool use_light_tree{false};
+  std::optional<LightTreeCallables> light_tree{};
   std::shared_ptr<const BackgroundSamplingDistribution> background_sampling{};
 };
 
@@ -39,6 +46,9 @@ struct BidirLightLeSample {
   luisa::uint shader_id{kInvalidId};
   luisa::uint light_obj{kInvalidId};
   luisa::uint light_prim{kInvalidId};
+  luisa::uint shadow_inst{kInvalidId};
+  luisa::uint shadow_prim{kInvalidId};
+  luisa::uint shader_flags{shaders::shader_use_mis};
   bool is_delta{};
   bool is_infinite{};
   bool two_sided{};
@@ -63,6 +73,7 @@ struct BidirLightLiSample {
   luisa::uint shader_id{kInvalidId};
   luisa::uint light_obj{kInvalidId};
   luisa::uint light_prim{kInvalidId};
+  luisa::uint shader_flags{shaders::shader_use_mis};
   bool is_delta{};
   bool is_infinite{};
   bool two_sided{};
@@ -98,8 +109,10 @@ struct BidirForwardAnalyticAccum {
 struct BidirDistantLightHit {
   luisa::float3 Le{};
   float pdf_dir{};
+  float unif_pdf_dir{};
   luisa::uint light_idx{kInvalidId};
   luisa::uint shader_id{kInvalidId};
+  bool use_mis{true};
   bool valid{};
 };
 
@@ -107,11 +120,13 @@ struct BidirDistantLightHit {
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLeSample,
              origin, dir, ng, Le, pdf_pos, pdf_dir, light_dist_idx, shader_id,
-             light_obj, light_prim, is_delta, is_infinite, two_sided, use_mis, valid){};
+             light_obj, light_prim, shadow_inst, shadow_prim, shader_flags,
+             is_delta, is_infinite, two_sided, use_mis, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLiSample,
              wi, light_p, light_ng, Le, dist, pdf_solid, pdf_pos, pdf_dir,
-             shadow_inst, shadow_prim, light_dist_idx, shader_id, light_obj, light_prim, is_delta, is_infinite,
+             shadow_inst, shadow_prim, light_dist_idx, shader_id, light_obj,
+             light_prim, shader_flags, is_delta, is_infinite,
              two_sided, use_mis, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightPdfPair,
@@ -136,13 +151,18 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirForwardAnalyticAccum,
              terminated){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirDistantLightHit,
-             Le, pdf_dir, light_idx, shader_id, valid){};
+             Le, pdf_dir, unif_pdf_dir, light_idx, shader_id, use_mis, valid){};
 
 namespace psycles::render::detail::bidir {
 
 [[nodiscard]] BidirLightMeta build_bidir_light_meta(
     const SceneData &scene,
     std::shared_ptr<const BackgroundSamplingDistribution> background_sampling = {}) noexcept;
+
+[[nodiscard]] BidirLightMeta build_bidir_light_meta(
+    const std::shared_ptr<SceneData> &scene,
+    std::shared_ptr<const BackgroundSamplingDistribution> background_sampling = {},
+    bool use_light_tree = false) noexcept;
 
 // Position-dependent directional environment sampling PDF (including portals).
 [[nodiscard]] Float bidir_env_pdf_dir(
@@ -152,6 +172,21 @@ namespace psycles::render::detail::bidir {
     Float3 ref_p,
     Float3 ray_dir,
     Float selection_pdf) noexcept;
+
+[[nodiscard]] Float bidir_env_forward_pdf_dir(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ray_o,
+    Float3 ray_dir,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
+
+[[nodiscard]] Float bidir_emissive_triangle_area_pdf(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    UInt inst_id,
+    UInt local_prim_id,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
 
 // Position-independent directional environment PDF (2D map + guided sun, no portals).
 [[nodiscard]] Float bidir_env_pdf_dir_infinite(
@@ -185,7 +220,8 @@ namespace psycles::render::detail::bidir {
     Float3 ref_p,
     Float u_light,
     Float2 u_2d,
-    Float *out_unif_pdf_solid = nullptr) noexcept;
+    Float *out_unif_pdf_solid = nullptr,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
 
 // Sample a point on a pre-selected emitter (e.g. from Light Tree), also returning
 // canonical uniform-distribution solid-angle PDF for position-independent MIS.
@@ -196,7 +232,8 @@ namespace psycles::render::detail::bidir {
     Float3 ref_p,
     const Var<LightDistributionGpu> &sel,
     Float2 u_2d,
-    Float &unif_pdf_solid) noexcept;
+    Float &unif_pdf_solid,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
 
 // Evaluate emission PDFs (pdf_pos, pdf_dir) for a light vertex v_light emitting along dir_out.
 // Pass non-null `ref_p` when evaluating position-dependent s=1 NEE (e.g. portals).
@@ -206,7 +243,8 @@ namespace psycles::render::detail::bidir {
     const Var<RenderKernelParameters> &params,
     const Var<BidirVertexGpu> &v_light,
     Float3 dir_out,
-    const Float3 *ref_p = nullptr) noexcept;
+    const Float3 *ref_p = nullptr,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
 
 // Evaluate direct radiance from an emissive surface vertex (s = 0) given outgoing direction toward camera.
 [[nodiscard]] Float3 bidir_eval_area_emission(
@@ -225,7 +263,8 @@ namespace psycles::render::detail::bidir {
     Float3 origin,
     Float3 ray_dir,
     SurfaceHistory history = SurfaceHistory::camera(),
-    BackgroundEvaluation evaluation = BackgroundEvaluation::forward) noexcept;
+    BackgroundEvaluation evaluation = BackgroundEvaluation::forward,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
 
 // Evaluate emission from non-infinite emitters (analytic lights or emissive triangles).
 [[nodiscard]] Float3 bidir_eval_finite_vertex_emission(
@@ -260,7 +299,8 @@ namespace psycles::render::detail::bidir {
     Float3 ray_d,
     Float max_t,
     const SurfaceHistory &history = SurfaceHistory::camera(),
-    Bool prev_had_transmission = false) noexcept;
+    Bool prev_had_transmission = false,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
 
 // Accumulate additive forward analytic light hits along (1e-4, max_t), stopping
 // at the earliest camera-opaque hit when `out.terminated` is true.
@@ -272,7 +312,8 @@ namespace psycles::render::detail::bidir {
     Float3 ray_d,
     Float max_t,
     const SurfaceHistory &history,
-    Bool prev_had_transmission = false) noexcept;
+    Bool prev_had_transmission = false,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
 
 // Return true if any camera-opaque analytic light blocks the ray on (1e-4, max_t).
 [[nodiscard]] Bool bidir_analytic_light_occludes_camera(
@@ -306,6 +347,7 @@ namespace psycles::render::detail::bidir {
     const Var<RenderKernelParameters> &params,
     Float3 ray_o,
     Float3 ray_d,
-    const SurfaceHistory &history) noexcept;
+    const SurfaceHistory &history,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept;
 
 } // namespace psycles::render::detail::bidir

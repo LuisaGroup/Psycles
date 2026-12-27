@@ -543,6 +543,21 @@ inline void mf_walk(
     const auto vprev = verts.read(base + len - 2u);
     $if(veach_camera_edge_valid(cam, vcam, vprev)) {
       Bool chain_ok = true;
+      const auto v0_mf = verts.read(base + 0u);
+      const auto v0_meta = bidir_light_vertex_meta(
+          scene, v0_mf.packed_type_flags, v0_mf.inst_id, v0_mf.prim_id, v0_mf.light_dist_idx);
+      const UInt bounce_chk = select(UInt{0u}, len - 3u, len >= 3u);
+      $if(lighting::select_reached_max_bounces(bounce_chk, v0_meta.max_bounces)) {
+        chain_ok = false;
+      };
+      if (scene->has_receiver_links) {
+        const auto v1_mf = verts.read(base + 1u);
+        $if(excludes_light_path(
+                *scene, v0_meta.light_obj,
+                bidir_instance_source_object(scene, v1_mf.inst_id), false)) {
+          chain_ok = false;
+        };
+      }
 
       // Camera-side specular chain v[len-2] .. v[b+1]
       Int i = cast<int>(len) - 2;
@@ -605,7 +620,18 @@ inline void mf_walk(
               const auto sp = bidir_bsdf_eval_specular_existing(
                   surf_ctx, sd, pool, w_out, physical_radiance);
               $if(!sp.valid) { chain_ok = false; }
-              $else { Q *= sp.weight * sp.pdf_w; };
+              $else {
+                Float lc = 1.0f;
+                $if(i == 1) {
+                  const auto sh = SurfaceHistory::camera().scatter(sp.label, sd.flag).shader_state();
+                  $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
+                    chain_ok = false;
+                  };
+                  lc = bidir_apply_forward_light_contribution(
+                      *scene, v0_meta.light_obj, sh.visibility, sh.flag);
+                };
+                Q *= sp.weight * sp.pdf_w * lc;
+              };
             });
         i -= 1;
       };
@@ -663,8 +689,10 @@ inline void mf_walk(
                   const shaders::TriangleNormals &,
                   Bool) noexcept {
                 // adjoint_importance includes |cos(w_c_out, ng_c)|; divide both cos_c_out & cos_c_prev.
+                const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, c == 1u);
+                const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, c == 1u);
                 const auto ev = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, w_c_out, adjoint_importance);
+                    surf_ctx, sd, pool, w_c_out, adjoint_importance, l_flags, l_obj);
                 Q *= ev.f_cos / (cos_c_out * cos_c_prev);
               });
         };

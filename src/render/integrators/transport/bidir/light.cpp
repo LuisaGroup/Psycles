@@ -1,10 +1,12 @@
 #include "light.h"
 #include "residency.h"
+#include "traversal.h"
 #include "../shift/measure.h"
 
 #include "../../../shaders/context/evaluation.h"
 #include "../lighting/area.h"
 #include "../lighting/cylinder.h"
+#include "../lighting/links.h"
 #include "../lighting/visibility.h"
 #include "../../../shaders/context/emission.h"
 #include "../../../shaders/context/kernel_globals.h"
@@ -41,6 +43,7 @@ struct EmissiveTriGeom {
   UInt instance;
   UInt local_primitive;
   UInt shader_id;
+  UInt shader_flags;
   UInt emission_sampling;
   Bool two_sided;
 };
@@ -55,6 +58,7 @@ struct EmissiveTriGeom {
   g.instance = emitter.instance_index;
   g.local_primitive = emitter.primitive_index;
   g.shader_id = emitter.packed_shader_id;
+  g.shader_flags = emitter.source_shader_flags;
   g.emission_sampling = emitter.emission_sampling;
   g.two_sided =
       (emitter.emission_sampling ==
@@ -215,7 +219,8 @@ struct AnalyticIntersectionCandidate {
     Float t_min,
     Float t_max,
     const SurfaceHistory &history,
-    Bool prev_had_transmission) noexcept {
+    Bool prev_had_transmission,
+    const BidirLightReceiverContext *receiver = nullptr) noexcept {
   AnalyticIntersectionCandidate c{};
   const UInt ray_vis = history.traversal_visibility();
   const auto hs = history.shader_state();
@@ -224,7 +229,14 @@ struct AnalyticIntersectionCandidate {
   const Bool use_mis = (light.flags & light_flag_use_mis) != 0u;
   const Bool bvh_vis = (light.visibility_mask & ray_vis) != 0u;
   c.geom_eligible = select(use_mis & bvh_vis, (light.visibility_mask & camera_bit) != 0u, camera_path);
-  c.shader_visible = light_shader_visible(light.source_shader_flags, hs.visibility, hs.flag);
+  c.shader_visible = light_shader_visible(light.source_shader_flags, hs.visibility, hs.flag) &
+                     bidir_receiver_allows_light(*scene, light.source_object_index, receiver);
+  if (scene->has_shadow_links) {
+    $if(use_mis) {
+      c.shader_visible &= !bidir_competing_non_delta_suppressed(
+          *scene, light.source_object_index, hs.visibility, hs.flag);
+    };
+  }
   c.opaque_camera = camera_path & ((light.flags & light_flag_opaque_to_camera) != 0u);
   c.use_mis = use_mis;
   $if(c.geom_eligible) {
@@ -476,6 +488,23 @@ BidirLightMeta build_bidir_light_meta(
   return meta;
 }
 
+BidirLightMeta build_bidir_light_meta(
+    const std::shared_ptr<SceneData> &scene,
+    std::shared_ptr<const BackgroundSamplingDistribution> background_sampling,
+    bool use_light_tree) noexcept {
+  if (!scene) {
+    return {};
+  }
+  auto meta = build_bidir_light_meta(*scene, std::move(background_sampling));
+  if (use_light_tree && scene->light_tree_node_count > 0u &&
+      scene->light_tree_emitter_count > 0u &&
+      scene->light_tree_root < scene->light_tree_node_count) {
+    meta.use_light_tree = true;
+    meta.light_tree = make_light_tree_callables(scene, false);
+  }
+  return meta;
+}
+
 Float3 bidir_eval_light_emission(
     const SceneData &scene,
     UInt shader_id,
@@ -503,6 +532,9 @@ Var<BidirLightLeSample> bidir_light_sample_le(
   out.shader_id = kInvalidId;
   out.light_obj = kInvalidId;
   out.light_prim = kInvalidId;
+  out.shadow_inst = kInvalidId;
+  out.shadow_prim = kInvalidId;
+  out.shader_flags = UInt{shaders::shader_use_mis};
   if (scene->light_distribution_count == 0u) {
     return out;
   }
@@ -551,9 +583,13 @@ Var<BidirLightLeSample> bidir_light_sample_le(
             out.shader_id = g.shader_id;
             out.light_obj = g.obj_id;
             out.light_prim = g.prim_id;
+            out.shadow_inst = g.instance;
+            out.shadow_prim = g.local_primitive;
+            out.shader_flags = g.shader_flags;
             out.is_delta = false;
             out.is_infinite = false;
             out.two_sided = g.two_sided;
+            out.use_mis = (g.shader_flags & shaders::shader_use_mis) != 0u;
             out.valid = !is_black(Le) & (out.pdf_pos > 0.0f) & (out.pdf_dir > 0.0f);
           };
         };
@@ -570,6 +606,8 @@ Var<BidirLightLeSample> bidir_light_sample_le(
         out.shader_id = mat_shader_id;
         out.light_obj = light.source_object_index;
         out.light_prim = kAnalyticLightTag | sel.index;
+        out.shadow_prim = light.source_object_index;
+        out.shader_flags = light.source_shader_flags;
         $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
           const auto input = area_light_sample_input(light, make_float3(0.0f), u_pos);
           const Float area = analytic_area_shape_area(light);
@@ -745,8 +783,12 @@ Var<BidirLightLeSample> bidir_light_sample_le(
           out.pdf_pos = 1.0f / meta.world_area;
           out.pdf_dir = sel_pdf * cond_pdf;
           out.light_dist_idx = sel.emitter_id;
+          out.light_obj = UInt{scene->source_background_object_index};
+          out.shadow_prim = out.light_obj;
+          out.shader_flags = UInt{scene->background_shader_flags};
           out.is_delta = false;
           out.is_infinite = true;
+          out.use_mis = (scene->background_shader_flags & shaders::shader_use_mis) != 0u;
           out.valid = !is_black(out.Le) & (out.pdf_dir > 0.0f);
         };
       }
@@ -763,6 +805,18 @@ Var<BidirLightLeSample> bidir_light_sample_le(
   return out;
 }
 
+[[nodiscard]] Float eval_light_tree_surface_pdf(
+    const BidirLightMeta &meta, UInt emitter_id, const BidirLightReceiverContext *receiver) noexcept {
+  Float pdf = 0.0f;
+  if (meta.use_light_tree && meta.light_tree.has_value() && receiver != nullptr) {
+    $if(receiver->valid_origin) {
+      pdf = meta.light_tree->surface_pdf(emitter_id, receiver->origin, receiver->shading_normal,
+                                         0.0f, receiver->has_transmission);
+    };
+  }
+  return pdf;
+}
+
 Var<BidirLightLiSample> bidir_light_sample_li_selected(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
@@ -770,7 +824,8 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     Float3 ref_p,
     const Var<LightDistributionGpu> &sel,
     Float2 u_2d,
-    Float &unif_pdf_solid) noexcept {
+    Float &unif_pdf_solid,
+    const BidirLightReceiverContext *receiver) noexcept {
   Var<BidirLightLiSample> out{};
   out.valid = false;
   out.use_mis = true;
@@ -780,6 +835,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
   out.light_prim = kInvalidId;
   out.shadow_inst = kInvalidId;
   out.shadow_prim = kInvalidId;
+  out.shader_flags = UInt{shaders::shader_use_mis};
   unif_pdf_solid = 0.0f;
   if (scene->light_distribution_count == 0u) {
     return out;
@@ -792,7 +848,8 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     $if(sel.kind == static_cast<std::uint32_t>(Kind::emissive_triangle)) {
       if (scene->emissive_triangle_count > 0u) {
         const auto g = read_emissive_tri_geom(scene, sel.index);
-        $if(g.area > 1.0e-12f) {
+        const Bool rcvr_ok = bidir_receiver_allows_light(*scene, g.obj_id, receiver);
+        $if(rcvr_ok & (g.area > 1.0e-12f)) {
           const Float3 b = sample_uniform_triangle(u_2d);
           const Float3 lp = b.x * g.p0 + b.y * g.p1 + b.z * g.p2;
           const Float3 to_l = lp - ref_p;
@@ -833,9 +890,17 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
               out.light_prim = g.prim_id;
               out.shadow_inst = g.instance;
               out.shadow_prim = g.local_primitive;
+              out.shader_flags = g.shader_flags;
               out.is_delta = false;
               out.is_infinite = false;
               out.two_sided = g.two_sided;
+              Bool use_mis = (g.shader_flags & shaders::shader_use_mis) != 0u;
+              if (scene->has_shadow_links) {
+                $if(uses_linked_shadows(*scene, g.obj_id)) {
+                  use_mis = false;
+                };
+              }
+              out.use_mis = use_mis;
               out.valid = !is_black(Le) & (pdf_solid > 0.0f);
             };
           };
@@ -845,6 +910,13 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::analytic_light)) {
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
+        const Bool rcvr_ok =
+            bidir_receiver_allows_light(*scene, light.source_object_index, receiver);
+        const Bool bounce_ok =
+            (receiver != nullptr)
+                ? !lighting::select_reached_max_bounces(receiver->bounce, light.max_bounces)
+                : Bool{true};
+        $if(rcvr_ok & bounce_ok) {
         const UInt mat_shader_id = analytic_light_material_shader_id(light);
         const Float3 base_em = emission.factor(
             mat_shader_id, light_gpu_color(light), light_gpu_power(light));
@@ -852,6 +924,12 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
         out.shader_id = mat_shader_id;
         out.light_obj = light.source_object_index;
         out.light_prim = kAnalyticLightTag | sel.index;
+        out.shadow_prim = light.source_object_index;
+        out.shader_flags = light.source_shader_flags;
+        const Bool linked_shadows =
+            scene->has_shadow_links
+                ? uses_linked_shadows(*scene, light.source_object_index)
+                : Bool{false};
         const Float unif_sel = std::max(meta.light_selection_pdf, 0.0f);
         $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
           const AreaLightSampling sampler;
@@ -861,7 +939,8 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
             const Float d2 = fs.distance * fs.distance;
             const Float shape_area = analytic_area_shape_area(light);
             const Bool zero_spread = light.area.tan_half_spread == 0.0f;
-            const Bool use_mis = ((light.flags & light_flag_use_mis) != 0u) & !zero_spread;
+            const Bool use_mis =
+                ((light.flags & light_flag_use_mis) != 0u) & !zero_spread & !linked_shadows;
             out.wi = fs.direction;
             out.light_p = fs.position;
             out.light_ng = fs.normal;
@@ -950,7 +1029,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
               unif_pdf_solid = shift::solid_angle_pdf(unif_sel / shape_area, cos_l, d2);
               out.is_delta = false;
               out.is_infinite = false;
-              out.use_mis = (light.flags & light_flag_use_mis) != 0u;
+              out.use_mis = ((light.flags & light_flag_use_mis) != 0u) & !linked_shadows;
               out.valid = !is_black(out.Le);
             };
           };
@@ -971,7 +1050,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
             unif_pdf_solid = unif_sel * fs.conditional_pdf;
             out.is_delta = false;
             out.is_infinite = false;
-            out.use_mis = (light.flags & light_flag_use_mis) != 0u;
+            out.use_mis = ((light.flags & light_flag_use_mis) != 0u) & !linked_shadows;
             out.valid = !is_black(out.Le);
           };
         }
@@ -993,13 +1072,22 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
           unif_pdf_solid = std::max(meta.light_selection_pdf, 0.0f) * cond_pdf;
           out.is_delta = !cone.use_mis;
           out.is_infinite = true;
-          out.use_mis = cone.use_mis;
+          out.use_mis = cone.use_mis & !linked_shadows;
           out.valid = !is_black(out.Le) & (out.pdf_solid > 0.0f);
+        };
         };
       }
     }
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::environment)) {
       if (meta.has_background) {
+        const UInt bg_obj = UInt{scene->source_background_object_index};
+        const Bool rcvr_ok = bidir_receiver_allows_light(*scene, bg_obj, receiver);
+        const Bool bounce_ok =
+            (receiver != nullptr)
+                ? !lighting::select_reached_max_bounces(
+                      receiver->bounce, UInt{scene->world_max_bounces})
+                : Bool{true};
+        $if(rcvr_ok & bounce_ok) {
         Float3 wi = make_float3(0.0f, 0.0f, 1.0f);
         Float cond_pdf = 0.0f;
         if (meta.background_sampling != nullptr) {
@@ -1030,9 +1118,19 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
                                ? bidir_env_pdf_dir_infinite(scene, meta, params, wi, base_sel)
                                : (base_sel * cond_pdf);
           out.light_dist_idx = sel.emitter_id;
+          out.light_obj = bg_obj;
+          out.shadow_prim = bg_obj;
+          out.shader_flags = UInt{scene->background_shader_flags};
           out.is_delta = false;
           out.is_infinite = true;
+          const Bool linked_shadows =
+              scene->has_shadow_links
+                  ? uses_linked_shadows(*scene, bg_obj)
+                  : Bool{false};
+          out.use_mis = Bool{(scene->background_shader_flags & shaders::shader_use_mis) != 0u} &
+                        !linked_shadows;
           out.valid = !is_black(out.Le) & (out.pdf_solid > 0.0f);
+        };
         };
       }
     };
@@ -1051,15 +1149,91 @@ Var<BidirLightLiSample> bidir_light_sample_li(
     Float3 ref_p,
     Float u_light,
     Float2 u_2d,
-    Float *out_unif_pdf_solid) noexcept {
+    Float *out_unif_pdf_solid,
+    const BidirLightReceiverContext *receiver) noexcept {
   Float unif_pdf_solid = 0.0f;
-  const auto sel = sample_light_dist(scene, u_light);
+  Var<LightDistributionGpu> sel{};
+  sel.selection_pdf = 0.0f;
+  sel.emitter_id = kInvalidId;
+  if (meta.use_light_tree && meta.light_tree.has_value() &&
+      receiver != nullptr) {
+    $if(receiver->valid_origin) {
+      sel = meta.light_tree->surface_sample(
+          u_light, receiver->origin, receiver->shading_normal,
+          0.0f, receiver->has_transmission);
+    }
+    $else {
+      sel = sample_light_dist(scene, u_light);
+    };
+  } else {
+    sel = sample_light_dist(scene, u_light);
+  }
   auto res = bidir_light_sample_li_selected(
-      scene, meta, params, ref_p, sel, u_2d, unif_pdf_solid);
+      scene, meta, params, ref_p, sel, u_2d, unif_pdf_solid, receiver);
   if (out_unif_pdf_solid != nullptr) {
     *out_unif_pdf_solid = unif_pdf_solid;
   }
   return res;
+}
+
+Float bidir_env_forward_pdf_dir(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params,
+    Float3 ray_o,
+    Float3 ray_dir,
+    const BidirLightReceiverContext *receiver) noexcept {
+  if (meta.has_env_in_dist == 0u) {
+    return Float{0.0f};
+  }
+  Float sel_pdf = std::max(meta.light_selection_pdf, 0.0f);
+  if (meta.use_light_tree && meta.light_tree.has_value() &&
+      receiver != nullptr) {
+    const UInt env_emitter_id =
+        UInt{scene->emissive_triangle_count + scene->light_count};
+    $if(receiver->valid_origin) {
+      sel_pdf = eval_light_tree_surface_pdf(meta, env_emitter_id, receiver);
+    };
+  }
+  const Float3 ref_p =
+      (receiver != nullptr) ? select(ray_o, receiver->origin, receiver->valid_origin) : ray_o;
+  return bidir_env_pdf_dir(scene, meta, params, ref_p, ray_dir, sel_pdf);
+}
+
+Float bidir_emissive_triangle_area_pdf(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirLightMeta &meta,
+    UInt inst_id,
+    UInt local_prim_id,
+    const BidirLightReceiverContext *receiver) noexcept {
+  Float area_pdf = std::max(meta.triangle_area_pdf, 0.0f);
+  if (meta.use_light_tree && meta.light_tree.has_value() &&
+      receiver != nullptr && scene->emissive_triangle_count > 0u) {
+    $if(receiver->valid_origin & (inst_id != kInvalidId) & (local_prim_id != kInvalidId)) {
+      const UInt2 obj_prim = bidir_endpoint_object_prim(scene, inst_id, local_prim_id);
+      const UInt emitter_id = meta.light_tree->triangle_emitter(obj_prim.x, obj_prim.y);
+      $if(emitter_id < scene->emissive_triangle_count) {
+        Float area = 0.0f;
+        if (scene->emissive_triangle_geometry_buffer.has_value()) {
+          const auto geom = (*scene->emissive_triangle_geometry_buffer)->read(emitter_id);
+          area = as<float>(geom.p0_area.w);
+        } else {
+          area = read_emissive_tri_geom(scene, emitter_id).area;
+        }
+        $if(area > 1.0e-12f) {
+          const Float sel_pdf = eval_light_tree_surface_pdf(meta, emitter_id, receiver);
+          area_pdf = sel_pdf / area;
+        }
+        $else {
+          area_pdf = 0.0f;
+        };
+      }
+      $else {
+        area_pdf = 0.0f;
+      };
+    };
+  }
+  return area_pdf;
 }
 
 Float bidir_env_pdf_dir(
@@ -1117,13 +1291,24 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
     const Var<RenderKernelParameters> &params,
     const Var<BidirVertexGpu> &v_light,
     Float3 dir_out,
-    const Float3 *ref_p) noexcept {
+    const Float3 *ref_p,
+    const BidirLightReceiverContext *receiver) noexcept {
   Var<BidirLightPdfPair> out{};
   out.pdf_pos = 0.0f;
   out.pdf_dir = 0.0f;
   if (scene->light_distribution_count == 0u) {
     return out;
   }
+  const auto sel_pdf_for = [&](UInt emitter_id) -> Float {
+    Float s = std::max(meta.light_selection_pdf, 0.0f);
+    if (meta.use_light_tree && meta.light_tree.has_value() &&
+        receiver != nullptr) {
+      $if(receiver->valid_origin) {
+        s = eval_light_tree_surface_pdf(meta, emitter_id, receiver);
+      };
+    }
+    return s;
+  };
   const Bool is_inf = has_flag(v_light, kFlagInfiniteLight);
   const Bool is_delta = has_flag(v_light, kFlagDelta);
   const Bool is_analytic = (v_light.prim_id != kInvalidId) & ((v_light.prim_id & kAnalyticLightTag) != 0u);
@@ -1131,7 +1316,7 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
     if (scene->light_count > 0u) {
       const UInt lidx = min(v_light.prim_id & 0x7fffffffu, scene->light_count - 1u);
       const auto light = scene->light_buffer->read(lidx);
-      const Float unif_sel = std::max(meta.light_selection_pdf, 0.0f);
+      const Float sel_pdf = sel_pdf_for(UInt{scene->emissive_triangle_count} + lidx);
       $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
         const Float shape_area = analytic_area_shape_area(light);
         if (ref_p != nullptr) {
@@ -1144,13 +1329,13 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
               area_light_sample_input(light, *ref_p, make_float2(0.0f)), wi, dist);
           const Float cos_l = max(dot(v_light.ng, dir_out), 1.0e-6f);
           out.pdf_pos = select(
-              0.0f, shift::area_pdf(unif_sel * ev.conditional_pdf, cos_l, d2),
+              0.0f, shift::area_pdf(sel_pdf * ev.conditional_pdf, cos_l, d2),
               ev.valid & (ev.conditional_pdf > 0.0f));
           out.pdf_dir = select(
               max(0.0f, dot(v_light.ng, dir_out)) * kInvPi, 1.0f,
               light.area.tan_half_spread == 0.0f);
         } else {
-          out.pdf_pos = unif_sel / shape_area;
+          out.pdf_pos = sel_pdf / shape_area;
           out.pdf_dir = select(
               max(0.0f, dot(v_light.ng, dir_out)) * kInvPi, 1.0f,
               light.area.tan_half_spread == 0.0f);
@@ -1162,7 +1347,7 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
         const Bool sphere = (light.flags & light_flag_sphere) != 0u;
         const Bool is_spot = light.type == static_cast<std::uint32_t>(LightType::spot);
         $if(radius <= 0.0f) {
-          out.pdf_pos = unif_sel;
+          out.pdf_pos = sel_pdf;
           out.pdf_dir = kInv4Pi;
         }
         $else {
@@ -1189,11 +1374,11 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
               const Float lc = dot(light_n, dir_out);
               cond_pdf = sampling::point_disk_pdf(d2, lc, radius);
             };
-            out.pdf_pos = shift::area_pdf(unif_sel * cond_pdf, cos_l, d2);
+            out.pdf_pos = shift::area_pdf(sel_pdf * cond_pdf, cos_l, d2);
             out.pdf_dir = cos_l * kInvPi;
           } else {
             out.pdf_pos = select(
-                0.0f, unif_sel / max(4.0f * kPi * radius * radius, 1.0e-20f), sphere);
+                0.0f, sel_pdf / max(4.0f * kPi * radius * radius, 1.0e-20f), sphere);
             out.pdf_dir = select(
                 0.0f, max(0.0f, dot(v_light.ng, dir_out)) * kInvPi, sphere);
           }
@@ -1207,7 +1392,7 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
         const Float2 circle = select(
             make_float2(1.0f, 0.0f), yz / max(yz_len, 1.0e-20f), yz_len > 1.0e-20f);
         const Float jac = cylinder_surface_jacobian(light, circle);
-        out.pdf_pos = unif_sel / jac;
+        out.pdf_pos = sel_pdf / jac;
         out.pdf_dir = max(0.0f, dot(v_light.ng, dir_out)) * kInvPi;
       }
       $elif(light.type == static_cast<std::uint32_t>(LightType::distant)) {
@@ -1215,7 +1400,7 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
         const Float3 ray_d = -safe_normalize(dir_out, -cone.axis_z);
         const Bool ok = distant_ray_in_cone(cone, ray_d);
         out.pdf_pos = 1.0f / meta.world_area;
-        out.pdf_dir = select(0.0f, unif_sel * cone.cond_pdf, ok);
+        out.pdf_dir = select(0.0f, sel_pdf * cone.cond_pdf, ok);
       };
     }
   }
@@ -1226,7 +1411,8 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
     }
     $else {
       const Float3 sky_dir = -dir_out;
-      const Float sel_pdf = std::max(meta.light_selection_pdf, 0.0f);
+      const Float sel_pdf = sel_pdf_for(
+          UInt{scene->emissive_triangle_count + scene->light_count});
       out.pdf_dir = (ref_p != nullptr)
                         ? bidir_env_pdf_dir(scene, meta, params, *ref_p, sky_dir, sel_pdf)
                         : bidir_env_pdf_dir_infinite(scene, meta, params, sky_dir, sel_pdf);
@@ -1237,14 +1423,15 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
     out.pdf_dir = kInv4Pi;
   }
   $else {
-    // Emissive triangle: use flat area PDF stored on scene.
+    // Emissive triangle: use flat area PDF stored on scene, or LightTree PDF when active.
     const Bool two_sided = has_flag(v_light, kFlagTwoSidedLight);
     const Float cos_l = select(max(0.0f, dot(v_light.ng, dir_out)),
                                abs(dot(v_light.ng, dir_out)),
                                two_sided);
-    out.pdf_pos = select(std::max(meta.light_selection_pdf, 0.0f),
-                         std::max(meta.triangle_area_pdf, 0.0f),
-                         v_light.prim_id != kInvalidId);
+    out.pdf_pos = select(
+        std::max(meta.light_selection_pdf, 0.0f),
+        bidir_emissive_triangle_area_pdf(scene, meta, v_light.inst_id, v_light.prim_id, receiver),
+        v_light.prim_id != kInvalidId);
     out.pdf_dir = select(1.0f, 0.5f, two_sided) * cos_l * kInvPi;
   };
   return out;
@@ -1272,7 +1459,8 @@ Float3 bidir_eval_env_radiance(
     Float3 origin,
     Float3 ray_dir,
     SurfaceHistory history,
-    BackgroundEvaluation evaluation) noexcept {
+    BackgroundEvaluation evaluation,
+    const BidirLightReceiverContext *receiver) noexcept {
   if (!meta.has_background) {
     return make_float3(0.0f);
   }
@@ -1280,26 +1468,33 @@ Float3 bidir_eval_env_radiance(
   if (forward && (scene->world_visibility_mask & scene::all_ray_visibility) == 0u) {
     return make_float3(0.0f);
   }
-  Bool world_visible = true;
-  if (forward &&
-      (scene->world_visibility_mask & scene::all_ray_visibility) !=
-          scene::all_ray_visibility) {
-    world_visible =
-        (UInt{scene->world_visibility_mask} & history.traversal_visibility()) != 0u;
-  }
-  if (scene->environment_emission_is_constant) {
-    const Float3 constant_em =
-        max(constant_environment_emission(*scene, params.background), make_float3(0.0f));
-    return select(make_float3(0.0f), constant_em, world_visible);
-  }
-
   auto state = history.shader_state();
+  Bool world_visible = true;
+  Float contrib = 1.0f;
   if (forward) {
+    world_visible =
+        ((UInt{scene->world_visibility_mask} & history.traversal_visibility()) != 0u) &
+        bidir_forward_emission_visible(
+            *scene, UInt{scene->background_shader_flags},
+            UInt{scene->source_background_object_index},
+            state.visibility, state.flag, receiver);
+    contrib = bidir_apply_forward_light_contribution(
+        *scene, UInt{scene->source_background_object_index},
+        state.visibility, state.flag);
     state.flag |= path_flag::emission;
   } else {
     state.visibility = 0u;
     state.flag = UInt{path_flag::emission};
   }
+  if (scene->environment_emission_is_constant) {
+    Float3 constant_em =
+        max(constant_environment_emission(*scene, params.background), make_float3(0.0f));
+    if (forward) {
+      constant_em *= contrib;
+    }
+    return select(make_float3(0.0f), constant_em, world_visible);
+  }
+
   const Float3 dir = safe_normalize(ray_dir, make_float3(0.0f, 0.0f, 1.0f));
   const UInt lcg_state = params.seed ^ 0xb4bc3953u;
   Float3 radiance = make_float3(0.0f);
@@ -1310,6 +1505,9 @@ Float3 bidir_eval_env_radiance(
               scene, params, origin, dir, 0.0f, 0.5f, state,
               lcg_state, evaluation, vt_miss);
         });
+    if (forward) {
+      radiance *= contrib;
+    }
   };
   return radiance;
 }
@@ -1469,7 +1667,8 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
     Float3 ray_d,
     Float max_t,
     const SurfaceHistory &history,
-    Bool prev_had_transmission) noexcept {
+    Bool prev_had_transmission,
+    const BidirLightReceiverContext *receiver) noexcept {
   Var<BidirAnalyticAreaHit> out{};
   out.light_idx = kInvalidId;
   out.shader_id = kInvalidId;
@@ -1503,7 +1702,7 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
       const auto light = scene->light_buffer->read(light_idx);
       const auto cand = eval_analytic_intersection(
           scene, light, ray_o, ray_d, 1.0e-4f, best_t,
-          history, prev_had_transmission);
+          history, prev_had_transmission, receiver);
       const Bool take_emit = (cand.evaluation_factor > 0.0f) & cand.shader_visible;
       $if(cand.valid & (cand.opaque_camera | take_emit)) {
         best_t = cand.t;
@@ -1527,6 +1726,7 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
     Float3 Le = make_float3(0.0f);
     $if(best_eval_ok) {
       const auto light = scene->light_buffer->read(out.light_idx);
+      const auto hs = history.shader_state();
       SampleEmission emission{scene, meta, params};
       Le = emission.factor(analytic_light_material_shader_id(light), light_gpu_color(light),
                            light_gpu_power(light)) * best_eval_factor;
@@ -1537,13 +1737,22 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
               ray_o, ray_d, best_t);
         };
       }
+      Le *= bidir_apply_forward_light_contribution(
+          *scene, light.source_object_index, hs.visibility, hs.flag);
     };
     const Bool non_black = !is_black(Le);
     $if(best_terminates | non_black) {
-      const Float unif_sel = std::max(meta.light_selection_pdf, 0.0f);
+      Float sel_pdf = std::max(meta.light_selection_pdf, 0.0f);
+      if (meta.use_light_tree && meta.light_tree.has_value() && receiver != nullptr) {
+        $if(receiver->valid_origin & best_use_mis) {
+          sel_pdf = meta.light_tree->surface_pdf(
+              scene->emissive_triangle_count + out.light_idx,
+              receiver->origin, receiver->shading_normal, 0.0f, receiver->has_transmission);
+        };
+      }
       const Float cos_l = max(abs(dot(out.ng, -ray_d)), 1.0e-6f);
       out.Le = Le;
-      out.pdf_solid = unif_sel * best_cond_pdf;
+      out.pdf_solid = sel_pdf * best_cond_pdf;
       out.pdf_pos = shift::area_pdf(out.pdf_solid, cos_l, out.t * out.t);
       out.terminates_ray = best_terminates;
       out.use_mis = best_use_mis;
@@ -1561,7 +1770,8 @@ Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
     Float3 ray_d,
     Float max_t,
     const SurfaceHistory &history,
-    Bool prev_had_transmission) noexcept {
+    Bool prev_had_transmission,
+    const BidirLightReceiverContext *receiver) noexcept {
   Var<BidirForwardAnalyticAccum> out{};
   out.radiance = make_float3(0.0f);
   out.opaque_t = max_t;
@@ -1597,7 +1807,7 @@ Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
           $if((light.flags & light_flag_opaque_to_camera) != 0u) {
             const auto cand = eval_analytic_intersection(
                 scene, light, ray_o, ray_d, 1.0e-4f, out.opaque_t,
-                history, prev_had_transmission);
+                history, prev_had_transmission, receiver);
             $if(cand.valid & (cand.t < out.opaque_t)) {
               out.opaque_t = cand.t;
               out.terminated = true;
@@ -1615,6 +1825,7 @@ Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
 
   const auto accum_hit = [&](UInt light_idx, const Var<LightGpu> &light,
                              Float hit_t, Float eval_factor) {
+    const auto hs = history.shader_state();
     SampleEmission emission{scene, meta, params};
     Float3 Le = emission.factor(analytic_light_material_shader_id(light),
                                 light_gpu_color(light),
@@ -1626,6 +1837,8 @@ Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
             ray_o, ray_d, hit_t);
       };
     }
+    Le *= bidir_apply_forward_light_contribution(
+        *scene, light.source_object_index, hs.visibility, hs.flag);
     $if(!is_black(Le)) {
       out.radiance += Le;
     };
@@ -1645,7 +1858,7 @@ Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
       $if(!is_opaque) {
         const auto cand = eval_analytic_intersection(
             scene, light, ray_o, ray_d, 1.0e-4f, out.opaque_t,
-            history, prev_had_transmission);
+            history, prev_had_transmission, receiver);
         $if(cand.valid & (cand.evaluation_factor > 0.0f) & cand.shader_visible) {
           accum_hit(light_idx, light, cand.t, cand.evaluation_factor);
         };
@@ -1705,49 +1918,56 @@ Bool bidir_analytic_light_occludes_camera(
 }
 
 Var<BidirDistantLightHit> bidir_intersect_distant_light(
-    const std::shared_ptr<SceneData> &scene,
-    const BidirLightMeta &meta,
-    const Var<RenderKernelParameters> &params,
-    Float3 ray_o,
-    Float3 ray_d,
-    const SurfaceHistory &history) noexcept {
+    const std::shared_ptr<SceneData> &scene, const BidirLightMeta &meta,
+    const Var<RenderKernelParameters> &params, Float3 ray_o, Float3 ray_d,
+    const SurfaceHistory &history, const BidirLightReceiverContext *receiver) noexcept {
   Var<BidirDistantLightHit> out{};
-  out.Le = make_float3(0.0f);
-  out.pdf_dir = 0.0f;
   out.light_idx = kInvalidId;
   out.shader_id = kInvalidId;
-  out.valid = false;
   if (scene->light_count == 0u ||
-      (scene->light_type_mask &
-       (1u << static_cast<std::uint32_t>(LightType::distant))) == 0u) {
+      (scene->light_type_mask & (1u << static_cast<std::uint32_t>(LightType::distant))) == 0u) {
     return out;
   }
-
   const UInt ray_vis = history.traversal_visibility();
+  const auto hs = history.shader_state();
   $if((ray_vis & scene::visibility_bit(scene::RayVisibility::camera)) == 0u) {
     const Float3 n_dir = safe_normalize(ray_d, make_float3(0.0f, 0.0f, 1.0f));
     UInt i = 0u;
     $while(i < scene->light_count) {
       const auto light = scene->light_buffer->read(i);
       $if((light.type == static_cast<std::uint32_t>(LightType::distant)) &
-          ((light.flags & light_flag_use_mis) != 0u)) {
+          ((light.flags & light_flag_use_mis) != 0u) & ((light.visibility_mask & ray_vis) != 0u) &
+          light_shader_visible(light.source_shader_flags, hs.visibility, hs.flag) &
+          bidir_receiver_allows_light(*scene, light.source_object_index, receiver) &
+          !bidir_competing_non_delta_suppressed(*scene, light.source_object_index, hs.visibility, hs.flag)) {
         const auto cone = distant_cone_params(light);
         $if(cone.use_mis & distant_ray_in_cone(cone, n_dir)) {
           const UInt mat_shader_id = analytic_light_material_shader_id(light);
           SampleEmission emission{scene, meta, params};
-          Float3 Le = emission.factor(
-              mat_shader_id, light_gpu_color(light),
-              light_gpu_power(light)) * cone.eval_factor;
+          Float3 Le = emission.factor(mat_shader_id, light_gpu_color(light), light_gpu_power(light)) * cone.eval_factor;
           if (meta.needs_light_graph) {
             $if(emission.deferred) {
-              Le *= emission.evaluate(
-                  light.source_object_index, kAnalyticLightTag | i,
-                  ray_o, n_dir, ray_maximum);
+              Le *= emission.evaluate(light.source_object_index, kAnalyticLightTag | i, ray_o, n_dir, ray_maximum);
             };
           }
+          Le *= bidir_apply_forward_light_contribution(*scene, light.source_object_index, hs.visibility, hs.flag);
           $if(!is_black(Le)) {
+            const Bool linked_shadows =
+                scene->has_shadow_links ? uses_linked_shadows(*scene, light.source_object_index) : Bool{false};
+            Float sel_pdf = eval_light_tree_surface_pdf(meta, scene->emissive_triangle_count + i, receiver);
+            const Float flat_sel = std::max(meta.light_selection_pdf, 0.0f);
+            $if(!Bool{meta.use_light_tree} | (receiver == nullptr) | (sel_pdf <= 0.0f)) {
+              if (!meta.use_light_tree || !meta.light_tree.has_value()) { sel_pdf = flat_sel; }
+            };
+            if (meta.use_light_tree && meta.light_tree.has_value() && receiver != nullptr) {
+              $if(!receiver->valid_origin) { sel_pdf = flat_sel; };
+            }
             out.Le += Le;
-            out.pdf_dir += std::max(meta.light_selection_pdf, 0.0f) * cone.cond_pdf;
+            $if(!linked_shadows) {
+              out.pdf_dir += sel_pdf * cone.cond_pdf;
+              out.unif_pdf_dir += flat_sel * cone.cond_pdf;
+              out.use_mis = true;
+            };
             out.light_idx = i;
             out.shader_id = mat_shader_id;
             out.valid = true;

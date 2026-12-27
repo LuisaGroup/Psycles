@@ -76,6 +76,7 @@ struct BidirSurfaceContext {
   std::size_t closure_cap{2u};
   std::vector<std::uint8_t> shader_mask;
   compiler::svm::ShaderEntryUsage entry_usage{};
+  std::shared_ptr<SceneData> scene{};
 
   BidirSurfaceContext(const std::shared_ptr<SceneData> &scene,
                       const Var<RenderKernelParameters> &parameters,
@@ -152,7 +153,9 @@ void bidir_with_ray_hit_svm(
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     Float3 wo,
-    BsdfTransport transport) noexcept;
+    BsdfTransport transport,
+    UInt light_shader_flags = UInt{shaders::shader_use_mis},
+    UInt light_object = UInt{kInvalidId}) noexcept;
 
 // Evaluate pure specular/delta lobe weight & discrete branch probability for an existing pair (wi, wo).
 [[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(

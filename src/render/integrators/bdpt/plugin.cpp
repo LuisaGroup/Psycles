@@ -57,7 +57,8 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
-        _light_meta{build_bidir_light_meta(*config.scene, config.background_sampling)},
+        _light_meta{build_bidir_light_meta(
+            config.scene, config.background_sampling, config.use_light_tree)},
         _execution{select_execution(_scene->device, exec_cfg.scheduler)} {
     _clear_values.compile(_scene->device, _enable_cache);
     if (_execution != bdpt::Execution::scalar) {
@@ -511,14 +512,41 @@ private:
             $if(!is_black(L_raw)) {
               Float mis_w = 1.0f;
               if (!debug_mode) {
+                const auto pt_meta = bidir_light_vertex_meta(scene, pt);
+                Bool valid_mis = false;
+                Var<BidirVertexGpu> pt_mis{};
+                Int j = cast<int>(t) - 2;
+                $while(j > 0) {
+                  const auto cand = camera[cast<luisa::uint>(j)];
+                  $if(!has_flag(cand, kFlagTransparentPass)) {
+                    pt_mis = cand;
+                    valid_mis = true;
+                    $break;
+                  };
+                  j -= 1;
+                };
+                const auto rcvr = make_shading_receiver_context(
+                    pt_mis.p, pt_mis.ns, has_flag(pt_mis, kFlagHasTransmission),
+                    bidir_instance_source_object(scene, pt_mis.inst_id),
+                    UInt{0xffu}, valid_mis, Bool{false},
+                    SurfaceHistory{pt.incident_history}.bounce());
                 const auto pt_minus = camera[t - 2u];
-                const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_minus);
-                const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus);
-                Var<BidirVertexGpu> dummy_end{};
-                mis_w = connection_weight(
-                    light_meta, light, camera, dummy_end, 0u, t,
-                    pt_rev, pt_minus_rev, 0.0f, 0.0f,
-                    has_flag(pt, kFlagDelta), Bool{false});
+                const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_mis, &rcvr);
+                const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus, &rcvr);
+                const UInt cam_bounces = SurfaceHistory{pt.incident_history}.bounce();
+                $if((cam_bounces >= 1u) &
+                    lighting::select_reached_max_bounces(cam_bounces - 1u, pt_meta.max_bounces)) {
+                  $if(!unguided_camera_emission(light_meta, 0u, pt) & !has_flag(pt, kFlagDelta)) {
+                    mis_w = select(1.0f, pt.pdf_fwd / max(pt.pdf_fwd + pt_rev, 1.0e-20f), pt_rev > 0.0f);
+                  };
+                }
+                $else {
+                  Var<BidirVertexGpu> dummy_end{};
+                  mis_w = connection_weight(
+                      light_meta, light, camera, dummy_end, 0u, t,
+                      pt_rev, pt_minus_rev, 0.0f, 0.0f,
+                      has_flag(pt, kFlagDelta), Bool{false});
+                };
               }
               const UInt pix = p_off + (lane % p_cnt);
               const auto value = Contribution::emission(L_raw * mis_w, SurfaceHistory{pt.incident_history});

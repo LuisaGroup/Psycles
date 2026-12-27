@@ -173,7 +173,12 @@ inline void restir_compile_shift_kernels(
                   const auto sdi_g = di_geom.read(nbr);
                   const Float3 dir_y = restir_di_target_dir(y_p, sdi_g);
                   const Float cos_o = max(dot(y_ns, dir_y), 0.0f);
-                  const Float3 f_r = y_alb * (kInvPi * cos_o);
+                  const Float diff_scale = bidir::bidir_diffuse_light_scale(
+                      *scene, sdi_g.flags_pad.z,
+                      select(UInt{bidir::kInvalidId}, sdi_g.flags_pad.w,
+                             ((sdi_g.flags_pad.x & kRcFlagIsNee) != 0u) |
+                                 (sdi_g.flags_pad.y != bidir::kInvalidId)));
+                  const Float3 f_r = y_alb * (kInvPi * cos_o * diff_scale);
                   const Float pdf_r = pdf_sc * (kInvPi * cos_o);
                   Bool v_ok = false;
                   Float3 A_val = make_float3(0.0f);
@@ -183,7 +188,8 @@ inline void restir_compile_shift_kernels(
                   shifted_prefix<RestirDiGeomGpu>(
                       scene, light_meta,
                       y_p, ng_d_dst.xyz(), y_beta, f_r, pdf_r, sdi_g, 0.0f,
-                      v_ok, A_val, ro, rd, rtmax);
+                      v_ok, A_val, ro, rd, rtmax,
+                      bidir::bidir_instance_source_object(scene, ip_dst.x));
                   $if(v_ok) {
                     Bool vis = true;
                     $if(rtmax > 0.0f) {
