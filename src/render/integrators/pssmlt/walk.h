@@ -125,11 +125,12 @@ struct Walk {
     };
   }
 
-  template<typename Emit, typename Shadow>
+  template<typename Emit, typename Shadow, typename EmitSss = std::nullptr_t>
   void shade(const std::shared_ptr<SceneData> &scene, CameraProjection proj,
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
              UInt depth, UInt max_depth, Bool is_replay, Bool write_pss,
-             const Var<WfTraceHitGpu> &hit, Emit &&emit, Shadow &&emit_shadow) const noexcept {
+             const Var<WfTraceHitGpu> &hit, Emit &&emit, Shadow &&emit_shadow,
+             EmitSss &&emit_sss = nullptr) const noexcept {
     const Float3 ray_o = ws.ray_o;
     const Float3 ray_d = ws.ray_d;
     const Float3 beta = ws.beta;
@@ -416,16 +417,49 @@ struct Walk {
           surf_eval);
 
       if (bidir_scene_has_subsurface(*scene)) {
+        if constexpr (!std::is_same_v<std::decay_t<EmitSss>, std::nullptr_t>) {
+          $if(sss_req.active) {
+            Var<PssmltSubsurfaceItemGpu> item{};
+            item.entry_p = sss_req.entry_p;
+            item.hit_t = hit.t;
+            item.entry_ng = sss_req.entry_ng;
+            item.ior = sss_req.ior;
+            item.entry_ns = sss_req.entry_ns;
+            item.roughness = sss_req.roughness;
+            item.wi = sss_req.wi;
+            item.anisotropy = sss_req.anisotropy;
+            item.entry_weight = sss_req.entry_weight;
+            item.lane = lane;
+            item.albedo = sss_req.albedo;
+            item.entry_inst = sss_req.entry_inst;
+            item.radius = sss_req.radius;
+            item.entry_prim = sss_req.entry_prim;
+            item.bssrdf_normal = sss_req.bssrdf_normal;
+            item.packed_meta = (sss_req.method & 0xffu) |
+                               ((sss_req.diffusion_table & 0xffffu) << 8u) |
+                               select(0u, 1u << 24u, sss_req.backfacing);
+            item.u_entry = samplers::draw_2d(next_rand);
+            item.u_res = next_rand();
+            item.u_nee_l = next_rand();
+            item.u_nee_2d = samplers::draw_yx(next_rand);
+            item.u_exit_bsdf = samplers::draw_2d(next_rand);
+            item.replay_seed = ws.replay_seed;
+            item.history_bits = history.bits;
+            emit_sss(item);
+          };
+        } else {
         $if(sss_req.active) {
           const Float2 u_entry = samplers::draw_2d(next_rand);
           const Float u_res = next_rand();
           const Float u_nee_l = next_rand();
           const Float2 u_nee_2d = samplers::draw_yx(next_rand);
           const Float2 u_exit_bsdf = samplers::draw_2d(next_rand);
+          // Overflow dimensions are always >= kMaxPSSDims: mutations draw
+          // directly from step_rng while bootstrap/replay hash replay_seed.
           const auto draw_ov = [&](UInt ov_dim) noexcept -> Float {
             Float u = 0.0f;
-            $if(write_pss) { u = sampler.get_1d(ov_dim); }
-            $else { u = samplers::pcg::sample(sampler.replay_seed, ov_dim); };
+            $if(write_pss & !is_replay) { u = rng.next_float(); }
+            $else { u = samplers::pcg::sample(ws.replay_seed, ov_dim); };
             return u;
           };
           const UInt ov_base = kMaxPSSDims + depth * 1540u;
@@ -493,6 +527,7 @@ struct Walk {
             };
           };
         };
+        }
       }
 
       $if(keep_going) {
@@ -528,6 +563,191 @@ struct Walk {
       };
     };
     }; // $if(!terminated_by_analytic)
+  }
+
+  // Pure OptiX subsurface ray transport (zero SVM, zero PSS buffer, zero light_meta).
+  [[nodiscard]] static Var<PssmltSubsurfaceExitGpu> trace_subsurface(
+      const std::shared_ptr<SceneData> &scene,
+      BufferVar<PssmltChainStateGpu> &chains,
+      const Var<PssmltSubsurfaceItemGpu> &item,
+      UInt depth, Bool is_replay, Bool write_pss) noexcept {
+    const UInt lane = item.lane;
+    samplers::pcg::Stream rng{};
+    const Bool use_step_rng = write_pss & !is_replay;
+    $if(use_step_rng) {
+      const auto ch = chains.read(lane);
+      rng.state = ch.rng_state;
+      rng.inc = ((lane + 1u) << 1u) | 1u;
+    };
+
+    BidirSubsurfaceRequest sss_req{};
+    sss_req.active = true;
+    sss_req.entry_p = item.entry_p;
+    sss_req.entry_ng = item.entry_ng;
+    sss_req.entry_ns = item.entry_ns;
+    sss_req.wi = item.wi;
+    sss_req.entry_inst = item.entry_inst;
+    sss_req.entry_prim = item.entry_prim;
+    sss_req.backfacing = (item.packed_meta & (1u << 24u)) != 0u;
+    sss_req.entry_weight = item.entry_weight;
+    sss_req.albedo = item.albedo;
+    sss_req.radius = item.radius;
+    sss_req.bssrdf_normal = item.bssrdf_normal;
+    sss_req.ior = item.ior;
+    sss_req.roughness = item.roughness;
+    sss_req.anisotropy = item.anisotropy;
+    sss_req.method = item.packed_meta & 0xffu;
+    sss_req.diffusion_table = (item.packed_meta >> 8u) & 0xffffu;
+    sss_req.history_bits = item.history_bits;
+    sss_req.rng_hash = item.replay_seed;
+    sss_req.sample_index = UInt{0u};
+
+    const auto draw_ov = [&](UInt ov_dim) noexcept -> Float {
+      Float u = 0.0f;
+      $if(use_step_rng) { u = rng.next_float(); }
+      $else { u = samplers::pcg::sample(item.replay_seed, ov_dim); };
+      return u;
+    };
+    const UInt ov_base = kMaxPSSDims + depth * 1540u;
+    const UInt lcg_seed =
+        cast<luisa::uint>(draw_ov(ov_base) * 16777216.0f) ^ (depth * 0x9e3779b9u);
+    const auto raw = bidir_trace_subsurface_transport(
+        scene, sss_req, item.u_entry, item.u_res, lcg_seed,
+        [&](UInt step, UInt slot) noexcept {
+          return draw_ov(ov_base + 1u + step * 6u + slot);
+        });
+
+    $if(use_step_rng) {
+      auto ch = chains.read(lane);
+      ch.rng_state = rng.state;
+      chains.write(lane, ch);
+    };
+
+    Var<PssmltSubsurfaceExitGpu> out{};
+    out.thr = raw.thr;
+    out.inst = select(UInt{kInvalidId}, raw.inst, raw.hit);
+    out.ray_o = raw.ray_o;
+    out.prim = raw.prim;
+    out.ray_d = raw.ray_d;
+    out.ray_t = raw.ray_t;
+    out.bary = raw.bary;
+    return out;
+  }
+
+  // Pure Compute subsurface exit finalization (BSSRDF bump SVM + NEE + exit BSDF + RR).
+  template<typename Emit, typename Shadow>
+  void shade_subsurface_exit(const std::shared_ptr<SceneData> &scene, CameraProjection proj,
+                             const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
+                             UInt depth, Bool is_replay, Bool write_pss,
+                             const Var<PssmltSubsurfaceItemGpu> &item,
+                             const Var<PssmltSubsurfaceExitGpu> &raw_gpu,
+                             Emit &&emit, Shadow &&emit_shadow) const noexcept {
+    const Float3 beta = ws.beta;
+    const SurfaceHistory history{ws.history};
+    BidirSubsurfaceRawExit raw{};
+    raw.hit = raw_gpu.inst != kInvalidId;
+    raw.inst = raw_gpu.inst;
+    raw.prim = raw_gpu.prim;
+    raw.bary = raw_gpu.bary;
+    raw.thr = raw_gpu.thr;
+    raw.ray_o = raw_gpu.ray_o;
+    raw.ray_d = raw_gpu.ray_d;
+    raw.ray_t = raw_gpu.ray_t;
+
+    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
+    const UInt diffusion_table = (item.packed_meta >> 8u) & 0xffffu;
+    const auto exit = bidir_finalize_subsurface_exit(
+        scene, surf_ctx, params, raw, item.history_bits, item.replay_seed,
+        UInt{0u}, diffusion_table);
+    $if(exit.valid) {
+      const Float3 exit_beta = sanitize_radiance(beta * item.entry_weight * exit.walk_throughput);
+      const SurfaceHistory exit_hist = history.subsurface_exit();
+      const UInt exit_vis = exit_hist.traversal_visibility();
+      const UInt exit_obj = bidir_instance_source_object(scene, exit.inst);
+      if (light_meta.light_dist_count > 0u) {
+        $if(!is_black(exit_beta)) {
+          const auto rcvr = make_shading_receiver_context(
+              exit.p, exit.normal, Bool{false}, exit_obj,
+              exit_vis, Bool{true}, exit_hist.bounce() == 0u, exit_hist.bounce());
+          const auto li = bidir_light_sample_li(
+              scene, light_meta, params, exit.p, item.u_nee_l, item.u_nee_2d, nullptr, &rcvr);
+          $if(li.valid & (li.pdf_solid > 0.0f) & (dot(exit.ng, li.wi) > 0.0f)) {
+            const auto ev = bidir_eval_subsurface_exit(
+                surf_ctx, exit.p, exit.ng, exit.ns, exit.normal,
+                exit.bump_map_correction, exit.diffusion_table, exit.walk_dir,
+                li.wi, physical_radiance, li.shader_flags, li.light_obj);
+            $if(!is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
+              const Float mis_w = select(
+                  li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
+                  1.0f, li.is_delta | !li.use_mis);
+              const Float3 contrib = sanitize_radiance(
+                  exit_beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid));
+              $if(!is_black(contrib)) {
+                record_shadow_direction(
+                    emit_shadow,
+                    exit.p, exit.ng, exit.inst, exit.prim,
+                    li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
+                    lane, Bool{false}, Contribution{contrib, exit_hist.bounce()}, exit_hist.bits);
+              };
+            };
+          };
+        };
+      }
+      const auto bs_exit = bidir_sample_subsurface_exit(
+          surf_ctx, exit, item.u_exit_bsdf, physical_radiance);
+      Float3 next_beta = sanitize_radiance(exit_beta * bs_exit.weight);
+      $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !is_black(next_beta)) {
+        Bool alive = true;
+        $if(depth >= 3u) {
+          samplers::pcg::Stream rng{};
+          UInt cur_iter = 0u, last_large = 0u, max_dim = 0u;
+          Bool is_large = false;
+          $if(write_pss) {
+            const auto ch = chains.read(lane);
+            rng.state = ch.rng_state;
+            rng.inc = ((lane + 1u) << 1u) | 1u;
+            cur_iter = ch.current_iter;
+            last_large = ch.last_large_iter;
+            max_dim = ch.max_used_dim;
+            is_large = ch.large_step != 0u;
+          };
+          PssSamplerDsl sampler{pss, lane, count, cur_iter, last_large, max_dim,
+                                is_large, is_replay, ws.replay_seed, &rng, sigma};
+          const MltWalkStream next_rand{sampler, write_pss, ws.s1_cursor, 1u, kPSSMLTStreams};
+          const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(beta), 1.0e-6f)));
+          $if(next_rand() > q) { alive = false; }
+          $else { next_beta /= q; };
+          $if(write_pss) {
+            auto ch = chains.read(lane);
+            ch.rng_state = rng.state;
+            ch.max_used_dim = sampler.max_used_dim;
+            chains.write(lane, ch);
+          };
+        };
+        $if(alive) {
+          Float next_dP = ws.ray_dP;
+          Float next_dD = ws.ray_dD;
+          advance_bidir_ray_cone(
+              ws.ray_dP, ws.ray_dD, item.hit_t, 1.0f,
+              Bool{false}, Bool{false}, next_dP, next_dD);
+          ws.ray_d = bs_exit.wo;
+          ws.ray_o = offset_ray_origin_dir(exit.p, exit.ng, bs_exit.wo);
+          ws.beta = next_beta;
+          ws.prev_bsdf_pdf = bs_exit.pdf_w;
+          ws.spec_bounce = 0u;
+          ws.skip_inst = exit.inst;
+          ws.skip_prim = exit.prim;
+          ws.history = exit_hist.scatter(bs_exit.label, UInt{0u}).bits;
+          ws.mis_origin_p = exit.p;
+          ws.packed_mis_ns = bidir_pack_octahedral_normal(exit.normal);
+          ws.mis_receiver_obj = exit_obj;
+          ws.prev_flags = 1u;
+          ws.ray_dP = next_dP;
+          ws.ray_dD = next_dD;
+          emit();
+        };
+      };
+    };
   }
 };
 

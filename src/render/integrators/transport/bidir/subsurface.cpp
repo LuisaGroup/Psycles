@@ -401,20 +401,21 @@ void run_burley_transport(
   const Float disk_pdf = (dp.x + dp.y + dp.z) / max(ch_cnt, 1.0f);
   Float w_sum = 0.0f;
   for (std::uint32_t idx = 0u; idx < kBurleyMaxHits; ++idx) {
-    const Float3 hn = triangle_world_normal(scene, hit_insts[idx], hit_prims[idx], req.backfacing);
+    Float3 hn = make_float3(0.0f, 0.0f, 1.0f);
+    Float3 w = make_float3(0.0f);
+    $if((idx < eval_hits) & (disk_pdf > 0.0f)) {
+      hn = triangle_world_normal(scene, hit_insts[idx], hit_prims[idx], req.backfacing);
+      const Float3 hpos = probe->origin() + probe->direction() * hit_dists[idx];
+      const Float dist = length(hpos - req.entry_p);
+      const Float pn = pdf_n * abs(dot(disk_n, hn));
+      const Float pt = pdf_t * abs(dot(disk_t, hn));
+      const Float pb = pdf_b * abs(dot(disk_b, hn));
+      Float mis = pn / max(pn * pn + pt * pt + pb * pb, 1.0e-20f);
+      mis *= select(1.0f, cast<float>(hit_count) / static_cast<float>(kBurleyMaxHits),
+                    hit_count > kBurleyMaxHits);
+      w = burley_profile3(req.radius, dist) * (mis / max(disk_pdf, 1.0e-20f));
+    };
     hit_normals[idx] = hn;
-    const Float3 hpos = probe->origin() + probe->direction() * hit_dists[idx];
-    const Float dist = length(hpos - req.entry_p);
-    const Float pn = pdf_n * abs(dot(disk_n, hn));
-    const Float pt = pdf_t * abs(dot(disk_t, hn));
-    const Float pb = pdf_b * abs(dot(disk_b, hn));
-    Float mis = pn / max(pn * pn + pt * pt + pb * pb, 1.0e-20f);
-    mis *= select(1.0f, cast<float>(hit_count) / static_cast<float>(kBurleyMaxHits),
-                  hit_count > kBurleyMaxHits);
-    const Float3 w = select(
-        make_float3(0.0f),
-        burley_profile3(req.radius, dist) * (mis / max(disk_pdf, 1.0e-20f)),
-        (idx < eval_hits) & (disk_pdf > 0.0f));
     hit_weights[idx] = w;
     w_sum += (abs(w.x) + abs(w.y) + abs(w.z)) * (1.0f / 3.0f);
   }
@@ -529,16 +530,21 @@ void run_random_walk_transport(
   Float exit_dist = 0.0f;
   const auto &subsurface_accel = *scene->subsurface_accel;
 
-  $if(walk_active) {
-    $for(step, kMaxWalkSteps) {
-      const Bool is_first = (step == 0u);
-      $if(step == kSimilarityLevel + 1u) {
-        const Float3 red_s = sigma_s * (1.0f - anisotropy);
-        sigma_t = sigma_t - sigma_s + red_s;
-        sigma_s = red_s;
-        anisotropy = 0.0f;
-        guided_fraction = 0.75f;
-      };
+  // Separate step 0 (entry ray excluding source primitive + opposite-interface
+  // probe) from steps 1..255 so the hot inner loop has zero is_first branches
+  // and uses pure hardware intersect() when subsurface_instance_count <= 8.
+  const auto run_steps = [&](bool entering) noexcept {
+    $for(idx, entering ? 1u : kMaxWalkSteps - 1u) {
+      const UInt step = entering ? UInt{0u} : (idx + 1u);
+      if (!entering) {
+        $if(step == kSimilarityLevel + 1u) {
+          const Float3 red_s = sigma_s * (1.0f - anisotropy);
+          sigma_t = sigma_t - sigma_s + red_s;
+          sigma_s = red_s;
+          anisotropy = 0.0f;
+          guided_fraction = 0.75f;
+        };
+      }
 
       const Float ch_u = step_rand(step, 0u);
       const Float dist_u = step_rand(step, 1u);
@@ -556,7 +562,7 @@ void run_random_walk_transport(
       Float bwd_pdf_fac = 0.0f;
       Float bwd_stretch = 1.0f;
 
-      $if(!is_first) {
+      if (!entering) {
         const Float strat_u = step_rand(step, 2u);
         const Bool guided = strat_u < guided_fraction;
         Bool guide_bwd = false;
@@ -582,11 +588,11 @@ void run_random_walk_transport(
         sample_sigma_t = max(
             select(sample_sigma_t, sample_sigma_t * select(fwd_stretch, bwd_stretch, guide_bwd), guided),
             1.0e-6f);
-      };
+      }
 
       const Float sampled_dist = -log(max(1.0f - dist_u, 1.0e-7f)) / sample_sigma_t;
       const Float min_sigma_t = max(min(sigma_t.x, min(sigma_t.y, sigma_t.z)), 1.0e-6f);
-      const Float trace_max = select(sampled_dist, max(sampled_dist, 10.0f / min_sigma_t), is_first);
+      const Float trace_max = entering ? max(sampled_dist, 10.0f / min_sigma_t) : sampled_dist;
       const auto qray = make_ray(walk_pos, walk_dir, 0.0f, trace_max);
 
       Var<CommittedHit> cand_hit{};
@@ -595,19 +601,18 @@ void run_random_walk_transport(
         indexed::trace_closest_subsurface(
             *scene, qray, req.entry_inst, lc.entry_obj, cand_hit, prim_hit_inst,
             [&](Expr<luisa::uint> primary, Expr<luisa::uint> tri) {
-              return !(is_first & (primary == req.entry_inst) & (tri == req.entry_prim));
+              return entering ? !((primary == req.entry_inst) & (tri == req.entry_prim)) : Bool{true};
             });
       } else if (lc.can_use_local) {
         const UInt inst_mask = 1u << (lc.entry_local_inst & 7u);
         if (scene->subsurface_instance_count <= 8u) {
-          $if(is_first) {
+          if (entering) {
             cand_hit = subsurface_accel->traverse(qray, {.visibility_mask = inst_mask})
                            .on_surface_candidate([&](SurfaceCandidate &c) noexcept {
                              $if(c.hit()->prim != req.entry_prim) { c.commit(); };
                            })
                            .trace();
-          }
-          $else {
+          } else {
             const auto tri_hit = subsurface_accel->intersect(qray, {.visibility_mask = inst_mask});
             cand_hit.inst = tri_hit.inst;
             cand_hit.prim = tri_hit.prim;
@@ -617,15 +622,15 @@ void run_random_walk_transport(
                 static_cast<std::uint32_t>(HitType::Miss),
                 tri_hit->miss());
             cand_hit.committed_ray_t = tri_hit.committed_ray_t;
-          };
+          }
         } else {
           cand_hit = subsurface_accel->traverse(qray, {.visibility_mask = inst_mask})
                          .on_surface_candidate([&](SurfaceCandidate &c) noexcept {
                            const auto cv = c.hit();
-                           $if((cv->inst == lc.entry_local_inst) &
-                               ((!is_first) | (cv->prim != req.entry_prim))) {
-                             c.commit();
-                           };
+                           const Bool ok = entering
+                                               ? ((cv->inst == lc.entry_local_inst) & (cv->prim != req.entry_prim))
+                                               : (cv->inst == lc.entry_local_inst);
+                           $if(ok) { c.commit(); };
                          })
                          .trace();
         }
@@ -638,8 +643,10 @@ void run_random_walk_transport(
                          const auto inst = scene->instance_buffer->read(pinst);
                          const UInt obj = select(pinst, inst.source_object_index,
                                                  inst.source_object_index != kInvalidId);
-                         const Bool self = (pinst == req.entry_inst) & (cv->prim == req.entry_prim);
-                         $if((obj == lc.entry_obj) & !(is_first & self)) { c.commit(); };
+                         const Bool ok = entering
+                                             ? ((obj == lc.entry_obj) & !((pinst == req.entry_inst) & (cv->prim == req.entry_prim)))
+                                             : (obj == lc.entry_obj);
+                         $if(ok) { c.commit(); };
                        })
                        .trace();
         $if(!cand_hit->miss()) {
@@ -649,17 +656,19 @@ void run_random_walk_transport(
 
       const Bool q_hit = !cand_hit->miss();
       const Float q_dist = select(trace_max, cand_hit->committed_ray_t, q_hit);
-      $if(is_first & q_hit) {
-        have_opp = true;
-        opp_dist = dot(walk_pos + q_dist * walk_dir - start_pos, -guide_normal);
-      };
-      const Bool step_hit = q_hit & select(Bool{true}, q_dist < sampled_dist, is_first);
+      if (entering) {
+        $if(q_hit) {
+          have_opp = true;
+          opp_dist = dot(walk_pos + q_dist * walk_dir - start_pos, -guide_normal);
+        };
+      }
+      const Bool step_hit = entering ? (q_hit & (q_dist < sampled_dist)) : q_hit;
       const Float dist = select(sampled_dist, q_dist, step_hit);
       walk_pos += dist * walk_dir;
 
       Float3 trans = make_float3(1.0f);
       Float3 pdf = distance_pdf3(sigma_t, dist, step_hit, &trans);
-      $if(!is_first) {
+      if (!entering) {
         Float3 g_pdf = distance_pdf3(fwd_stretch * sigma_t, dist, step_hit);
         $if(have_opp) {
           g_pdf = lerp(g_pdf * fwd_pdf_fac,
@@ -668,7 +677,7 @@ void run_random_walk_transport(
         }
         $else { g_pdf *= fwd_pdf_fac; };
         pdf = lerp(pdf, g_pdf, guided_fraction);
-      };
+      }
       const Float3 num = select(sigma_s * trans, trans, step_hit);
       const Float denom = max(dot(ch_pdf, pdf), 1.0e-30f);
       walk_thr = select(make_float3(0.0f), walk_thr * (num / denom), is_finite3(num));
@@ -684,11 +693,17 @@ void run_random_walk_transport(
         out_ray_o = walk_pos + walk_dir * (2.0f * max(exit_dist, 1.0e-4f));
         out_ray_d = -walk_dir;
         out_ray_t = max(exit_dist, 1.0e-4f);
+        if (entering) { walk_active = false; }
         $break;
       };
-      $if(max_component(walk_thr) < kWalkThroughputEps) { $break; };
+      $if(max_component(walk_thr) < kWalkThroughputEps) {
+        if (entering) { walk_active = false; }
+        $break;
+      };
     };
   };
+  $if(walk_active) { run_steps(true); };
+  $if(walk_active) { run_steps(false); };
 }
 
 void run_beam_transport(
@@ -1091,28 +1106,17 @@ Var<BidirBsdfSample> bidir_bsdf_sample_picked(
   return out;
 }
 
-BidirSubsurfaceExit bidir_run_subsurface_transport(
+BidirSubsurfaceRawExit bidir_trace_subsurface_transport(
     const std::shared_ptr<SceneData> &scene,
-    const BidirSurfaceContext &surf_ctx,
-    const Var<RenderKernelParameters> &params,
     const BidirSubsurfaceRequest &req,
     const Float2 &u_entry_or_disk,
     const Float &u_resample,
     const UInt &lcg_seed,
     const std::function<Float(UInt, UInt)> &step_rand) noexcept {
-  BidirSubsurfaceExit out{};
+  BidirSubsurfaceRawExit raw{};
   if (!bidir_scene_has_subsurface(*scene)) {
-    return out;
+    return raw;
   }
-
-  Bool hit = false;
-  UInt exit_inst = kInvalidId;
-  UInt exit_prim = kInvalidId;
-  Float2 exit_bary = make_float2(0.0f);
-  Float3 exit_thr = make_float3(0.0f);
-  Float3 exit_ray_o = make_float3(0.0f);
-  Float3 exit_ray_d = make_float3(0.0f, 0.0f, 1.0f);
-  Float exit_ray_t = 1.0f;
 
   const auto lc = prepare_local_context(scene, req.entry_inst);
   const bool has_beam = bidir_scene_has_beam_subsurface(*scene);
@@ -1122,57 +1126,72 @@ BidirSubsurfaceExit bidir_run_subsurface_transport(
   if (has_beam) {
     $if(req.method == static_cast<std::uint32_t>(SurfaceBssrdfMethod::beam_diffusion)) {
       run_beam_transport(scene, req, lc, u_entry_or_disk, lcg_seed,
-                         hit, exit_inst, exit_prim, exit_bary, exit_thr,
-                         exit_ray_o, exit_ray_d, exit_ray_t);
+                         raw.hit, raw.inst, raw.prim, raw.bary, raw.thr,
+                         raw.ray_o, raw.ray_d, raw.ray_t);
     }
     $else {
       if (has_burley) {
         $if(req.method == static_cast<std::uint32_t>(SurfaceBssrdfMethod::burley)) {
           run_burley_transport(scene, req, lc, u_entry_or_disk, u_resample, lcg_seed,
-                               hit, exit_inst, exit_prim, exit_bary, exit_thr,
-                               exit_ray_o, exit_ray_d, exit_ray_t);
+                               raw.hit, raw.inst, raw.prim, raw.bary, raw.thr,
+                               raw.ray_o, raw.ray_d, raw.ray_t);
         }
         $else {
           run_random_walk_transport(scene, req, lc, u_entry_or_disk, step_rand,
-                                    hit, exit_inst, exit_prim, exit_bary, exit_thr,
-                                    exit_ray_o, exit_ray_d, exit_ray_t);
+                                    raw.hit, raw.inst, raw.prim, raw.bary, raw.thr,
+                                    raw.ray_o, raw.ray_d, raw.ray_t);
         };
       } else if (has_classic) {
         run_random_walk_transport(scene, req, lc, u_entry_or_disk, step_rand,
-                                  hit, exit_inst, exit_prim, exit_bary, exit_thr,
-                                  exit_ray_o, exit_ray_d, exit_ray_t);
+                                  raw.hit, raw.inst, raw.prim, raw.bary, raw.thr,
+                                  raw.ray_o, raw.ray_d, raw.ray_t);
       }
     };
   } else if (has_burley) {
     $if(req.method == static_cast<std::uint32_t>(SurfaceBssrdfMethod::burley)) {
       run_burley_transport(scene, req, lc, u_entry_or_disk, u_resample, lcg_seed,
-                           hit, exit_inst, exit_prim, exit_bary, exit_thr,
-                           exit_ray_o, exit_ray_d, exit_ray_t);
+                           raw.hit, raw.inst, raw.prim, raw.bary, raw.thr,
+                           raw.ray_o, raw.ray_d, raw.ray_t);
     }
     $else {
       run_random_walk_transport(scene, req, lc, u_entry_or_disk, step_rand,
-                                hit, exit_inst, exit_prim, exit_bary, exit_thr,
-                                exit_ray_o, exit_ray_d, exit_ray_t);
+                                raw.hit, raw.inst, raw.prim, raw.bary, raw.thr,
+                                raw.ray_o, raw.ray_d, raw.ray_t);
     };
   } else if (has_classic) {
     run_random_walk_transport(scene, req, lc, u_entry_or_disk, step_rand,
-                              hit, exit_inst, exit_prim, exit_bary, exit_thr,
-                              exit_ray_o, exit_ray_d, exit_ray_t);
+                              raw.hit, raw.inst, raw.prim, raw.bary, raw.thr,
+                              raw.ray_o, raw.ray_d, raw.ray_t);
   }
+  return raw;
+}
 
-  $if(hit) {
-    const auto resolved = resolve_bidir_instance(scene, exit_inst);
-    const auto exit_ray = make_ray(exit_ray_o, exit_ray_d, 0.0f, exit_ray_t);
+BidirSubsurfaceExit bidir_finalize_subsurface_exit(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &surf_ctx,
+    const Var<RenderKernelParameters> &params,
+    const BidirSubsurfaceRawExit &raw,
+    const UInt &history_bits,
+    const UInt &rng_hash,
+    const UInt &sample_index,
+    const UInt &diffusion_table) noexcept {
+  BidirSubsurfaceExit out{};
+  if (!bidir_scene_has_subsurface(*scene)) {
+    return out;
+  }
+  $if(raw.hit) {
+    const auto resolved = resolve_bidir_instance(scene, raw.inst);
+    const auto exit_ray = make_ray(raw.ray_o, raw.ray_d, 0.0f, raw.ray_t);
     const UInt exit_lcg = bidir_shader_lcg_state(
-        req.rng_hash, SurfaceHistory{req.history_bits}.subsurface_exit().rng_offset(),
-        req.sample_index);
-    const Float exit_dP = bidir_projected_footprint_dP(surf_ctx.projection, params, exit_ray_o);
+        rng_hash, SurfaceHistory{history_bits}.subsurface_exit().rng_offset(),
+        sample_index);
+    const Float exit_dP = bidir_projected_footprint_dP(surf_ctx.projection, params, raw.ray_o);
     shaders::TriangleVertices verts{};
     shaders::TriangleNormals norms{};
     Var<InstanceGpu> inst_gpu{};
     auto setup = setup_ray_shader_data(
-        scene, surf_ctx.kg, exit_ray, resolved.template_inst, exit_prim, exit_bary,
-        exit_ray_t, exit_dP, 0.0f, kBidirDefaultRayTime, exit_lcg, params,
+        scene, surf_ctx.kg, exit_ray, resolved.template_inst, raw.prim, raw.bary,
+        raw.ray_t, exit_dP, 0.0f, kBidirDefaultRayTime, exit_lcg, params,
         &inst_gpu, &verts, &norms,
         surf_ctx.active_partition_hit ? &*surf_ctx.active_partition_hit : nullptr);
     const auto &sd = setup.shader_data;
@@ -1183,18 +1202,18 @@ BidirSubsurfaceExit bidir_run_subsurface_transport(
     out.ng = dg.ng;
     out.ns = dg.ns;
     out.normal = dg.ns;
-    out.walk_dir = -exit_ray_d;
-    out.walk_throughput = exit_thr;
-    out.inst = exit_inst;
-    out.prim = exit_prim;
-    out.bary = exit_bary;
+    out.walk_dir = -raw.ray_d;
+    out.walk_throughput = raw.thr;
+    out.inst = raw.inst;
+    out.prim = raw.prim;
+    out.bary = raw.bary;
     out.smooth = dg.smooth;
     out.bump_map_correction = (sd.flag & shaders::shader_data_use_bump_map_correction) != 0u;
-    out.diffusion_table = req.diffusion_table;
+    out.diffusion_table = diffusion_table;
 
     if (bidir_scene_may_have_bssrdf_bump(*scene)) {
       $if((sd.flag & static_cast<unsigned>(abi::SD_HAS_BSSRDF_BUMP)) != 0u) {
-        const auto exit_hist = SurfaceHistory{req.history_bits}.subsurface_exit();
+        const auto exit_hist = SurfaceHistory{history_bits}.subsurface_exit();
         const BidirSurfaceEvalInput bump_eval{
             .ray_dP = exit_dP,
             .ray_dD = 0.0f,
@@ -1206,8 +1225,8 @@ BidirSubsurfaceExit bidir_run_subsurface_transport(
             .record_lod_telemetry = false,
         };
         visit_surface_hit(
-            scene, surf_ctx, params, exit_ray, exit_inst, exit_prim, exit_bary,
-            exit_ray_t, exit_hist,
+            scene, surf_ctx, params, exit_ray, raw.inst, raw.prim, raw.bary,
+            raw.ray_t, exit_hist,
             [&](shaders::ShaderData &, const shaders::ClosurePool &pool,
                 const shaders::TransformState &, const shaders::TriangleVertices &,
                 const shaders::TriangleNormals &, Bool) noexcept {
@@ -1229,6 +1248,22 @@ BidirSubsurfaceExit bidir_run_subsurface_transport(
     }
   };
   return out;
+}
+
+BidirSubsurfaceExit bidir_run_subsurface_transport(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &surf_ctx,
+    const Var<RenderKernelParameters> &params,
+    const BidirSubsurfaceRequest &req,
+    const Float2 &u_entry_or_disk,
+    const Float &u_resample,
+    const UInt &lcg_seed,
+    const std::function<Float(UInt, UInt)> &step_rand) noexcept {
+  const auto raw = bidir_trace_subsurface_transport(
+      scene, req, u_entry_or_disk, u_resample, lcg_seed, step_rand);
+  return bidir_finalize_subsurface_exit(
+      scene, surf_ctx, params, raw, req.history_bits, req.rng_hash,
+      req.sample_index, req.diffusion_table);
 }
 
 namespace {

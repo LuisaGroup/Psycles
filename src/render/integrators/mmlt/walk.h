@@ -366,7 +366,7 @@ struct Walk {
             const UInt &cur_idx;
             [[nodiscard]] Float draw_ov(UInt ov_dim) const noexcept {
               Float u = 0.0f;
-              $if(write_pss) { u = sampler.get_1d(ov_dim); }
+              $if(write_pss & !sampler.is_replay) { u = sampler.step_rng->next_float(); }
               $else { u = samplers::pcg::sample(sampler.replay_seed, ov_dim); };
               return u;
             }

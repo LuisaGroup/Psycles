@@ -92,6 +92,40 @@ struct BidirSubsurfaceExit {
     const bsdf::ClosurePick &pick,
     BsdfTransport transport) noexcept;
 
+struct BidirSubsurfaceRawExit {
+  Bool hit{false};
+  UInt inst{kInvalidId};
+  UInt prim{kInvalidId};
+  Float2 bary{make_float2(0.0f)};
+  Float3 thr{make_float3(0.0f)};
+  Float3 ray_o{make_float3(0.0f)};
+  Float3 ray_d{make_float3(0.0f, 0.0f, 1.0f)};
+  Float ray_t{1.0f};
+};
+
+// Pure ray-tracing phase of Burley, Dwivedi random walk, or PBRT-v4 beam
+// diffusion. Contains zero SVM shading so wavefront callers can run it in a
+// tiny OptiX kernel and finalize exit shading / BSSRDF bump in pure Compute.
+[[nodiscard]] BidirSubsurfaceRawExit bidir_trace_subsurface_transport(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSubsurfaceRequest &req,
+    const Float2 &u_entry_or_disk,
+    const Float &u_resample,
+    const UInt &lcg_seed,
+    const std::function<Float(UInt, UInt)> &step_rand) noexcept;
+
+// Pure Compute exit finalization: rebuilds exit differential geometry and,
+// when the exit shader has BSSRDF bump, evaluates the exit surface SVM.
+[[nodiscard]] BidirSubsurfaceExit bidir_finalize_subsurface_exit(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &surf_ctx,
+    const Var<RenderKernelParameters> &params,
+    const BidirSubsurfaceRawExit &raw,
+    const UInt &history_bits,
+    const UInt &rng_hash,
+    const UInt &sample_index,
+    const UInt &diffusion_table) noexcept;
+
 // Execute Cycles-exact Burley, Dwivedi random walk (up to 256 steps), or
 // PBRT-v4 beam diffusion from `req` using caller-supplied random variates.
 [[nodiscard]] BidirSubsurfaceExit bidir_run_subsurface_transport(

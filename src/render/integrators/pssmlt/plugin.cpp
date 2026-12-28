@@ -23,6 +23,8 @@ using luisa::compute::isinf;
 using luisa::compute::isnan;
 
 using pssmlt::PssmltChainStateGpu;
+using pssmlt::PssmltSubsurfaceExitGpu;
+using pssmlt::PssmltSubsurfaceItemGpu;
 using pssmlt::PssmltWalkStateGpu;
 
 class PssmltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider,
@@ -78,7 +80,11 @@ public:
 
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    auto plan = _buffers.plan(mlt::planned_batch(request), !_program);
+    const auto batch = mlt::planned_batch(request);
+    auto plan = _buffers.plan(batch, !_program);
+    if (!_program && bidir_scene_has_subsurface(*_scene) && batch.pixels) {
+      _sss_buffers.plan(plan, batch.lanes());
+    }
     account_live_coro_program(plan, _program ? _program->live_frame_bytes() : 0ull);
     account_live_coro_program(plan, _transparency.live_frame_bytes());
     return plan;
@@ -94,6 +100,10 @@ public:
     const auto n_mut_per_chain = batch.mutations_per_chain(dispatch.samples);
 
     _buffers.reserve(_scene->device, batch, !_program);
+    const bool use_sss_queue = !_program && _sss_trace_k.has_value();
+    if (use_sss_queue) {
+      _sss_buffers.reserve(_scene->device, batch.lanes());
+    }
 
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
@@ -122,16 +132,35 @@ public:
                             storage.counters, cam_params, lanes, phase, offset, batch_seed,
                             sample_iter)
                     .dispatch(lanes);
+      const std::uint32_t sss_clear_slot = use_sss_queue ? 3u : kInvalidId;
       traversal.walk(0u, max_depth + 1u, lanes, [&](std::uint32_t d, auto step) {
         traversal.shadows(storage.shadow_items, 2u, lanes, storage.prop_L, dispatch.parameters, [&] {
           auto [in_idx, out_idx, in_off, out_off] = step;
-          stream << (*_bounce_k)(storage.pss_buffer, storage.chain_states,
-                                 storage.walk_states, storage.prop_L, in_idx, queue.trace_hits,
-                                 out_idx, queue.trace_rays, storage.shadow_items, storage.counters,
-                                 in_off, out_off, lanes, dispatch.parameters, d, max_depth, phase)
-                        .dispatch(lanes);
-        });
-      });
+          if (use_sss_queue) {
+            stream << (*_bounce_sss_k)(storage.pss_buffer, storage.chain_states,
+                                       storage.walk_states, storage.prop_L, in_idx, queue.trace_hits,
+                                       out_idx, queue.trace_rays, storage.shadow_items,
+                                       _sss_buffers.items, storage.counters, in_off, out_off,
+                                       lanes, dispatch.parameters, d, max_depth, phase)
+                          .dispatch(lanes)
+                   << (*_sss_trace_k)(storage.chain_states, _sss_buffers.items,
+                                      _sss_buffers.exits, storage.counters, lanes, d, phase)
+                          .dispatch(lanes)
+                   << (*_sss_shade_k)(storage.pss_buffer, storage.chain_states,
+                                      storage.walk_states, storage.prop_L, _sss_buffers.items,
+                                      _sss_buffers.exits, out_idx, queue.trace_rays,
+                                      storage.shadow_items, storage.counters, out_off, lanes,
+                                      dispatch.parameters, d, phase)
+                          .dispatch(lanes);
+          } else {
+            stream << (*_bounce_k)(storage.pss_buffer, storage.chain_states,
+                                   storage.walk_states, storage.prop_L, in_idx, queue.trace_hits,
+                                   out_idx, queue.trace_rays, storage.shadow_items, storage.counters,
+                                   in_off, out_off, lanes, dispatch.parameters, d, max_depth, phase)
+                          .dispatch(lanes);
+          }
+        }, true);
+      }, 2u, sss_clear_slot);
     };
 
     // 1. Bootstrap pass
@@ -233,44 +262,155 @@ private:
     }
 
     if (!_program) {
-      Kernel1D k = [scene, proj, light_meta, sigma, block_sz, surf_opts = _surf_opts](
-                       BufferVar<PrimarySampleGpu> pss,
-                       BufferVar<PssmltChainStateGpu> chains,
-                       BufferVar<PssmltWalkStateGpu> walks,
-                       BufferFloat prop_L,
-                       BufferUInt active_in,
-                       BufferVar<WfTraceHitGpu> trace_hits,
-                       BufferUInt active_out,
-                       BufferVar<WfTraceRayGpu> out_rays,
-                       BufferVar<WfShadowItemGpu> shadow_items,
-                       BufferUInt counters,
-                       UInt in_cnt_off,
-                       UInt out_cnt_off,
-                       UInt count,
-                       Var<RenderKernelParameters> params,
-                       UInt depth,
-                       UInt max_depth,
-                       UInt phase) noexcept {
-        set_block_size(block_sz);
-        const UInt tid = dispatch_x();
-        const UInt active_n = min(counters.read(in_cnt_off), count);
-        $if(tid < active_n) {
-          const UInt lane = active_in.read(tid);
-          const auto hit = trace_hits.read(tid);
-          auto ws = walks.read(lane);
-          const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma, surf_opts};
-          path.shade(scene, proj, light_meta, params, depth, max_depth, phase != 2u, phase != 0u, hit,
-                     [&]() noexcept {
-                       walks.write(lane, ws);
-                       enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
-                     },
-                     [&](const auto &item) noexcept {
-                       enqueue_shadow_task(shadow_items, counters, 2u, count, item);
-                     });
+      if (bidir_scene_has_subsurface(*scene)) {
+        Kernel1D k = [scene, proj, light_meta, sigma, block_sz, surf_opts = _surf_opts](
+                         BufferVar<PrimarySampleGpu> pss,
+                         BufferVar<PssmltChainStateGpu> chains,
+                         BufferVar<PssmltWalkStateGpu> walks,
+                         BufferFloat prop_L,
+                         BufferUInt active_in,
+                         BufferVar<WfTraceHitGpu> trace_hits,
+                         BufferUInt active_out,
+                         BufferVar<WfTraceRayGpu> out_rays,
+                         BufferVar<WfShadowItemGpu> shadow_items,
+                         BufferVar<PssmltSubsurfaceItemGpu> sss_items,
+                         BufferUInt counters,
+                         UInt in_cnt_off,
+                         UInt out_cnt_off,
+                         UInt count,
+                         Var<RenderKernelParameters> params,
+                         UInt depth,
+                         UInt max_depth,
+                         UInt phase) noexcept {
+          set_block_size(block_sz);
+          const UInt tid = dispatch_x();
+          const UInt active_n = min(counters.read(in_cnt_off), count);
+          $if(tid < active_n) {
+            const UInt lane = active_in.read(tid);
+            const auto hit = trace_hits.read(tid);
+            auto ws = walks.read(lane);
+            const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma, surf_opts};
+            path.shade(scene, proj, light_meta, params, depth, max_depth, phase != 2u, phase != 0u, hit,
+                       [&]() noexcept {
+                         walks.write(lane, ws);
+                         enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
+                       },
+                       [&](const auto &item) noexcept {
+                         enqueue_shadow_task(shadow_items, counters, 2u, count, item);
+                       },
+                       [&](const Var<PssmltSubsurfaceItemGpu> &sss_item) noexcept {
+                         walks.write(lane, ws);
+                         const UInt slot = counters.atomic(3u).fetch_add(1u);
+                         $if(slot < count) {
+                           sss_items.write(slot, sss_item);
+                         };
+                       });
+          };
         };
-      };
-      k.function()->set_name("pssmlt_wf_bounce");
-      _bounce_k = _scene->device.compile(k, opt);
+        k.function()->set_name("pssmlt_wf_bounce_compute");
+        _bounce_sss_k = _scene->device.compile(k, opt);
+
+        Kernel1D tk = [scene, block_sz](
+                          BufferVar<PssmltChainStateGpu> chains,
+                          BufferVar<PssmltSubsurfaceItemGpu> sss_items,
+                          BufferVar<PssmltSubsurfaceExitGpu> sss_exits,
+                          BufferUInt counters,
+                          UInt count,
+                          UInt depth,
+                          UInt phase) noexcept {
+          set_block_size(block_sz);
+          const UInt tid = dispatch_x();
+          const UInt sss_n = min(counters.read(3u), count);
+          $if(tid < sss_n) {
+            const auto item = sss_items.read(tid);
+            const auto ex = pssmlt::Walk::trace_subsurface(
+                scene, chains, item, depth, phase != 2u, phase != 0u);
+            sss_exits.write(tid, ex);
+          };
+        };
+        tk.function()->set_name("pssmlt_wf_subsurface_trace");
+        _sss_trace_k = _scene->device.compile(tk, opt);
+
+        Kernel1D sk = [scene, proj, light_meta, sigma, block_sz, surf_opts = _surf_opts](
+                          BufferVar<PrimarySampleGpu> pss,
+                          BufferVar<PssmltChainStateGpu> chains,
+                          BufferVar<PssmltWalkStateGpu> walks,
+                          BufferFloat prop_L,
+                          BufferVar<PssmltSubsurfaceItemGpu> sss_items,
+                          BufferVar<PssmltSubsurfaceExitGpu> sss_exits,
+                          BufferUInt active_out,
+                          BufferVar<WfTraceRayGpu> out_rays,
+                          BufferVar<WfShadowItemGpu> shadow_items,
+                          BufferUInt counters,
+                          UInt out_cnt_off,
+                          UInt count,
+                          Var<RenderKernelParameters> params,
+                          UInt depth,
+                          UInt phase) noexcept {
+          set_block_size(block_sz);
+          const UInt tid = dispatch_x();
+          const UInt sss_n = min(counters.read(3u), count);
+          $if(tid < sss_n) {
+            const auto ex = sss_exits.read(tid);
+            $if(ex.inst != kInvalidId) {
+              const auto item = sss_items.read(tid);
+              const UInt lane = item.lane;
+              auto ws = walks.read(lane);
+              const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma, surf_opts};
+              path.shade_subsurface_exit(
+                  scene, proj, light_meta, params, depth, phase != 2u, phase != 0u, item, ex,
+                  [&]() noexcept {
+                    walks.write(lane, ws);
+                    enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
+                  },
+                  [&](const auto &sh_item) noexcept {
+                    enqueue_shadow_task(shadow_items, counters, 2u, count, sh_item);
+                  });
+            };
+          };
+        };
+        sk.function()->set_name("pssmlt_wf_subsurface_shade");
+        _sss_shade_k = _scene->device.compile(sk, opt);
+      } else {
+        Kernel1D k = [scene, proj, light_meta, sigma, block_sz, surf_opts = _surf_opts](
+                         BufferVar<PrimarySampleGpu> pss,
+                         BufferVar<PssmltChainStateGpu> chains,
+                         BufferVar<PssmltWalkStateGpu> walks,
+                         BufferFloat prop_L,
+                         BufferUInt active_in,
+                         BufferVar<WfTraceHitGpu> trace_hits,
+                         BufferUInt active_out,
+                         BufferVar<WfTraceRayGpu> out_rays,
+                         BufferVar<WfShadowItemGpu> shadow_items,
+                         BufferUInt counters,
+                         UInt in_cnt_off,
+                         UInt out_cnt_off,
+                         UInt count,
+                         Var<RenderKernelParameters> params,
+                         UInt depth,
+                         UInt max_depth,
+                         UInt phase) noexcept {
+          set_block_size(block_sz);
+          const UInt tid = dispatch_x();
+          const UInt active_n = min(counters.read(in_cnt_off), count);
+          $if(tid < active_n) {
+            const UInt lane = active_in.read(tid);
+            const auto hit = trace_hits.read(tid);
+            auto ws = walks.read(lane);
+            const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma, surf_opts};
+            path.shade(scene, proj, light_meta, params, depth, max_depth, phase != 2u, phase != 0u, hit,
+                       [&]() noexcept {
+                         walks.write(lane, ws);
+                         enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
+                       },
+                       [&](const auto &item) noexcept {
+                         enqueue_shadow_task(shadow_items, counters, 2u, count, item);
+                       });
+          };
+        };
+        k.function()->set_name("pssmlt_wf_bounce");
+        _bounce_k = _scene->device.compile(k, opt);
+      }
     }
 
     {
@@ -341,6 +481,23 @@ private:
       Buffer<WfTraceRayGpu>, Buffer<WfShadowItemGpu>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t, std::uint32_t, RenderKernelParameters,
       std::uint32_t, std::uint32_t, std::uint32_t>> _bounce_k;
+  std::optional<Shader1D<
+      Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<PssmltWalkStateGpu>,
+      Buffer<float>, Buffer<luisa::uint>, Buffer<WfTraceHitGpu>, Buffer<luisa::uint>,
+      Buffer<WfTraceRayGpu>, Buffer<WfShadowItemGpu>, Buffer<PssmltSubsurfaceItemGpu>,
+      Buffer<luisa::uint>, std::uint32_t, std::uint32_t, std::uint32_t,
+      RenderKernelParameters, std::uint32_t, std::uint32_t, std::uint32_t>> _bounce_sss_k;
+  std::optional<Shader1D<
+      Buffer<PssmltChainStateGpu>, Buffer<PssmltSubsurfaceItemGpu>,
+      Buffer<PssmltSubsurfaceExitGpu>, Buffer<luisa::uint>,
+      std::uint32_t, std::uint32_t, std::uint32_t>> _sss_trace_k;
+  std::optional<Shader1D<
+      Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<PssmltWalkStateGpu>,
+      Buffer<float>, Buffer<PssmltSubsurfaceItemGpu>, Buffer<PssmltSubsurfaceExitGpu>,
+      Buffer<luisa::uint>, Buffer<WfTraceRayGpu>, Buffer<WfShadowItemGpu>,
+      Buffer<luisa::uint>, std::uint32_t, std::uint32_t, RenderKernelParameters,
+      std::uint32_t, std::uint32_t>> _sss_shade_k;
+  pssmlt::SubsurfaceBuffers _sss_buffers;
   std::optional<Shader1D<Buffer<float>, Buffer<float>, std::uint32_t, std::uint32_t>> _collect_boot_k;
   std::optional<Shader1D<Buffer<PssmltChainStateGpu>, Buffer<float>, std::uint32_t>> _finish_init_k;
   std::optional<Shader1D<
