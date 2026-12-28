@@ -466,11 +466,15 @@ SceneKernelGlobals::SceneKernelGlobals(
 }
 
 Bool SceneKernelGlobals::caustics_reflective() const noexcept {
-  return _caustics_reflective;
+  return _caustics_reflective_override.has_value()
+             ? *_caustics_reflective_override
+             : _caustics_reflective;
 }
 
 Bool SceneKernelGlobals::caustics_refractive() const noexcept {
-  return _caustics_refractive;
+  return _caustics_refractive_override.has_value()
+             ? *_caustics_refractive_override
+             : _caustics_refractive;
 }
 
 Bool SceneKernelGlobals::background_use_sun_guiding() const noexcept {

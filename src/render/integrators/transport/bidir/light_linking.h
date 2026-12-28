@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.h"
+#include "history.h"
 #include "traversal.h"
 #include "../lighting/links.h"
 #include "../lighting/visibility.h"
@@ -29,6 +30,23 @@ struct BidirLightReceiverContext {
   luisa::compute::UInt traversal_visibility{0xffu};
   luisa::compute::Bool is_first_hit{true};
   luisa::compute::UInt bounce{0u};
+  luisa::compute::UInt diffuse_bounce{0u};
+  luisa::compute::UInt glossy_bounce{0u};
+  luisa::compute::UInt transmission_bounce{0u};
+  luisa::compute::UInt transparent_bounce{0u};
+  luisa::compute::UInt portal_bounce{0u};
+
+  [[nodiscard]] BidirLightReceiverContext with_history(
+      const SurfaceHistory &history) const noexcept {
+    auto out = *this;
+    out.bounce = history.bounce();
+    out.diffuse_bounce = history.diffuse_bounce();
+    out.glossy_bounce = history.glossy_bounce();
+    out.transmission_bounce = history.transmission_bounce();
+    out.transparent_bounce = history.transparent_bounce();
+    out.portal_bounce = history.portal_bounce();
+    return out;
+  }
 };
 
 [[nodiscard]] inline BidirLightReceiverContext make_shading_receiver_context(

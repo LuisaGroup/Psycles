@@ -57,16 +57,14 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
             config.scene, config.background_sampling, config.use_light_tree)},
-        _surf_opts{config.project_secondary_footprint,
-                   config.texture_lod_pixel_buffer,
-                   config.texture_lod_stat_buffer} {
+        _surf_opts{make_bidir_surface_context_options(config)} {
     _buffers.splat.compile(_scene->device, _enable_cache);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) ==
         scheduler::SubpathMode::staged) {
       _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg, _surf_opts);
     }
     if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
-      _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg);
+      _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg, _surf_opts);
     }
   }
 
@@ -145,19 +143,25 @@ public:
     // ------------------------------------------------------------------
     // 1. Direct lighting pass (len == 2 directly visible + len == 3 NEE/BSDF MIS)
     // ------------------------------------------------------------------
+    const bool direct_only = max_verts < kVeachIndirectMinLen;
     if (_traversal) {
+      storage.splat.clear(stream, pixel_count);
       _traversal->direct(stream, dispatch, cam_params, shape, storage);
+      storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
+                                    pixel_count, total_samples, 1.0f, direct_only);
     } else {
       stream << (*_direct_kernel)(dispatch.combined, dispatch.parameters, cam_params,
                                   pixel_count, dispatch.sample_first, total_samples, max_depth)
                     .dispatch(pixel_count);
+      if (direct_only) {
+        storage.splat.clear(stream, pixel_count);
+        storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
+                                      pixel_count, total_samples, 0.0f, true);
+      }
     }
 
     // If max_verts < 4 (max_bounces <= 1), there is no indirect transport (len >= 4).
-    if (max_verts < kVeachIndirectMinLen) {
-      storage.splat.clear(stream, pixel_count);
-      storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
-                             pixel_count, total_samples, 0.0f, true);
+    if (direct_only) {
       _transparency.accumulate(stream, _scene, _camera_projection, _light_meta,
                                dispatch, cam_params, _exec_cfg);
       return;
@@ -480,7 +484,7 @@ private:
                       norm_cnt += 1u;
                     });
 
-                veach_mlt::accept_proposal(splat_rgb, cam, chain_verts, cur_base, prop_base,
+                veach_mlt::accept_proposal(scene, splat_rgb, cam, chain_verts, cur_base, prop_base,
                                            cur_hdr, prop_hdr, acc, rng);
 
                 m += 1u;
@@ -504,7 +508,7 @@ private:
       _queued.prepare(scene, proj, light_meta, cfg, max_verts, opt, _surf_opts);
     }
     if (!_accept_kernel) {
-      Kernel1D ak = [](BufferFloat splat_rgb,
+      Kernel1D ak = [scene](BufferFloat splat_rgb,
                        BufferVar<VeachPathHeaderGpu> cur_hdrs,
                        BufferVar<VeachPathHeaderGpu> prop_hdrs,
                        BufferFloat prop_acc,
@@ -522,7 +526,7 @@ private:
             rng.state = rng_state.read(c);
             rng.inc = ((c + 1u) << 1u) | 1u;
             veach_mlt::accept_proposal(
-                splat_rgb, cam, chain_verts, c * kVeachMaxVerts,
+                scene, splat_rgb, cam, chain_verts, c * kVeachMaxVerts,
                 (chains + c) * kVeachMaxVerts, cur_hdr, prop_hdr, prop_acc.read(c), rng);
             rng_state.write(c, rng.state);
             cur_hdrs.write(c, cur_hdr);

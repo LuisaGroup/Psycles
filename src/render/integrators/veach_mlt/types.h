@@ -8,6 +8,19 @@ inline constexpr std::uint32_t kVeachMaxVerts = 12u;
 inline constexpr std::uint32_t kMaxManifoldChain = 4u;
 
 inline constexpr std::uint32_t kVeachFlagSpecTransmit = 1u << 6u;
+inline constexpr std::uint32_t kVeachFlagFromCamera = 1u << 23u;
+
+static_assert(kVeachFlagSpecTransmit == kFlagSpecTransmit);
+static_assert((kVeachFlagFromCamera & ~0x00ffffffu) == 0u,
+              "Veach vertex flags must fit in the 24-bit packed_type_flags upper payload");
+static_assert((kVeachFlagFromCamera &
+               (kFlagDelta | kFlagInfiniteLight | kFlagBackfacing | kFlagSmooth |
+                kFlagEmissive | kFlagTwoSidedLight | kFlagSpecTransmit |
+                kFlagCameraOnlyEmission | kFlagHasTransmission | kFlagTransparentPass |
+                kFlagSubsurfaceExit | kFlagBssrdfEntryBsdfBranch | kFlagBumpMapCorrection |
+                kFlagTerminal | kFlagPortalExit | kFlagFilterGlossyBlurred |
+                kFlagHasGlossyOrTransmission)) == 0u,
+              "kVeachFlagFromCamera must not collide with BidirVertexGpu flags");
 
 struct VeachVertexGpu {
   luisa::float3 p{};
@@ -23,6 +36,9 @@ struct VeachVertexGpu {
   luisa::uint diffusion_table{0u};
   luisa::float3 sss_walk_dir{};
   luisa::float3 sss_exit_ns{};
+  luisa::uint2 incident_history{};
+  luisa::float3 portal_seg_beta{1.0f};
+  luisa::float3 pre_portal_dir{0.0f};
 };
 
 struct VeachPathHeaderGpu {
@@ -54,7 +70,8 @@ struct VeachMutProbs {
 LUISA_STRUCT(psycles::render::detail::bidir::VeachVertexGpu,
              p, spec_eta, ng, inst_id, ns, prim_id, bary,
              light_dist_idx, packed_type_flags,
-             sss_weight, diffusion_table, sss_walk_dir, sss_exit_ns){};
+             sss_weight, diffusion_table, sss_walk_dir, sss_exit_ns,
+             incident_history, portal_seg_beta, pre_portal_dir){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::VeachPathHeaderGpu,
              radiance, lum, pixel, len, pad){};

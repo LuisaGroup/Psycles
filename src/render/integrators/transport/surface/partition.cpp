@@ -1,6 +1,7 @@
 #include "partition.h"
 
 #include "bsdf.h"
+#include "ray_portal.h"
 #include "lobes/scattering.h"
 #include "lobes/scattering_ops.h"
 #include "../lighting/links.h"
@@ -61,6 +62,36 @@ namespace {
     };
   };
   return scale;
+}
+
+[[nodiscard]] Bool closure_lobe_allowed(
+    const shaders::ShaderClosureCommon &cj,
+    const Float3 &wo_n,
+    const bidir::SurfaceHistory *history,
+    const bidir::SurfaceHistory::Limits *limits) noexcept {
+  if (history == nullptr || limits == nullptr) {
+    return Bool{true};
+  }
+  const Bool bounce_ok =
+      !history->terminate_on_next_surface() &
+      !history->terminate_after_transparent() &
+      ((history->bounce() + 1u) < limits->maximum);
+  const Bool allow_diff = (history->diffuse_bounce() + 1u) < limits->maximum_diffuse;
+  const Bool allow_glos = (history->glossy_bounce() + 1u) < limits->maximum_glossy;
+  const Bool allow_tran = (history->transmission_bounce() + 1u) < limits->maximum_transmission;
+  const Bool is_glass_like = cc::is_glass(cj.type) | cc::is_scattering_glass(cj.type);
+  const Bool glass_reflect = is_glass_like & (dot(cj.N, wo_n) > 0.0f);
+  const Bool is_diff = cc::is_bsdf_diffuse(cj.type);
+  const Bool is_glos = cc::is_bsdf_glossy(cj.type) | glass_reflect;
+  const Bool is_tran = (cc::is_bsdf_transmission(cj.type) | is_glass_like) & !glass_reflect;
+  Bool refl_ok{true};
+  if (limits->surface_reflection_limit != 0u) {
+    refl_ok = (history->diffuse_bounce() + history->glossy_bounce() + 1u) <
+              UInt{limits->surface_reflection_limit};
+  }
+  return bounce_ok &
+         ((is_diff & allow_diff & refl_ok) | (is_glos & allow_glos & refl_ok) |
+          (is_tran & allow_tran) | (!is_diff & !is_glos & !is_tran));
 }
 
 } // namespace
@@ -150,13 +181,17 @@ void classify(
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     Float3 u3,
-    Float roughness_threshold) noexcept {
+    Float roughness_threshold,
+    const shaders::TransformState *transforms) noexcept {
   Var<Sample> out{};
   out.valid = false;
   out.is_delta = false;
   out.is_rough = false;
   out.is_bssrdf = false;
   out.preserves_transparent_bg = false;
+  out.is_portal = false;
+  out.portal_teleported = false;
+  out.portal_p = make_float3(0.0f);
   out.label = 0u;
   out.pdf_w = 0.0f;
   out.roughness_sq = 0.0f;
@@ -167,12 +202,13 @@ void classify(
   out.bssrdf_anisotropy = 0.0f;
   out.bssrdf_method = 0u;
   const auto mask = ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask;
+  const bool may_portal = ctx.scene && bidir::bidir_scene_may_have_ray_portal(*ctx.scene);
 
   $if(pool.count() > 0u) {
     const auto pick = bsdf::pick_closure(
         sd, u3, physical_radiance.domain);
     const auto c_pick = pool.common(pick.index);
-    $if(cc::is_bsdf(c_pick.type) & (c_pick.sample_weight > 0.0f)) {
+    const auto sample_ordinary = [&] {
       const auto s = bsdf::bsdf_sample(
           ctx.kg, sd, pick.index, pick.random, mask, physical_radiance);
       $if(s.pdf > 0.0f) {
@@ -240,10 +276,10 @@ void classify(
         const Float pdf_w = select(0.0f, sum_pdf / sum_sw, sum_sw > 0.0f);
         $if(pdf_w > 0.0f) {
           const Float3 w = f_cos / pdf_w;
-          $if(bidir::is_finite3(w) & !bidir::is_black(w)) {
+          $if(bidir::is_finite3(w) & !bidir::is_zero_radiance(w, may_portal)) {
             out.wo = wo_n;
-            out.f_cos = max(f_cos, make_float3(0.0f));
-            out.weight = max(w, make_float3(0.0f));
+            out.f_cos = may_portal ? f_cos : max(f_cos, make_float3(0.0f));
+            out.weight = may_portal ? w : max(w, make_float3(0.0f));
             out.pdf_w = pdf_w;
             out.roughness_sq = select(
                 0.0f, max(sum_pdf_r2 / max(sum_pdf, 1.0e-20f), 0.0f),
@@ -262,6 +298,60 @@ void classify(
         };
         };
       };
+    };
+    $if(cc::is_bsdf(c_pick.type) & (c_pick.sample_weight > 0.0f)) {
+      if (may_portal) {
+        $if(c_pick.type == cc::type_ray_portal) {
+          integrators::transport::surface::RayPortalState portal{};
+          portal.P = sd.P;
+          portal.D = -sd.wi;
+          portal.tmin = 0.0f;
+          portal.tmax = std::numeric_limits<float>::max();
+          portal.dP = sd.dP;
+          portal.throughput = make_float3(1.0f);
+          portal.isect_object = sd.object;
+          portal.path = integrators::transport::state::initial_state();
+          const Float4x4 w2o =
+              transforms != nullptr ? transforms->fetch_world_to_object() : make_float4x4(1.0f);
+          const integrators::transport::state::Limits unbounded{
+              .maximum = 0xffu, .maximum_diffuse = 0xffu, .maximum_glossy = 0xffu,
+              .maximum_transmission = 0xffu, .maximum_transparent = 0xffffu,
+              .surface_reflection_limit = 0u};
+          const UInt label = integrators::transport::surface::continue_ray_portal(
+              ctx.kg, sd, pick.index, w2o, portal, unbounded);
+          $if(((label & cc::label_ray_portal) != 0u) &
+              bidir::is_finite3(portal.throughput) &
+              !bidir::is_zero_radiance(portal.throughput, true)) {
+            Float sum_sw = 0.0f;
+            UInt si = 0u;
+            $while(si < pool.count()) {
+              const auto sj = pool.common(si);
+              $if(cc::is_bsdf_or_bssrdf(sj.type)) { sum_sw += sj.sample_weight; };
+              si += 1u;
+            };
+            const Float pick_pdf = select(
+                1.0f, c_pick.sample_weight / max(sum_sw, 1.0e-30f), sum_sw > 0.0f);
+            out.wo = bidir::safe_normalize(portal.D);
+            out.portal_p = portal.P;
+            out.f_cos = portal.throughput * pick_pdf;
+            out.weight = portal.throughput;
+            out.pdf_w = pick_pdf;
+            out.roughness_sq = 0.0f;
+            out.is_delta = true;
+            out.is_rough = false;
+            out.preserves_transparent_bg = true;
+            out.label = label;
+            out.is_portal = true;
+            out.portal_teleported = (portal.isect_object == ~0u);
+            out.valid = true;
+          };
+        }
+        $else {
+          sample_ordinary();
+        };
+      } else {
+        sample_ordinary();
+      }
     }
     $elif(cc::is_bssrdf(c_pick.type) & (c_pick.sample_weight > 0.0f)) {
       const Float3 bssrdf_w =
@@ -309,7 +399,10 @@ void classify(
     Bool want_rough,
     Float roughness_threshold,
     UInt light_shader_flags,
-    UInt light_object) noexcept {
+    UInt light_object,
+    const bidir::SurfaceHistory *history,
+    const bidir::SurfaceHistory::Limits *limits,
+    const Bool &apply_limits) noexcept {
   Var<bidir::BidirBsdfEval> out{};
   out.f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
@@ -332,7 +425,8 @@ void classify(
           const auto ev = bsdf::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
-            const Bool excluded = closure_excluded_by_light(cj.type, light_shader_flags);
+            const Bool excluded = closure_excluded_by_light(cj.type, light_shader_flags) |
+                                  (apply_limits & !closure_lobe_allowed(cj, wo_n, history, limits));
             const Float contrib_scale =
                 closure_light_contrib_scale(ctx, cj, wo_n, light_object);
             const Float3 weighted_val = select(
@@ -385,7 +479,10 @@ void classify(
     Float3 wo,
     Float roughness_threshold,
     UInt light_shader_flags,
-    UInt light_object) noexcept {
+    UInt light_object,
+    const bidir::SurfaceHistory *history,
+    const bidir::SurfaceHistory::Limits *limits,
+    const Bool &apply_limits) noexcept {
   Var<Evaluation> out{};
   out.f_rough = make_float3(0.0f);
   out.pdf_rough = 0.0f;
@@ -410,7 +507,8 @@ void classify(
           const auto ev = bsdf::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
-            const Bool excluded = closure_excluded_by_light(cj.type, light_shader_flags);
+            const Bool excluded = closure_excluded_by_light(cj.type, light_shader_flags) |
+                                  (apply_limits & !closure_lobe_allowed(cj, wo_n, history, limits));
             const Float contrib_scale =
                 closure_light_contrib_scale(ctx, cj, wo_n, light_object);
             const Float3 contrib = select(

@@ -22,7 +22,7 @@ double SampleCommands::stamp() {
 void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std::uint32_t pass_id) {
   auto &batch = commands.batch;
   const auto pixel_count = shape.pixels;
-  const auto max_depth = shape.depth;
+  const auto max_depth = std::min(parameters.max_bounces, ris::kRestirMaxDepth);
   const auto deep_cap = static_cast<std::uint32_t>(shape.deep());
   const auto di_cap = static_cast<std::uint32_t>(shape.direct());
   const auto init_gs = is_cpu ? pixel_count : std::min(pixel_count, 65536u);
@@ -62,7 +62,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   aux.init_di_vis_k->dispatch(
       batch, di_disp, b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
       b.counters, 2u, di_cap,
-      b.direct_emit, b.current.di_fw, b.current.di_geom, di_disp);
+      b.direct_emit, b.current.di_fw, b.current.di_geom, parameters, di_disp);
   batch.flush(); // end of init primary+vis batch
   if (commands.profile) timings.primary_visibility += commands.stamp() - t_pr1;
 
@@ -84,7 +84,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
     // The primary shader wrote B. Indirect candidates resume there and
     // trace_closest clears the opposite counter in the same dispatch.
     const scheduler::WavefrontRange indirect{
-        .first_depth = 2u, .end_depth = max_depth + 2u, .completed = 1u};
+        .first_depth = 2u, .end_depth = max_depth + 2u + extra_steps, .completed = 1u};
     scheduler::record_wavefront_steps(b.closest.active_a, b.closest.active_b, indirect,
                                        [&](std::uint32_t d, auto queues) {
       auto [in_act, out_act, in_off, out_off] = queues;
@@ -97,7 +97,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
 
       // Smooth visibility updates the live GI reservoir. Resolve it before
       // the next bounce. Delayed DI and deep visibility can wait until drain.
-      const bool run_smooth_vis = d <= max_depth;
+      const bool run_smooth_vis = d < max_depth + 1u + extra_steps;
       if (run_smooth_vis) {
         batch.flush(); // Order the counter clear after prior dispatches.
         clear_counts(commands.stream, b.counters.view(2u, 1u), 1u);
@@ -126,7 +126,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
             batch, init_gs, b.init_smooth_rays, b.init_smooth_payloads,
             b.counters, 2u, pixel_count,
             b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-            b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee, init_gs);
+            b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee, parameters, init_gs);
         batch.flush(); // one submit per indirect bounce
         if (commands.profile) timings.indirect_visibility += commands.stamp() - td2;
       } else {
@@ -137,17 +137,17 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
 
   // Drain reconnected and delayed direct visibility after all bounces.
   const double tvd0 = commands.profile ? commands.stamp() : 0.0;
-  if (max_depth >= 2u) {
+  if (max_depth >= 1u || extra_steps > 0u) {
     aux.init_deep_vis_k->dispatch(
         batch, deep_disp, b.init_deep_rays, b.init_deep_payloads,
         b.counters, 3u, deep_cap,
         b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-        b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee, deep_disp);
+        b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee, parameters, deep_disp);
     if (has_non_lambertian) {
       aux.init_di_vis_k->dispatch(
           batch, di_disp, b.init_delayed_di_rays, b.init_delayed_di_fw_pl,
           b.init_delayed_di_geom_pl, b.counters, 4u, di_cap,
-          b.direct_emit, b.current.di_fw, b.current.di_geom, di_disp);
+          b.direct_emit, b.current.di_fw, b.current.di_geom, parameters, di_disp);
     }
   }
   batch.flush();

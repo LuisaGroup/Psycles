@@ -57,6 +57,7 @@ struct CandidateWalk {
   float d_min;
   bool is_cpu;
   bool has_non_lambertian;
+  std::uint32_t extra_steps{0u};
   core::FastDivU32 cam_wdiv{core::make_fast_div_u32(cam_params.window_w)};
   CandidateTimings timings{};
 

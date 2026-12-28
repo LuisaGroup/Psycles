@@ -44,11 +44,15 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
       const Bool write_pss = phase != 0u;
       Var<MmltWalkStateGpu> ws{};
       const Walk path{pss, chains, vertices, counts, ws, lane, lanes, sigma, surf_opts};
+      const UInt ao_max_extra =
+          (scene->may_have_transparent_surfaces() || bidir::bidir_scene_may_have_ray_portal(*scene))
+              ? (params.transparent_max_bounces + 8u)
+              : UInt{0u};
       scheduler::record_subpath_walk(
           cuts, 1u, max_verts,
           [&](const auto &emit) noexcept {
             $if(is_cam) {
-              path.start_camera(seeds, depths, camera, max_verts, probability,
+              path.start_camera(seeds, depths, params, camera, max_verts, probability,
                                 phase, offset, batch_seed, sample_iter, emit);
             }
             $else {
@@ -56,15 +60,27 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
                                offset, batch_seed, sample_iter, emit);
             };
           },
-          [&] { return intersect_closest_task(scene, walk_ray(ws)); },
-          [&](UInt index, const Var<WfTraceHitGpu> &hit, const auto &emit) noexcept {
+          [&] {
+            Float t_max = Float{bidir::kInfDist};
+            if (surf_opts.ambient_occlusion_bounce_approximation) {
+              $if(is_cam) {
+                const bidir::SurfaceHistory hist{ws.history};
+                const Bool ao_b = bidir::bidir_is_ao_bounce(hist, params);
+                t_max = bidir::bidir_ao_ray_tmax(scene, params, ao_b, ws.mis_origin_obj);
+              };
+            }
+            return intersect_closest_task(scene, walk_ray(ws, ws.history, t_max));
+          },
+          [&](UInt index, const Var<WfTraceHitGpu> &hit,
+              const auto &emit, const auto &emit_same) noexcept {
             const auto step = [&](bool camera_path) noexcept {
               path.shade(camera_path, scene, proj, lights, params, camera, index,
-                         is_replay, write_pss, hit, emit);
+                         is_replay, write_pss, hit, emit, emit_same);
             };
             $if(is_cam) { step(true); }
             $else { step(false); };
-          });
+          },
+          path_transition::intersect_closest, ao_max_extra);
     };
   });
 }

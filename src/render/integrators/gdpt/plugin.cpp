@@ -45,9 +45,7 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
             config.scene, config.background_sampling, config.use_light_tree)},
-        _surf_opts{config.project_secondary_footprint,
-                   config.texture_lod_pixel_buffer,
-                   config.texture_lod_stat_buffer} {
+        _surf_opts{bidir::make_bidir_surface_context_options(config)} {
     const bool scalar = platform::execution_policy(_scene->device).is_scalar_cpu();
     const bool staged = !scalar && scheduler::uses_staged_subpath(_scheduler);
     const bool has_sss = _scene->subsurface_accel.has_value();
@@ -171,6 +169,11 @@ private:
         const scheduler::ImmediateWavefront traversal{
             stream, _tracer, _clear_counts, b.closest.active_a, b.closest.active_b,
             b.closest.trace_rays, b.closest.trace_hits, b.counters};
+        const std::uint32_t extra_steps =
+            (bidir::bidir_scene_may_have_transparent_surface(*_scene) ||
+             bidir::bidir_scene_may_have_ray_portal(*_scene))
+                ? std::min(dispatch.parameters.transparent_max_bounces, 256u) + 16u
+                : 0u;
         // Phase 1: Base path wavefront
         _clear_counts(stream, b.counters, 5u);
         stream << (*_base_init_k)(b.base_walks, b.base_recs, b.rc_recs, b.transparency,
@@ -180,7 +183,7 @@ private:
                                   num_base, stride_d)
                       .dispatch(num_base);
 
-        traversal.walk(0u, stride_d, num_base, [&](std::uint32_t d, auto step) {
+        traversal.walk(0u, stride_d + extra_steps, num_base, [&](std::uint32_t d, auto step) {
           auto [in_idx, out_idx, in_cnt_off, out_cnt_off] = step;
           _clear_counts(stream, b.counters.view(2u, 2u), 2u);
           stream << (*_base_bounce_k)(b.base_walks, b.base_recs, b.rc_recs,
@@ -203,7 +206,7 @@ private:
                                       b.primal, b.base_nee_replay_rgb,
                                       b.base_sss_nee_rgb,
                                       b.base_rc_nee_vis, b.rc_L_deeper, b.rc_base_C_deeper,
-                                      stride_d)
+                                      dispatch.parameters, stride_d, b.rc_recs)
                         .dispatch(base_shadow_cap);
         });
 
@@ -215,7 +218,7 @@ private:
                                    num_base, num_shift)
                       .dispatch(num_shift);
 
-        traversal.walk(0u, stride_d, num_shift, [&](std::uint32_t d, auto step) {
+        traversal.walk(0u, stride_d + extra_steps, num_shift, [&](std::uint32_t d, auto step) {
           auto [in_idx, out_idx, in_cnt_off, out_cnt_off] = step;
           _clear_counts(stream, b.counters.view(2u, 3u), 3u);
           stream << (*_shift_bounce_k)(b.shift_walks, b.base_recs, b.base_nee_replay_rgb,
@@ -239,7 +242,7 @@ private:
                           .dispatch(alloc_shift);
           }
           stream << (*_grad_shadow_k)(b.grad_shadows, b.counters, 2u, grad_shadow_cap,
-                                      b.gx, b.gy)
+                                      b.gx, b.gy, dispatch.parameters)
                         .dispatch(grad_shadow_cap);
           _clear_counts(stream, b.counters.view(2u, 1u), 1u);
           stream << (*_rc_vis_k)(b.rc_vis_items, b.counters, 3u, 2u, rc_vis_cap,
@@ -327,10 +330,13 @@ private:
           const UInt b = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
           auto ws = walks.read(b);
+          const UInt lane_depth = min(SurfaceHistory{ws.history}.bounce(), max_d);
+          const auto succ =
+              QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, b};
           step_base(scene, proj, light_meta, params, recs, rc_recs,
                     rc_L_deeper, rc_base_C_deeper, accum_primal, accum_transparency,
-                    ws, hit, b, depth, s_d, max_d, tau_r, d_min, has_sss,
-                    QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, b},
+                    ws, hit, b, lane_depth, s_d, max_d, tau_r, d_min, has_sss,
+                    succ, succ,
                     scheduler::TaskWriter{shadow_items, counters, 2u, shadow_cap},
                     scheduler::TaskWriter{sss_items, counters, 3u, sss_cap},
                     surf_opts);
@@ -353,15 +359,17 @@ private:
                        BufferUInt base_rc_nee_vis,
                        BufferFloat rc_L_deeper,
                        BufferFloat rc_base_C_deeper,
-                       UInt s_d) noexcept {
+                       Var<RenderKernelParameters> params,
+                       UInt s_d,
+                       BufferVar<GdptReconnectRecGpu> rc_recs) noexcept {
         set_block_size(block_sz);
         const UInt tid = dispatch_x();
         const UInt n = min(counters.read(count_off), max_cap);
         $if(tid < n) {
           const auto it = items.read(tid);
-          resolve_base_shadow(scene, it, accum_primal, base_nee_replay_rgb,
+          resolve_base_shadow(scene, params, it, accum_primal, base_nee_replay_rgb,
                               base_sss_nee_rgb, base_rc_nee_vis, rc_L_deeper,
-                              rc_base_C_deeper, s_d);
+                              rc_base_C_deeper, s_d, rc_recs);
         };
       };
       k.function()->set_name("gdpt_base_shadow");
@@ -370,7 +378,7 @@ private:
 
     // 3b. Base BSSRDF random-walk kernel (RT-only, no SVM)
     if (has_sss) {
-      _base_sss_k = gdpt_compile_base_sss_kernel(scene, proj, light_meta, block_sz, opt);
+      _base_sss_k = gdpt_compile_base_sss_kernel(scene, proj, light_meta, block_sz, opt, _surf_opts);
     }
 
     // 4. Shift init kernel (4 neighbor shifts per base lane)
@@ -439,11 +447,13 @@ private:
           const UInt s_lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
           const auto sw = walks.read(s_lane);
+          const UInt lane_depth = min(SurfaceHistory{sw.history}.bounce(), max_d);
+          const auto succ =
+              QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, s_lane};
           step_shift(scene, proj, light_meta, params, base_recs, base_nee_replay_rgb,
                      base_sss_nee_rgb, rc_recs, base_rc_nee_vis, rc_base_C_deeper,
-                     accum_gx, accum_gy, sw, hit, s_lane, depth, s_d, max_d, tau_r,
-                     d_min, has_sss,
-                     QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, s_lane},
+                     accum_gx, accum_gy, sw, hit, s_lane, lane_depth, s_d, max_d, tau_r,
+                     d_min, has_sss, succ, succ,
                      scheduler::TaskWriter{grad_shadows, counters, 2u, grad_shadow_cap},
                      scheduler::TaskWriter{shift_sss_items, counters, 4u, shift_sss_cap},
                      scheduler::TaskWriter{rc_vis_items, counters, 3u, rc_vis_cap},
@@ -456,7 +466,7 @@ private:
 
     // 5b. Shift BSSRDF random-walk kernel (RT-only, no SVM)
     if (has_sss) {
-      _shift_sss_k = gdpt_compile_shift_sss_kernel(scene, proj, light_meta, block_sz, opt);
+      _shift_sss_k = gdpt_compile_shift_sss_kernel(scene, proj, light_meta, block_sz, opt, _surf_opts);
     }
 
     // 6. Gradient shadow kernel (RT-only)
@@ -467,13 +477,14 @@ private:
                        UInt count_off,
                        UInt max_cap,
                        BufferFloat accum_gx,
-                       BufferFloat accum_gy) noexcept {
+                       BufferFloat accum_gy,
+                       Var<RenderKernelParameters> params) noexcept {
         set_block_size(block_sz);
         const UInt tid = dispatch_x();
         const UInt n = min(counters.read(count_off), max_cap);
         $if(tid < n) {
           const auto it = items.read(tid);
-          resolve_shift_shadow(scene, it, accum_gx, accum_gy);
+          resolve_shift_shadow(scene, params, it, accum_gx, accum_gy);
         };
       };
       k.function()->set_name("gdpt_grad_shadow");
@@ -578,7 +589,7 @@ private:
   std::optional<Shader1D<
       Buffer<GdptBaseShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
       Buffer<float>, Buffer<float>, Buffer<float>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
-      std::uint32_t>> _base_shadow_k;
+      RenderKernelParameters, std::uint32_t, Buffer<GdptReconnectRecGpu>>> _base_shadow_k;
 
   std::optional<Shader1D<
       Buffer<GdptSssWalkItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
@@ -614,7 +625,7 @@ private:
 
   std::optional<Shader1D<
       Buffer<GdptGradShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
-      Buffer<float>, Buffer<float>>> _grad_shadow_k;
+      Buffer<float>, Buffer<float>, RenderKernelParameters>> _grad_shadow_k;
 
   std::optional<Shader1D<
       Buffer<GdptRcVisItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t, std::uint32_t,

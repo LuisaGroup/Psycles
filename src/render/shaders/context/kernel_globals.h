@@ -136,8 +136,10 @@ class SceneKernelGlobals final
     const Float *_volume_range_endpoint{nullptr};
     std::shared_ptr<const shaders::AmbientOcclusionServices> _ambient_occlusion;
     const SpectrumInstance *_spectrum{nullptr};
-    Bool _caustics_reflective;
-    Bool _caustics_refractive;
+    mutable Bool _caustics_reflective;
+    mutable Bool _caustics_refractive;
+    mutable std::optional<Bool> _caustics_reflective_override{};
+    mutable std::optional<Bool> _caustics_refractive_override{};
     luisa::compute::Float4x4 _camera_to_world;
     luisa::compute::Float4x4 _world_to_camera;
     mutable Bool _is_primary_camera_ray{false};
@@ -151,6 +153,30 @@ class SceneKernelGlobals final
     }
     [[nodiscard]] Bool is_primary_camera_ray() const noexcept {
         return _is_primary_camera_ray;
+    }
+
+    void set_caustics_override(
+        std::optional<luisa::compute::Expr<bool>> reflective,
+        std::optional<luisa::compute::Expr<bool>> refractive) const noexcept {
+        if (reflective.has_value()) {
+            _caustics_reflective_override.emplace(*reflective);
+        } else {
+            _caustics_reflective_override.reset();
+        }
+        if (refractive.has_value()) {
+            _caustics_refractive_override.emplace(*refractive);
+        } else {
+            _caustics_refractive_override.reset();
+        }
+    }
+    [[nodiscard]] std::pair<std::optional<Bool>, std::optional<Bool>>
+    caustics_override() const noexcept {
+        return {_caustics_reflective_override, _caustics_refractive_override};
+    }
+    void restore_caustics_override(
+        const std::pair<std::optional<Bool>, std::optional<Bool>> &saved) const noexcept {
+        _caustics_reflective_override = saved.first;
+        _caustics_refractive_override = saved.second;
     }
 
     // Only the majorant bake supplies a bound. Camera and shadow paths

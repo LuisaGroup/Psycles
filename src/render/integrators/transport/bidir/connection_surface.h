@@ -8,13 +8,18 @@ namespace psycles::render::detail::bidir {
 
 struct ConnectionEvaluation {
   Float3 f_cos = make_float3(0.0f);
+  Float3 diffuse_f_cos = make_float3(0.0f);
+  Float3 glossy_f_cos = make_float3(0.0f);
   Float target_pdf = 0.0f;
   Float previous_pdf = 0.0f;
   Float camera_branch_prob = 1.0f;
+  Float fwd_pdf_w = 0.0f;
+  Float cam_pdf_w = 0.0f;
 };
 
 struct ReverseEvaluation {
   Float previous_pdf = 0.0f;
+  Float cam_pdf_w = 0.0f;
   Float camera_branch_prob = 1.0f;
 };
 
@@ -49,14 +54,18 @@ struct ConnectionSurface {
   [[nodiscard]] ReverseEvaluation evaluate_reverse(
       BsdfTransport transport, const Var<BidirVertexGpu> &from,
       const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
-      const Float3 &to_previous, const Float &distance) const noexcept;
+      const Float3 &to_previous, const Float &distance,
+      std::optional<Expr<bool>> rev_caustics_reflective = std::nullopt,
+      std::optional<Expr<bool>> rev_caustics_refractive = std::nullopt) const noexcept;
 
   // A camera splat obtains the sensor PDF from the camera model separately.
   [[nodiscard]] ConnectionEvaluation evaluate(
       BsdfTransport transport, const Var<BidirVertexGpu> &from,
       const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
       const Float3 &to_previous, const Float &distance,
-      const Var<BidirVertexGpu> *target = nullptr) const noexcept;
+      const Var<BidirVertexGpu> *target = nullptr,
+      std::optional<Expr<bool>> rev_caustics_reflective = std::nullopt,
+      std::optional<Expr<bool>> rev_caustics_refractive = std::nullopt) const noexcept;
 
   // Evaluate a camera-end connection at `from` (`t == 1`), validating camera-side
   // holdout / mask rules with `camera_history` while keeping light-path indirects intact.

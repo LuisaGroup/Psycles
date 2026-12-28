@@ -49,6 +49,16 @@ inline void veach_set_flag(Var<VeachVertexGpu> &v,
   v.diffusion_table = b.diffusion_table;
   v.sss_walk_dir = b.wo;
   v.sss_exit_ns = select(b.ns, b.emission, has_flag(b, kFlagSubsurfaceExit));
+  v.incident_history = b.incident_history;
+  v.portal_seg_beta = b.portal_seg_beta;
+  v.pre_portal_dir = b.pre_portal_dir;
+  return v;
+}
+
+[[nodiscard]] inline Var<VeachVertexGpu> veach_from_bidir_camera(
+    const Var<BidirVertexGpu> &b) noexcept {
+  auto v = veach_from_bidir(b);
+  veach_set_flag(v, kVeachFlagFromCamera, true);
   return v;
 }
 
@@ -101,6 +111,73 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   };
 }
 
+struct VeachLobeMask {
+  Bool diffuse_ok{true};
+  Bool glossy_ok{true};
+  Bool transmit_ok{true};
+};
+
+[[nodiscard]] inline VeachLobeMask veach_cam_lobe_mask(
+    const BidirSurfaceContext &surf_ctx,
+    const SurfaceHistory &cam_hist,
+    const integrators::transport::state::Limits &limits,
+    const Bool &is_interior) noexcept {
+  const Bool refl_ok =
+      (limits.surface_reflection_limit == 0u)
+          ? Bool{true}
+          : ((cam_hist.diffuse_bounce() + cam_hist.glossy_bounce() + 1u) <
+             limits.surface_reflection_limit);
+  const Bool prev_diff = cam_hist.diffuse_bounce() > 0u;
+  const Bool d_ok =
+      (cam_hist.diffuse_bounce() < limits.maximum_diffuse) &
+      (!is_interior |
+       (((cam_hist.diffuse_bounce() + 1u) < limits.maximum_diffuse) & refl_ok));
+  const Bool g_ok =
+      (cam_hist.glossy_bounce() < limits.maximum_glossy) &
+      (Bool{surf_ctx.options.reflective_caustics} | !prev_diff) &
+      (!is_interior |
+       (((cam_hist.glossy_bounce() + 1u) < limits.maximum_glossy) & refl_ok));
+  const Bool t_ok =
+      (cam_hist.transmission_bounce() < limits.maximum_transmission) &
+      (Bool{surf_ctx.options.refractive_caustics} | !prev_diff) &
+      (!is_interior |
+       ((cam_hist.transmission_bounce() + 1u) < limits.maximum_transmission));
+  return {d_ok, g_ok, t_ok};
+}
+
+[[nodiscard]] inline Bool veach_delta_lobe_allowed(
+    const UInt &label,
+    const VeachLobeMask &mask) noexcept {
+  const Bool is_diff = (label & shaders::closure::label_diffuse) != 0u;
+  const Bool is_glos = (label & shaders::closure::label_glossy) != 0u;
+  const Bool is_tran = (label & shaders::closure::label_transmit) != 0u;
+  return (!is_diff | mask.diffuse_ok) & (!is_glos | mask.glossy_ok) & (!is_tran | mask.transmit_ok);
+}
+
+inline void veach_filter_bsdf_lobes(
+    const Var<BidirBsdfEval> &ev,
+    const VeachLobeMask &mask,
+    Float3 &out_f,
+    UInt &out_lbl) noexcept {
+  const Float3 d_c = ev.diffuse_f_cos;
+  const Float3 g_c = ev.glossy_f_cos;
+  const Float3 t_c = max(ev.f_cos - d_c - g_c, make_float3(0.0f));
+  const Float3 d_use = select(make_float3(0.0f), d_c, mask.diffuse_ok);
+  const Float3 g_use = select(make_float3(0.0f), g_c, mask.glossy_ok);
+  const Float3 t_use = select(make_float3(0.0f), t_c, mask.transmit_ok);
+  out_f = select(d_use + g_use + t_use, ev.f_cos,
+                 mask.diffuse_ok & mask.glossy_ok & mask.transmit_ok);
+  const Float wd = luminance(abs(d_use));
+  const Float wg = luminance(abs(g_use));
+  const Float wt = luminance(abs(t_use));
+  out_lbl = select(
+      select(UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect},
+             UInt{shaders::closure::label_transmit},
+             (wt > 0.0f) & (wt > wd)),
+      UInt{shaders::closure::label_glossy | shaders::closure::label_reflect},
+      (wg > 0.0f) & (wg >= wd) & (wg >= wt));
+}
+
 // Convert a BidirVertexGpu hit into a VeachVertexGpu by computing its SVM diff geom.
 [[nodiscard]] inline Var<VeachVertexGpu> veach_vertex_from_hit(
     const std::shared_ptr<SceneData> &scene,
@@ -114,7 +191,8 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     const SurfaceHistory &history,
     Bool &out_is_delta,
     Float &out_eta,
-    Bool &out_holdout_terminated) noexcept {
+    Bool &out_holdout_terminated,
+    const BidirSurfaceEvalInput &eval_in = {}) noexcept {
   Var<VeachVertexGpu> v{};
   v.p = ray->origin() + ray->direction() * hit_t;
   v.inst_id = inst_id;
@@ -122,6 +200,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   v.bary = bary;
   v.light_dist_idx = kInvalidId;
   v.spec_eta = 1.0f;
+  v.portal_seg_beta = make_float3(1.0f);
   out_is_delta = false;
   out_eta = 1.0f;
   out_holdout_terminated = false;
@@ -146,6 +225,15 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
         $if(backfacing) { flags |= kFlagBackfacing; };
         $if(dg.smooth) { flags |= kFlagSmooth; };
         $if(bidir_pool_has_transmission(pool)) { flags |= kFlagHasTransmission; };
+        if (surf_ctx.options.has_filter_glossy) {
+          const Bool has_gt = bidir_pool_has_glossy_or_transmission(pool);
+          $if(has_gt) { flags |= kFlagHasGlossyOrTransmission; };
+          const Float blur_pdf = params.filter_glossy * eval_in.minimum_bsdf_pdf;
+          $if((params.filter_glossy < std::numeric_limits<float>::max()) &
+              (eval_in.minimum_bsdf_pdf < 1.0e30f) & (blur_pdf < 1.0f) & has_gt) {
+            flags |= kFlagFilterGlossyBlurred;
+          };
+        }
         const UInt hit_obj = bidir_instance_source_object(scene, inst_id);
         const auto hs = history.shader_state();
         const Bool em_vis = bidir_forward_emission_visible(
@@ -181,7 +269,8 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
         out_eta = eta;
         v.spec_eta = eta;
         v.packed_type_flags = pack_type_flags(kVertSurface, flags);
-      });
+      },
+      eval_in);
   return v;
 }
 
@@ -199,7 +288,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   Bool dummy_holdout = false;
   return veach_vertex_from_hit(
       scene, surf_ctx, params, ray, inst_id, prim_id, bary, hit_t,
-      SurfaceHistory{UInt{0x100fu}}, out_is_delta, out_eta, dummy_holdout);
+      SurfaceHistory{make_uint2(0x100fu, 0u)}, out_is_delta, out_eta, dummy_holdout);
 }
 
 // Re-analyze path vertices for applicable Veach perturbations (matching rrender/veach_mlt_core.hpp:331-454).
@@ -215,10 +304,15 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   out.mf_b = -1;
 
   Bool has_sss = false;
-  UInt sss_chk = 1u;
+  Bool any_interior_gt = false;
+  UInt sss_chk = 0u;
   $while(sss_chk + 1u < len) {
+    const auto v_chk = verts.read(base + sss_chk);
     has_sss |= veach_has_flag(
-        verts.read(base + sss_chk), kFlagSubsurfaceExit | kFlagBssrdfEntryBsdfBranch);
+        v_chk, kFlagSubsurfaceExit | kFlagBssrdfEntryBsdfBranch | kFlagPortalExit);
+    $if((sss_chk >= 1u) & (sss_chk + 2u < len)) {
+      any_interior_gt |= veach_has_flag(v_chk, kFlagHasGlossyOrTransmission);
+    };
     sss_chk += 1u;
   };
 
@@ -231,21 +325,30 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     const auto va = verts.read(base + cast<luisa::uint>(a));
 
     // 1. Lens perturbation: E S* (L_non_delta | D (non-delta))
-    $if(a == 0) {
-      $if(!veach_is_delta(va)) { out.lens_a = 0; };
-    }
-    $else {
-      Bool prev_ok = (a == 1);
-      $if(!prev_ok) {
-        prev_ok = !veach_is_delta(verts.read(base + cast<luisa::uint>(a - 1)));
-      };
-      $if((unpack_type(va.packed_type_flags) == kVertSurface) & prev_ok) {
-        out.lens_a = a;
+    Bool lens_prefix_gt = false;
+    Int u_gt = 1;
+    $while(u_gt <= a - 2) {
+      lens_prefix_gt |= veach_has_flag(
+          verts.read(base + cast<luisa::uint>(u_gt)), kFlagHasGlossyOrTransmission);
+      u_gt += 1;
+    };
+    $if(!lens_prefix_gt) {
+      $if(a == 0) {
+        $if(!veach_is_delta(va)) { out.lens_a = 0; };
+      }
+      $else {
+        Bool prev_ok = (a == 1);
+        $if(!prev_ok) {
+          prev_ok = !veach_is_delta(verts.read(base + cast<luisa::uint>(a - 1)));
+        };
+        $if((unpack_type(va.packed_type_flags) == kVertSurface) & prev_ok) {
+          out.lens_a = a;
+        };
       };
     };
 
     // 2. Caustic perturbation: len >= 4, v[k-1] non-delta surface, v[k-2] delta
-    $if(len >= 4u) {
+    $if((len >= 4u) & !any_interior_gt) {
       const auto vk1 = verts.read(base + cast<luisa::uint>(k - 1));
       const auto vk2 = verts.read(base + cast<luisa::uint>(k - 2));
       $if((unpack_type(vk1.packed_type_flags) == kVertSurface) & !veach_is_delta(vk1) & veach_is_delta(vk2)) {
@@ -264,7 +367,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     };
 
     // 3. Multi-chain perturbation
-    $if((a >= 2) & (unpack_type(va.packed_type_flags) == kVertSurface)) {
+    $if(!any_interior_gt & (a >= 2) & (unpack_type(va.packed_type_flags) == kVertSurface)) {
       $if(veach_is_delta(verts.read(base + cast<luisa::uint>(k - 1))) &
           veach_is_delta(verts.read(base + cast<luisa::uint>(a - 1)))) {
         Int cur = a;
@@ -307,7 +410,8 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     };
 
     // 4. Manifold Exploration: E S* v[b] S^{1..kMaxManifoldChain} v[c]
-    $if((a >= 2) & (unpack_type(va.packed_type_flags) == kVertSurface) & !veach_is_delta(va)) {
+    $if(!any_interior_gt & (a >= 2) & (unpack_type(va.packed_type_flags) == kVertSurface) &
+        !veach_is_delta(va)) {
       $if(veach_is_delta(verts.read(base + cast<luisa::uint>(a - 1)))) {
         Int c = a - 1;
         $while((c > 0) & veach_is_delta(verts.read(base + cast<luisa::uint>(c)))) {
@@ -376,6 +480,98 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   return veach_mutation_probs(veach_analyze_path(verts, base, len), cfg);
 }
 
+inline void veach_clear_from_camera_prefix(
+    const BufferVar<VeachVertexGpu> &verts,
+    UInt base,
+    UInt count) noexcept {
+  UInt ci = 0u;
+  $while(ci < count) {
+    auto v = verts.read(base + ci);
+    veach_set_flag(v, kVeachFlagFromCamera, false);
+    verts.write(base + ci, v);
+    ci += 1u;
+  };
+}
+
+inline void veach_validate_prefix_limits(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &surf_ctx,
+    const Var<RenderKernelParameters> &params,
+    const BufferVar<VeachVertexGpu> &verts,
+    UInt base,
+    const BidirLightVertexMeta &v0_meta,
+    const integrators::transport::state::Limits &limits,
+    Int top_idx,
+    SurfaceHistory &cam_hist,
+    Float &cam_min_pdf,
+    Bool &ok,
+    PathCoroutineCutPolicy cuts) noexcept {
+  Int k = top_idx;
+  $while((k >= 1) & ok) {
+    maybe_suspend(cuts, "veach_q_prefix_limits");
+    $if(cam_hist.terminate_on_next_surface() | cam_hist.terminate_after_transparent()) {
+      ok = false;
+    }
+    $else {
+      const auto vk = verts.read(base + cast<luisa::uint>(k));
+      const Float3 w_prev = veach_dir_between(vk, verts.read(base + cast<luisa::uint>(k - 1)));
+      const Float3 w_next = veach_dir_between(vk, verts.read(base + cast<luisa::uint>(k + 1)));
+      const auto mask_k = veach_cam_lobe_mask(surf_ctx, cam_hist, limits, Bool{k > 1});
+      UInt step_lbl = UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect};
+      UInt step_flag = 0u;
+      Float step_pdf = 0.0f;
+      BidirSurfaceEvalInput eval_k{};
+      eval_k.minimum_bsdf_pdf = cam_min_pdf;
+      bidir_with_surface_svm_at(
+          scene, surf_ctx, params, vk.p, vk.inst_id, vk.prim_id, vk.bary, w_next,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &,
+              const shaders::TriangleVertices &,
+              const shaders::TriangleNormals &,
+              Bool) noexcept {
+            step_flag = sd.flag;
+            $if(veach_is_delta(vk)) {
+              const auto sp = bidir_bsdf_eval_specular_existing(
+                  surf_ctx, sd, pool, w_prev, physical_radiance);
+              step_lbl = sp.label;
+              $if(!sp.valid | !veach_delta_lobe_allowed(sp.label, mask_k)) { ok = false; }
+              $else {
+                $if(k == 1) {
+                  const auto sh = cam_hist.scatter(sp.label, sd.flag, limits).shader_state();
+                  $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
+                    ok = false;
+                  };
+                };
+              };
+            }
+            $else {
+              const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, k == 1);
+              const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, k == 1);
+              const auto ev = bidir_bsdf_eval(
+                  surf_ctx, sd, pool, w_prev, physical_radiance, l_flags, l_obj);
+              Float3 eff_f = make_float3(0.0f);
+              veach_filter_bsdf_lobes(ev, mask_k, eff_f, step_lbl);
+              step_pdf = ev.pdf_w;
+              $if(is_black(eff_f) | (ev.pdf_w <= 1.0e-12f)) { ok = false; };
+            };
+          },
+          eval_k);
+      cam_hist = cam_hist.scatter(step_lbl, step_flag, limits);
+      cam_min_pdf = select(
+          cam_min_pdf, min(cam_min_pdf, step_pdf),
+          !veach_is_delta(vk) & (step_pdf > 0.0f));
+      $if((cam_hist.bounce() > limits.maximum) |
+          (cam_hist.diffuse_bounce() > limits.maximum_diffuse) |
+          (cam_hist.glossy_bounce() > limits.maximum_glossy) |
+          (cam_hist.transmission_bounce() > limits.maximum_transmission)) {
+        ok = false;
+      };
+      k -= 1;
+    };
+  };
+}
+
 // Compute path-space measurement contribution factor for unchanged prefix/suffix, normalized by max_component.
 [[nodiscard]] inline Float3 veach_eval_unchanged_spectrum(
     const std::shared_ptr<SceneData> &scene,
@@ -391,14 +587,16 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float3 S = make_float3(1.0f);
   Bool ok = true;
+  const auto limits = bidir_state_limits(params, surf_ctx.options.surface_reflection_limit);
 
   // Prefix 0 .. l-1 (up to incoming edge into v[l])
   bidir::BidirLightVertexMeta v0_meta{};
   Bool has_sss = false;
-  UInt sss_chk = 1u;
+  UInt sss_chk = 0u;
   $while(sss_chk + 1u < len) {
     has_sss |= veach_has_flag(
-        verts.read(base + sss_chk), kFlagSubsurfaceExit | kFlagBssrdfEntryBsdfBranch);
+        verts.read(base + sss_chk),
+        kFlagSubsurfaceExit | kFlagBssrdfEntryBsdfBranch | kFlagPortalExit);
     sss_chk += 1u;
   };
 
@@ -408,6 +606,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
         scene, v0_all.packed_type_flags, v0_all.inst_id, v0_all.prim_id, v0_all.light_dist_idx);
   };
   $if(l >= 1) {
+    maybe_suspend(cuts, "veach_unchanged_v0");
     const auto v0 = verts.read(base + 0u);
     const auto v1 = verts.read(base + 1u);
     if (scene->has_receiver_links) {
@@ -419,7 +618,8 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     const Float3 w0 = veach_dir_between(v0, v1);
     const Float3 Le = bidir_eval_vertex_emission(
         scene, light_meta, params, v0.prim_id, v0.light_dist_idx, v1.p,
-        v0.ng, w0, veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
+        v0.ng, w0, veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight),
+        nullptr, v0.inst_id);
     $if(!ok) {
     }
     $elif(veach_is_infinite(v0)) {
@@ -438,8 +638,9 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
       $else { S *= Le * (cos0 / d2); };
     };
 
-    Int i = 1;
-    $while((i < l) & ok) {
+    // Prefix 1 .. l-1 (ordered light-to-cam in array, evaluate limits/caustics camera-to-light l-1 .. 1)
+    Int i = l - 1;
+    $while((i >= 1) & ok) {
       maybe_suspend(cuts, "veach_unchanged_prefix");
       const auto vi = verts.read(base + cast<luisa::uint>(i));
       const auto vp = verts.read(base + cast<luisa::uint>(i - 1));
@@ -451,6 +652,11 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
         ok = false;
       }
       $else {
+        const auto mask = veach_cam_lobe_mask(
+            surf_ctx, SurfaceHistory::camera(params.max_bounces), limits, Bool{i > 1});
+        BidirCausticsScope prefix_caustics{
+            surf_ctx.kg, Bool{surf_ctx.options.reflective_caustics} | Bool{i == 1},
+            Bool{surf_ctx.options.refractive_caustics} | Bool{i == 1}};
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
             [&](shaders::ShaderData &sd,
@@ -462,11 +668,13 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
               $if(veach_is_delta(vi)) {
                 const auto sp = bidir_bsdf_eval_specular_existing(
                     surf_ctx, sd, pool, w_prev, physical_radiance);
-                $if(!sp.valid) { ok = false; }
+                $if(!sp.valid | !veach_delta_lobe_allowed(sp.label, mask)) { ok = false; }
                 $else {
                   Float lc = 1.0f;
                   $if(i == 1) {
-                    const auto sh = SurfaceHistory::camera().scatter(sp.label, sd.flag).shader_state();
+                    const auto sh = SurfaceHistory::camera(params.max_bounces)
+                                        .scatter(sp.label, sd.flag, limits)
+                                        .shader_state();
                     $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
                       ok = false;
                     };
@@ -482,8 +690,11 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
                 const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, i == 1);
                 const auto ev = bidir_bsdf_eval(
                     surf_ctx, sd, pool, w_prev, physical_radiance, l_flags, l_obj);
+                Float3 eff_f = make_float3(0.0f);
+                UInt unused_lbl = 0u;
+                veach_filter_bsdf_lobes(ev, mask, eff_f, unused_lbl);
                 const Float cos_out = abs(dot(w_next, vi.ng));
-                S *= ev.f_cos * (cos_out / d2);
+                S *= eff_f * (cos_out / d2);
               };
             });
         const Float mc = max_component(S);
@@ -492,7 +703,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
         }
         $else {
           S /= mc;
-          i += 1;
+          i -= 1;
         };
       };
     };
@@ -505,7 +716,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     };
   };
 
-  // Suffix m+1 .. len-1
+  // Suffix len-2 .. m+1 (camera-to-light so cam_hist and min_pdf track exactly)
   $if(ok & (m >= 0) & (m < cast<int>(len) - 1)) {
     const auto vm = verts.read(base + cast<luisa::uint>(m));
     const auto vmp = verts.read(base + cast<luisa::uint>(m + 1));
@@ -513,61 +724,84 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
       S *= abs(dot(veach_dir_between(vm, vmp), vm.ng));
     };
 
-    Int i = m + 1;
-    $while((i < cast<int>(len) - 1) & ok) {
+    SurfaceHistory cam_hist = SurfaceHistory::camera(params.max_bounces);
+    Float cam_min_pdf = std::numeric_limits<float>::max();
+    Int i = cast<int>(len) - 2;
+    $while((i >= m + 1) & ok) {
       maybe_suspend(cuts, "veach_unchanged_suffix");
-      const auto vi = verts.read(base + cast<luisa::uint>(i));
-      const auto vp = verts.read(base + cast<luisa::uint>(i - 1));
-      const auto vn = verts.read(base + cast<luisa::uint>(i + 1));
-      const Float3 w_prev = veach_dir_between(vi, vp);
-      const Float3 w_next = veach_dir_between(vi, vn);
-      const Float d2 = veach_dist2_between(vi, vp);
-      $if(d2 <= 1.0e-12f) {
+      $if(cam_hist.terminate_on_next_surface() | cam_hist.terminate_after_transparent()) {
         ok = false;
       }
       $else {
-        bidir_with_surface_svm_at(
-            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
-            [&](shaders::ShaderData &sd,
-                const shaders::ClosurePool &pool,
-                const shaders::TransformState &,
-                const shaders::TriangleVertices &,
-                const shaders::TriangleNormals &,
-                Bool) noexcept {
-              $if(veach_is_delta(vi)) {
-                const auto sp = bidir_bsdf_eval_specular_existing(
-                    surf_ctx, sd, pool, w_prev, physical_radiance);
-                $if(!sp.valid) { ok = false; }
-                $else {
-                  Float lc = 1.0f;
-                  $if(i == 1) {
-                    const auto sh = SurfaceHistory::camera().scatter(sp.label, sd.flag).shader_state();
-                    $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
-                      ok = false;
-                    };
-                    lc = bidir_apply_forward_light_contribution(
-                        *scene, v0_meta.light_obj, sh.visibility, sh.flag);
-                  };
-                  const Float cos_out = abs(dot(w_next, vi.ng));
-                  S *= (sp.weight * sp.pdf_w * lc) * (cos_out / d2);
-                };
-              }
-              $else {
-                const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, i == 1);
-                const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, i == 1);
-                const auto ev = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, w_prev, physical_radiance, l_flags, l_obj);
-                const Float cos_out = abs(dot(w_next, vi.ng));
-                S *= ev.f_cos * (cos_out / d2);
-              };
-            });
-        const Float mc = max_component(S);
-        $if((mc <= 0.0f) | isnan(mc) | isinf(mc)) {
+        const auto vi = verts.read(base + cast<luisa::uint>(i));
+        const auto vp = verts.read(base + cast<luisa::uint>(i - 1));
+        const auto vn = verts.read(base + cast<luisa::uint>(i + 1));
+        const Float3 w_prev = veach_dir_between(vi, vp);
+        const Float3 w_next = veach_dir_between(vi, vn);
+        const Float d2 = veach_dist2_between(vi, vp);
+        $if(d2 <= 1.0e-12f) {
           ok = false;
         }
         $else {
-          S /= mc;
-          i += 1;
+          const auto mask = veach_cam_lobe_mask(surf_ctx, cam_hist, limits, Bool{i > 1});
+          BidirSurfaceEvalInput eval_i{};
+          eval_i.minimum_bsdf_pdf = cam_min_pdf;
+          UInt step_lbl = UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect};
+          UInt step_flag = 0u;
+          Float step_pdf = 0.0f;
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
+                  Bool) noexcept {
+                step_flag = sd.flag;
+                $if(veach_is_delta(vi)) {
+                  const auto sp = bidir_bsdf_eval_specular_existing(
+                      surf_ctx, sd, pool, w_prev, physical_radiance);
+                  step_lbl = sp.label;
+                  $if(!sp.valid | !veach_delta_lobe_allowed(sp.label, mask)) { ok = false; }
+                  $else {
+                    Float lc = 1.0f;
+                    $if(i == 1) {
+                      const auto sh = cam_hist.scatter(sp.label, sd.flag, limits).shader_state();
+                      $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
+                        ok = false;
+                      };
+                      lc = bidir_apply_forward_light_contribution(
+                          *scene, v0_meta.light_obj, sh.visibility, sh.flag);
+                    };
+                    const Float cos_out = abs(dot(w_next, vi.ng));
+                    S *= (sp.weight * sp.pdf_w * lc) * (cos_out / d2);
+                  };
+                }
+                $else {
+                  const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, i == 1);
+                  const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, i == 1);
+                  const auto ev = bidir_bsdf_eval(
+                      surf_ctx, sd, pool, w_prev, physical_radiance, l_flags, l_obj);
+                  Float3 eff_f = make_float3(0.0f);
+                  veach_filter_bsdf_lobes(ev, mask, eff_f, step_lbl);
+                  step_pdf = ev.pdf_w;
+                  const Float cos_out = abs(dot(w_next, vi.ng));
+                  S *= eff_f * (cos_out / d2);
+                };
+              },
+              eval_i);
+          cam_hist = cam_hist.scatter(step_lbl, step_flag, limits);
+          cam_min_pdf = select(
+              cam_min_pdf, min(cam_min_pdf, step_pdf),
+              !veach_is_delta(vi) & (step_pdf > 0.0f));
+          const Float mc = max_component(S);
+          $if((mc <= 0.0f) | isnan(mc) | isinf(mc)) {
+            ok = false;
+          }
+          $else {
+            S /= mc;
+            i -= 1;
+          };
         };
       };
     };

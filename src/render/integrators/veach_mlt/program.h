@@ -7,6 +7,7 @@
 #include "../../schedule/coro/coro_transitions.h"
 #include "../../schedule/coro/subpath_mode.h"
 #include "../../schedule/coro/subpath_program.h"
+#include "../../schedule/sample_waves.h"
 
 #include <array>
 #include <optional>
@@ -20,8 +21,8 @@ using namespace bidir;
 // All launches drain on the same stream before their outputs are consumed.
 class Traversal {
   using Direct = scheduler::SubpathProgram<
-      Buffer<luisa::float4>, RenderKernelParameters, BidirCameraParams,
-      luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
+      Buffer<float>, RenderKernelParameters, BidirCameraParams,
+      luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
   using Bootstrap = scheduler::SubpathProgram<
       Buffer<float>, Buffer<VeachPathHeaderGpu>, Buffer<VeachVertexGpu>,
       Buffer<BidirVertexGpu>, Buffer<BidirVertexGpu>,
@@ -65,13 +66,12 @@ class Traversal {
         [this](PathCoroutineCutPolicy cuts) {
           return [scene = _scene, proj = _projection, lights = _lights,
                   surf_opts = _surf_opts, cuts](
-                     BufferFloat4 combined, Var<RenderKernelParameters> params,
-                     Var<BidirCameraParams> cam, UInt count, UInt first, UInt samples, UInt depth) noexcept {
-            const UInt pixel = dispatch_x();
-            $if(pixel < count) {
-              veach_direct_pixel(scene, proj, lights, params, cam, combined, pixel,
-                                 first, samples, depth, cuts, surf_opts);
-            };
+                     BufferVar<float> splat_rgb, Var<RenderKernelParameters> params,
+                     Var<BidirCameraParams> cam, UInt first_pixel, UInt pixel_count,
+                     UInt first_sample, UInt num_lanes, UInt depth) noexcept {
+            veach_direct_wave_lane(scene, proj, lights, params, cam, splat_rgb,
+                                   first_pixel, pixel_count, first_sample, num_lanes,
+                                   depth, cuts, surf_opts);
           };
         });
   }
@@ -310,11 +310,18 @@ public:
   }
 
   void direct(Stream &stream, const PathKernelDispatch &dispatch, const BidirCameraParams &cam,
-              Shape shape, Buffers &) {
+              Shape shape, Buffers &storage) {
     const auto pixels = shape.batch.pixels;
-    _direct->dispatch(
-        stream, pixels, dispatch.combined, dispatch.parameters, cam, pixels,
-        dispatch.sample_first, std::max(dispatch.samples, 1u), shape.batch.depth);
+    const auto samples = std::max(dispatch.samples, 1u);
+    const auto limit = _direct->capacity() ? _direct->capacity()
+                                           : std::max(1u, _execution.wavefront_frame_capacity);
+    const scheduler::SampleWaves waves{pixels, samples, limit};
+    waves.record(dispatch.sample_first, [&](const scheduler::SampleWaves::Wave &wave) {
+      _direct->dispatch(
+          stream, wave.lanes, storage.splat.buffer(), dispatch.parameters, cam,
+          wave.first_pixel, wave.pixel_count, wave.first_sample, wave.lanes,
+          shape.batch.depth);
+    });
   }
 
   void bootstrap(Stream &stream, const PathKernelDispatch &dispatch, const BidirCameraParams &cam,

@@ -118,7 +118,12 @@ public:
 };
 
 template<typename Preview>
-using DebugPreviewIntegratorPlugin = BuiltinPlugin<DebugPreviewIntegratorInstance<Preview>>;
+class DebugPreviewIntegratorPlugin final : public BuiltinPlugin<DebugPreviewIntegratorInstance<Preview>> {
+public:
+  [[nodiscard]] IntegratorSupport support() const noexcept override {
+    return {.spectral = true};
+  }
+};
 
 } // namespace
 

@@ -3,6 +3,7 @@
 
 #include "../subsurface/intersection.h"
 #include "../subsurface/random_walk.h"
+#include "../surface/ray_portal.h"
 #include "../surface/geometry/binding.h"
 #include "../surface/lobes/scattering.h"
 #include "../surface/lobes/scattering_ops.h"
@@ -979,7 +980,7 @@ BidirSubsurfaceRequest bidir_extract_picked_subsurface(
     const UInt &entry_inst,
     const UInt &entry_prim,
     const Bool &backfacing,
-    const UInt &history_bits,
+    const UInt2 &history_bits,
     const UInt &rng_hash,
     const UInt &sample_index) noexcept {
   BidirSubsurfaceRequest req{};
@@ -1072,35 +1073,114 @@ Var<BidirBsdfSample> bidir_bsdf_sample_picked(
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     const bsdf::ClosurePick &pick,
-    BsdfTransport transport) noexcept {
+    BsdfTransport transport,
+    const shaders::TransformState *transforms) noexcept {
   Var<BidirBsdfSample> out{};
   out.valid = false;
   out.eta = 1.0f;
   $if(pick.index < pool.count()) {
     const auto type = pool.closure_type(pick.index);
     $if(cc::is_bsdf(type) & (pool.closure_sample_weight(pick.index) > 0.0f)) {
-      const auto s = bsdf::sample_selected_closure(
-          ctx.kg, sd, pick,
-          ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
-          transport);
-      const auto &ev = s.evaluation;
-      const Bool beam_enter =
-          (type == cc::type_scattering_subsurface) &
-          ((s.label & cc::label_transmit) != 0u);
-      $if((ev.pdf > 0.0f) & !beam_enter) {
-        const Float3 w = ev.sum / ev.pdf;
-        $if(is_finite3(w) & !is_black(w)) {
-          out.wo = safe_normalize(s.wo);
-          out.weight = max(w, make_float3(0.0f));
-          out.pdf_w = ev.pdf;
-          out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
-          out.roughness_sq = max(ev.average_roughness_squared, 0.0f);
-          out.label = s.label;
-          out.is_delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
-          out.is_transmit = (s.label & cc::label_transmit) != 0u;
-          out.valid = true;
+      if (ctx.scene && bidir_scene_may_have_ray_portal(*ctx.scene)) {
+        $if(type == cc::type_ray_portal) {
+          integrators::transport::surface::RayPortalState portal{};
+          portal.P = sd.P;
+          portal.D = -sd.wi;
+          portal.tmin = 0.0f;
+          portal.tmax = kInfDist;
+          portal.dP = sd.dP;
+          portal.throughput = make_float3(1.0f);
+          portal.isect_object = sd.object;
+          portal.path = integrators::transport::state::initial_state();
+          const Float4x4 w2o =
+              transforms != nullptr ? transforms->fetch_world_to_object() : make_float4x4(1.0f);
+          const integrators::transport::state::Limits unbounded{
+              .maximum = 0xffu, .maximum_diffuse = 0xffu, .maximum_glossy = 0xffu,
+              .maximum_transmission = 0xffu, .maximum_transparent = 0xffffu,
+              .surface_reflection_limit = 0u};
+          const UInt label = integrators::transport::surface::continue_ray_portal(
+              ctx.kg, sd, pick.index, w2o, portal, unbounded);
+          $if(((label & cc::label_ray_portal) != 0u) &
+              is_finite3(portal.throughput) & !is_zero_radiance(portal.throughput, true)) {
+            Float sum_sw = 0.0f;
+            UInt si = 0u;
+            $while(si < pool.count()) {
+              const auto sj = pool.common(si);
+              $if(cc::is_bsdf_or_bssrdf(sj.type)) { sum_sw += sj.sample_weight; };
+              si += 1u;
+            };
+            out.wo = safe_normalize(portal.D);
+            out.portal_p = portal.P;
+            out.weight = portal.throughput;
+            out.pdf_w = select(
+                1.0f, pool.closure_sample_weight(pick.index) / max(sum_sw, 1.0e-30f),
+                sum_sw > 0.0f);
+            out.eta = 1.0f;
+            out.roughness_sq = 0.0f;
+            out.label = label;
+            out.is_delta = true;
+            out.is_transmit = true;
+            out.is_portal = true;
+            out.portal_teleported = (portal.isect_object == ~0u);
+            out.valid = true;
+          };
+        }
+        $else {
+          const auto s = bsdf::sample_selected_closure(
+              ctx.kg, sd, pick,
+              ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
+              transport);
+          const auto &ev = s.evaluation;
+          const Bool beam_enter =
+              (type == cc::type_scattering_subsurface) &
+              ((s.label & cc::label_transmit) != 0u);
+          $if((ev.pdf > 0.0f) & !beam_enter) {
+            const Float3 w = ev.sum / ev.pdf;
+            $if(is_finite3(w) & !is_zero_radiance(w, true)) {
+              const Bool is_delta =
+                  (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
+              out.wo = safe_normalize(s.wo);
+              out.weight = w;
+              out.pdf_w = transport.uses_reduced_radiance()
+                              ? select(ev.pdf, ev.pdf * 1.0e-6f, is_delta)
+                              : ev.pdf;
+              out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+              out.roughness_sq = max(ev.average_roughness_squared, 0.0f);
+              out.label = s.label;
+              out.is_delta = is_delta;
+              out.is_transmit = (s.label & cc::label_transmit) != 0u;
+              out.valid = true;
+            };
+          };
         };
-      };
+      } else {
+        const auto s = bsdf::sample_selected_closure(
+            ctx.kg, sd, pick,
+            ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
+            transport);
+        const auto &ev = s.evaluation;
+        const Bool beam_enter =
+            (type == cc::type_scattering_subsurface) &
+            ((s.label & cc::label_transmit) != 0u);
+        $if((ev.pdf > 0.0f) & !beam_enter) {
+          const Float3 w = ev.sum / ev.pdf;
+          $if(is_finite3(w) & !is_black(w)) {
+            const Bool is_delta =
+                (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
+            out.wo = safe_normalize(s.wo);
+            out.weight = max(w, make_float3(0.0f));
+            out.pdf_w = transport.uses_reduced_radiance()
+                            ? select(ev.pdf, ev.pdf * 1.0e-6f, is_delta)
+                            : ev.pdf;
+            out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+            out.roughness_sq = max(ev.average_roughness_squared, 0.0f);
+            out.label = s.label;
+            out.is_delta = is_delta;
+            out.is_transmit = (s.label & cc::label_transmit) != 0u;
+            out.valid = true;
+          };
+        };
+      }
     };
   };
   return out;
@@ -1171,7 +1251,7 @@ BidirSubsurfaceExit bidir_finalize_subsurface_exit(
     const BidirSurfaceContext &surf_ctx,
     const Var<RenderKernelParameters> &params,
     const BidirSubsurfaceRawExit &raw,
-    const UInt &history_bits,
+    const UInt2 &history_bits,
     const UInt &rng_hash,
     const UInt &sample_index,
     const UInt &diffusion_table) noexcept {
@@ -1355,6 +1435,8 @@ Var<BidirBsdfEval> bidir_eval_subsurface_exit(
     UInt light_object) noexcept {
   Var<BidirBsdfEval> out{};
   out.f_cos = make_float3(0.0f);
+  out.diffuse_f_cos = make_float3(0.0f);
+  out.glossy_f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
   shaders::ClosurePool exit_pool{2u, ctx.pool_opts};
   shaders::ShaderData sd = make_exit_shader_data(
@@ -1365,14 +1447,20 @@ Var<BidirBsdfEval> bidir_eval_subsurface_exit(
       light_shader_flags | UInt{shaders::shader_use_mis},
       exit_closure_mask(ctx.scene.get()), transport);
   Float3 sum = ev.sum;
+  Float3 diff = ev.diffuse;
+  Float3 glos = ev.glossy;
   if (ctx.scene && ctx.scene->light_contributions) {
     $if(light_object != kInvalidId) {
       const Float2 w = light_contribution_weights(*ctx.scene, light_object);
+      diff = ev.diffuse * w.x;
+      glos = ev.glossy * w.y;
       sum += ev.diffuse * (w.x - 1.0f);
     };
   }
   $if(is_finite3(sum) & !isnan(ev.pdf) & !isinf(ev.pdf)) {
     out.f_cos = max(sum, make_float3(0.0f));
+    out.diffuse_f_cos = max(diff, make_float3(0.0f));
+    out.glossy_f_cos = max(glos, make_float3(0.0f));
     out.pdf_w = max(ev.pdf, 0.0f);
   };
   return out;

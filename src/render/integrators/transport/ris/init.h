@@ -32,7 +32,7 @@ struct RestirInitAuxKernels {
       Buffer<RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
       Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
       Buffer<float>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
-      std::uint32_t>> init_di_vis_k;
+      RenderKernelParameters, std::uint32_t>> init_di_vis_k;
 
   std::optional<bidir::ResidencyProgram1D<
       Buffer<RestirShadowRayGpu>, Buffer<RestirDeepNeePayloadGpu>,
@@ -40,7 +40,7 @@ struct RestirInitAuxKernels {
       Buffer<float>, Buffer<luisa::float4>, Buffer<RestirGiGeomGpu>,
       Buffer<float>, Buffer<luisa::uint>,
       Buffer<float>, Buffer<float>, Buffer<RestirX2NeeGpu>,
-      std::uint32_t>> init_deep_vis_k;
+      RenderKernelParameters, std::uint32_t>> init_deep_vis_k;
 
   std::optional<Shader1D<
       Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
@@ -73,6 +73,7 @@ inline void restir_compile_init_aux_kernels(
     const ShaderOption &opt,
     RestirInitAuxKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
+  const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
 
   if (!out.init_cam_k) {
     Kernel1D k = [block_sz](
@@ -151,7 +152,7 @@ inline void restir_compile_init_aux_kernels(
         tr.dir = cr.dir;
         tr.skip_inst = kInvalidId;
         tr.skip_prim = kInvalidId;
-        tr.history = bidir::SurfaceHistory::camera().bits;
+        tr.history = bidir::SurfaceHistory::camera(params.max_bounces).bits;
         trace_rays.write(pix, tr);
         prim_wi_bu.write(pix, make_float4(cr.dP, cr.dD, 0.0f, 0.0f));
         pass_transparency.write(pix, select(1.0f, 0.0f, cr.valid));
@@ -171,8 +172,8 @@ inline void restir_compile_init_aux_kernels(
     out.init_di_vis_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::rays_only,
         "restir_pt_init_di_vis", block_sz,
-        [scene](PathCoroutineCutPolicy cuts) {
-          return [scene, cuts](
+        [scene, allow_signed](PathCoroutineCutPolicy cuts) {
+          return [scene, allow_signed, cuts](
               BufferVar<RestirShadowRayGpu> rays,
               BufferFloat4 fw_pl,
               BufferVar<RestirDiGeomGpu> geom_pl,
@@ -182,20 +183,23 @@ inline void restir_compile_init_aux_kernels(
               BufferFloat direct_emit,
               BufferFloat4 di_fw,
               BufferVar<RestirDiGeomGpu> di_geom,
+              Var<RenderKernelParameters> params,
               UInt grid_stride) noexcept {
       const UInt n = min(counters.read(cnt_off), max_items);
       UInt tid = dispatch_x();
       $while(tid < n) {
         maybe_suspend(cuts, "restir_init_di_vis_step");
         const auto sr = rays.read(tid);
-        $if(candidate_visible(scene, sr)) {
+        const Float3 tr = candidate_transmittance(scene, params, sr);
+        $if(!bidir::is_black(tr)) {
           const Float4 fw = fw_pl.read(tid);
+          const Float3 vis_F = fw.xyz() * tr;
           const UInt pix = as<luisa::uint>(sr.dir_pix.w);
           $if(fw.w < 0.0f) {
-            bidir::wf_atomic_add_rgb3(direct_emit, pix, fw.xyz());
+            bidir::wf_atomic_add_rgb3(direct_emit, pix, vis_F, allow_signed);
           }
           $else {
-            di_fw.write(pix, fw);
+            di_fw.write(pix, make_float4(vis_F, fw.w));
             di_geom.write(pix, geom_pl.read(tid));
           };
         };
@@ -210,8 +214,8 @@ inline void restir_compile_init_aux_kernels(
     out.init_deep_vis_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::rays_only,
         "restir_pt_init_deep_vis", block_sz,
-        [scene](PathCoroutineCutPolicy cuts) {
-          return [scene, cuts](
+        [scene, allow_signed](PathCoroutineCutPolicy cuts) {
+          return [scene, allow_signed, cuts](
               BufferVar<RestirShadowRayGpu> rays,
               BufferVar<RestirDeepNeePayloadGpu> payloads,
               BufferUInt counters,
@@ -225,34 +229,38 @@ inline void restir_compile_init_aux_kernels(
               BufferFloat rc_sum_F,
               BufferFloat rc_sum_Ltail,
               BufferVar<RestirX2NeeGpu> x2_nee,
+              Var<RenderKernelParameters> params,
               UInt grid_stride) noexcept {
       const UInt n = min(counters.read(cnt_off), max_items);
       UInt tid = dispatch_x();
       $while(tid < n) {
         maybe_suspend(cuts, "restir_init_deep_vis_step");
         const auto sr = rays.read(tid);
-        $if(candidate_visible(scene, sr)) {
+        const Float3 tr = candidate_transmittance(scene, params, sr);
+        $if(!bidir::is_black(tr)) {
           const auto pl = payloads.read(tid);
           const UInt mode_flags = as<luisa::uint>(pl.L_tail_mode.w);
           const UInt mode = mode_flags & 0xfu;
           const UInt pix = as<luisa::uint>(sr.dir_pix.w);
+          const Float3 vis_F0 = pl.F0_pdf.xyz() * tr;
+          const Float3 vis_Lt = pl.L_tail_mode.xyz() * tr;
           $if(mode == kInitNeeToGiSum) {
-            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, pl.F0_pdf.xyz());
-            bidir::wf_atomic_add_rgb3(rc_sum_Ltail, pix, pl.L_tail_mode.xyz());
+            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, vis_F0, allow_signed);
+            bidir::wf_atomic_add_rgb3(rc_sum_Ltail, pix, vis_Lt, allow_signed);
           }
           $elif(mode == kInitNeeToX2Nee) {
-            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, pl.F0_pdf.xyz());
+            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, vis_F0, allow_signed);
             Var<RestirX2NeeGpu> xn{};
-            xn.L_tail_pdf = make_float4(pl.L_tail_mode.xyz(), pl.F0_pdf.w);
+            xn.L_tail_pdf = make_float4(vis_Lt, pl.F0_pdf.w);
             xn.wo_flags = make_float4(pl.wo_seed.xyz(), as<float>(mode_flags >> 4u));
             x2_nee.write(pix, xn);
           }
           $elif(mode == kInitNeeToDirectEmit) {
-            bidir::wf_atomic_add_rgb3(direct_emit, pix, pl.F0_pdf.xyz());
+            bidir::wf_atomic_add_rgb3(direct_emit, pix, vis_F0, allow_signed);
           }
           $else {
-            commit_smooth(pix, pl.F0_pdf.xyz(), mode_flags >> 4u, as<luisa::uint>(pl.wo_seed.w),
-                          gi_fw, gi_geom, gi_init_wsum, gi_init_rng);
+            commit_smooth(pix, vis_F0, mode_flags >> 4u, as<luisa::uint>(pl.wo_seed.w),
+                          gi_fw, gi_geom, gi_init_wsum, gi_init_rng, allow_signed);
           };
         };
         tid += grid_stride;
@@ -263,7 +271,7 @@ inline void restir_compile_init_aux_kernels(
   }
 
   if (!out.init_finalize_k) {
-    Kernel1D k = [block_sz](
+    Kernel1D k = [block_sz, allow_signed](
                      BufferFloat4 di_fw,
                      BufferVar<RestirDiGeomGpu> di_geom,
                      BufferFloat4 di_em_fw,
@@ -285,10 +293,10 @@ inline void restir_compile_init_aux_kernels(
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
         const Float4 em_fw = di_em_fw.read(pix);
-        const Float p_em = restir_target_pdf(em_fw.xyz());
+        const Float p_em = restir_target_pdf(em_fw.xyz(), allow_signed);
         $if(p_em > 0.0f) {
           Float4 cur_di = di_fw.read(pix);
-          const Float p_nee = restir_target_pdf(cur_di.xyz());
+          const Float p_nee = restir_target_pdf(cur_di.xyz(), allow_signed);
           const Float w_nee = p_nee * cur_di.w;
           const Float w_tot = w_nee + p_em;
           const UInt raster = sensors::full_raster_pixel(layout, pix);
@@ -310,11 +318,11 @@ inline void restir_compile_init_aux_kernels(
         $if(rc_meta_valid.read(pix) != 0u) {
           const UInt b3 = pix * 3u;
           const Float3 sF = bidir::sanitize_radiance(make_float3(
-              rc_sum_F.read(b3 + 0u), rc_sum_F.read(b3 + 1u), rc_sum_F.read(b3 + 2u)));
-          const Float w = restir_target_pdf(sF);
+              rc_sum_F.read(b3 + 0u), rc_sum_F.read(b3 + 1u), rc_sum_F.read(b3 + 2u)), allow_signed);
+          const Float w = restir_target_pdf(sF, allow_signed);
           $if(w > 0.0f) {
             const Float3 sL = bidir::sanitize_radiance(make_float3(
-                rc_sum_Ltail.read(b3 + 0u), rc_sum_Ltail.read(b3 + 1u), rc_sum_Ltail.read(b3 + 2u)));
+                rc_sum_Ltail.read(b3 + 0u), rc_sum_Ltail.read(b3 + 1u), rc_sum_Ltail.read(b3 + 2u)), allow_signed);
             $if(stream_candidate(wsum, w, grng)) {
               rc_sum_won = true;
               const auto rm = rc_meta.read(pix);
@@ -337,7 +345,7 @@ inline void restir_compile_init_aux_kernels(
             x2_nee.write(pix, xn0);
           };
         };
-        const Float phat = restir_target_pdf(gfw.xyz());
+        const Float phat = restir_target_pdf(gfw.xyz(), allow_signed);
         gfw.w = reuse_weight(wsum, phat);
         gi_fw.write(pix, gfw);
         (void)m_pair;
@@ -348,7 +356,7 @@ inline void restir_compile_init_aux_kernels(
   }
 
   if (!out.accum_k) {
-    Kernel1D k = [block_sz](
+    Kernel1D k = [block_sz, allow_signed](
                      BufferFloat direct_emit,
                      BufferFloat4 di_fw,
                      BufferFloat4 gi_fw,
@@ -368,7 +376,7 @@ inline void restir_compile_init_aux_kernels(
                                       direct_emit.read(b3 + 2u));
         const Float4 di = di_fw.read(pix);
         const Float4 gi = gi_fw.read(pix);
-        const Float3 pass_c = bidir::sanitize_radiance(em + di.xyz() * di.w + gi.xyz() * gi.w);
+        const Float3 pass_c = bidir::sanitize_radiance(em + di.xyz() * di.w + gi.xyz() * gi.w, allow_signed);
         const Float3 prev_a = make_float3(accum_rgb.read(b3 + 0u),
                                           accum_rgb.read(b3 + 1u),
                                           accum_rgb.read(b3 + 2u));

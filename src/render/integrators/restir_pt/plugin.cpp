@@ -125,9 +125,7 @@ public:
         _int_cfg{std::move(int_cfg)},
         _background_sampling{config.background_sampling},
         _use_light_tree{config.use_light_tree},
-        _surf_opts{config.project_secondary_footprint,
-                   config.texture_lod_pixel_buffer,
-                   config.texture_lod_stat_buffer},
+        _surf_opts{bidir::make_bidir_surface_context_options(config)},
         _has_non_lambertian{!_scene->has_pure_diffuse_surfaces_only()} {
     const char *prof_env = std::getenv("PSYCLES_RESTIR_PROFILE");
     _profile = (prof_env != nullptr && prof_env[0] == '1');
@@ -256,7 +254,12 @@ public:
         .tau_r = tau_r,
         .d_min = d_min,
         .is_cpu = is_cpu,
-        .has_non_lambertian = _has_non_lambertian};
+        .has_non_lambertian = _has_non_lambertian,
+        .extra_steps =
+            (bidir::bidir_scene_may_have_transparent_surface(*_scene) ||
+             bidir::bidir_scene_may_have_ray_portal(*_scene))
+                ? std::min(dispatch.parameters.transparent_max_bounces, 256u) + 16u
+                : 0u};
 
     for (std::uint32_t s = 0u; s < total_samples; ++s) {
       const std::uint32_t pass_id = dispatch.sample_first + s;
@@ -348,7 +351,7 @@ public:
             primary.alb, primary.beta, primary.ip_bv,
             current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, current.m_pair, primary.fb,
             b.shift_di, b.shift_gi, b.rc_vis_items, b.x2_svm_queue,
-            b.nonlamb_queue, sample.counters, vis_cap, width, height, off, d_min,
+            b.nonlamb_queue, sample.counters, vis_cap, dispatch.parameters, width, height, off, d_min,
             spatial_wdiv.mul, spatial_wdiv.shift);
         batch.flush();
         if (_profile) prof_sp_lam_ms += commands.stamp() - tl0;

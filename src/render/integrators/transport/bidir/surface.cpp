@@ -2,13 +2,19 @@
 #include "residency.h"
 #include "../lighting/links.h"
 #include "../../../shaders/closures/prepare.h"
-
 #include "../manifold/walk.h"
-#include "../../../schedule/coro/residency.h"
 #include "../../../world/geometry/curve_access.h"
 #include "../../../world/geometry/curve_intersection.h"
 #include "../../../world/geometry/curve_ribbon_component.h"
 #include "../../../world/geometry/indexed_quad_access.h"
+
+#include "../surface/ray_portal.h"
+#include "../surface/geometry/binding.h"
+#include "../traversal/plan.h"
+#include "../traversal/scene.h"
+#include "../../../samplers/pcg.h"
+#include "../../../schedule/coro/residency.h"
+#include "../../../schedule/stage_plan.h"
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include <psycles/render/shaders/closures/closure.h>
@@ -46,7 +52,159 @@ namespace {
   return std::nullopt;
 }
 
+[[nodiscard]] bool bidir_uses_raytrace_nodes(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContextOptions &options) noexcept {
+  return options.enable_raytrace_nodes && scene && scene->shader_runtime &&
+         (scene->shader_runtime->kernel_features &
+          shaders::kernel_feature_node_raytrace) != 0u;
+}
+
+[[nodiscard]] BidirAmbientOcclusionState initial_ao_state(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContextOptions &options) noexcept {
+  BidirAmbientOcclusionState st{};
+  if (bidir_uses_raytrace_nodes(scene, options)) {
+    const auto *res = current_coro_residency();
+    if (res != nullptr && res->stages.geometry &&
+        scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries()) {
+      st.ooc_miss_geometry.emplace(ooc_invalid_geometry);
+    }
+  }
+  return st;
+}
+
+[[nodiscard]] std::shared_ptr<const SceneTraversalComponent> initial_ao_traversal(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContextOptions &options) noexcept {
+  if (!bidir_uses_raytrace_nodes(scene, options)) {
+    return {};
+  }
+  return make_scene_traversal_component(make_scene_traversal_stage_plan(
+      scene->geometries.size(), scene->curve_geometries.size(),
+      scene->ooc_accel_cache != nullptr));
+}
+
+class BidirAmbientOcclusionServices final : public shaders::AmbientOcclusionServices {
+  std::shared_ptr<SceneData> _scene;
+  const Var<RenderKernelParameters> &_parameters;
+  std::shared_ptr<const SceneTraversalComponent> _traversal;
+  const BidirAmbientOcclusionState &_state;
+
+public:
+  BidirAmbientOcclusionServices(
+      std::shared_ptr<SceneData> scene,
+      const Var<RenderKernelParameters> &parameters,
+      std::shared_ptr<const SceneTraversalComponent> traversal,
+      const BidirAmbientOcclusionState &state) noexcept
+      : _scene{std::move(scene)},
+        _parameters{parameters},
+        _traversal{std::move(traversal)},
+        _state{state} {}
+
+  [[nodiscard]] Float global_ao_distance(
+      const shaders::ShaderData &shader_data) const noexcept override {
+    Float distance = _parameters.ambient_occlusion_distance;
+    if (_scene->ambient_occlusion_distance_buffer) {
+      const Expr<Buffer<float>> distance_buffer{
+          *_scene->ambient_occlusion_distance_buffer};
+      distance = distance_buffer->read(0u);
+    }
+    if (_scene->ambient_occlusion_object_distance_buffer) {
+      const Expr<Buffer<float>> object_distance_buffer{
+          _scene->ambient_occlusion_object_distance_buffer};
+      const auto has_object_distance =
+          (_parameters.ambient_occlusion_object_distance_count != 0u) &
+          (shader_data.object != shaders::object_none) &
+          (shader_data.object <
+           _parameters.ambient_occlusion_object_distance_count);
+      $if(has_object_distance) {
+        const auto object_distance =
+            object_distance_buffer->read(shader_data.object);
+        distance = select(distance, object_distance, object_distance != 0.0f);
+      };
+    }
+    return distance;
+  }
+
+  [[nodiscard]] Bool ambient_occluded(
+      const shaders::ShaderData &shader_data,
+      const Var<luisa::compute::Ray> &ray,
+      Expr<bool> only_local) const noexcept override {
+    UInt *ooc_ptr = _state.ooc_miss_geometry.has_value()
+                        ? &*_state.ooc_miss_geometry
+                        : nullptr;
+    return _traversal->ambient_occluded(
+        _scene, ray,
+        {.object = shader_data.object, .primitive = shader_data.prim},
+        only_local, ooc_ptr);
+  }
+
+  [[nodiscard]] Float bevel_min_ray_pdf() const noexcept override {
+    return _state.minimum_bsdf_pdf;
+  }
+
+  [[nodiscard]] UInt bevel_lcg_state_init() const noexcept override {
+    return core::device::lookup3::hash(
+        _state.rng_hash ^ 0x64c6a40eu,
+        _state.rng_offset, _state.sample_index);
+  }
+
+  [[nodiscard]] Float2 bevel_sample_disk(
+      Expr<std::uint32_t> sample,
+      Expr<std::uint32_t> num_samples) const noexcept override {
+    const UInt seed = core::device::lookup3::hash(
+        _state.rng_hash ^ 0x517cc1b7u,
+        _state.rng_offset ^ sample,
+        _state.sample_index * max(num_samples, UInt{1u}) + sample);
+    return make_float2(samplers::pcg::sample(seed, 0u),
+                       samplers::pcg::sample(seed, 1u));
+  }
+
+  [[nodiscard]] shaders::BevelLocalHitReservoir trace_bevel_local(
+      const shaders::ShaderData &shader_data,
+      const Var<luisa::compute::Ray> &ray,
+      UInt &lcg_state) const noexcept override {
+    return _traversal->trace_bevel_local(
+        _scene, ray, shader_data.object, lcg_state);
+  }
+};
+
+[[nodiscard]] std::shared_ptr<const shaders::AmbientOcclusionServices>
+initial_ao_services(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<RenderKernelParameters> &parameters,
+    const std::shared_ptr<const SceneTraversalComponent> &traversal,
+    const BidirAmbientOcclusionState &state,
+    const BidirSurfaceContextOptions &options) noexcept {
+  if (!traversal || !bidir_uses_raytrace_nodes(scene, options)) {
+    return {};
+  }
+  return std::make_shared<BidirAmbientOcclusionServices>(
+      scene, parameters, traversal, state);
+}
+
 } // namespace
+
+BidirSurfaceContextOptions make_bidir_surface_context_options(
+    const PathKernelConfig &config,
+    bool include_lod_telemetry,
+    bool enable_raytrace_nodes) noexcept {
+  return {
+      .project_secondary_footprint = config.project_secondary_footprint,
+      .texture_lod_pixel_buffer =
+          include_lod_telemetry ? config.texture_lod_pixel_buffer : nullptr,
+      .texture_lod_stat_buffer =
+          include_lod_telemetry ? config.texture_lod_stat_buffer : nullptr,
+      .reflective_caustics = config.reflective_caustics,
+      .refractive_caustics = config.refractive_caustics,
+      .has_filter_glossy = config.has_filter_glossy,
+      .surface_reflection_limit = config.surface_reflection_limit,
+      .ambient_occlusion_bounce_approximation =
+          config.ambient_occlusion_bounce_approximation,
+      .enable_raytrace_nodes = enable_raytrace_nodes,
+  };
+}
 
 ResolvedBidirInstance resolve_bidir_instance(
     const std::shared_ptr<SceneData> &scene,
@@ -79,11 +237,14 @@ BidirSurfaceContext::BidirSurfaceContext(
     BidirSurfaceContextOptions options) noexcept
     : active_vt_miss{initial_vt_miss()},
       active_partition_hit{initial_partition_hit(scene)},
+      active_ao{initial_ao_state(scene, options)},
+      ao_traversal{initial_ao_traversal(scene, options)},
+      ao_services{initial_ao_services(scene, parameters, ao_traversal, active_ao, options)},
       kg{scene,
          parameters,
          projection,
-         true,
-         true,
+         Bool{options.reflective_caustics},
+         Bool{options.refractive_caustics},
          PathShaderDomain::surface_only,
          {},
          false,
@@ -91,7 +252,8 @@ BidirSurfaceContext::BidirSurfaceContext(
          nullptr,
          nullptr,
          std::nullopt,
-         active_partition_hit ? &*active_partition_hit : nullptr},
+         active_partition_hit ? &*active_partition_hit : nullptr,
+         ao_services},
       closure_types{shaders::closure::types_for_kernel_features(
           scene->shader_runtime->kernel_features)},
       pool_opts{closure_pool_options_for_kg(kg, 0u)},
@@ -179,6 +341,11 @@ void eval_surface_svm_nodes(
     shaders::closure::initialize(
         *sd.closure, path_state.visibility, path_state.flag);
   }
+  const std::uint32_t node_feature_mask =
+      ctx.kg.ambient_occlusion_services() != nullptr
+          ? (shaders::kernel_feature_node_mask_surface_shadow |
+             shaders::kernel_feature_node_raytrace)
+          : shaders::kernel_feature_node_mask_surface_shadow;
   compiler::translate_svm_nodes_assume_valid(
       with_shader_tuning(
           *scene,
@@ -188,7 +355,7 @@ void eval_surface_svm_nodes(
               .words = *scene->shader_runtime->word_buffer,
               .shader_type = abi::SHADER_TYPE_SURFACE,
               .kernel_features = scene->shader_runtime->kernel_features,
-              .node_feature_mask = shaders::kernel_feature_node_mask_surface_shadow,
+              .node_feature_mask = node_feature_mask,
               .node_types_used = ctx.entry_usage.node_types_used,
               .transform_state = transforms,
               .shader_data = sd,
@@ -253,6 +420,8 @@ void emit_lod_telemetry(
   };
 }
 
+} // namespace
+
 struct PrimaryCameraRayScope {
   const SceneKernelGlobals &kg;
   ~PrimaryCameraRayScope() noexcept {
@@ -284,9 +453,16 @@ void visit_surface(
           ? eval_in.is_primary_camera_ray
           : (((state.visibility & shaders::path_ray_visibility_camera) != 0u) &
              (state.bounce == 0u) &
+             (state.portal_bounce == 0u) &
              ((state.flag & path_flag::uncorrelated_footprint) == 0u));
   ctx.kg.set_is_primary_camera_ray(is_primary);
   PrimaryCameraRayScope primary_scope{ctx.kg};
+  if (ctx.ao_services) {
+    ctx.active_ao.rng_hash = eval_in.rng_hash;
+    ctx.active_ao.rng_offset = eval_in.rng_offset;
+    ctx.active_ao.sample_index = eval_in.sample_index;
+    ctx.active_ao.minimum_bsdf_pdf = eval_in.minimum_bsdf_pdf;
+  }
 
   const Float3 approx_hit_p = ray->origin() + ray->direction() * hit_t;
   Float setup_dP = eval_in.ray_dP;
@@ -314,7 +490,7 @@ void visit_surface(
                  : core::device::lookup3::hash(
                        inst_id ^ 0xb4bc3953u, prim_id, state.bounce));
 
-  const auto run_once = [&](bool check_vt_ready) noexcept {
+  const auto run_once = [&](bool check_vt_ready, bool check_ooc_ready) noexcept {
     shaders::ClosurePool closures{ctx.closure_cap, ctx.pool_opts};
     shaders::TriangleVertices vertices{};
     shaders::TriangleNormals normals{};
@@ -330,38 +506,63 @@ void visit_surface(
     sd.closure = &closures;
     const Bool backfacing = (sd.flag & static_cast<unsigned>(abi::SD_BACKFACING)) != 0u;
     eval_surface_svm_nodes(scene, ctx, setup.transforms, sd, state);
+    if (ctx.options.has_filter_glossy) {
+      const Float blur_pdf = parameters.filter_glossy * eval_in.minimum_bsdf_pdf;
+      const Bool filter_enabled =
+          parameters.filter_glossy < std::numeric_limits<float>::max();
+      const Float blur_roughness = select(
+          0.0f, sqrt(max(1.0f - blur_pdf, 0.0f)) * 0.5f,
+          filter_enabled & (blur_pdf < 1.0f));
+      shaders::closure::prepare(
+          sd, blur_roughness,
+          ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask);
+    }
+    Bool ready = true;
     if (check_vt_ready) {
-      $if(*ctx.active_vt_miss == vt_invalid_page) {
-        if (eval_in.record_lod_telemetry) {
-          $if(eval_in.lod_telemetry_active) {
-            emit_lod_telemetry(ctx, sd, is_primary, eval_in.full_pixel_idx);
-          };
-        }
-        callback(sd, closures, setup.transforms, vertices, normals, backfacing);
-      };
-    } else {
+      ready &= (*ctx.active_vt_miss == vt_invalid_page);
+    }
+    if (check_ooc_ready) {
+      ready &= (*ctx.active_ao.ooc_miss_geometry == ooc_invalid_geometry);
+    }
+    $if(ready) {
       if (eval_in.record_lod_telemetry) {
         $if(eval_in.lod_telemetry_active) {
           emit_lod_telemetry(ctx, sd, is_primary, eval_in.full_pixel_idx);
         };
       }
       callback(sd, closures, setup.transforms, vertices, normals, backfacing);
-    }
+    };
   };
   if (auto *res = current_coro_residency();
-      res != nullptr && res->stages.textures && ctx.active_vt_miss.has_value()) {
+      res != nullptr &&
+      ((res->stages.textures && ctx.active_vt_miss.has_value()) ||
+       (res->stages.geometry && ctx.active_ao.ooc_miss_geometry.has_value()))) {
+    const bool check_vt = res->stages.textures && ctx.active_vt_miss.has_value();
+    const bool check_ooc = res->stages.geometry && ctx.active_ao.ooc_miss_geometry.has_value();
     $loop {
-      *ctx.active_vt_miss = vt_invalid_page;
-      run_once(true);
-      $if(*ctx.active_vt_miss == vt_invalid_page) { $break; };
-      scheduler::wait_texture(*ctx.active_vt_miss);
+      if (check_vt) { *ctx.active_vt_miss = vt_invalid_page; }
+      if (check_ooc) { *ctx.active_ao.ooc_miss_geometry = ooc_invalid_geometry; }
+      run_once(check_vt, check_ooc);
+      const Bool vt_ready = check_vt ? (*ctx.active_vt_miss == vt_invalid_page) : Bool{true};
+      const Bool ooc_ready = check_ooc ? (*ctx.active_ao.ooc_miss_geometry == ooc_invalid_geometry) : Bool{true};
+      $if(vt_ready & ooc_ready) { $break; };
+      if (check_vt && check_ooc) {
+        $if(*ctx.active_vt_miss != vt_invalid_page) {
+          scheduler::wait_texture(*ctx.active_vt_miss);
+        }
+        $else {
+          scheduler::wait_geometry(*ctx.active_ao.ooc_miss_geometry);
+        };
+      } else if (check_vt) {
+        scheduler::wait_texture(*ctx.active_vt_miss);
+      } else {
+        scheduler::wait_geometry(*ctx.active_ao.ooc_miss_geometry);
+      }
     };
   } else {
-    run_once(false);
+    run_once(false, false);
   }
 }
-
-} // namespace
 
 void visit_surface_hit(
     const std::shared_ptr<SceneData> &scene, const BidirSurfaceContext &ctx,
@@ -433,7 +634,8 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     Float3 u3,
-    BsdfTransport transport) noexcept {
+    BsdfTransport transport,
+    const shaders::TransformState *transforms) noexcept {
   Var<BidirBsdfSample> out{};
   out.valid = false;
   out.eta = 1.0f;
@@ -441,28 +643,106 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
     const auto pick = bsdf::pick_closure(sd, u3, transport.domain);
     const auto type = pool.closure_type(pick.index);
     $if(cc::is_bsdf(type) & (pool.closure_sample_weight(pick.index) > 0.0f)) {
-      const auto s = bsdf::sample_selected_closure(
-          ctx.kg, sd, pick,
-          ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
-          transport);
-      const auto &ev = s.evaluation;
-      const Bool beam_enter =
-          (type == cc::type_scattering_subsurface) &
-          ((s.label & cc::label_transmit) != 0u);
-      $if((ev.pdf > 0.0f) & !beam_enter) {
-        const Float3 w = ev.sum / ev.pdf;
-        $if(is_finite3(w) & !is_black(w)) {
-          out.wo = safe_normalize(s.wo);
-          out.weight = max(w, make_float3(0.0f));
-          out.pdf_w = ev.pdf;
-          out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
-          out.roughness_sq = max(ev.average_roughness_squared, 0.0f);
-          out.label = s.label;
-          out.is_delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
-          out.is_transmit = (s.label & cc::label_transmit) != 0u;
-          out.valid = true;
+      if (ctx.scene && bidir_scene_may_have_ray_portal(*ctx.scene)) {
+        $if(type == cc::type_ray_portal) {
+          integrators::transport::surface::RayPortalState portal{};
+          portal.P = sd.P;
+          portal.D = -sd.wi;
+          portal.tmin = 0.0f;
+          portal.tmax = kInfDist;
+          portal.dP = sd.dP;
+          portal.throughput = make_float3(1.0f);
+          portal.isect_object = sd.object;
+          portal.path = integrators::transport::state::initial_state();
+          const Float4x4 w2o =
+              transforms != nullptr ? transforms->fetch_world_to_object() : make_float4x4(1.0f);
+          const integrators::transport::state::Limits unbounded{
+              .maximum = 0xffu, .maximum_diffuse = 0xffu, .maximum_glossy = 0xffu,
+              .maximum_transmission = 0xffu, .maximum_transparent = 0xffffu,
+              .surface_reflection_limit = 0u};
+          const UInt label = integrators::transport::surface::continue_ray_portal(
+              ctx.kg, sd, pick.index, w2o, portal, unbounded);
+          $if(((label & cc::label_ray_portal) != 0u) &
+              is_finite3(portal.throughput) & !is_zero_radiance(portal.throughput, true)) {
+            Float sum_sw = 0.0f;
+            UInt si = 0u;
+            $while(si < pool.count()) {
+              const auto sj = pool.common(si);
+              $if(cc::is_bsdf_or_bssrdf(sj.type)) { sum_sw += sj.sample_weight; };
+              si += 1u;
+            };
+            out.wo = safe_normalize(portal.D);
+            out.portal_p = portal.P;
+            out.weight = portal.throughput;
+            out.pdf_w = select(
+                1.0f, pool.closure_sample_weight(pick.index) / max(sum_sw, 1.0e-30f),
+                sum_sw > 0.0f);
+            out.eta = 1.0f;
+            out.roughness_sq = 0.0f;
+            out.label = label;
+            out.is_delta = true;
+            out.is_transmit = true;
+            out.is_portal = true;
+            out.portal_teleported = (portal.isect_object == ~0u);
+            out.valid = true;
+          };
+        }
+        $else {
+          const auto s = bsdf::sample_selected_closure(
+              ctx.kg, sd, pick,
+              ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
+              transport);
+          const auto &ev = s.evaluation;
+          const Bool beam_enter =
+              (type == cc::type_scattering_subsurface) &
+              ((s.label & cc::label_transmit) != 0u);
+          $if((ev.pdf > 0.0f) & !beam_enter) {
+            const Float3 w = ev.sum / ev.pdf;
+            $if(is_finite3(w) & !is_zero_radiance(w, true)) {
+              const Bool is_delta =
+                  (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
+              out.wo = safe_normalize(s.wo);
+              out.weight = w;
+              out.pdf_w = transport.uses_reduced_radiance()
+                              ? select(ev.pdf, ev.pdf * 1.0e-6f, is_delta)
+                              : ev.pdf;
+              out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+              out.roughness_sq = max(ev.average_roughness_squared, 0.0f);
+              out.label = s.label;
+              out.is_delta = is_delta;
+              out.is_transmit = (s.label & cc::label_transmit) != 0u;
+              out.valid = true;
+            };
+          };
         };
-      };
+      } else {
+        const auto s = bsdf::sample_selected_closure(
+            ctx.kg, sd, pick,
+            ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
+            transport);
+        const auto &ev = s.evaluation;
+        const Bool beam_enter =
+            (type == cc::type_scattering_subsurface) &
+            ((s.label & cc::label_transmit) != 0u);
+        $if((ev.pdf > 0.0f) & !beam_enter) {
+          const Float3 w = ev.sum / ev.pdf;
+          $if(is_finite3(w) & !is_black(w)) {
+            const Bool is_delta =
+                (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
+            out.wo = safe_normalize(s.wo);
+            out.weight = max(w, make_float3(0.0f));
+            out.pdf_w = transport.uses_reduced_radiance()
+                            ? select(ev.pdf, ev.pdf * 1.0e-6f, is_delta)
+                            : ev.pdf;
+            out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+            out.roughness_sq = max(ev.average_roughness_squared, 0.0f);
+            out.label = s.label;
+            out.is_delta = is_delta;
+            out.is_transmit = (s.label & cc::label_transmit) != 0u;
+            out.valid = true;
+          };
+        };
+      }
     };
   };
   return out;
@@ -478,6 +758,8 @@ Var<BidirBsdfEval> bidir_bsdf_eval(
     UInt light_object) noexcept {
   Var<BidirBsdfEval> out{};
   out.f_cos = make_float3(0.0f);
+  out.diffuse_f_cos = make_float3(0.0f);
+  out.glossy_f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
   $if(pool.count() > 0u) {
     const auto ev = bsdf::evaluate_mixture(
@@ -486,14 +768,20 @@ Var<BidirBsdfEval> bidir_bsdf_eval(
         ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
         transport);
     Float3 sum = ev.sum;
+    Float3 diff = ev.diffuse;
+    Float3 glos = ev.glossy;
     if (ctx.scene && ctx.scene->light_contributions) {
       $if(light_object != kInvalidId) {
         const Float2 w = light_contribution_weights(*ctx.scene, light_object);
+        diff = ev.diffuse * w.x;
+        glos = ev.glossy * w.y;
         sum += ev.diffuse * (w.x - 1.0f) + ev.glossy * (w.y - 1.0f);
       };
     }
     $if(is_finite3(sum) & !isnan(ev.pdf) & !isinf(ev.pdf)) {
       out.f_cos = max(sum, make_float3(0.0f));
+      out.diffuse_f_cos = max(diff, make_float3(0.0f));
+      out.glossy_f_cos = max(glos, make_float3(0.0f));
       out.pdf_w = max(ev.pdf, 0.0f);
     };
   };
@@ -605,7 +893,7 @@ Bool bidir_pool_has_connectable_bsdf(const shaders::ClosurePool &pool) noexcept 
       $if(is_diff_like) {
         connectable = true;
       }
-      $elif(c.type != cc::type_transparent) {
+      $elif((c.type != cc::type_transparent) & (c.type != cc::type_ray_portal)) {
         const auto m = pool.microfacet_param(i);
         $if(m.alpha_x * m.alpha_y > cc::microfacet_singular_alpha_product) {
           connectable = true;
@@ -615,6 +903,34 @@ Bool bidir_pool_has_connectable_bsdf(const shaders::ClosurePool &pool) noexcept 
     i += 1u;
   };
   return connectable;
+}
+
+Bool bidir_pool_has_glossy_or_transmission(const shaders::ClosurePool &pool) noexcept {
+  Bool has_glossy_or_trans = false;
+  UInt i = 0u;
+  $while(i < pool.count()) {
+    const auto c = pool.common(i);
+    $if(cc::is_bsdf(c.type) & (c.sample_weight > 0.0f) &
+        (cc::is_bsdf_glossy(c.type) | cc::is_bsdf_transmission(c.type) |
+         cc::is_glass(c.type) | cc::is_scattering_glass(c.type))) {
+      has_glossy_or_trans = true;
+    };
+    i += 1u;
+  };
+  return has_glossy_or_trans;
+}
+
+Bool bidir_pool_has_transparent(const shaders::ClosurePool &pool) noexcept {
+  Bool has_trans = false;
+  UInt i = 0u;
+  $while(i < pool.count()) {
+    const auto c = pool.common(i);
+    $if((c.type == cc::type_transparent) & (c.sample_weight > 0.0f)) {
+      has_trans = true;
+    };
+    i += 1u;
+  };
+  return has_trans;
 }
 
 TriangleEmissionSides sampled_faces(const std::shared_ptr<SceneData> &scene,
@@ -660,6 +976,99 @@ Float3 bidir_shader_emission_radiance(const shaders::ShaderData &sd) noexcept {
                 (sd.flag & static_cast<unsigned>(abi::SD_EMISSION)) != 0u);
 }
 
+bool bidir_scene_may_have_ray_portal(const SceneData &scene) noexcept {
+  return scene.shader_runtime &&
+         (scene.shader_runtime->kernel_features & shaders::kernel_feature_node_portal) != 0u;
+}
+
+Bool bidir_is_ao_bounce(
+    const SurfaceHistory &history,
+    const Var<RenderKernelParameters> &params) noexcept {
+  return integrators::transport::state::ambient_occlusion_bounce(
+      history.bounce(), history.transmission_bounce(),
+      history.glossy_bounce(), params.ambient_occlusion_bounces);
+}
+
+Float bidir_ao_ray_tmax(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<RenderKernelParameters> &params,
+    const Bool &is_ao,
+    const UInt &source_object) noexcept {
+  Float ao_dist = params.ambient_occlusion_distance;
+  if (scene && scene->ambient_occlusion_object_distance_buffer) {
+    const auto has_obj_dist =
+        (params.ambient_occlusion_object_distance_count != 0u) &
+        (source_object != kInvalidId) &
+        (source_object < params.ambient_occlusion_object_distance_count);
+    $if(is_ao & has_obj_dist) {
+      const Expr<Buffer<float>> obj_dists{
+          scene->ambient_occlusion_object_distance_buffer};
+      const auto obj_dist = obj_dists->read(source_object);
+      ao_dist = select(ao_dist, obj_dist, obj_dist != 0.0f);
+    };
+  }
+  return select(kInfDist, ao_dist, is_ao);
+}
+
+void bidir_ao_surface_decision(
+    const std::shared_ptr<SceneData> &scene,
+    const Bool &is_ao,
+    const UInt &inst_id,
+    const UInt &prim_id,
+    Bool &out_terminate_immediately,
+    UInt &out_deferred_flags) noexcept {
+  out_terminate_immediately = false;
+  out_deferred_flags = 0u;
+  if (!scene) {
+    return;
+  }
+  $if(is_ao) {
+    Bool may_emit = false;
+    Bool has_trans_shadow = false;
+    const auto resolved = resolve_bidir_instance(scene, inst_id);
+    const auto inst = scene->instance_buffer->read(resolved.template_inst);
+    const auto geom = scene->geometry_buffer->read(inst.geometry_index);
+    if (scene->shader_runtime && scene->shader_runtime->kernel_shader_buffer.has_value() &&
+        scene->indexed_quads != nullptr) {
+      $if(geom.primitive_kind == geometry_kind_curve) {
+        may_emit = true;
+        has_trans_shadow = true;
+      }
+      $else {
+        const UInt raw_shader =
+            indexed::shader(*scene, inst.source_primitive_offset + prim_id);
+        const UInt shader_id = raw_shader & UInt{shaders::identity::shader_mask};
+        const UInt sflags =
+            (*scene->shader_runtime->kernel_shader_buffer)
+                ->read(shader_id)
+                .flags.cast<std::uint32_t>();
+        may_emit = (sflags & static_cast<std::uint32_t>(abi::SD_HAS_EMISSION)) != 0u;
+        has_trans_shadow =
+            (sflags & static_cast<std::uint32_t>(abi::SD_HAS_TRANSPARENT_SHADOW)) != 0u;
+      };
+    } else if (scene->geometry_material_buffer && scene->override_material_buffer) {
+      $if(geom.primitive_kind == geometry_kind_curve) {
+        may_emit = true;
+        has_trans_shadow = true;
+      }
+      $else {
+        const UInt mat_slot = primitive_material_slot(scene, geom, prim_id);
+        const auto binding = bind_primitive(scene, resolved.template_inst, inst, geom, mat_slot, Bool{false});
+        may_emit = binding.may_emit;
+        has_trans_shadow = binding.has_transparent_shadow;
+      };
+    } else {
+      may_emit = true;
+      has_trans_shadow = true;
+    }
+    const auto decision =
+        integrators::transport::state::decide_ambient_occlusion_continuation(
+            Bool{true}, Bool{true}, may_emit | has_trans_shadow, Bool{false});
+    out_terminate_immediately = decision.terminate_immediately;
+    out_deferred_flags = decision.deferred_flags;
+  };
+}
+
 bool bidir_scene_may_have_holdout(const SceneData &scene) noexcept {
   return scene.may_have_holdout();
 }
@@ -683,7 +1092,8 @@ bool bidir_can_defer_camera_segment_transparency(
   if (!bidir_scene_may_have_transparent_surface(scene)) {
     return true;
   }
-  if (bidir_scene_may_have_holdout(scene)) {
+  if (bidir_scene_may_have_holdout(scene) ||
+      bidir_scene_may_have_ray_portal(scene)) {
     return false;
   }
   if (!scene.shader_runtime || !scene.shader_runtime->compilation.table.valid) {
@@ -775,7 +1185,8 @@ Float3 bidir_camera_segment_transmittance(
     UInt target_inst,
     UInt target_prim,
     SurfaceHistory &out_cam_history) noexcept {
-  out_cam_history = SurfaceHistory::camera();
+  out_cam_history = SurfaceHistory::camera(params.max_bounces);
+  const auto cam_limits = bidir_state_limits(params, ctx.options.surface_reflection_limit);
   const Bool occluded = bidir_analytic_light_occludes_camera(
       scene, light_meta, cam_pos, wi_from_cam,
       max(cam_dist - kRayEps, 0.0f), out_cam_history);
@@ -839,7 +1250,8 @@ Float3 bidir_camera_segment_transmittance(
           }
           $else {
             throughput = sanitize_radiance(throughput * step_trans);
-            out_cam_history = out_cam_history.scatter(UInt{cc::label_transparent}, sd_flag);
+            out_cam_history = out_cam_history.scatter(
+                UInt{cc::label_transparent}, sd_flag, cam_limits);
             const Float adv = max(hit->committed_ray_t, 0.0f);
             cur_o = cur_o + wi_from_cam * adv;
             rem_t = max(rem_t - adv, 0.0f);

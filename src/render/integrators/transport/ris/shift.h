@@ -237,13 +237,14 @@ inline void shifted_prefix(
   const Bool delta = (flags & kRcFlagIsDeltaLight) != 0u;
   const Bool no_mis = (flags & kRcFlagNoMis) != 0u;
   const Bool infinite = (flags & kRcFlagIsInfinite) != 0u;
+  const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
   const Float3 prefix = beta * f_rough;
-  $if(link_ok & !bidir::is_black(prefix) & bidir::is_finite3(prefix) & (pdf_rough > 0.0f)) {
+  $if(link_ok & !bidir::is_zero_radiance(prefix, allow_signed) & bidir::is_finite3(prefix) & (pdf_rough > 0.0f)) {
     $if(light & infinite) {
       const Float3 direction = bidir::safe_normalize(position);
       const auto radiance = bidir::sanitize_radiance(
-          prefix * prefix_mis(endpoint_pdf, pdf_rough, nee, delta, no_mis));
-      $if(!bidir::is_black(radiance)) {
+          prefix * prefix_mis(endpoint_pdf, pdf_rough, nee, delta, no_mis), allow_signed);
+      $if(!bidir::is_zero_radiance(radiance, allow_signed)) {
         valid = true;
         value = radiance;
         ray_o = bidir::offset_ray_origin_dir(y_p, y_ng, direction);
@@ -260,18 +261,18 @@ inline void shifted_prefix(
         if constexpr (!direct) { guarded = max(d2, 1.0e-20f); }
         const Float3 direction = edge.delta / sqrt(guarded);
         const auto submit = [&](Float factor, Bool has_normal) {
-          Float3 radiance = bidir::sanitize_radiance(prefix * factor);
+          Float3 radiance = bidir::sanitize_radiance(prefix * factor, allow_signed);
           if constexpr (direct) {
             const UInt analytic_prim = source.flags_pad.y;
-            $if(!bidir::is_black(radiance) & (analytic_prim != kInvalidId) &
+            $if(!bidir::is_zero_radiance(radiance, allow_signed) & (analytic_prim != kInvalidId) &
                 ((analytic_prim & bidir::kAnalyticLightTag) != 0u)) {
               const Float3 Le_y = bidir::bidir_eval_finite_vertex_emission(
                   scene, light_meta, analytic_prim, kInvalidId,
                   normal, -direction, (flags & kRcFlagTwoSided) != 0u, &y_p);
-              radiance = bidir::sanitize_radiance(radiance * Le_y);
+              radiance = bidir::sanitize_radiance(radiance * Le_y, allow_signed);
             };
           }
-          $if(!bidir::is_black(radiance)) {
+          $if(!bidir::is_zero_radiance(radiance, allow_signed)) {
             const auto ray = shift::offset_segment(y_p, y_ng, position, normal, has_normal);
             valid = true;
             value = radiance;
@@ -347,15 +348,17 @@ inline void restir_init_ris_update_soa(
     UInt cand_rc_flags,
     UInt cand_packed_meta,
     UInt replay_seed,
-    Bool &won) noexcept {
+    Bool &won,
+    bool allow_signed = false) noexcept {
   won = false;
-  const Float3 clean_F = bidir::sanitize_radiance(cand_F);
-  const Float w = restir_target_pdf(clean_F);
+  const Float3 clean_F = bidir::sanitize_radiance(cand_F, allow_signed);
+  const Float w = restir_target_pdf(clean_F, allow_signed);
   $if(w > 0.0f) {
     $if(stream_candidate(w_sum, w, rng_state)) {
       won = true;
       gi_fw = make_float4(clean_F, gi_fw.w);
-      geom.L_tail_meta = make_float4(bidir::sanitize_radiance(cand_L_tail), as<float>(cand_packed_meta));
+      geom.L_tail_meta = make_float4(
+          bidir::sanitize_radiance(cand_L_tail, allow_signed), as<float>(cand_packed_meta));
       geom.rc_p_pdf = make_float4(cand_rc_p, cand_rc_pdf_pos);
       geom.rc_ng_inst = make_float4(cand_rc_ng, as<float>(cand_rc_inst));
       geom.rc_wo_prim = make_float4(cand_rc_wo, as<float>(cand_rc_prim));

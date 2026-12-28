@@ -105,6 +105,7 @@ public:
 struct IntegratorSupport {
   bool tiled_film{false};
   bool surface_cache{false};
+  bool spectral{false};
 };
 
 class IntegratorPlugin {

@@ -20,7 +20,9 @@ inline void set_camera_endpoint(Var<BidirVertexGpu> &v, const Var<BidirCameraPar
   v.ns = cam.cam_forward;
   v.inst_id = kInvalidId;
   v.prim_id = kInvalidId;
-  v.packed_type_flags = pack_type_flags(kVertCamera, 0u);
+  v.portal_seg_beta = make_float3(1.0f);
+  v.packed_type_flags = pack_type_flags(
+      kVertCamera, select(0u, kFlagDelta, cam.is_ortho != 0u));
 }
 
 // Emission and direct sampling use the same endpoint flags and area
@@ -45,20 +47,25 @@ inline void set_light_endpoint(Var<BidirVertexGpu> &v, const LightSample &sample
       (sample.shader_id & UInt{shaders::shader_mask}) |
           (sample.shader_flags & UInt{~shaders::shader_mask}),
       sample.shader_id != kInvalidId);
+  v.portal_seg_beta = make_float3(1.0f);
   v.packed_type_flags = pack_type_flags(kVertLight, flags);
 }
 
 [[nodiscard]] inline Var<BidirVertexGpu> camera_endpoint(
-    const Var<BidirCameraParams> &cam, const Var<BidirCameraRay> &cam_ray) noexcept {
+    const Var<BidirCameraParams> &cam,
+    const Var<BidirCameraRay> &cam_ray,
+    std::optional<UInt> max_bounces = std::nullopt) noexcept {
   Var<BidirVertexGpu> v0{};
   set_camera_endpoint(v0, cam, cam_ray.lens_pos);
-  v0.scattered_history = SurfaceHistory::camera().bits;
+  v0.scattered_history =
+      (max_bounces ? SurfaceHistory::camera(*max_bounces) : SurfaceHistory::camera()).bits;
   v0.wo = make_float3(0.0f);
   v0.beta = make_float3(1.0f);
   v0.pdf_fwd = 1.0f;
   v0.pdf_rev = 0.0f;
   v0.spec_eta = 1.0f;
   v0.light_dist_idx = kInvalidId;
+  v0.min_bsdf_pdf = std::numeric_limits<float>::max();
   return v0;
 }
 

@@ -290,7 +290,9 @@ namespace psycles::render::detail::bidir {
     Float3 ng,
     Float3 dir_out,
     Bool is_infinite,
-    Bool two_sided) noexcept;
+    Bool two_sided,
+    const BidirLightReceiverContext *receiver = nullptr,
+    UInt inst_id = UInt{kInvalidId}) noexcept;
 
 // Intersect a ray against forward-intersectable analytic lights within (1e-4, max_t).
 [[nodiscard]] Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(

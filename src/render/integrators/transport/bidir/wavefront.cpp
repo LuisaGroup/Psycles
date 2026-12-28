@@ -12,14 +12,15 @@ namespace {
 inline void accumulate_shadow_item(
     const Var<WfShadowItemGpu> &it,
     const BufferVar<float> &cam_rgb,
-    const BufferVar<float> &splat_rgb) noexcept {
+    const BufferVar<float> &splat_rgb,
+    bool allow_signed) noexcept {
   const UInt target = it.target_and_flag & kWfTargetMask;
   const Bool is_splat = (it.target_and_flag & kWfSplatFlag) != 0u;
   $if(is_splat) {
-    wf_atomic_add_rgb3(splat_rgb, target, it.contrib);
+    wf_atomic_add_rgb3(splat_rgb, target, it.contrib, allow_signed);
   }
   $else {
-    wf_atomic_add_rgb3(cam_rgb, target, it.contrib);
+    wf_atomic_add_rgb3(cam_rgb, target, it.contrib, allow_signed);
   };
 }
 
@@ -51,6 +52,7 @@ Var<WfTraceHitGpu> intersect_closest_task(
 Bool resolve_shadow_task(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     Var<WfShadowItemGpu> &item) noexcept {
+  const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
   $if(item.t_max > 0.0f) {
     const auto ray = make_ray(item.origin, item.dir, 0.0f, item.t_max);
     $if((item.target_and_flag & kWfCameraSegmentFlag) != 0u) {
@@ -59,7 +61,7 @@ Bool resolve_shadow_task(
         // Camera segments are enqueued directly in cam_pos -> surface orientation.
         item.contrib *= connection_transmittance_with_visibility(
             scene, params, ray, item.skip_inst0, item.skip_prim0,
-            item.skip_inst1, item.skip_prim1, SurfaceHistory::camera(),
+            item.skip_inst1, item.skip_prim1, SurfaceHistory::camera(params.max_bounces),
             scene::visibility_bit(scene::RayVisibility::camera));
       } else {
         const Bool visible = segment_visible(
@@ -76,8 +78,8 @@ Bool resolve_shadow_task(
           item.skip_prim1, SurfaceHistory{item.history});
     };
   };
-  item.contrib = Contribution{item.contrib, item.depth}.resolve(params);
-  return !is_black(item.contrib);
+  item.contrib = Contribution{item.contrib, item.depth}.resolve(params, allow_signed);
+  return !is_zero_radiance(item.contrib, allow_signed);
 }
 
 void BidirWavefrontTracer::compile_closest(const std::shared_ptr<SceneData> &sc, bool enable_cache) {
@@ -136,8 +138,9 @@ void BidirWavefrontTracer::compile_shadow(
         const UInt n = min(count_buf.read(count_offset), max_dispatch);
         $if(tid < n) {
           auto it = items.read(tid);
+          const bool allow_signed = sc && bidir_scene_may_have_ray_portal(*sc);
           $if(resolve_shadow_task(sc, params, it)) {
-            accumulate_shadow_item(it, cam_rgb, splat_rgb);
+            accumulate_shadow_item(it, cam_rgb, splat_rgb, allow_signed);
           };
         };
       });

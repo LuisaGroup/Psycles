@@ -34,7 +34,7 @@ template<typename Vertices>
     $while(i > 0) {
       const UInt ui = cast<luisa::uint>(i);
       const auto vi = cam_verts[ui];
-      $if(has_flag(vi, kFlagSubsurfaceExit)) {
+      $if(has_flag(vi, kFlagSubsurfaceExit | kFlagPortalExit | kFlagFilterGlossyBlurred)) {
         $break;
       };
       const Float fi = vi.pdf_fwd;
@@ -45,7 +45,7 @@ template<typename Vertices>
 
       const auto vp = cam_verts[ui - 1u];
       const Bool dp = select(has_flag(vp, kFlagDelta), pt_delta, ui - 1u == t - 1u);
-      const Bool prev_forbids = (i > 1) & dp;
+      const Bool prev_forbids = dp;
       $if(!di & !prev_forbids) {
         $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
           sum_ri = 1.0e20f;

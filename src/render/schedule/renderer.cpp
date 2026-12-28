@@ -80,6 +80,23 @@ bool detail::valid_transport_settings(
         LUISA_WARNING("Unknown spectrum plugin '{}'.", settings.integrator.spectrum.plugin_name);
         return false;
     }
+    if (!plugin->support().spectral &&
+        (spectrum->support().spectral ||
+         settings.integrator.spectrum.detector != nullptr)) {
+        LUISA_WARNING(
+            "Integrator '{}' supports RGB transport only and cannot render with spectral configuration '{}'.",
+            plugin->name(),
+            settings.integrator.spectrum.plugin_name.empty()
+                ? std::string_view{"detector"}
+                : std::string_view{settings.integrator.spectrum.plugin_name});
+        return false;
+    }
+    if (settings.integrator.ambient_occlusion_additive_factor > 0.0f) {
+        LUISA_WARNING(
+            "Fast GI additive ambient occlusion (ambient_occlusion_additive_factor = {}) is not supported.",
+            settings.integrator.ambient_occlusion_additive_factor);
+        return false;
+    }
     const auto &solver = selection.manifold;
     if (!solver.empty() && (selection.photons ||
                             !CausticsSolverRegistry::instance().find(solver))) {

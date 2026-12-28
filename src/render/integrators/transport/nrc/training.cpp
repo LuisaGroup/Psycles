@@ -1,5 +1,6 @@
 #include "training.h"
 #include "../../../samplers/pcg.h"
+#include "prefix.h"
 #include "walk.h"
 
 #include <psycles/platform/device_execution.h>
@@ -83,11 +84,13 @@ TraceTrainShader compile_training(
     const UInt chain_base = tid * kMaxChainVerts;
     UInt cur_vert_idx = kInvalidId;
     UInt chain_len = 0u;
+    const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
+    const bool has_portal_lp = scene && nrc_scene_has_portal_light_path(*scene);
     const auto close_edge = [&](const Float3 &weight) {
       $if(cur_vert_idx != kInvalidId) {
         auto vertex = chains.read(chain_base + cur_vert_idx);
-        vertex.edge_emit = sanitize_radiance(walk.radiance);
-        vertex.edge_beta = sanitize_radiance(weight);
+        vertex.edge_emit = sanitize_radiance(walk.radiance, allow_signed);
+        vertex.edge_beta = sanitize_radiance(weight, allow_signed);
         chains.write(chain_base + cur_vert_idx, vertex);
         cur_vert_idx = kInvalidId;
       };
@@ -97,23 +100,45 @@ TraceTrainShader compile_training(
         cr, rng, cuts, nullptr,
         [&](RadianceHit &hit) {
           const auto feat = nrc_extract_surface_features(hit.pool);
-          $if((feat.has_bsdf | feat.has_bssrdf) & (walk.bounce < max_bounces)) {
+          const Bool term_on_next = hit.history.terminate_on_next_surface();
+          const Bool term_after_trans = hit.history.terminate_after_transparent();
+          const Bool can_advance =
+              !term_on_next & !term_after_trans & (walk.bounce < max_bounces);
+          const Bool can_pass_through =
+              !term_on_next &
+              (bidir::bidir_pool_has_transparent(hit.pool) | Bool{allow_signed});
+
+          $if(can_advance & (feat.has_bsdf | feat.has_bssrdf)) {
+            const Bool is_fg_blurred = nrc_filter_glossy_blurred(
+                train_surf_opts.has_filter_glossy, params, hit.min_bsdf_pdf, hit.pool);
+            const Bool is_portal_lp =
+                has_portal_lp ? (hit.history.portal_bounce() > 0u) : Bool{false};
+            const Bool lobe_cap_near =
+                ((walk.bounce + 1u) >= max_bounces) |
+                nrc_lobe_cap_near(
+                    params, hit.history.diffuse_bounce(), hit.history.glossy_bounce(),
+                    hit.history.transmission_bounce(), train_surf_opts.surface_reflection_limit,
+                    !bidir::is_black(feat.diffuse_albedo),
+                    !bidir::is_black(feat.specular_albedo));
             $if(feat.has_bssrdf) {
               $if(feat.has_bsdf & !feat.is_delta_only) {
                 hit.queue_direct_radiance(walk.beta);
               };
               const auto bs = hit.sample_or_subsurface(rng_hash, UInt{0u});
-              $if(!hit.pending_sss.req.active & bs.valid & !is_black(bs.weight)) {
-                walk.beta = sanitize_radiance(walk.beta * bs.weight);
+              $if(!hit.pending_sss.req.active & bs.valid &
+                  !bidir::is_zero_radiance(bs.weight, allow_signed)) {
+                walk.beta = sanitize_radiance(walk.beta * bs.weight, allow_signed);
                 hit.advance(bs, bs.is_delta);
               };
             }
-            $elif(!feat.is_delta_only) {
+            $elif(!feat.is_delta_only & !is_fg_blurred & !is_portal_lp) {
               close_edge(walk.beta);
               $if(chain_len >= max_chain_verts) {
-                tq = nrc_pack_query(hit.dg.p, hit.wi, hit.dg.ns, feat.roughness,
-                                    feat.diffuse_albedo, feat.specular_albedo, make_float3(1.0f));
-                meta.has_tail_query = 1u;
+                $if(!lobe_cap_near) {
+                  tq = nrc_pack_query(hit.dg.p, hit.wi, hit.dg.ns, feat.roughness,
+                                      feat.diffuse_albedo, feat.specular_albedo, make_float3(1.0f));
+                  meta.has_tail_query = 1u;
+                };
               }
               $else {
                 Var<NrcTrainVertexGpu> vertex{};
@@ -136,25 +161,50 @@ TraceTrainShader compile_training(
                 // A training target measures a local edge. Its roulette policy
                 // uses the rough chain length and this event's sample weight.
                 const auto bs = hit.sample();
-                $if(bs.valid & !is_black(bs.weight)) {
+                const Bool is_non_adv =
+                    (bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u)) |
+                    bs.is_portal;
+                $if(bs.valid & !bidir::is_zero_radiance(bs.weight, allow_signed)) {
                   Float rr_prob = 1.0f;
-                  $if(chain_len >= 3u) {
-                    rr_prob = clamp(max(max(bs.weight.x, bs.weight.y), bs.weight.z), 0.1f, 0.95f);
+                  $if(!is_non_adv & (chain_len >= 3u)) {
+                    rr_prob = clamp(
+                        max(max(abs(bs.weight.x), abs(bs.weight.y)), abs(bs.weight.z)),
+                        0.1f, 0.95f);
                   };
-                  $if(rng() < rr_prob) {
-                    walk.beta = sanitize_radiance(bs.weight / rr_prob);
+                  $if(is_non_adv | (rng() < rr_prob)) {
+                    walk.beta = sanitize_radiance(bs.weight / rr_prob, allow_signed);
                     hit.advance(bs, bs.is_delta);
                   };
                 };
               };
             }
+            $elif(!feat.is_delta_only) {
+              // Filter-glossy blur depends on the prior path PDF, so fold rather
+              // than baking path-dependent roughness into the stationary cache.
+              hit.queue_direct_radiance(walk.beta);
+              const auto bs = hit.sample();
+              $if(bs.valid & !bidir::is_zero_radiance(bs.weight, allow_signed)) {
+                walk.beta = sanitize_radiance(walk.beta * bs.weight, allow_signed);
+                hit.advance(bs, bs.is_delta);
+              };
+            }
             $else {
               // A specular edge continues the existing training vertex.
               const auto bs = hit.sample();
-              $if(bs.valid & !is_black(bs.weight)) {
-                walk.beta = sanitize_radiance(walk.beta * bs.weight);
+              $if(bs.valid & !bidir::is_zero_radiance(bs.weight, allow_signed)) {
+                walk.beta = sanitize_radiance(walk.beta * bs.weight, allow_signed);
                 hit.advance(bs, Bool{true});
               };
+            };
+          }
+          $elif(can_pass_through & feat.has_bsdf) {
+            const auto bs = hit.sample();
+            const Bool is_non_adv =
+                (bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u)) |
+                bs.is_portal;
+            $if(bs.valid & is_non_adv & !bidir::is_zero_radiance(bs.weight, allow_signed)) {
+              walk.beta = sanitize_radiance(walk.beta * bs.weight, allow_signed);
+              hit.advance(bs, Bool{true});
             };
           };
         },
@@ -164,44 +214,73 @@ TraceTrainShader compile_training(
           chains.write(slot, v);
         },
         rng_hash, UInt{0u}, UInt{0u}, false, true,
-        [&](const bidir::BidirSubsurfaceExit &exit, const bidir::SurfaceHistory &,
+        [&](const bidir::BidirSubsurfaceExit &exit, const bidir::SurfaceHistory &exit_hist,
             const Float &, auto &&queue_exit_direct, auto &&sample_exit, auto &&advance_exit) {
-          close_edge(walk.beta);
-          $if(chain_len >= max_chain_verts) {
-            tq = nrc_pack_query(exit.p, exit.walk_dir, exit.normal, 1.0f,
-                                make_float3(1.0f), make_float3(0.0f), make_float3(1.0f));
-            meta.has_tail_query = 1u;
-          }
-          $else {
-            Var<NrcTrainVertexGpu> vertex{};
-            vertex.pos = exit.p;
-            vertex.roughness = 1.0f;
-            vertex.wo = exit.walk_dir;
-            vertex.valid = 1u;
-            vertex.normal = exit.normal;
-            vertex.diffuse_albedo = make_float3(1.0f);
-            vertex.specular_albedo = make_float3(0.0f);
-            vertex.direct_rad = make_float3(0.0f);
-            queue_exit_direct(make_float3(1.0f), chain_base + chain_len);
-            vertex.edge_emit = make_float3(0.0f);
-            vertex.edge_beta = make_float3(0.0f);
-            chains.write(chain_base + chain_len, vertex);
-            cur_vert_idx = chain_len;
-            chain_len += 1u;
-            walk.radiance = make_float3(0.0f);
-
-            const auto bs_exit = sample_exit();
-            $if(bs_exit.valid & !is_black(bs_exit.weight)) {
-              Float rr_prob = 1.0f;
-              $if(chain_len >= 3u) {
-                rr_prob = clamp(max(max(bs_exit.weight.x, bs_exit.weight.y), bs_exit.weight.z),
-                                0.1f, 0.95f);
-              };
-              $if(rng() < rr_prob) {
-                walk.beta = sanitize_radiance(bs_exit.weight / rr_prob);
+          const Bool exit_can_adv =
+              !exit_hist.terminate_on_next_surface() &
+              !exit_hist.terminate_after_transparent() &
+              (walk.bounce < max_bounces);
+          const Bool exit_portal_lp =
+              has_portal_lp ? (exit_hist.portal_bounce() > 0u) : Bool{false};
+          $if(exit_portal_lp) {
+            $if(exit_can_adv) {
+              queue_exit_direct(walk.beta, UInt{kInvalidId});
+              const auto bs_exit = sample_exit();
+              $if(bs_exit.valid & !bidir::is_zero_radiance(bs_exit.weight, allow_signed)) {
+                walk.beta = sanitize_radiance(walk.beta * bs_exit.weight, allow_signed);
                 advance_exit(bs_exit);
               };
             };
+          }
+          $else {
+          close_edge(walk.beta);
+          $if(exit_can_adv) {
+            $if(chain_len >= max_chain_verts) {
+              const Bool exit_lobe_near =
+                  ((walk.bounce + 1u) >= max_bounces) |
+                  nrc_lobe_cap_near(
+                      params, exit_hist.diffuse_bounce(), exit_hist.glossy_bounce(),
+                      exit_hist.transmission_bounce(), train_surf_opts.surface_reflection_limit,
+                      Bool{true}, Bool{false});
+              $if(!exit_lobe_near) {
+                tq = nrc_pack_query(exit.p, exit.walk_dir, exit.normal, 1.0f,
+                                    make_float3(1.0f), make_float3(0.0f), make_float3(1.0f));
+                meta.has_tail_query = 1u;
+              };
+            }
+            $else {
+              Var<NrcTrainVertexGpu> vertex{};
+              vertex.pos = exit.p;
+              vertex.roughness = 1.0f;
+              vertex.wo = exit.walk_dir;
+              vertex.valid = 1u;
+              vertex.normal = exit.normal;
+              vertex.diffuse_albedo = make_float3(1.0f);
+              vertex.specular_albedo = make_float3(0.0f);
+              vertex.direct_rad = make_float3(0.0f);
+              queue_exit_direct(make_float3(1.0f), chain_base + chain_len);
+              vertex.edge_emit = make_float3(0.0f);
+              vertex.edge_beta = make_float3(0.0f);
+              chains.write(chain_base + chain_len, vertex);
+              cur_vert_idx = chain_len;
+              chain_len += 1u;
+              walk.radiance = make_float3(0.0f);
+
+              const auto bs_exit = sample_exit();
+              $if(bs_exit.valid & !bidir::is_zero_radiance(bs_exit.weight, allow_signed)) {
+                Float rr_prob = 1.0f;
+                $if(chain_len >= 3u) {
+                  rr_prob = clamp(
+                      max(max(abs(bs_exit.weight.x), abs(bs_exit.weight.y)), abs(bs_exit.weight.z)),
+                      0.1f, 0.95f);
+                };
+                $if(rng() < rr_prob) {
+                  walk.beta = sanitize_radiance(bs_exit.weight / rr_prob, allow_signed);
+                  advance_exit(bs_exit);
+                };
+              };
+            };
+          };
           };
         });
     // Miss, emitter, failed scatter or depth limit. A tail query already

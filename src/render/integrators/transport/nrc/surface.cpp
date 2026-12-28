@@ -1,5 +1,6 @@
 #include "surface.h"
 #include "prefix.h"
+#include "../bidir/surface.h"
 
 #include "../../../schedule/contexts.h"
 
@@ -41,12 +42,33 @@ public:
           sample.mis_competition_skipped(), sample.previous_bsdf_pdf,
           -sample.ray->direction(), shading.shading_normal, Bool{false});
     }
-    $elif(features.has_bsdf & !sample.terminate_after_transparent_requested()) {
+    $elif(features.has_bsdf & !sample.terminate_after_transparent_requested() &
+          !sample.terminate_on_next_surface_requested()) {
+      Bool allow_query = Bool{true};
+      if ((_policy.mode & 0xffu) == 0u) {
+        const auto &cfg = sample.invocation.config;
+        const auto &params = sample.invocation.parameters;
+        const Bool blurred_fg =
+            cfg.has_filter_glossy ? (surface.path_surface_query.glossy_filter_roughness > 0.0f)
+                                  : Bool{false};
+        const Bool lobe_near = nrc_lobe_cap_near(
+            params, sample.diffuse_depth, sample.glossy_depth, sample.transmission_depth,
+            cfg.surface_reflection_limit,
+            !bidir::is_black(features.diffuse_albedo),
+            !bidir::is_black(features.specular_albedo));
+        const Bool portal_lp =
+            (cfg.scene && nrc_scene_has_portal_light_path(*cfg.scene))
+                ? (sample.portal_depth > 0u)
+                : Bool{false};
+        allow_query =
+            ((sample.path_depth + 1u) < params.max_bounces) &
+            !blurred_fg & !lobe_near & !portal_lp;
+      }
       _prefix.surface(features, [] {}, [] {}, _policy.mode, 1u, _policy.spread_threshold,
                       sample.path_depth, bounce.hit->committed_ray_t,
                       sample.mis_competition_skipped(), sample.previous_bsdf_pdf,
                       surface.hit_position, -sample.ray->direction(), shading.shading_normal,
-                      sample.throughput.vec3());
+                      sample.throughput.vec3(), allow_query);
     };
     return nrc_query_is_valid(_prefix.query);
   }

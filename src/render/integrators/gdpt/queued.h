@@ -18,11 +18,11 @@ struct QueuedSuccessor {
   UInt index;
   UInt lane;
 
-  void operator()(const Var<Walk> &state) const noexcept {
+  void operator()(const Var<Walk> &state, Float t_max = Float{bidir::kInfDist}) const noexcept {
     walks.write(lane, state);
     const UInt slot = counters.atomic(index).fetch_add(1u);
     active.write(slot, lane);
-    rays.write(slot, bidir::walk_ray(state));
+    rays.write(slot, bidir::walk_ray(state, state.history, t_max));
   }
 };
 
@@ -47,8 +47,9 @@ using GdptShiftSssShader = Shader1D<
     CameraProjection proj,
     const bidir::BidirLightMeta &light_meta,
     std::uint32_t block_sz,
-    const ShaderOption &opt) {
-  Kernel1D k = [scene, proj, light_meta, block_sz](
+    const ShaderOption &opt,
+    const bidir::BidirSurfaceContextOptions &surf_opts = {}) {
+  Kernel1D k = [scene, proj, light_meta, block_sz, surf_opts](
                    BufferVar<GdptSssWalkItemGpu> items,
                    BufferUInt counters,
                    UInt in_cnt_off,
@@ -67,7 +68,8 @@ using GdptShiftSssShader = Shader1D<
       const auto it = items.read(tid);
       scatter_base(scene, proj, light_meta, params, it,
                    QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, it.lane_idx},
-                   scheduler::TaskWriter{shadow_items, counters, 2u, shadow_cap});
+                   scheduler::TaskWriter{shadow_items, counters, 2u, shadow_cap},
+                   surf_opts);
     };
   };
   k.function()->set_name("gdpt_base_sss");
@@ -79,8 +81,9 @@ using GdptShiftSssShader = Shader1D<
     CameraProjection proj,
     const bidir::BidirLightMeta &light_meta,
     std::uint32_t block_sz,
-    const ShaderOption &opt) {
-  Kernel1D k = [scene, proj, light_meta, block_sz](
+    const ShaderOption &opt,
+    const bidir::BidirSurfaceContextOptions &surf_opts = {}) {
+  Kernel1D k = [scene, proj, light_meta, block_sz, surf_opts = surf_opts.without_lod_telemetry()](
                    BufferVar<GdptSssWalkItemGpu> items,
                    BufferUInt counters,
                    UInt in_cnt_off,
@@ -110,7 +113,8 @@ using GdptShiftSssShader = Shader1D<
                     base_sss_nee_rgb, rc_recs, base_rc_nee_vis, rc_base_C_deeper,
                     accum_gx, accum_gy, it, s_d,
                     QueuedSuccessor{walks, active_out, out_rays, counters, out_cnt_off, it.lane_idx},
-                    scheduler::TaskWriter{grad_shadows, counters, 2u, grad_shadow_cap});
+                    scheduler::TaskWriter{grad_shadows, counters, 2u, grad_shadow_cap},
+                    surf_opts);
     };
   };
   k.function()->set_name("gdpt_shift_sss");

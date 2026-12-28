@@ -569,16 +569,23 @@ void test_small_budget_multi_integrator_replay(Device &device, bool is_cpu) {
     return audit_sink_and_extract(sink, 4u, tag, true);
   };
 
-  auto assert_deterministic_diff = [&](const PixelDiffMetrics &d, std::string_view tag) {
+  auto assert_deterministic_diff = [&](const PixelDiffMetrics &d, std::string_view tag,
+                                       bool cpu_multiblock_atomic_splat = false) {
     require(d.alpha_1e5_outliers == 0u && d.max_alpha_abs_diff <= 1.0e-5f,
             std::string{tag} + ": Alpha parity violated (max_alpha_diff=" +
                 std::to_string(d.max_alpha_abs_diff) + ", outliers=" +
                 std::to_string(d.alpha_1e5_outliers) + ")");
-    if (is_cpu) {
+    if (is_cpu && !cpu_multiblock_atomic_splat) {
       require(d.max_rgb_abs_diff <= 1.0e-6f,
               std::string{tag} + ": CPU per-pixel RGB diff " +
                   std::to_string(d.max_rgb_abs_diff) + " > 1e-6 at (" +
                   std::to_string(d.max_rgb_x) + "," + std::to_string(d.max_rgb_y) + ")");
+    } else if (is_cpu) {
+      require(d.fixed_1e5_outliers == 0u && d.mixed_tol_outliers == 0u &&
+                  d.atomic_tol_outliers == 0u && d.max_rgb_abs_diff <= 1.0e-5f,
+              std::string{tag} + ": CPU atomic splat RGB diff exceeded 1e-5 at (" +
+                  std::to_string(d.max_rgb_x) + "," + std::to_string(d.max_rgb_y) +
+                  "): max_diff=" + std::to_string(d.max_rgb_abs_diff));
     } else {
       require(d.mixed_tol_outliers == 0u && d.atomic_tol_outliers == 0u &&
                   d.max_rgb_abs_diff <= 5.0e-4f,
@@ -667,7 +674,10 @@ void test_small_budget_multi_integrator_replay(Device &device, bool is_cpu) {
     }
 
     if (tc.deterministic_rgb) {
-      assert_deterministic_diff(d, tc.label);
+      // veach_mlt_cpu_megakernel sets block_size=32, so 64 chains execute across
+      // two concurrent CPU tasks racing on FP32 atomic_splat_rgb addition order.
+      const bool cpu_multiblock_atomic_splat = std::string_view{tc.plugin} == "veach_mlt";
+      assert_deterministic_diff(d, tc.label, cpu_multiblock_atomic_splat);
     } else {
       // Online NRC training allocates training sample indices via atomicAdd on sample_counter
       // and updates hash_grad with FP32 atomics; verify SampleCount + Alpha strictly and log RGB drift.

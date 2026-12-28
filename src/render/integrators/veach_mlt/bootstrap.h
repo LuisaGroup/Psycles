@@ -54,13 +54,14 @@ inline void veach_sample_bdpt_path(
   const UInt light_cnt = walk.light(
       light_verts, max_verts, rng, prop_hash ^ 0x85ebca6bu, UInt{0u}, true);
 
+  const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
   // Veach estimates a path-space target. Keep the reservoir and the
   // mutation acceptance densities on the same unbounded measure.
-  auto consider_candidate = [&](Float3 contrib, UInt s, UInt t, Float2 pix_pos,
+  auto consider_candidate = [&](Float3 contrib, Float3 conn_tr, UInt s, UInt t, Float2 pix_pos,
                                 Bool use_sampled_v0, const Var<BidirVertexGpu> &sampled_v0,
                                 Float3 t1_cam_pos) noexcept {
-    contrib = sanitize_radiance(contrib);
-    const Float w = max(0.0f, luminance(contrib));
+    contrib = sanitize_radiance(contrib, allow_signed);
+    const Float w = max(0.0f, luminance(allow_signed ? abs(contrib) : contrib));
     $if((w > 0.0f) & !isnan(w) & !isinf(w)) {
       out_total_w += w;
       $if(rng.next_float() * out_total_w < w) {
@@ -71,7 +72,12 @@ inline void veach_sample_bdpt_path(
         $if(t == 1u) {
           UInt k = 0u;
           $while(k < s) {
-            out_verts.write(out_base + k, veach_from_bidir(light_verts[k]));
+            auto v = veach_from_bidir(light_verts[k]);
+            v.portal_seg_beta = select(
+                conn_tr,
+                light_verts[min(k + 1u, s - 1u)].portal_seg_beta,
+                k + 1u < s);
+            out_verts.write(out_base + k, v);
             k += 1u;
           };
           Var<VeachVertexGpu> vc{};
@@ -82,23 +88,33 @@ inline void veach_sample_bdpt_path(
           vc.prim_id = kInvalidId;
           vc.light_dist_idx = kInvalidId;
           vc.spec_eta = 1.0f;
+          vc.portal_seg_beta = make_float3(1.0f);
           vc.packed_type_flags = pack_type_flags(kVertCamera, 0u);
           out_verts.write(out_base + s, vc);
         }
         $else {
           $if(use_sampled_v0) {
-            out_verts.write(out_base + 0u, veach_from_bidir(sampled_v0));
+            auto v0_v = veach_from_bidir_camera(sampled_v0);
+            const auto v1_b = cam_verts[t - 1u];
+            v0_v.incident_history = v1_b.incident_history;
+            v0_v.portal_seg_beta = conn_tr;
+            out_verts.write(out_base + 0u, v0_v);
           }
           $else {
             UInt k = 0u;
             $while(k < s) {
-              out_verts.write(out_base + k, veach_from_bidir(light_verts[k]));
+              auto v = veach_from_bidir(light_verts[k]);
+              v.portal_seg_beta = select(
+                  conn_tr,
+                  light_verts[min(k + 1u, s - 1u)].portal_seg_beta,
+                  k + 1u < s);
+              out_verts.write(out_base + k, v);
               k += 1u;
             };
           };
           UInt k = 0u;
           $while(k < t) {
-            out_verts.write(out_base + s + k, veach_from_bidir(cam_verts[t - 1u - k]));
+            out_verts.write(out_base + s + k, veach_from_bidir_camera(cam_verts[t - 1u - k]));
             k += 1u;
           };
         };
@@ -121,7 +137,7 @@ inline void veach_sample_bdpt_path(
     // s == 0
     $if((t >= min_len) & (t <= max_total) & has_flag(pt, kFlagEmissive)) {
       connect.emission(pt, t, [&](const Contribution &value) {
-        consider_candidate(value.rgb, 0u, t, make_float2(fx, fy), Bool{false}, dummy_v0, make_float3(0.0f));
+        consider_candidate(value.rgb, value.transmittance, 0u, t, make_float2(fx, fy), Bool{false}, dummy_v0, make_float3(0.0f));
       });
     };
 
@@ -131,7 +147,7 @@ inline void veach_sample_bdpt_path(
       $while(s <= s_lim) {
         maybe_suspend(cuts, "veach_boot_connect_cam");
         connect.camera(s, rng, [&](const Contribution &value, const auto &cw) {
-          consider_candidate(value.rgb, s, 1u, cw.pixel, Bool{false}, dummy_v0, cw.cam_pos);
+          consider_candidate(value.rgb, value.transmittance, s, 1u, cw.pixel, Bool{false}, dummy_v0, cw.cam_pos);
         });
         s += 1u;
       };
@@ -145,7 +161,7 @@ inline void veach_sample_bdpt_path(
       $if(1u + t >= min_len) {
         maybe_suspend(cuts, "veach_boot_connect_light");
         connect.light(pt, pt_minus, dir_to_ptm, t, rng, [&](const Contribution &value, const auto &sampled_end) {
-          consider_candidate(value.rgb, 1u, t, make_float2(fx, fy), Bool{true}, sampled_end, make_float3(0.0f));
+          consider_candidate(value.rgb, value.transmittance, 1u, t, make_float2(fx, fy), Bool{true}, sampled_end, make_float3(0.0f));
         });
       };
 
@@ -154,7 +170,7 @@ inline void veach_sample_bdpt_path(
       $while(s <= s_lim) {
         maybe_suspend(cuts, "veach_boot_connect_surf");
         connect.surfaces(pt, pt_minus, dir_to_ptm, s, t, [&](const Contribution &value) {
-          consider_candidate(value.rgb, s, t, make_float2(fx, fy), Bool{false}, dummy_v0, make_float3(0.0f));
+          consider_candidate(value.rgb, value.transmittance, s, t, make_float2(fx, fy), Bool{false}, dummy_v0, make_float3(0.0f));
         });
         s += 1u;
       };

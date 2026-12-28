@@ -501,6 +501,7 @@ inline void mf_walk(
               rv.spec_eta = backup_eta[ri];
               rv.light_dist_idx = kInvalidId;
               rv.packed_type_flags = backup_pf[ri];
+              rv.portal_seg_beta = make_float3(1.0f);
               z_buf.write(z_base + ri + 1u, rv);
               ri += 1u;
             };
@@ -543,6 +544,8 @@ inline void mf_walk(
     const auto vprev = verts.read(base + len - 2u);
     $if(veach_camera_edge_valid(cam, vcam, vprev)) {
       Bool chain_ok = true;
+      const auto limits = bidir_state_limits(params, surf_ctx.options.surface_reflection_limit);
+      SurfaceHistory cam_hist = SurfaceHistory::camera(params.max_bounces);
       const auto v0_mf = verts.read(base + 0u);
       const auto v0_meta = bidir_light_vertex_meta(
           scene, v0_mf.packed_type_flags, v0_mf.inst_id, v0_mf.prim_id, v0_mf.light_dist_idx);
@@ -563,76 +566,124 @@ inline void mf_walk(
       Int i = cast<int>(len) - 2;
       $while((i > cast<int>(b)) & chain_ok) {
         maybe_suspend(cuts, "veach_mf_q_cam_spec");
-        const auto vi = verts.read(base + cast<luisa::uint>(i));
-        const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
-        const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
-        bidir_with_surface_svm_at(
-            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
-            [&](shaders::ShaderData &sd,
-                const shaders::ClosurePool &pool,
-                const shaders::TransformState &,
-                const shaders::TriangleVertices &,
-                const shaders::TriangleNormals &,
-                Bool) noexcept {
-              const auto sp = bidir_bsdf_eval_specular_existing(
-                  surf_ctx, sd, pool, w_out, physical_radiance);
-              $if(!sp.valid) { chain_ok = false; }
-              $else { Q *= sp.weight * sp.pdf_w; };
-            });
+        $if(cam_hist.terminate_on_next_surface() | cam_hist.terminate_after_transparent()) {
+          chain_ok = false;
+        }
+        $else {
+          const auto vi = verts.read(base + cast<luisa::uint>(i));
+          const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
+          const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
+                  Bool) noexcept {
+                const auto sp = bidir_bsdf_eval_specular_existing(
+                    surf_ctx, sd, pool, w_out, physical_radiance);
+                $if(!sp.valid) { chain_ok = false; }
+                $else {
+                  cam_hist = cam_hist.scatter(sp.label, sd.flag, limits);
+                  $if((cam_hist.bounce() > limits.maximum) |
+                      (cam_hist.diffuse_bounce() > limits.maximum_diffuse) |
+                      (cam_hist.glossy_bounce() > limits.maximum_glossy) |
+                      (cam_hist.transmission_bounce() > limits.maximum_transmission)) {
+                    chain_ok = false;
+                  };
+                  Q *= sp.weight * sp.pdf_w;
+                };
+              });
+        };
         i -= 1;
       };
 
       // Non-delta surface v[b] (f_cos already includes |dot(w_b_spec, ns_b)|!)
       $if(chain_ok) {
-        const auto vb = verts.read(base + b);
-        const Float3 w_b_cam = veach_dir_between(vb, verts.read(base + b + 1u));
-        const Float3 w_b_spec = veach_dir_between(vb, verts.read(base + b - 1u));
-        bidir_with_surface_svm_at(
-            scene, surf_ctx, params, vb.p, vb.inst_id, vb.prim_id, vb.bary, w_b_cam,
-            [&](shaders::ShaderData &sd,
-                const shaders::ClosurePool &pool,
-                const shaders::TransformState &,
-                const shaders::TriangleVertices &,
-                const shaders::TriangleNormals &,
-                Bool) noexcept {
-              const auto ev = bidir_bsdf_eval(
-                  surf_ctx, sd, pool, w_b_spec, physical_radiance);
-              Q *= ev.f_cos;
-            });
-        $if(is_black(Q)) { chain_ok = false; };
+        maybe_suspend(cuts, "veach_mf_q_vb");
+        $if(cam_hist.terminate_on_next_surface() | cam_hist.terminate_after_transparent()) {
+          chain_ok = false;
+        }
+        $else {
+          const auto vb = verts.read(base + b);
+          const Float3 w_b_cam = veach_dir_between(vb, verts.read(base + b + 1u));
+          const Float3 w_b_spec = veach_dir_between(vb, verts.read(base + b - 1u));
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vb.p, vb.inst_id, vb.prim_id, vb.bary, w_b_cam,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
+                  Bool) noexcept {
+                const auto ev = bidir_bsdf_eval(
+                    surf_ctx, sd, pool, w_b_spec, physical_radiance);
+                const Bool use_diff =
+                    !is_black(ev.diffuse_f_cos) &
+                    (luminance(ev.diffuse_f_cos) >= luminance(ev.glossy_f_cos));
+                const UInt b_lbl = select(
+                    select(UInt{shaders::closure::label_glossy},
+                           UInt{shaders::closure::label_glossy | shaders::closure::label_reflect},
+                           !is_black(ev.glossy_f_cos)),
+                    UInt{shaders::closure::label_diffuse | shaders::closure::label_reflect},
+                    use_diff);
+                cam_hist = cam_hist.scatter(b_lbl, sd.flag, limits);
+                $if((cam_hist.bounce() > limits.maximum) |
+                    (cam_hist.diffuse_bounce() > limits.maximum_diffuse) |
+                    (cam_hist.glossy_bounce() > limits.maximum_glossy) |
+                    (cam_hist.transmission_bounce() > limits.maximum_transmission)) {
+                  chain_ok = false;
+                };
+                Q *= ev.f_cos;
+              });
+          $if(is_black(Q)) { chain_ok = false; };
+        };
       };
 
       // Specular manifold chain v[b-1] .. v[c+1] (Radiance mode)
       i = cast<int>(b) - 1;
       $while((i > cast<int>(c)) & chain_ok) {
         maybe_suspend(cuts, "veach_mf_q_chain_spec");
-        const auto vi = verts.read(base + cast<luisa::uint>(i));
-        const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
-        const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
-        bidir_with_surface_svm_at(
-            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
-            [&](shaders::ShaderData &sd,
-                const shaders::ClosurePool &pool,
-                const shaders::TransformState &,
-                const shaders::TriangleVertices &,
-                const shaders::TriangleNormals &,
-                Bool) noexcept {
-              const auto sp = bidir_bsdf_eval_specular_existing(
-                  surf_ctx, sd, pool, w_out, physical_radiance);
-              $if(!sp.valid) { chain_ok = false; }
-              $else {
-                Float lc = 1.0f;
-                $if(i == 1) {
-                  const auto sh = SurfaceHistory::camera().scatter(sp.label, sd.flag).shader_state();
-                  $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
+        $if(cam_hist.terminate_on_next_surface() | cam_hist.terminate_after_transparent()) {
+          chain_ok = false;
+        }
+        $else {
+          const auto vi = verts.read(base + cast<luisa::uint>(i));
+          const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
+          const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
+                  Bool) noexcept {
+                const auto sp = bidir_bsdf_eval_specular_existing(
+                    surf_ctx, sd, pool, w_out, physical_radiance);
+                $if(!sp.valid) { chain_ok = false; }
+                $else {
+                  cam_hist = cam_hist.scatter(sp.label, sd.flag, limits);
+                  $if((cam_hist.bounce() > limits.maximum) |
+                      (cam_hist.diffuse_bounce() > limits.maximum_diffuse) |
+                      (cam_hist.glossy_bounce() > limits.maximum_glossy) |
+                      (cam_hist.transmission_bounce() > limits.maximum_transmission)) {
                     chain_ok = false;
                   };
-                  lc = bidir_apply_forward_light_contribution(
-                      *scene, v0_meta.light_obj, sh.visibility, sh.flag);
+                  Float lc = 1.0f;
+                  $if(chain_ok & (i == 1)) {
+                    const auto sh = cam_hist.shader_state();
+                    $if(!light_shader_visible(v0_meta.shader_flags, sh.visibility, sh.flag)) {
+                      chain_ok = false;
+                    };
+                    lc = bidir_apply_forward_light_contribution(
+                        *scene, v0_meta.light_obj, sh.visibility, sh.flag);
+                  };
+                  Q *= sp.weight * sp.pdf_w * lc;
                 };
-                Q *= sp.weight * sp.pdf_w * lc;
-              };
-            });
+              });
+        };
         i -= 1;
       };
 
@@ -653,6 +704,7 @@ inline void mf_walk(
 
       // Anchor vertex v[c] factor (without double-counting cos_0).
       $if(chain_ok) {
+        maybe_suspend(cuts, "veach_mf_q_vc");
         const auto vc = verts.read(base + c);
         const auto vc_next = verts.read(base + c + 1u);
         const Float3 w_c_out = veach_dir_between(vc, vc_next);
@@ -677,24 +729,29 @@ inline void mf_walk(
           };
         }
         $else {
-          const Float3 w_c_prev = veach_dir_between(vc, verts.read(base + c - 1u));
-          const Float cos_c_out = max(abs(dot(w_c_out, vc.ng)), 1.0e-8f);
-          const Float cos_c_prev = max(abs(dot(w_c_prev, vc.ng)), 1.0e-8f);
-          bidir_with_surface_svm_at(
-              scene, surf_ctx, params, vc.p, vc.inst_id, vc.prim_id, vc.bary, w_c_prev,
-              [&](shaders::ShaderData &sd,
-                  const shaders::ClosurePool &pool,
-                  const shaders::TransformState &,
-                  const shaders::TriangleVertices &,
-                  const shaders::TriangleNormals &,
-                  Bool) noexcept {
-                // adjoint_importance includes |cos(w_c_out, ng_c)|; divide both cos_c_out & cos_c_prev.
-                const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, c == 1u);
-                const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, c == 1u);
-                const auto ev = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, w_c_out, adjoint_importance, l_flags, l_obj);
-                Q *= ev.f_cos / (cos_c_out * cos_c_prev);
-              });
+          $if(cam_hist.terminate_on_next_surface() | cam_hist.terminate_after_transparent()) {
+            chain_ok = false;
+          }
+          $else {
+            const Float3 w_c_prev = veach_dir_between(vc, verts.read(base + c - 1u));
+            const Float cos_c_out = max(abs(dot(w_c_out, vc.ng)), 1.0e-8f);
+            const Float cos_c_prev = max(abs(dot(w_c_prev, vc.ng)), 1.0e-8f);
+            bidir_with_surface_svm_at(
+                scene, surf_ctx, params, vc.p, vc.inst_id, vc.prim_id, vc.bary, w_c_prev,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
+                    Bool) noexcept {
+                  // adjoint_importance includes |cos(w_c_out, ng_c)|; divide both cos_c_out & cos_c_prev.
+                  const UInt l_flags = select(UInt{shaders::shader_use_mis}, v0_meta.shader_flags, c == 1u);
+                  const UInt l_obj = select(UInt{kInvalidId}, v0_meta.light_obj, c == 1u);
+                  const auto ev = bidir_bsdf_eval(
+                      surf_ctx, sd, pool, w_c_out, adjoint_importance, l_flags, l_obj);
+                  Q *= ev.f_cos / (cos_c_out * cos_c_prev);
+                });
+          };
         };
       };
 

@@ -39,24 +39,41 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
       const Bool write_pss = phase != 0u;
       Var<PssmltWalkStateGpu> ws{};
       const Walk path{pss, chains, ws, radiance, lane, count, sigma, surf_opts};
+      const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
+      const UInt ao_max_extra =
+          (scene->may_have_transparent_surfaces() || bidir::bidir_scene_may_have_ray_portal(*scene))
+              ? (params.transparent_max_bounces + 8u)
+              : UInt{0u};
       scheduler::record_subpath_walk(
           cuts, 0u, max_depth + 1u,
           [&](const auto &emit) noexcept {
-            path.start(probability, seeds, camera, phase, offset, batch_seed, sample_iter, emit);
+            path.start(probability, seeds, camera, params.max_bounces, phase, offset, batch_seed,
+                       sample_iter, emit);
           },
-          [&] { return intersect_closest_task(scene, walk_ray(ws)); },
-          [&](UInt depth, const Var<WfTraceHitGpu> &hit, const auto &emit) noexcept {
+          [&] {
+            Float t_max = Float{bidir::kInfDist};
+            if (surf_opts.ambient_occlusion_bounce_approximation) {
+              const bidir::SurfaceHistory hist{ws.history};
+              t_max = bidir::bidir_ao_ray_tmax(
+                  scene, params, bidir::bidir_is_ao_bounce(hist, params), ws.mis_receiver_obj);
+            }
+            return intersect_closest_task(scene, walk_ray(ws, ws.history, t_max));
+          },
+          [&](UInt depth, const Var<WfTraceHitGpu> &hit,
+              const auto &emit, const auto &emit_same) noexcept {
             scheduler::record_shadow_step<WfShadowItemGpu>(
                 cuts,
                 [&](const auto &shadow) noexcept {
                   path.shade(scene, proj, lights, params, depth, max_depth, is_replay,
-                             write_pss, hit, emit, shadow);
+                             write_pss, hit, emit, emit_same, shadow);
                 },
                 [&](auto &item) noexcept { return resolve_shadow_task(scene, params, item); },
                 [&](const auto &item) noexcept {
-                  wf_atomic_add_rgb3(radiance, item.target_and_flag & kWfTargetMask, item.contrib);
+                  wf_atomic_add_rgb3(
+                      radiance, item.target_and_flag & kWfTargetMask, item.contrib, allow_signed);
                 });
-          });
+          },
+          path_transition::intersect_closest, ao_max_extra);
     };
   });
 }

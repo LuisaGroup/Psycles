@@ -8,28 +8,40 @@
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
 
+namespace psycles::render::detail {
+struct PathKernelConfig;
+class SceneTraversalComponent;
+} // namespace psycles::render::detail
+
 namespace psycles::render::detail::bidir {
 
 struct BidirBsdfSample {
   luisa::float3 wo{};
   luisa::float3 weight{}; // f * cos / pdf (already adjoint-corrected if importance)
+  luisa::float3 portal_p{};
   float pdf_w{};
   float eta{1.0f};
   float roughness_sq{0.0f};
   luisa::uint label{};
   bool is_delta{};
   bool is_transmit{};
+  bool is_portal{};
+  bool portal_teleported{};
   bool valid{};
 };
 
 struct BidirBsdfEval {
   luisa::float3 f_cos{}; // f * |cos| (already adjoint-corrected if importance)
+  luisa::float3 diffuse_f_cos{};
+  luisa::float3 glossy_f_cos{};
   float pdf_w{};
   luisa::uint traversal_visibility{0u};
 };
 
 struct BidirEvalSideResult {
   luisa::float3 f_cos{};
+  luisa::float3 diffuse_f_cos{};
+  luisa::float3 glossy_f_cos{};
   float pdf_w{};
   float bsdf_prob{1.0f};
 };
@@ -49,13 +61,14 @@ struct BidirDiffGeom {
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfSample,
-             wo, weight, pdf_w, eta, roughness_sq, label, is_delta, is_transmit, valid){};
+             wo, weight, portal_p, pdf_w, eta, roughness_sq, label,
+             is_delta, is_transmit, is_portal, portal_teleported, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfEval,
-             f_cos, pdf_w, traversal_visibility){};
+             f_cos, diffuse_f_cos, glossy_f_cos, pdf_w, traversal_visibility){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirEvalSideResult,
-             f_cos, pdf_w, bsdf_prob){};
+             f_cos, diffuse_f_cos, glossy_f_cos, pdf_w, bsdf_prob){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirDiffGeom,
              p, ng, ns, T1, T2, dn_dx, dn_dy, smooth, backfacing){};
@@ -81,13 +94,30 @@ struct BidirSurfaceContextOptions {
   bool project_secondary_footprint{false};
   const luisa::compute::Buffer<luisa::float4> *texture_lod_pixel_buffer{nullptr};
   const luisa::compute::Buffer<luisa::uint> *texture_lod_stat_buffer{nullptr};
+  bool reflective_caustics{true};
+  bool refractive_caustics{true};
+  bool has_filter_glossy{false};
+  std::uint32_t surface_reflection_limit{0u};
+  bool ambient_occlusion_bounce_approximation{false};
+  bool enable_raytrace_nodes{true};
 
   [[nodiscard]] BidirSurfaceContextOptions without_lod_telemetry() const noexcept {
     return {.project_secondary_footprint = project_secondary_footprint,
             .texture_lod_pixel_buffer = nullptr,
-            .texture_lod_stat_buffer = nullptr};
+            .texture_lod_stat_buffer = nullptr,
+            .reflective_caustics = reflective_caustics,
+            .refractive_caustics = refractive_caustics,
+            .has_filter_glossy = has_filter_glossy,
+            .surface_reflection_limit = surface_reflection_limit,
+            .ambient_occlusion_bounce_approximation = ambient_occlusion_bounce_approximation,
+            .enable_raytrace_nodes = enable_raytrace_nodes};
   }
 };
+
+[[nodiscard]] BidirSurfaceContextOptions make_bidir_surface_context_options(
+    const PathKernelConfig &config,
+    bool include_lod_telemetry = true,
+    bool enable_raytrace_nodes = true) noexcept;
 
 struct BidirSurfaceEvalInput {
   Float ray_dP{0.0f};
@@ -106,18 +136,30 @@ struct BidirSurfaceEvalInput {
   UInt full_pixel_idx{0u};
   bool record_lod_telemetry{false};
   Bool lod_telemetry_active{true};
+  Float minimum_bsdf_pdf{std::numeric_limits<float>::max()};
+};
+
+struct BidirAmbientOcclusionState {
+  mutable std::optional<UInt> ooc_miss_geometry{};
+  mutable UInt rng_hash{0u};
+  mutable UInt rng_offset{0u};
+  mutable UInt sample_index{0u};
+  mutable Float minimum_bsdf_pdf{std::numeric_limits<float>::max()};
 };
 
 struct BidirSurfaceContext {
   using EvalSideCallable = luisa::compute::Callable<BidirEvalSideResult(
       RenderKernelParameters, BidirVertexGpu,
-      luisa::float3, luisa::float3, float, luisa::uint, luisa::uint)>;
+      luisa::float3, luisa::float3, float, luisa::uint, luisa::uint, bool, bool)>;
 
   mutable std::optional<UInt> active_vt_miss{};
   mutable std::optional<PartitionHitPayload> active_partition_hit{};
+  mutable BidirAmbientOcclusionState active_ao{};
   mutable std::optional<EvalSideCallable> eval_radiance_callable{};
   mutable std::optional<EvalSideCallable> eval_importance_callable{};
   mutable std::optional<EvalSideCallable> eval_importance_bssrdf_callable{};
+  std::shared_ptr<const SceneTraversalComponent> ao_traversal{};
+  std::shared_ptr<const shaders::AmbientOcclusionServices> ao_services{};
   SceneKernelGlobals kg;
   shaders::closure::ClosureTypeMask closure_types{};
   shaders::ClosurePool::Options pool_opts{};
@@ -196,12 +238,31 @@ void bidir_with_ray_hit_svm(
     const SurfaceCallback &callback,
     const BidirSurfaceEvalInput &eval_in = {}) noexcept;
 
+struct BidirCausticsScope {
+  const SceneKernelGlobals &kg;
+  std::pair<std::optional<Bool>, std::optional<Bool>> saved;
+
+  BidirCausticsScope(
+      const SceneKernelGlobals &kernel_globals,
+      std::optional<Expr<bool>> reflective,
+      std::optional<Expr<bool>> refractive) noexcept
+      : kg{kernel_globals}, saved{kernel_globals.caustics_override()} {
+    kg.set_caustics_override(reflective, refractive);
+  }
+  ~BidirCausticsScope() noexcept {
+    kg.restore_caustics_override(saved);
+  }
+  BidirCausticsScope(const BidirCausticsScope &) = delete;
+  BidirCausticsScope &operator=(const BidirCausticsScope &) = delete;
+};
+
 [[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_sample(
     const BidirSurfaceContext &ctx,
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     Float3 u3,
-    BsdfTransport transport) noexcept;
+    BsdfTransport transport,
+    const shaders::TransformState *transforms = nullptr) noexcept;
 
 [[nodiscard]] Var<BidirBsdfEval> bidir_bsdf_eval(
     const BidirSurfaceContext &ctx,
@@ -230,6 +291,14 @@ void bidir_with_ray_hit_svm(
 
 // Check if the ClosurePool contains any non-delta connectable BSDF closure.
 [[nodiscard]] Bool bidir_pool_has_connectable_bsdf(
+    const shaders::ClosurePool &pool) noexcept;
+
+// Check if the ClosurePool contains any active glossy or transmission BSDF closure.
+[[nodiscard]] Bool bidir_pool_has_glossy_or_transmission(
+    const shaders::ClosurePool &pool) noexcept;
+
+// Check if the ClosurePool contains any active transparent BSDF closure.
+[[nodiscard]] Bool bidir_pool_has_transparent(
     const shaders::ClosurePool &pool) noexcept;
 
 struct TriangleEmissionSides {
@@ -267,6 +336,29 @@ struct BidirHoldoutResult {
     const SceneData &scene) noexcept;
 [[nodiscard]] bool bidir_can_defer_camera_segment_transparency(
     const SceneData &scene, const BidirSurfaceContext &ctx) noexcept;
+
+// Host gate indicating whether any surface shader in the scene may emit ray portals.
+[[nodiscard]] bool bidir_scene_may_have_ray_portal(
+    const SceneData &scene) noexcept;
+
+// Fast GI Replace helpers matching path integrator closest_event / bounce_setup / background_event.
+[[nodiscard]] Bool bidir_is_ao_bounce(
+    const SurfaceHistory &history,
+    const Var<RenderKernelParameters> &params) noexcept;
+
+[[nodiscard]] Float bidir_ao_ray_tmax(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<RenderKernelParameters> &params,
+    const Bool &is_ao,
+    const UInt &source_object) noexcept;
+
+void bidir_ao_surface_decision(
+    const std::shared_ptr<SceneData> &scene,
+    const Bool &is_ao,
+    const UInt &inst_id,
+    const UInt &prim_id,
+    Bool &out_terminate_immediately,
+    UInt &out_deferred_flags) noexcept;
 
 // Check whether an instance is visible to primary camera rays.
 [[nodiscard]] Bool bidir_instance_camera_visible(

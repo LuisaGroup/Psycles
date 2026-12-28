@@ -28,7 +28,7 @@ struct Shape {
   [[nodiscard]] static Shape for_render(const RenderMemoryRequest &r) noexcept {
     const bool cpu = platform::execution_policy(r.device).is_scalar_cpu();
     return {{r.pixels, r.samples ? r.samples : lane_limit, lane_limit},
-            std::clamp(r.max_bounces, 1u, kGdptMaxDepth),
+            std::min(r.max_bounces, kGdptMaxDepth),
             cpu, !cpu && scheduler::uses_staged_subpath(r.scheduler),
             r.has_subsurface, r.integrator.gdpt_reconstruct_mode == kGdptReconL1};
   }

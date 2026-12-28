@@ -31,6 +31,7 @@ struct RestirShiftKernels {
       Buffer<luisa::uint>,   // nonlamb_queue
       Buffer<luisa::uint>,   // counters: [0]=vis_cnt, [1]=x2_cnt, [2]=nonlamb_cnt
       std::uint32_t,         // vis_cap
+      RenderKernelParameters,
       std::uint32_t,         // w
       std::uint32_t,         // h
       RestirSpatialOffsetsGpu,
@@ -79,14 +80,15 @@ inline void restir_compile_shift_kernels(
     RestirShiftKernels &out,
     bidir::BidirSurfaceContextOptions surf_opts = {}) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
+  const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
 
   // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
   if (!out.spatial_shift_lambert_k) {
     out.spatial_shift_lambert_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::rays_only,
         "restir_pt_spatial_shift_lambert", block_sz,
-        [scene, light_meta, has_non_lambertian](PathCoroutineCutPolicy cuts) {
-          return [scene, light_meta, has_non_lambertian, cuts](
+        [scene, light_meta, has_non_lambertian, allow_signed, surf_opts](PathCoroutineCutPolicy cuts) {
+          return [scene, light_meta, has_non_lambertian, allow_signed, surf_opts, cuts](
               BufferFloat4 prim_ng_depth,
             BufferFloat4 prim_p_flags,
             BufferFloat4 prim_ns_scale,
@@ -106,6 +108,7 @@ inline void restir_compile_shift_kernels(
             BufferUInt nonlamb_queue,
             BufferUInt counters,
             UInt vis_cap,
+            Var<RenderKernelParameters> params,
             UInt w,
             UInt h,
             Var<RestirSpatialOffsetsGpu> off,
@@ -170,7 +173,7 @@ inline void restir_compile_shift_kernels(
               $if(restir_primary_similar_soa(ng_d_dst, fb_dst, ng_d_src, fb_src)) {
                 // 1. DI shift + immediate hardware RT visibility!
                 const Float4 sdi_fw = di_fw.read(nbr);
-                $if(restir_target_pdf(sdi_fw.xyz()) > 0.0f) {
+                $if(restir_target_pdf(sdi_fw.xyz(), allow_signed) > 0.0f) {
                   const auto sdi_g = di_geom.read(nbr);
                   const Float3 dir_y = restir_di_target_dir(y_p, sdi_g);
                   const Float cos_o = max(dot(y_ns, dir_y), 0.0f);
@@ -201,8 +204,8 @@ inline void restir_compile_shift_kernels(
                           restir_lambert_reconnection_visibility(sdi_g.flags_pad.x));
                     };
                     $if(vis) {
-                      const Float3 F_sh = bidir::sanitize_radiance(A_val * sdi_g.L_tail_prim.xyz());
-                      $if(!bidir::is_black(F_sh)) {
+                      const Float3 F_sh = bidir::sanitize_radiance(A_val * sdi_g.L_tail_prim.xyz(), allow_signed);
+                      $if(!bidir::is_zero_radiance(F_sh, allow_signed)) {
                         out_di = make_float4(F_sh, 1.0f);
                       };
                     };
@@ -211,11 +214,21 @@ inline void restir_compile_shift_kernels(
 
                 // 2. GI Direct-RC shift + immediate hardware RT visibility!
                 const Float4 sgi_fw = gi_fw.read(nbr);
-                $if(restir_target_pdf(sgi_fw.xyz()) > 0.0f) {
+                $if(restir_target_pdf(sgi_fw.xyz(), allow_signed) > 0.0f) {
                   const auto sgi_g = gi_geom.read(nbr);
                   const UInt rc_type = restir_meta_type(as<luisa::uint>(sgi_g.L_tail_meta.w));
                   const Bool is_direct_rc = (rc_type == kRcDirectLight) | (rc_type == kRcDirectSurface);
-                  $if(is_direct_rc) {
+                  const auto limits =
+                      bidir::bidir_state_limits(params, surf_opts.surface_reflection_limit);
+                  const Bool y_is_cam_primary = (restir_prim_bounce(fb_dst) == 1u);
+                  const Bool refl_lim_ok =
+                      (limits.surface_reflection_limit == 0u)
+                          ? Bool{true}
+                          : Bool{1u < limits.surface_reflection_limit};
+                  const Bool diff_surf_allowed =
+                      (rc_type != kRcDirectSurface) | !y_is_cam_primary |
+                      ((1u < limits.maximum) & (1u < limits.maximum_diffuse) & refl_lim_ok);
+                  $if(is_direct_rc & diff_surf_allowed) {
                     const Float3 dir_y = restir_rc_target_dir(y_p, sgi_g);
                     const Float cos_o = max(dot(y_ns, dir_y), 0.0f);
                     const Float3 f_r = y_alb * (kInvPi * cos_o);
@@ -241,8 +254,8 @@ inline void restir_compile_shift_kernels(
                       $if(vis) {
                         const Bool is_lamb_x2 = (as<luisa::uint>(sgi_g.bary_flags_seed.z) & kRcFlagX2Lambert) != 0u;
                         $if((rc_type == kRcDirectLight) | is_lamb_x2) {
-                          const Float3 F_sh = bidir::sanitize_radiance(A_val * sgi_g.L_tail_meta.xyz());
-                          $if(!bidir::is_black(F_sh)) {
+                          const Float3 F_sh = bidir::sanitize_radiance(A_val * sgi_g.L_tail_meta.xyz(), allow_signed);
+                          $if(!bidir::is_zero_radiance(F_sh, allow_signed)) {
                             out_gi = make_float4(F_sh, 1.0f);
                           };
                         }
@@ -260,7 +273,7 @@ inline void restir_compile_shift_kernels(
                             vi.meta = make_uint4(
                                 restir_lambert_reconnection_visibility(
                                     as<luisa::uint>(sgi_g.bary_flags_seed.z)),
-                                0u, slot_base + ki,
+                                as<luisa::uint>(pdf_r), slot_base + ki,
                                 restir_vis_pack_src_mode(nbr, kVisModeGiX2Svm));
                             rc_vis_items.write(vidx, vi);
                             x2_svm_queue.write(qslot, vidx);
@@ -287,8 +300,8 @@ inline void restir_compile_shift_kernels(
     out.trace_rc_vis_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::rays_only,
         "restir_pt_trace_rc_vis", block_sz,
-        [scene](PathCoroutineCutPolicy cuts) {
-          return [scene, cuts](
+        [scene, allow_signed](PathCoroutineCutPolicy cuts) {
+          return [scene, allow_signed, cuts](
               BufferVar<RestirRcVisItemGpu> items,
               BufferUInt counters,
               UInt in_cnt_off,
@@ -318,24 +331,28 @@ inline void restir_compile_shift_kernels(
               as<luisa::uint>(src_gi.rc_ng_inst.w),
               as<luisa::uint>(src_di.rc_ng_inst.w),
               is_di);
+          const UInt skip_prim1 = select(
+              as<luisa::uint>(src_gi.rc_wo_prim.w),
+              as<luisa::uint>(src_di.L_tail_prim.w),
+              is_di);
           const UInt seg_vis = select(
               it.meta.x, restir_reconnection_visibility(rc_flags), it.meta.x == 0u);
           const auto ray = make_ray(it.origin_tmax.xyz(), it.dir_skip_inst0.xyz(), 0.0f, it.origin_tmax.w);
           vis = restir_traverse_any_visible(
               scene, ray, as<luisa::uint>(it.dir_skip_inst0.w),
-              as<luisa::uint>(it.A_val_skip_prim0.w), skip_inst1, it.meta.y,
+              as<luisa::uint>(it.A_val_skip_prim0.w), skip_inst1, skip_prim1,
               seg_vis);
         };
         $if(vis) {
           $if(is_di) {
-            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src_di.L_tail_prim.xyz());
-            $if(!bidir::is_black(F_sh)) {
+            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src_di.L_tail_prim.xyz(), allow_signed);
+            $if(!bidir::is_zero_radiance(F_sh, allow_signed)) {
               shift_di_out.write(it.meta.z, make_float4(F_sh, 1.0f));
             };
           }
           $elif(vis_mode == kVisModeGiDirect) {
-            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src_gi.L_tail_meta.xyz());
-            $if(!bidir::is_black(F_sh)) {
+            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src_gi.L_tail_meta.xyz(), allow_signed);
+            $if(!bidir::is_zero_radiance(F_sh, allow_signed)) {
               shift_gi_out.write(it.meta.z, make_float4(F_sh, 1.0f));
             };
           }
@@ -358,8 +375,8 @@ inline void restir_compile_shift_kernels(
     out.eval_x2_svm_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_eval_x2_svm", block_sz,
-        [scene, proj, eval_surf_opts](PathCoroutineCutPolicy cuts) {
-          return [scene, proj, eval_surf_opts, cuts](
+        [scene, proj, eval_surf_opts, allow_signed](PathCoroutineCutPolicy cuts) {
+          return [scene, proj, eval_surf_opts, allow_signed, cuts](
               BufferVar<RestirRcVisItemGpu> items,
               BufferUInt x2_queue,
               BufferUInt counters,
@@ -383,6 +400,11 @@ inline void restir_compile_shift_kernels(
         const UInt src_flags = as<luisa::uint>(src.bary_flags_seed.z);
         const UInt xn_flags = as<luisa::uint>(xn.wo_flags.w);
         const Float3 wi_new = -it.dir_skip_inst0.xyz();
+        const auto x2_limits = bidir::bidir_state_limits(params, eval_surf_opts.surface_reflection_limit);
+        const Float x2_min_pdf = as<float>(it.meta.y);
+        bidir::BidirSurfaceEvalInput x2_eval{};
+        x2_eval.minimum_bsdf_pdf =
+            select(std::numeric_limits<float>::max(), x2_min_pdf, x2_min_pdf > 0.0f);
         bidir::BidirSurfaceContext surf_ctx{scene, params, proj, eval_surf_opts};
         bidir::bidir_with_surface_svm_at(
             scene, surf_ctx, params,
@@ -395,9 +417,10 @@ inline void restir_compile_shift_kernels(
                 const shaders::TriangleNormals &,
                 Bool) noexcept {
               Float3 sum_x2 = make_float3(0.0f);
-              $if(!bidir::is_black(src.L_tail_meta.xyz())) {
+              $if(!bidir::is_zero_radiance(src.L_tail_meta.xyz(), allow_signed)) {
                 const auto ev = partitioned_bsdf::evaluate_partition(
-                    surf_ctx, sd, pool, src.rc_wo_prim.xyz(), Bool{true}, tau_r);
+                    surf_ctx, sd, pool, src.rc_wo_prim.xyz(), Bool{true}, tau_r,
+                    UInt{shaders::shader_use_mis}, UInt{bidir::kInvalidId}, nullptr, &x2_limits);
                 $if(!bidir::is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
                   Float mis_w = 1.0f;
                   const Bool next_nee = (src_flags & kRcFlagX2NextNee) != 0u;
@@ -414,7 +437,8 @@ inline void restir_compile_shift_kernels(
               };
               $if((xn_flags & 1u) != 0u) {
                 const auto ev_n = partitioned_bsdf::evaluate_partition(
-                    surf_ctx, sd, pool, xn.wo_flags.xyz(), Bool{true}, tau_r);
+                    surf_ctx, sd, pool, xn.wo_flags.xyz(), Bool{true}, tau_r,
+                    UInt{shaders::shader_use_mis}, UInt{bidir::kInvalidId}, nullptr, &x2_limits);
                 $if(!bidir::is_black(ev_n.f_cos) & (ev_n.pdf_w > 0.0f)) {
                   const Bool is_delta = (xn_flags & 2u) != 0u;
                   const Float mis_n = select(
@@ -423,11 +447,12 @@ inline void restir_compile_shift_kernels(
                   sum_x2 += ev_n.f_cos * (mis_n * xn.L_tail_pdf.xyz());
                 };
               };
-              const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * sum_x2);
-              $if(!bidir::is_black(F_sh)) {
+              const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * sum_x2, allow_signed);
+              $if(!bidir::is_zero_radiance(F_sh, allow_signed)) {
                 shift_out.write(it.meta.z, make_float4(F_sh, 1.0f));
               };
-            });
+            },
+            x2_eval);
         qid += grid_stride;
       };
           };

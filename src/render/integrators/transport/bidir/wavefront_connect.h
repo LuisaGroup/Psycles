@@ -34,22 +34,24 @@ inline void bidir_connect_wf_enqueue(
     Bool &out_is_splat) noexcept {
   const StridedVertices camera{cam_verts, cam_base, vert_stride};
   const StridedVertices light{light_verts, light_base, vert_stride};
+  const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
   const ConnectionRecorder<StridedVertices, true> connect{
       scene, surf_ctx, light_meta, params, cam, camera, light, !disable_mis};
   const auto enqueue = [&](const ConnectionSegment &edge, const Contribution &value,
                            const UInt &target, bool splat) {
     const auto &v = edge.source;
-    const UInt hist = select(v.incident_history, SurfaceHistory::camera().bits, edge.camera_segment);
+    const UInt2 hist = select_history_bits(
+        v.incident_history, SurfaceHistory::camera(params.max_bounces).bits, edge.camera_segment);
     wf_enqueue_shadow(shadow_items, shadow_count, shadow_count_off, shadow_cap,
                       v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
                       edge.primitive, edge.infinite, target, Bool{splat}, value, hist,
-                      edge.camera_segment, edge.preverified);
+                      edge.camera_segment, edge.preverified, allow_signed);
   };
   out_is_splat = false;
   $if((t == 1u) & (s >= 2u)) {
     connect.camera(s, sampler,
                    [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
-      $if(!is_black(value.rgb)) {
+      $if(!is_zero_radiance(value.rgb, allow_signed)) {
         out_splat_px = cw.px;
         out_splat_py = cw.py;
         out_is_splat = true;
@@ -63,7 +65,7 @@ inline void bidir_connect_wf_enqueue(
     $if(s == 0u) {
       $if(has_flag(pt, kFlagEmissive)) {
         connect.emission(pt, t, [&](const Contribution &value) {
-          wf_atomic_add_rgb3(out_cam_rgb, cam_target_idx, value.resolve(params));
+          wf_atomic_add_rgb3(out_cam_rgb, cam_target_idx, value.resolve(params, allow_signed), allow_signed);
         });
       };
     }

@@ -30,7 +30,7 @@ struct SubpathEdge {
   template<typename Vertices>
   void complete(Vertices &&vertices, const ConnectionSurface &surface, const Float &distance) const noexcept {
     const auto first = from_camera() ? 3u : 2u;
-    $if((index >= first) & !has_flag(previous, kFlagDelta | kFlagSubsurfaceExit)) {
+    $if((index >= first) & !has_flag(previous, kFlagDelta | kFlagSubsurfaceExit | kFlagPortalExit)) {
       auto prior = vertices[index - 2u];
       prior.pdf_rev = surface.reverse_pdf(transport, previous, prior, direction, previous.wo, distance);
       vertices.write(index - 2u, prior);
@@ -63,6 +63,7 @@ struct SubpathEdge {
     v.inst_id = kInvalidId;
     v.prim_id = kAnalyticLightTag | hit.light_idx;
     v.light_dist_idx = hit.shader_id;
+    v.portal_seg_beta = make_float3(1.0f);
     v.packed_type_flags = pack_type_flags(
         kVertLight, kFlagEmissive | select(0u, kFlagCameraOnlyEmission, !hit.use_mis));
     return v;
@@ -84,6 +85,7 @@ struct SubpathEdge {
     v.inst_id = kInvalidId;
     v.prim_id = kAnalyticLightTag | hit.light_idx;
     v.light_dist_idx = hit.shader_id;
+    v.portal_seg_beta = make_float3(1.0f);
     v.packed_type_flags = pack_type_flags(
         kVertLight, kFlagInfiniteLight | kFlagEmissive | select(0u, kFlagCameraOnlyEmission, !hit.use_mis));
     return v;
@@ -113,6 +115,7 @@ struct SubpathEdge {
     v.inst_id = kInvalidId;
     v.prim_id = kInvalidId;
     v.light_dist_idx = 0u;
+    v.portal_seg_beta = make_float3(1.0f);
     UInt env_mis_flag =
         ((scene->background_shader_flags & shaders::shader_use_mis) == 0u)
             ? UInt{kFlagCameraOnlyEmission}
@@ -142,7 +145,8 @@ inline void adjust_infinite_light_first_hit(
     WriteV0 &&write_v0) noexcept {
   const auto rcvr = make_shading_receiver_context(
       step_vertex.p, step_vertex.ns, has_flag(step_vertex, kFlagHasTransmission),
-      bidir_instance_source_object(scene, step_vertex.inst_id));
+      bidir_instance_source_object(scene, step_vertex.inst_id))
+      .with_history(SurfaceHistory{step_vertex.incident_history});
   if ((scene->background_portal_weight > 0.0f || meta.use_light_tree) && meta.has_env_in_dist != 0u) {
     $if(is_first_nontrans & has_flag(prev, kFlagInfiniteLight) &
         (prev.prim_id == kInvalidId) & !has_flag(prev, kFlagDelta)) {
@@ -202,11 +206,16 @@ struct SurfaceStep {
   Float3 origin = make_float3(0.0f);
   Float3 direction = make_float3(0.0f);
   Float3 beta = make_float3(0.0f);
+  Float3 step_weight = make_float3(1.0f);
   Float pdf = 0.0f;
+  Float bsdf_pick_pdf = 1.0f;
+  Float next_min_bsdf_pdf = std::numeric_limits<float>::max();
   Float transparency_add = 0.0f;
   Float roughness_sq = 0.0f;
   Bool is_transparent = false;
   Bool is_delta = false;
+  Bool is_portal = false;
+  Bool portal_teleported = false;
   Bool valid = false;
   Bool vertex_valid = true;
   UInt next_skip_inst = kInvalidId;
@@ -223,6 +232,11 @@ struct SurfaceStep {
               const BidirLightReceiverContext *fwd_rcvr = nullptr,
               const BidirSurfaceEvalInput &eval_in = {},
               SubsurfaceDraw *subsurface_draw = nullptr) noexcept {
+    const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
+    const auto limits =
+        edge.from_camera()
+            ? bidir_state_limits(params, surface.options.surface_reflection_limit)
+            : bidir_light_walk_limits(params);
     const Float3 incoming = -edge.direction;
     vertex.p = edge.origin + edge.direction * distance;
     vertex.wo = incoming;
@@ -233,13 +247,19 @@ struct SurfaceStep {
     vertex.bary = hit.bary;
     vertex.light_dist_idx = kInvalidId;
     vertex.spec_eta = 1.0f;
+    vertex.min_bsdf_pdf = eval_in.minimum_bsdf_pdf;
     vertex.sss_weight = make_float3(1.0f);
     vertex.diffusion_table = 0u;
+    vertex.portal_seg_beta = make_float3(1.0f);
+    vertex.pre_portal_dir = make_float3(0.0f);
+    next_min_bsdf_pdf = eval_in.minimum_bsdf_pdf;
     next_skip_inst = hit.inst;
     next_skip_prim = hit.prim;
     vertex_valid = true;
 
     const SurfaceHistory history{edge.previous.scattered_history};
+    const Bool term_on_next = history.terminate_on_next_surface();
+    const Bool term_after_trans = history.terminate_after_transparent();
     vertex.incident_history = history.bits;
     vertex.incident_distance = distance;
     BidirSubsurfaceRequest sss_req{};
@@ -263,11 +283,24 @@ struct SurfaceStep {
             vertex.pdf_fwd = edge.forward_density(vertex);
           }
           $else {
-          UInt flags = 0u;
+          UInt flags = select(0u, kFlagTerminal, term_on_next | term_after_trans);
           $if(backfacing) { flags |= kFlagBackfacing; };
           $if(dg.smooth) { flags |= kFlagSmooth; };
           const Bool has_trans = bidir_pool_has_transmission(pool);
           $if(has_trans) { flags |= kFlagHasTransmission; };
+          if (surface.options.has_filter_glossy) {
+            const Bool has_gt = bidir_pool_has_glossy_or_transmission(pool);
+            $if(has_gt) { flags |= kFlagHasGlossyOrTransmission; };
+            if (edge.from_camera()) {
+              const Float blur_pdf = params.filter_glossy * eval_in.minimum_bsdf_pdf;
+              $if((params.filter_glossy < std::numeric_limits<float>::max()) &
+                  (eval_in.minimum_bsdf_pdf < 1.0e30f) &
+                  (blur_pdf < 1.0f) &
+                  has_gt) {
+                flags |= kFlagFilterGlossyBlurred;
+              };
+            }
+          }
           const Bool connectable = bidir_pool_has_connectable_bsdf(pool);
           if (edge.from_camera()) {
             const UInt hit_obj = bidir_instance_source_object(scene, hit.inst);
@@ -292,11 +325,11 @@ struct SurfaceStep {
               vertex.light_dist_idx = bidir_surface_emissive_shader_flags(
                   scene, hit.inst, sd.shader, (flags & kFlagCameraOnlyEmission) == 0u);
             };
-            $if(!connectable & (is_black(emission) | !em_vis)) { flags |= kFlagDelta; };
+            $if((term_on_next | !connectable) & (is_black(emission) | !em_vis)) { flags |= kFlagDelta; };
           } else {
-            $if(!connectable) { flags |= kFlagDelta; };
+            $if(term_on_next | !connectable) { flags |= kFlagDelta; };
             if (bidir_scene_has_subsurface(*scene)) {
-              $if(bidir_pool_has_bssrdf(*scene, pool)) {
+              $if(!term_on_next & !term_after_trans & bidir_pool_has_bssrdf(*scene, pool)) {
                 vertex.sss_weight.y = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
               };
             }
@@ -304,17 +337,35 @@ struct SurfaceStep {
 
           const auto record_sampled_bsdf = [&](const Var<BidirBsdfSample> &bs) noexcept {
             $if(bs.valid & (bs.pdf_w > 0.0f)) {
-              const Float3 weight = edge.beta * bs.weight;
-              $if(is_finite3(weight) & !is_black(weight)) {
+              const Float3 weight = sanitize_radiance(edge.beta * bs.weight, allow_signed);
+              $if(is_finite3(weight) & !is_zero_radiance(weight, allow_signed)) {
                 direction = bs.wo;
-                origin = offset_ray_origin_dir(vertex.p, vertex.ng, direction);
+                is_portal = bs.is_portal;
+                portal_teleported = bs.portal_teleported;
+                is_transparent =
+                    bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                $if(bs.is_portal) {
+                  origin = bs.portal_p;
+                  $if(bs.portal_teleported) {
+                    next_skip_inst = kInvalidId;
+                    next_skip_prim = kInvalidId;
+                  };
+                }
+                $else {
+                  origin = offset_ray_origin_dir(vertex.p, vertex.ng, direction);
+                };
                 beta = weight;
+                step_weight = sanitize_radiance(bs.weight, allow_signed);
                 pdf = bs.pdf_w;
+                bsdf_pick_pdf = bs.pdf_w;
                 roughness_sq = bs.roughness_sq;
-                is_transparent = (bs.label & shaders::closure::label_transparent) != 0u;
                 is_delta = bs.is_delta;
+                next_min_bsdf_pdf = select(
+                    eval_in.minimum_bsdf_pdf,
+                    min(eval_in.minimum_bsdf_pdf, bs.pdf_w),
+                    !is_transparent & !bs.is_portal & (bs.pdf_w > 0.0f));
                 vertex.spec_eta = bs.eta;
-                vertex.scattered_history = history.scatter(bs.label, sd.flag).bits;
+                vertex.scattered_history = history.scatter(bs.label, sd.flag, limits).bits;
                 $if(bs.is_delta) {
                   UInt delta = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
                   $if(is_transparent) {
@@ -328,9 +379,14 @@ struct SurfaceStep {
             };
           };
 
+          $if(term_on_next) {
+            vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
+            vertex.pdf_fwd = edge.forward_density(vertex);
+          }
+          $else {
           if (edge.from_camera() && bidir_scene_has_subsurface(*scene) &&
               subsurface_draw != nullptr) {
-            $if(bidir_pool_has_bssrdf(*scene, pool)) {
+            $if(!term_after_trans & bidir_pool_has_bssrdf(*scene, pool)) {
               const Float3 u3 = sample();
               const Float p_B = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
               const auto pick = bsdf::pick_closure(sd, u3, edge.transport.domain);
@@ -351,9 +407,11 @@ struct SurfaceStep {
                   vertex.sss_weight = make_float3(inv_pB, p_B, 1.0f);
                   vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
                   vertex.pdf_fwd = edge.forward_density(vertex) * p_B;
-                  $if(edge.index + 1u < max_vertices) {
+                  $if((edge.index + 1u < max_vertices) |
+                      bidir_pool_has_transparent(pool) |
+                      (scene && bidir_scene_may_have_ray_portal(*scene))) {
                     const auto bs = bidir_bsdf_sample_picked(
-                        surface, sd, pool, pick, edge.transport);
+                        surface, sd, pool, pick, edge.transport, &transforms);
                     record_sampled_bsdf(bs);
                     $if(valid & !is_delta) {
                       pdf *= inv_pB;
@@ -365,22 +423,27 @@ struct SurfaceStep {
             $else {
               vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
               vertex.pdf_fwd = edge.forward_density(vertex);
-              $if(edge.index + 1u < max_vertices) {
+              $if((edge.index + 1u < max_vertices) |
+                  bidir_pool_has_transparent(pool) |
+                  (scene && bidir_scene_may_have_ray_portal(*scene))) {
                 record_sampled_bsdf(
-                    bidir_bsdf_sample(surface, sd, pool, sample(), edge.transport));
+                    bidir_bsdf_sample(surface, sd, pool, sample(), edge.transport, &transforms));
               };
             };
           } else {
             vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
             vertex.pdf_fwd = edge.forward_density(vertex);
 
-            // Sample only if another vertex fits. A rejected endpoint must
-            // not consume a primary-sample dimension in the MLT streams.
-            $if(edge.index + 1u < max_vertices) {
+            // Sample only if another vertex fits (or non-advancing transparent/portal pass-through).
+            // A rejected endpoint must not consume a primary-sample dimension in MLT streams.
+            $if((edge.index + 1u < max_vertices) |
+                bidir_pool_has_transparent(pool) |
+                (edge.from_camera() && scene && bidir_scene_may_have_ray_portal(*scene))) {
               record_sampled_bsdf(
-                  bidir_bsdf_sample(surface, sd, pool, sample(), edge.transport));
+                  bidir_bsdf_sample(surface, sd, pool, sample(), edge.transport, &transforms));
             };
           }
+          };
           };
         },
         eval_in);
@@ -396,8 +459,8 @@ struct SurfaceStep {
             scene, surface, params, sss_req, u_entry, u_res, lcg,
             [&](UInt st, UInt sl) noexcept { return subsurface_draw->walk_step(st, sl); });
         const Float3 sss_factor = sanitize_radiance(sss_req.entry_weight * exit.walk_throughput);
-        const Float3 exit_beta = sanitize_radiance(edge.beta * sss_factor);
-        $if(!exit.valid | is_black(exit_beta)) {
+        const Float3 exit_beta = sanitize_radiance(edge.beta * sss_factor, allow_signed);
+        $if(!exit.valid | is_zero_radiance(exit_beta, allow_signed)) {
           vertex_valid = false;
           valid = false;
         }
@@ -413,6 +476,9 @@ struct SurfaceStep {
           vertex.pdf_fwd = 1.0f;
           vertex.pdf_rev = 0.0f;
           vertex.spec_eta = 1.0f;
+          vertex.min_bsdf_pdf = eval_in.minimum_bsdf_pdf;
+          vertex.portal_seg_beta = make_float3(1.0f);
+          vertex.pre_portal_dir = make_float3(0.0f);
           vertex.inst_id = exit.inst;
           vertex.prim_id = exit.prim;
           vertex.light_dist_idx = kInvalidId;
@@ -431,16 +497,23 @@ struct SurfaceStep {
           $if(edge.index + 1u < max_vertices) {
             const auto bs_exit = bidir_sample_subsurface_exit(
                 surface, exit, u_exit, edge.transport);
-            const Float3 cb = sanitize_radiance(exit_beta * bs_exit.weight);
-            $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !is_black(cb)) {
+            const Float3 cb = sanitize_radiance(exit_beta * bs_exit.weight, allow_signed);
+            $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !is_zero_radiance(cb, allow_signed)) {
               direction = bs_exit.wo;
               origin = offset_ray_origin_dir(exit.p, exit.ng, direction);
               beta = cb;
+              step_weight = sanitize_radiance(bs_exit.weight, allow_signed);
               pdf = bs_exit.pdf_w;
+              bsdf_pick_pdf = bs_exit.pdf_w;
+              next_min_bsdf_pdf = select(
+                  eval_in.minimum_bsdf_pdf,
+                  min(eval_in.minimum_bsdf_pdf, bs_exit.pdf_w),
+                  bs_exit.pdf_w > 0.0f);
               roughness_sq = 1.0f;
               is_transparent = false;
               is_delta = false;
-              vertex.scattered_history = exit_hist.scatter(bs_exit.label, UInt{0u}).bits;
+              vertex.scattered_history =
+                  exit_hist.scatter(bs_exit.label, UInt{0u}, limits).bits;
               valid = true;
             };
           };
@@ -480,7 +553,8 @@ template<typename Vertices>
     j -= 1;
   };
   return {.rcvr = make_forward_receiver_context(
-              valid, origin, ns, has_trans, obj, history.traversal_visibility(), cur_idx == 1u),
+              valid, origin, ns, has_trans, obj, history.traversal_visibility(), cur_idx == 1u)
+              .with_history(history),
           .prev_had_transmission = has_trans};
 }
 

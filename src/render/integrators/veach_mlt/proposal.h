@@ -50,25 +50,27 @@ inline void kahan_add_dsl(Float2 &acc, Float val) noexcept {
 }
 
 inline void accept_proposal(
+    const std::shared_ptr<SceneData> &scene,
     const BufferFloat &splat_rgb, const Var<BidirCameraParams> &cam,
     const BufferVar<VeachVertexGpu> &chain_verts, UInt cur_base, UInt prop_base,
     Var<VeachPathHeaderGpu> &cur_hdr, const Var<VeachPathHeaderGpu> &prop_hdr,
     Float acc, samplers::pcg::Stream &rng) noexcept {
   using luisa::compute::isnan;
   using luisa::compute::isinf;
+  const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
   acc = select(0.0f, clamp(acc, 0.0f, 1.0f), !isnan(acc) & !isinf(acc));
   // Unit-luminance splat. The global fp64 b_final is applied once in splat_scale.
   $if((prop_hdr.lum > 0.0f) & (acc > 0.0f)) {
     const UInt ppx = min(cast<luisa::uint>(max(prop_hdr.pixel.x, 0.0f)), cam.window_w - 1u);
     const UInt ppy = min(cast<luisa::uint>(max(prop_hdr.pixel.y, 0.0f)), cam.window_h - 1u);
     atomic_splat_rgb(splat_rgb, ppx, ppy, cam.window_w, cam.window_h,
-                     prop_hdr.radiance * (acc / prop_hdr.lum));
+                     prop_hdr.radiance * (acc / prop_hdr.lum), allow_signed);
   };
   $if((cur_hdr.lum > 0.0f) & (acc < 1.0f)) {
     const UInt cpx = min(cast<luisa::uint>(max(cur_hdr.pixel.x, 0.0f)), cam.window_w - 1u);
     const UInt cpy = min(cast<luisa::uint>(max(cur_hdr.pixel.y, 0.0f)), cam.window_h - 1u);
     atomic_splat_rgb(splat_rgb, cpx, cpy, cam.window_w, cam.window_h,
-                     cur_hdr.radiance * ((1.0f - acc) / cur_hdr.lum));
+                     cur_hdr.radiance * ((1.0f - acc) / cur_hdr.lum), allow_signed);
   };
 
   $if(rng.next_float() < acc) {

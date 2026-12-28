@@ -60,9 +60,7 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
             config.scene, config.background_sampling, config.use_light_tree)},
-        _surf_opts{config.project_secondary_footprint,
-                   config.texture_lod_pixel_buffer,
-                   config.texture_lod_stat_buffer},
+        _surf_opts{make_bidir_surface_context_options(config)},
         _execution{select_execution(_scene->device, exec_cfg.scheduler)} {
     _clear_values.compile(_scene->device, _enable_cache);
     if (_execution != bdpt::Execution::scalar) {
@@ -210,8 +208,12 @@ public:
                                  dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
                                  num_lanes, max_verts).dispatch(num_lanes));
           }
+          const std::uint32_t extra_steps =
+              (_scene->may_have_transparent_surfaces() || bidir_scene_may_have_ray_portal(*_scene))
+                  ? (dispatch.parameters.transparent_max_bounces + 8u)
+                  : 0u;
           scheduler::record_wavefront_steps(
-              queue.active_a, queue.active_b, {1u, max_verts},
+              queue.active_a, queue.active_b, {1u, max_verts + extra_steps},
               [&](std::uint32_t bounce, auto queues) {
                 auto [input, output, src, dst] = queues;
                 _tracer.trace_closest(stream, queue.trace_rays, queue.trace_hits, _buffers.counters, src, num_lanes, dst);
@@ -238,7 +240,9 @@ public:
 
         // Bound the shadow queue by chunking connections without host sync.
         const std::uint32_t max_s_per_chunk = std::max(1u, shadow_cap / std::max(num_lanes, 1u));
-        for (std::uint32_t t = 1u; t <= max_verts; ++t) {
+        const std::uint32_t bounce_max_verts =
+            std::min(max_verts, dispatch.parameters.max_bounces + 2u);
+        for (std::uint32_t t = 1u; t <= bounce_max_verts; ++t) {
           if (_int_cfg.bdpt_debug_t >= 0 && static_cast<std::uint32_t>(_int_cfg.bdpt_debug_t) != t) {
             continue;
           }
@@ -248,7 +252,7 @@ public:
                 _buffers.cam_rgb, dispatch.parameters, p_off, p_cnt, num_lanes, t)
                 .dispatch(num_lanes));
           }
-          const std::uint32_t s_max = max_verts - t;
+          const std::uint32_t s_max = bounce_max_verts - t;
           const std::uint32_t s_first = (t == 1u) ? 2u : 1u;
           for (std::uint32_t s_beg = s_first; s_beg <= s_max; s_beg += max_s_per_chunk) {
             const std::uint32_t s_end = std::min(s_max, s_beg + max_s_per_chunk - 1u);
@@ -380,10 +384,16 @@ private:
           const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, &cam_transparency,
                                 ws, params, cam, lane, num_lanes, max_v, &cam_rgb, record_primary,
                                 surf_opts};
-          path.step_camera(cur_idx, hit,
-          [&]() noexcept {
-            enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
-          });
+          const auto emit_fn = [&]() noexcept {
+            Float next_t_max = Float{bidir::kInfDist};
+            if (surf_opts.ambient_occlusion_bounce_approximation) {
+              const SurfaceHistory nh{ws.history};
+              next_t_max = bidir_ao_ray_tmax(
+                  scene, params, bidir_is_ao_bounce(nh, params), ws.mis_origin_obj);
+            }
+            enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off, next_t_max);
+          };
+          path.step_camera(cur_idx, hit, emit_fn, emit_fn);
           walk_states.write(lane, ws);
         };
       };
@@ -448,10 +458,10 @@ private:
           auto ws = walk_states.read(lane);
           const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, nullptr, ws,
                                 params, cam, lane, num_lanes, max_v, nullptr, true, surf_opts};
-          path.step_light(cur_idx, hit,
-          [&]() noexcept {
+          const auto emit_fn = [&]() noexcept {
             enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
-          });
+          };
+          path.step_light(cur_idx, hit, emit_fn, emit_fn);
           walk_states.write(lane, ws);
         };
       };
@@ -485,7 +495,8 @@ private:
       compile_queue_walks(block_sz, opt);
     }
 
-    const auto enqueue_seg = [](const BufferVar<WfShadowItemGpu> &shadow_items,
+    const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
+    const auto enqueue_seg = [allow_signed](const BufferVar<WfShadowItemGpu> &shadow_items,
                                 const BufferUInt &counters,
                                 UInt shadow_cap,
                                 const ConnectionSegment &edge,
@@ -493,15 +504,15 @@ private:
                                 const UInt &target,
                                 bool splat) noexcept {
       const auto &v = edge.source;
-      const UInt hist = select(v.incident_history, SurfaceHistory::camera().bits, edge.camera_segment);
+      const UInt2 hist = select_history_bits(v.incident_history, SurfaceHistory::camera().bits, edge.camera_segment);
       wf_enqueue_shadow(shadow_items, counters, 2u, shadow_cap,
                         v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
                         edge.primitive, edge.infinite, target, Bool{splat}, value, hist,
-                        edge.camera_segment, edge.preverified);
+                        edge.camera_segment, edge.preverified, allow_signed);
     };
 
     {
-      Kernel1D k = [scene, light_meta, debug_mode, block_sz](
+      Kernel1D k = [scene, light_meta, debug_mode, block_sz, allow_signed](
                        BufferVar<BidirVertexGpu> cam_verts,
                        BufferUInt cam_counts,
                        BufferVar<BidirVertexGpu> light_verts,
@@ -518,49 +529,52 @@ private:
           const StridedVertices light{light_verts, lane, num_lanes};
           const auto pt = camera[t - 1u];
           $if(has_flag(pt, kFlagEmissive)) {
-            const Float3 L_raw = sanitize_radiance(pt.emission * pt.beta);
-            $if(!is_black(L_raw)) {
+            const Float3 L_raw = sanitize_radiance(pt.emission * pt.beta, allow_signed);
+            $if(!is_zero_radiance(L_raw, allow_signed)) {
               Float mis_w = 1.0f;
               if (!debug_mode) {
-                const auto pt_meta = bidir_light_vertex_meta(scene, pt);
-                Bool valid_mis = false;
-                Var<BidirVertexGpu> pt_mis{};
-                Int j = cast<int>(t) - 2;
-                $while(j > 0) {
-                  const auto cand = camera[cast<luisa::uint>(j)];
-                  $if(!has_flag(cand, kFlagTransparentPass)) {
-                    pt_mis = cand;
-                    valid_mis = true;
-                    $break;
+                $if(!has_flag(pt, kFlagPortalExit)) {
+                  const auto pt_meta = bidir_light_vertex_meta(scene, pt);
+                  Bool valid_mis = false;
+                  Var<BidirVertexGpu> pt_mis{};
+                  Int j = cast<int>(t) - 2;
+                  $while(j > 0) {
+                    const auto cand = camera[cast<luisa::uint>(j)];
+                    $if(!has_flag(cand, kFlagTransparentPass)) {
+                      pt_mis = cand;
+                      valid_mis = true;
+                      $break;
+                    };
+                    j -= 1;
                   };
-                  j -= 1;
-                };
-                const auto rcvr = make_shading_receiver_context(
-                    pt_mis.p, pt_mis.ns, has_flag(pt_mis, kFlagHasTransmission),
-                    bidir_instance_source_object(scene, pt_mis.inst_id),
-                    UInt{0xffu}, valid_mis, Bool{false},
-                    SurfaceHistory{pt.incident_history}.bounce());
-                const auto pt_minus = camera[t - 2u];
-                const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_mis, &rcvr);
-                const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus, &rcvr);
-                const UInt cam_bounces = SurfaceHistory{pt.incident_history}.bounce();
-                $if((cam_bounces >= 1u) &
-                    lighting::select_reached_max_bounces(cam_bounces - 1u, pt_meta.max_bounces)) {
-                  $if(!unguided_camera_emission(light_meta, 0u, pt) & !has_flag(pt, kFlagDelta)) {
-                    mis_w = select(1.0f, pt.pdf_fwd / max(pt.pdf_fwd + pt_rev, 1.0e-20f), pt_rev > 0.0f);
+                  const auto rcvr = make_shading_receiver_context(
+                      pt_mis.p, pt_mis.ns, has_flag(pt_mis, kFlagHasTransmission),
+                      bidir_instance_source_object(scene, pt_mis.inst_id),
+                      UInt{0xffu}, valid_mis, Bool{false},
+                      SurfaceHistory{pt.incident_history}.bounce())
+                      .with_history(SurfaceHistory{pt.incident_history});
+                  const auto pt_minus = camera[t - 2u];
+                  const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, params, pt, pt_mis, &rcvr);
+                  const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, params, pt, pt_minus, &rcvr);
+                  const UInt cam_bounces = SurfaceHistory{pt.incident_history}.bounce();
+                  $if((cam_bounces >= 1u) &
+                      lighting::select_reached_max_bounces(cam_bounces - 1u, pt_meta.max_bounces)) {
+                    $if(!unguided_camera_emission(light_meta, 0u, pt) & !has_flag(pt, kFlagDelta)) {
+                      mis_w = select(1.0f, pt.pdf_fwd / max(pt.pdf_fwd + pt_rev, 1.0e-20f), pt_rev > 0.0f);
+                    };
+                  }
+                  $else {
+                    Var<BidirVertexGpu> dummy_end{};
+                    mis_w = connection_weight(
+                        light_meta, light, camera, dummy_end, 0u, t,
+                        pt_rev, pt_minus_rev, 0.0f, 0.0f,
+                        has_flag(pt, kFlagDelta), Bool{false});
                   };
-                }
-                $else {
-                  Var<BidirVertexGpu> dummy_end{};
-                  mis_w = connection_weight(
-                      light_meta, light, camera, dummy_end, 0u, t,
-                      pt_rev, pt_minus_rev, 0.0f, 0.0f,
-                      has_flag(pt, kFlagDelta), Bool{false});
                 };
               }
               const UInt pix = p_off + (lane % p_cnt);
               const auto value = Contribution::emission(L_raw * mis_w, SurfaceHistory{pt.incident_history});
-              wf_atomic_add_rgb3(cam_rgb, pix, value.resolve(params));
+              wf_atomic_add_rgb3(cam_rgb, pix, value.resolve(params, allow_signed), allow_signed);
             };
           };
         };
@@ -577,7 +591,7 @@ private:
       _connect_cam_k.emplace().compile(
           _scene, _exec_cfg, cam_domain,
           "bdpt_wf_connect_cam", block_sz,
-          [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
+          [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts, allow_signed](
               BufferVar<BidirVertexGpu> cam_verts,
               BufferUInt cam_counts,
               BufferVar<BidirVertexGpu> light_verts,
@@ -606,7 +620,7 @@ private:
                   params.seed, sensors::full_raster_pixel(params, pix), sample_id, s);
               connect.camera(s, crng,
                              [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
-                $if(!is_black(value.rgb)) {
+                $if(!is_zero_radiance(value.rgb, allow_signed)) {
                   const UInt target = cw.py * cam.window_w + cw.px;
                   enqueue_seg(shadow_items, counters, shadow_cap, edge, value, target, true);
                 };
@@ -787,13 +801,15 @@ private:
             Float trans_s = 0.0f;
             Float3 direct_al = make_float3(0.0f);
             const UInt cam_hash = params.seed ^ raster;
+            const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
             const UInt cam_cnt = walk.camera(
                 cam_verts, cam_ray, max_v, rng, &trans_s, &direct_al,
                 cam_hash, sample_id, raster, true, true);
             if (dbg_s <= 0 && (dbg_t < 0 || dbg_t == 2)) {
               const auto al_v = Contribution::emission(
-                  sanitize_radiance(direct_al), SurfaceHistory::camera()).resolve(params);
-              $if(!is_black(al_v)) {
+                  sanitize_radiance(direct_al, allow_signed),
+                  SurfaceHistory::camera(params.max_bounces)).resolve(params, allow_signed);
+              $if(!is_zero_radiance(al_v, allow_signed)) {
                 cam_acc += al_v;
               };
             }
@@ -805,10 +821,11 @@ private:
             const ConnectionRecorder<LocalVertices> connect{
                 scene, surf_ctx, light_meta, params, cam, cam_verts, light_verts, !debug_mode};
             const auto accumulate = [&](const Contribution &value) {
-              cam_acc += value.resolve(params);
+              cam_acc += value.resolve(params, allow_signed);
             };
+            const UInt bounce_limit = params.max_bounces + 2u;
             UInt t = 1u;
-            $while(t <= cam_cnt) {
+            $while((t <= cam_cnt) & (t <= bounce_limit)) {
               Bool t_ok = true;
               if (dbg_t >= 0) {
                 t_ok = (t == static_cast<std::uint32_t>(dbg_t));
@@ -817,7 +834,7 @@ private:
                 const auto pt = cam_verts[t - 1u];
                 const Bool pt_connectable =
                     (unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta);
-                const UInt s_lim = min(connection_limit(light_meta, light_cnt), max_depth + 2u - t);
+                const UInt s_lim = min(connection_limit(light_meta, light_cnt), bounce_limit - t);
 
                 // s == 0 (camera hit emitter or environment)
                 $if(t >= 2u) {
@@ -841,10 +858,10 @@ private:
                     $if(s_ok) {
                       auto crng = bdpt::camera_connect_rng(params.seed, raster, sample_id, s);
                       connect.camera(s, crng, [&](const Contribution &value, const auto &cw) {
-                        const Float3 contrib = value.resolve(params);
-                        $if(!is_black(contrib)) {
+                        const Float3 contrib = value.resolve(params, allow_signed);
+                        $if(!is_zero_radiance(contrib, allow_signed)) {
                           const UInt pix_idx = cw.py * cam.window_w + cw.px;
-                          wf_atomic_add_rgb3(splat_rgb, pix_idx, contrib);
+                          wf_atomic_add_rgb3(splat_rgb, pix_idx, contrib, allow_signed);
                         };
                       });
                     };

@@ -40,8 +40,7 @@ public:
                bidir::build_bidir_light_meta(
                    path.scene, path.background_sampling, path.use_light_tree),
                config, execution,
-               bidir::BidirSurfaceContextOptions{
-                   path.project_secondary_footprint, nullptr, nullptr}},
+               bidir::make_bidir_surface_context_options(path, false)},
         _trained{config.nrc_warmup_steps != 0u || config.nrc_train_steps_per_pass != 0u} {
     auto &device = _scene->device;
     const auto pixels = execution.render_pixel_count;
@@ -83,7 +82,7 @@ public:
         dispatch.parameters, _projection, {dispatch.width, dispatch.height});
     const nrc::TrainingInputs training{
         dispatch.filter_table, dispatch.has_pixel_filter(),
-        dispatch.parameters, camera, std::clamp(dispatch.parameters.max_bounces, 1u, 32u),
+        dispatch.parameters, camera, std::min(dispatch.parameters.max_bounces, 32u),
         _scene->triangle_area_pdf, _scene->light_selection_pdf};
     const bool aux = dispatch.has_normal_albedo();
     for (std::uint32_t s = 0u; s < dispatch.samples; ++s) {

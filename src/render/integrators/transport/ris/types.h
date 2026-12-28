@@ -56,6 +56,7 @@ inline constexpr std::uint32_t kWalkPrevTransBg = 1u << 2u;
 inline constexpr std::uint32_t kWalkPrevHasTrans = 1u << 3u;
 inline constexpr std::uint32_t kWalkPrevValidMis = 1u << 4u;
 inline constexpr std::uint32_t kWalkCrossedSubsurface = 1u << 5u;
+inline constexpr std::uint32_t kWalkPrevSameDepth = 1u << 6u;
 
 // RestirRcVisItemGpu::needs_x2_svm mode
 inline constexpr std::uint32_t kVisModeGiDirect = 0u;
@@ -105,7 +106,7 @@ struct RestirRcMetaGpu {
 };
 static_assert(sizeof(RestirRcMetaGpu) == 64u);
 
-// Packed 160-byte walk state for init bounces (only written on active bounce pixels, never bulk-zeroed!).
+// Packed 176-byte walk state for init bounces (only written on active bounce pixels, never bulk-zeroed!).
 struct RestirInitWalkGpu {
   luisa::float4 ray_o_pdf{};          // (ray_o.xyz, prev_bsdf_pdf)
   luisa::float4 ray_d_skip_inst{};    // (ray_d.xyz, as<float>(skip_inst))
@@ -116,17 +117,19 @@ struct RestirInitWalkGpu {
   luisa::float4 rc_wo_prim{};         // (rc_wo.xyz, as<float>(rc_prim))
   luisa::float4 bary_flags_dist{};    // (rc_bary.x, rc_bary.y, ray_dD, prim_dist)
   luisa::float4 mis_origin_pad{};     // (mis_origin_p.xyz, ray_dP)
-  luisa::uint4 bounce_flags_pad{};    // (packed rc_b|prim_b|prev_flags|rc_flags, packed_mis_ns, mis_receiver_obj, history.bits)
+  luisa::uint4 bounce_flags_pad{};    // (packed rc_b|prim_b|prev_flags|rc_flags, packed_mis_ns, mis_receiver_obj, history.bits.x)
+  luisa::uint4 hist_min_pdf_pad{};    // (history.bits.y, as<uint>(min_bsdf_pdf), as<uint>(ray_tmax), 0)
 };
-static_assert(sizeof(RestirInitWalkGpu) == 160u);
+static_assert(sizeof(RestirInitWalkGpu) == 176u);
 
-// Packed 48-byte shadow ray + skip IDs.
+// Packed 64-byte shadow ray + skip IDs.
 struct RestirShadowRayGpu {
   luisa::float4 origin_tmax{}; // (origin.xyz, t_max)
   luisa::float4 dir_pix{};     // (dir.xyz, as<float>(pixel_idx))
   luisa::uint4 skip{};         // (skip_inst0, skip_prim0, skip_inst1, skip_prim1)
+  luisa::uint4 history_pad{};  // (history.bits.x, history.bits.y, 0, 0)
 };
-static_assert(sizeof(RestirShadowRayGpu) == 48u);
+static_assert(sizeof(RestirShadowRayGpu) == 64u);
 
 // Lean 48-byte payload for batched deep NEE (GiSum & X2Nee & DirectEmit & SmoothGiRes).
 struct RestirDeepNeePayloadGpu {
@@ -137,15 +140,15 @@ struct RestirDeepNeePayloadGpu {
 static_assert(sizeof(RestirDeepNeePayloadGpu) == 48u);
 
 // Packed 64-byte visibility queue item (used for temporal shifts, non-Lambertian spatial shifts, and x2_svm).
-// meta = (vis_mask, skip_prim1, dst_slot, packed src_pix|mode); trace_rc_vis_k recovers skip_inst1
-// from already-loaded src_di/src_gi.rc_ng_inst.w based on is_di (and eval_x2_svm_k reads src_pix & dst_slot).
+// meta = (vis_mask, min_bsdf_pdf_bits, dst_slot, packed src_pix|mode); trace_rc_vis_k recovers skip_inst1/skip_prim1
+// from already-loaded src_di/src_gi based on is_di (and eval_x2_svm_k reads min_bsdf_pdf, src_pix & dst_slot).
 // meta.w packs (src_pix in bits 0..29 up to 0x3fffffff, needs_x2_svm mode 0..3 in bits 30..31);
 // src_pix spans 1,073,741,823 pixels without 24-bit truncation.
 struct RestirRcVisItemGpu {
   luisa::float4 origin_tmax{};      // (origin.xyz, t_max)
   luisa::float4 dir_skip_inst0{};   // (dir.xyz, as<float>(skip_inst0))
   luisa::float4 A_val_skip_prim0{}; // (A_val.xyz, as<float>(skip_prim0))
-  luisa::uint4 meta{};              // (vis_mask, skip_prim1, dst_slot, packed src_pix|mode)
+  luisa::uint4 meta{};              // (vis_mask, as<uint>(pdf_r), dst_slot, packed src_pix|mode)
 };
 static_assert(sizeof(RestirRcVisItemGpu) == 64u);
 
@@ -189,10 +192,10 @@ LUISA_STRUCT(psycles::render::detail::ris::RestirRcMetaGpu,
 LUISA_STRUCT(psycles::render::detail::ris::RestirInitWalkGpu,
              ray_o_pdf, ray_d_skip_inst, beta_skip_prim, beta_after_rc_seed,
              rc_p_q0, rc_ng_inst, rc_wo_prim, bary_flags_dist,
-             mis_origin_pad, bounce_flags_pad){};
+             mis_origin_pad, bounce_flags_pad, hist_min_pdf_pad){};
 
 LUISA_STRUCT(psycles::render::detail::ris::RestirShadowRayGpu,
-             origin_tmax, dir_pix, skip){};
+             origin_tmax, dir_pix, skip, history_pad){};
 
 LUISA_STRUCT(psycles::render::detail::ris::RestirDeepNeePayloadGpu,
              F0_pdf, L_tail_mode, wo_seed){};
@@ -249,8 +252,8 @@ inline constexpr std::uint32_t kRestirVisMaxSrcPix = 0x3fffffffu;
   return (packed & ~0xff00u) | ((prim_bounce & 0xffu) << 8u);
 }
 
-[[nodiscard]] inline Float restir_target_pdf(Float3 F) noexcept {
-  const Float l = bidir::luminance(max(F, make_float3(0.0f)));
+[[nodiscard]] inline Float restir_target_pdf(Float3 F, bool allow_signed = false) noexcept {
+  const Float l = bidir::luminance(allow_signed ? abs(F) : max(F, make_float3(0.0f)));
   return select(0.0f, l, !luisa::compute::dsl::isnan(l) & !luisa::compute::dsl::isinf(l) & (l > 0.0f));
 }
 

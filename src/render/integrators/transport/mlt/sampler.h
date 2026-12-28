@@ -1,5 +1,9 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 #include "../../../samplers/dimensions.h"
 #include "../../../samplers/pcg.h"
 
@@ -30,6 +34,46 @@ template<typename Seed, typename Index>
 [[nodiscard]] inline auto mlt_boot_seed(const Seed &seed, const Index &index) noexcept {
   const auto base = samplers::pcg::hash(seed + 0x9e3779b9u);
   return samplers::pcg::hash(base ^ (index * 0xbf58476du + 1u));
+}
+
+[[nodiscard]] inline std::vector<std::uint32_t> mlt_stratified_resample_indices(
+    const std::vector<float> &weights,
+    std::uint32_t count,
+    std::uint32_t seed) noexcept {
+  std::vector<std::uint32_t> picks;
+  if (count == 0u) {
+    return picks;
+  }
+  picks.resize(count, 0u);
+  if (weights.empty()) {
+    return picks;
+  }
+  std::vector<double> cdf(weights.size(), 0.0);
+  double total = 0.0;
+  std::uint32_t last_nonzero = 0u;
+  for (std::size_t i = 0u; i < weights.size(); ++i) {
+    const float w = weights[i];
+    if (w > 0.0f && std::isfinite(w)) {
+      total += static_cast<double>(w);
+      last_nonzero = static_cast<std::uint32_t>(i);
+    }
+    cdf[i] = total;
+  }
+  if (total <= 0.0) {
+    return picks;
+  }
+  for (std::uint32_t k = 0u; k < count; ++k) {
+    const double u =
+        (static_cast<double>(k) + static_cast<double>(samplers::pcg::sample(seed, k))) /
+        static_cast<double>(count);
+    const double target = u * total;
+    const auto it = std::upper_bound(cdf.begin(), cdf.end(), target);
+    const std::uint32_t idx =
+        it == cdf.end() ? last_nonzero
+                        : std::min(static_cast<std::uint32_t>(it - cdf.begin()), last_nonzero);
+    picks[k] = idx;
+  }
+  return picks;
 }
 
 [[nodiscard]] inline UInt mlt_mmlt_num_strategies(UInt d) noexcept {

@@ -38,6 +38,10 @@ public:
 
 class SppmPlugin final : public BuiltinPlugin<SppmInstance>, public PhotonProvider {
 public:
+  [[nodiscard]] IntegratorSupport support() const noexcept override {
+    return {.spectral = true};
+  }
+
   [[nodiscard]] std::shared_ptr<PhotonMap> create_map(
       const PathKernelConfig &path, const PathKernelExecutorConfig &options,
       bool record_pass, bool record_volume) const override {

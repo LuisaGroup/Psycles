@@ -45,6 +45,7 @@ inline constexpr std::uint32_t kGdptPrevRough = 1u << 1u;
 inline constexpr std::uint32_t kGdptPrevTransBg = 1u << 2u;
 inline constexpr std::uint32_t kGdptPrevHasTrans = 1u << 3u;
 inline constexpr std::uint32_t kGdptPrevValidMis = 1u << 4u;
+inline constexpr std::uint32_t kGdptPrevSameDepth = 1u << 5u;
 
 // Reconstruction modes
 inline constexpr std::uint32_t kGdptReconL2 = 0u;
@@ -66,14 +67,14 @@ struct GdptBaseWalkGpu {
   luisa::uint pixel_idx{};
   luisa::uint rc_state{}; // 0=prefix, 2=at x_{k+1}, 3=deeper than x_{k+1}
   luisa::uint prev_flags{};
-  luisa::uint history{};
+  luisa::uint2 history{};
   luisa::uint packed_mis_ns{};
   luisa::float3 mis_origin_p{};
   luisa::uint mis_receiver_obj{kInvalidId};
   float ray_dP{0.0f};
   float ray_dD{0.0f};
   luisa::uint full_pixel_idx{0u};
-  luisa::uint pad0{0u};
+  float min_bsdf_pdf{3.402823466e+38f};
 };
 
 struct GdptBaseBounceRecGpu {
@@ -134,8 +135,7 @@ struct GdptBaseShadowItemGpu {
   luisa::uint depth{};
   luisa::uint pixel_idx{};
   luisa::uint target_mode{}; // 0=replay NEE, 1=rc_nee at x_k, 2=deeper NEE
-  luisa::uint pad0{};
-  luisa::uint pad1{};
+  luisa::uint2 history{};
   luisa::uint pad2{};
 };
 
@@ -152,13 +152,13 @@ struct GdptShiftWalkGpu {
   luisa::uint grad_axis_and_sign{}; // bit 0: 0=Gx, 1=Gy; bit 1: 0=+1, 1=-1
   luisa::uint prev_flags{};
   luisa::uint path_seed{};
-  luisa::uint history{};
+  luisa::uint2 history{};
   luisa::uint packed_mis_ns{};
   luisa::float3 mis_origin_p{};
   luisa::uint mis_receiver_obj{kInvalidId};
   float ray_dP{0.0f};
   float ray_dD{0.0f};
-  luisa::uint pad0{0u};
+  float min_bsdf_pdf{3.402823466e+38f};
   luisa::uint pad1{0u};
 };
 
@@ -176,6 +176,9 @@ struct GdptGradShadowItemGpu {
   luisa::uint grad_axis_and_sign{};
   float shift_w{};
   luisa::uint vis_mask{kGdptShadowVisibility};
+  luisa::uint2 history{};
+  luisa::uint pad0{0u};
+  luisa::uint pad1{0u};
 };
 
 struct GdptRcVisItemGpu {
@@ -194,7 +197,7 @@ struct GdptRcVisItemGpu {
   float r_prev{};
   float J_geom{};
   luisa::uint vis_mask{kGdptRoughScatterVisibility};
-  luisa::uint pad1{};
+  float min_bsdf_pdf{3.402823466e+38f};
 };
 
 struct GdptSssWalkItemGpu {
@@ -222,8 +225,9 @@ struct GdptSssWalkItemGpu {
   luisa::uint grad_axis_and_sign{};
   luisa::float3 entry_ns{};
   luisa::uint bssrdf_table{0u};
-  luisa::uint history{};
+  luisa::uint2 history{};
   luisa::uint backfacing{0u};
+  float min_bsdf_pdf{3.402823466e+38f};
 };
 
 } // namespace psycles::render::detail::gdpt
@@ -232,7 +236,7 @@ LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseWalkGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              beta_sub, path_seed, prev_p, pixel_idx, rc_state, prev_flags,
              history, packed_mis_ns, mis_origin_p, mis_receiver_obj,
-             ray_dP, ray_dD, full_pixel_idx, pad0){};
+             ray_dP, ray_dD, full_pixel_idx, min_bsdf_pdf){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseBounceRecGpu,
              C_em_replay, em_rc_pdf_pos, em_rc_p, em_rc_prev_pdf,
@@ -252,30 +256,30 @@ LUISA_STRUCT(psycles::render::detail::gdpt::GdptReconnectRecGpu,
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseShadowItemGpu,
              origin, t_max, dir, skip_inst0, contrib_primal, skip_prim0,
              contrib_sub, skip_inst1, skip_prim1, base_lane, depth,
-             pixel_idx, target_mode, pad0, pad1, pad2){};
+             pixel_idx, target_mode, history, pad2){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptShiftWalkGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              prev_p, base_lane, grad_idx, grad_axis_and_sign, prev_flags,
              path_seed, history, packed_mis_ns, mis_origin_p, mis_receiver_obj,
-             ray_dP, ray_dD, pad0, pad1){};
+             ray_dP, ray_dD, min_bsdf_pdf, pad1){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptGradShadowItemGpu,
              origin, t_max, dir, skip_inst0, C_base, skip_prim0,
              C_off, skip_inst1, skip_prim1, grad_idx, grad_axis_and_sign,
-             shift_w, vis_mask){};
+             shift_w, vis_mask, history, pad0, pad1){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptRcVisItemGpu,
              origin, t_max, dir, skip_inst0, y_prev_p, skip_prim0,
              y_prev_beta_f_over_pdf, skip_inst1, skip_prim1, base_lane,
-             grad_idx, grad_axis_and_sign, r_prev, J_geom, vis_mask, pad1){};
+             grad_idx, grad_axis_and_sign, r_prev, J_geom, vis_mask, min_bsdf_pdf){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptSssWalkItemGpu,
              entry_p, entry_inst, entry_ng, entry_prim, wi, bssrdf_ior,
              bssrdf_albedo, bssrdf_roughness, bssrdf_radius, bssrdf_anisotropy,
              bssrdf_normal, bssrdf_method, beta, lane_idx, beta_sub, base_lane,
              pixel_idx, depth, path_seed, rc_state, grad_idx, grad_axis_and_sign,
-             entry_ns, bssrdf_table, history, backfacing){};
+             entry_ns, bssrdf_table, history, backfacing, min_bsdf_pdf){};
 
 namespace psycles::render::detail::gdpt {
 

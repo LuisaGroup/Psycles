@@ -130,8 +130,9 @@ inline void restir_compile_reuse_kernels(
     bidir::BidirSurfaceContextOptions surf_opts = {}) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
   const auto reuse_surf_opts = surf_opts.without_lod_telemetry();
+  const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
 
-  auto emit_nonlamb_pair = [scene, light_meta](Float3 y_p,
+  auto emit_nonlamb_pair = [scene, light_meta, allow_signed](Float3 y_p,
                               Float3 y_ng,
                               Float3 y_beta,
                               UInt y_inst,
@@ -142,12 +143,12 @@ inline void restir_compile_reuse_kernels(
                               const BufferVar<RestirDiGeomGpu> &di_geom,
                               Float4 sgi_fw,
                               const BufferVar<RestirGiGeomGpu> &gi_geom,
-                              const std::function<void(Float3, UInt, UInt, Float3 &, Float &, UInt &)> &eval_dst_rough,
+                              const std::function<void(Float3, UInt, UInt, Bool, Float3 &, Float &, UInt &)> &eval_dst_rough,
                               BufferVar<RestirRcVisItemGpu> &rc_vis_items,
                               BufferUInt &counters,
                               UInt vis_cap,
                               Float d_min) noexcept {
-    $if(restir_target_pdf(sdi_fw.xyz()) > 0.0f) {
+    $if(restir_target_pdf(sdi_fw.xyz(), allow_signed) > 0.0f) {
       const auto sdi = di_geom.read(src_pix);
       const Float3 dir_y = restir_di_target_dir(y_p, sdi);
       Float3 f_r = make_float3(0.0f);
@@ -158,7 +159,7 @@ inline void restir_compile_reuse_kernels(
           select(UInt{bidir::kInvalidId}, sdi.flags_pad.w,
                  ((sdi.flags_pad.x & kRcFlagIsNee) != 0u) |
                      (sdi.flags_pad.y != bidir::kInvalidId)),
-          f_r, pdf_r, vis_r);
+          Bool{false}, f_r, pdf_r, vis_r);
       Bool v_ok = false;
       Float3 A_val = make_float3(0.0f);
       Float3 ro = make_float3(0.0f);
@@ -177,7 +178,7 @@ inline void restir_compile_reuse_kernels(
           vi.A_val_skip_prim0 = make_float4(A_val, as<float>(y_prim));
           const UInt di_vis = restir_lobe_reconnection_visibility(sdi.flags_pad.x, vis_r);
           vi.meta = make_uint4(di_vis,
-                               as<luisa::uint>(sdi.L_tail_prim.w),
+                               0u,
                                dst_slot,
                                restir_vis_pack_src_mode(src_pix, kVisModeDiDirect));
           rc_vis_items.write(vslot, vi);
@@ -185,7 +186,7 @@ inline void restir_compile_reuse_kernels(
       };
     };
 
-    $if(restir_target_pdf(sgi_fw.xyz()) > 0.0f) {
+    $if(restir_target_pdf(sgi_fw.xyz(), allow_signed) > 0.0f) {
       const auto sgi = gi_geom.read(src_pix);
       const UInt rc_type = restir_meta_type(as<luisa::uint>(sgi.L_tail_meta.w));
       const Bool is_direct_rc = (rc_type == kRcDirectLight) | (rc_type == kRcDirectSurface);
@@ -195,7 +196,8 @@ inline void restir_compile_reuse_kernels(
         Float pdf_r = 0.0f;
         UInt vis_r = 0u;
         eval_dst_rough(
-            dir_y, UInt{shaders::shader_use_mis}, UInt{kInvalidId}, f_r, pdf_r, vis_r);
+            dir_y, UInt{shaders::shader_use_mis}, UInt{kInvalidId},
+            rc_type == kRcDirectSurface, f_r, pdf_r, vis_r);
         Bool v_ok = false;
         Float3 A_val = make_float3(0.0f);
         Float3 ro = make_float3(0.0f);
@@ -217,7 +219,7 @@ inline void restir_compile_reuse_kernels(
             const UInt gi_vis = restir_lobe_reconnection_visibility(
                 as<luisa::uint>(sgi.bary_flags_seed.z), vis_r);
             vi.meta = make_uint4(gi_vis,
-                                 as<luisa::uint>(sgi.rc_wo_prim.w),
+                                 as<luisa::uint>(pdf_r),
                                  dst_slot,
                                  restir_vis_pack_src_mode(src_pix, vis_mode));
             rc_vis_items.write(vslot, vi);
@@ -292,6 +294,10 @@ inline void restir_compile_reuse_kernels(
           const Float2 bary = make_float2(wi_bu.w, as<float>(ip_bv.z));
           const UInt slot_base = pix * off.k_count;
 
+          const UInt y_b = restir_prim_bounce(fb_dst);
+          const auto cam_hist = bidir::SurfaceHistory::camera(params.max_bounces);
+          const auto limits =
+              bidir::bidir_state_limits(params, reuse_surf_opts.surface_reflection_limit);
           bidir::BidirSurfaceContext surf_ctx{scene, params, proj, reuse_surf_opts};
           bidir::bidir_with_surface_svm_at(
               scene, surf_ctx, params, y_p, ip_bv.x, ip_bv.y, bary, wi_bu.xyz(),
@@ -311,10 +317,12 @@ inline void restir_compile_reuse_kernels(
                         y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                         nbr, slot_base + k2,
                         di_fw.read(nbr), di_geom, gi_fw.read(nbr), gi_geom,
-                        [&](Float3 dir_y, UInt l_flags, UInt l_obj,
+                        [&](Float3 dir_y, UInt l_flags, UInt l_obj, Bool is_rc_surf,
                             Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
+                          const Bool apply_lobe = is_rc_surf & (y_b == 1u);
                           const auto ev = partitioned_bsdf::evaluate_partition(
-                              surf_ctx, sd, pool, dir_y, Bool{true}, tau_r, l_flags, l_obj);
+                              surf_ctx, sd, pool, dir_y, Bool{true}, tau_r, l_flags, l_obj,
+                              &cam_hist, &limits, apply_lobe);
                           f_r = ev.f_cos;
                           pdf_r = ev.pdf_w;
                           vis_r = ev.traversal_visibility;
@@ -334,7 +342,7 @@ inline void restir_compile_reuse_kernels(
 
   // 2. Ultra-fast coalesced SoA float4 Pairwise MIS Resample (1 cold read per winner!)
   if (!out.spatial_resample_k) {
-    Kernel1D k = [block_sz, has_non_lambertian](
+    Kernel1D k = [block_sz, has_non_lambertian, allow_signed](
                      BufferFloat4 prim_ng_depth,
                      BufferFloat4 di_fw_in,
                      BufferVar<RestirDiGeomGpu> di_geom_in,
@@ -421,8 +429,8 @@ inline void restir_compile_reuse_kernels(
             const Float lam_gi = select(1.0f, c_nbr_gi / c_q_gi, do_gi);
             const Float inv_di = select(0.0f, 1.0f / max(c_nbr_di, 1.0e-20f), do_di);
             const Float inv_gi = select(0.0f, 1.0f / max(c_nbr_gi, 1.0e-20f), do_gi);
-            const Float phat_q_di = restir_target_pdf(di_q.xyz());
-            const Float phat_q_gi = restir_target_pdf(gi_q.xyz());
+            const Float phat_q_di = restir_target_pdf(di_q.xyz(), allow_signed);
+            const Float phat_q_gi = restir_target_pdf(gi_q.xyz(), allow_signed);
 
             Float wsum_di = 0.0f;
             Float m0_di = 0.0f;
@@ -444,8 +452,8 @@ inline void restir_compile_reuse_kernels(
                   const Float beta_i = mp_i.x * inv_di;
                   const Float4 di_i = di_fw_in.read(nbr);
                   const Float4 fwd4 = shift_di.read(pix * off.k_count + ki);
-                  const Float phat_fwd = select(0.0f, restir_target_pdf(fwd4.xyz()), fwd4.w > 0.5f);
-                  const Float phat_i = restir_target_pdf(di_i.xyz());
+                  const Float phat_fwd = select(0.0f, restir_target_pdf(fwd4.xyz(), allow_signed), fwd4.w > 0.5f);
+                  const Float phat_i = restir_target_pdf(di_i.xyz(), allow_signed);
                   $if((phat_fwd > 0.0f) & (phat_i > 0.0f) & (di_i.w > 0.0f)) {
                     const Float m_i = beta_i * (lam_di * phat_i) /
                                       max(phat_fwd + lam_di * phat_i, 1.0e-20f);
@@ -459,7 +467,7 @@ inline void restir_compile_reuse_kernels(
                     };
                   };
                   const Float4 rev4 = shift_di.read(nbr * off.k_count + ki);
-                  const Float phat_rev = select(0.0f, restir_target_pdf(rev4.xyz()), rev4.w > 0.5f);
+                  const Float phat_rev = select(0.0f, restir_target_pdf(rev4.xyz(), allow_signed), rev4.w > 0.5f);
                   const Float denom0 = phat_q_di + lam_di * phat_rev;
                   m0_di += beta_i * select(1.0f, phat_q_di / max(denom0, 1.0e-20f), denom0 > 0.0f);
                 };
@@ -468,8 +476,8 @@ inline void restir_compile_reuse_kernels(
                   const Float beta_i = mp_i.y * inv_gi;
                   const Float4 gi_i = gi_fw_in.read(nbr);
                   const Float4 fwd4 = shift_gi.read(pix * off.k_count + ki);
-                  const Float phat_fwd = select(0.0f, restir_target_pdf(fwd4.xyz()), fwd4.w > 0.5f);
-                  const Float phat_i = restir_target_pdf(gi_i.xyz());
+                  const Float phat_fwd = select(0.0f, restir_target_pdf(fwd4.xyz(), allow_signed), fwd4.w > 0.5f);
+                  const Float phat_i = restir_target_pdf(gi_i.xyz(), allow_signed);
                   $if((phat_fwd > 0.0f) & (phat_i > 0.0f) & (gi_i.w > 0.0f)) {
                     const Float m_i = beta_i * (lam_gi * phat_i) /
                                       max(phat_fwd + lam_gi * phat_i, 1.0e-20f);
@@ -483,7 +491,7 @@ inline void restir_compile_reuse_kernels(
                     };
                   };
                   const Float4 rev4 = shift_gi.read(nbr * off.k_count + ki);
-                  const Float phat_rev = select(0.0f, restir_target_pdf(rev4.xyz()), rev4.w > 0.5f);
+                  const Float phat_rev = select(0.0f, restir_target_pdf(rev4.xyz(), allow_signed), rev4.w > 0.5f);
                   const Float denom0 = phat_q_gi + lam_gi * phat_rev;
                   m0_gi += beta_i * select(1.0f, phat_q_gi / max(denom0, 1.0e-20f), denom0 > 0.0f);
                 };
@@ -502,7 +510,7 @@ inline void restir_compile_reuse_kernels(
                   };
                 };
               };
-              const Float wp = restir_target_pdf(win_F_di);
+              const Float wp = restir_target_pdf(win_F_di, allow_signed);
               const Float out_W = reuse_weight(wsum_di, wp);
               out_di_fw = make_float4(win_F_di, out_W);
               out_di_m = min(c_q_di + c_nbr_di, m_cap);
@@ -519,7 +527,7 @@ inline void restir_compile_reuse_kernels(
                   };
                 };
               };
-              const Float wp = restir_target_pdf(win_F_gi);
+              const Float wp = restir_target_pdf(win_F_gi, allow_signed);
               const Float out_W = reuse_weight(wsum_gi, wp);
               out_gi_fw = make_float4(win_F_gi, out_W);
               out_gi_m = min(c_q_gi + c_nbr_gi, m_cap);
@@ -531,10 +539,10 @@ inline void restir_compile_reuse_kernels(
           m_pair_out.write(pix, make_float2(out_di_m, out_gi_m));
           // Copy cold geometry ONLY when another spatial/temporal round follows!
           $if(copy_geom != 0u) {
-            $if(restir_target_pdf(out_di_fw.xyz()) > 0.0f) {
+            $if(restir_target_pdf(out_di_fw.xyz(), allow_signed) > 0.0f) {
               di_geom_out.write(pix, di_geom_in.read(win_di));
             };
-            $if(restir_target_pdf(out_gi_fw.xyz()) > 0.0f) {
+            $if(restir_target_pdf(out_gi_fw.xyz(), allow_signed) > 0.0f) {
               gi_geom_out.write(pix, gi_geom_in.read(win_gi));
               if (has_non_lambertian) {
                 x2_nee_out.write(pix, x2_nee_in.read(win_gi));
@@ -594,18 +602,29 @@ inline void restir_compile_reuse_kernels(
           const Float3 y_beta = prim_beta_dst.read(pix).xyz();
           const UInt4 ip_bv = prim_ip_bv_dst.read(pix);
           const Bool is_lamb = (fl_dst & kPrimPureLambert) != 0u;
+          const UInt y_b = restir_prim_bounce(fb_dst);
+          const auto cam_hist = bidir::SurfaceHistory::camera(params.max_bounces);
+          const auto limits =
+              bidir::bidir_state_limits(params, reuse_surf_opts.surface_reflection_limit);
+          const Bool refl_lim_ok =
+              (limits.surface_reflection_limit == 0u)
+                  ? Bool{true}
+                  : Bool{1u < limits.surface_reflection_limit};
           $if(is_lamb) {
             const Float4 ns_sc = prim_ns_scale_dst.read(pix);
             const Float3 y_alb = prim_alb_dst.read(pix).xyz();
             emit_nonlamb_pair(
                 y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                 pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
-                [&](Float3 dir_y, UInt l_flags, UInt l_obj,
+                [&](Float3 dir_y, UInt l_flags, UInt l_obj, Bool is_rc_surf,
                     Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
+                  const Bool allowed =
+                      !is_rc_surf | (y_b != 1u) |
+                      ((1u < limits.maximum) & (1u < limits.maximum_diffuse) & refl_lim_ok);
                   const Float cos_o = max(dot(ns_sc.xyz(), dir_y), 0.0f);
                   const Float diff_scale = bidir::bidir_diffuse_light_scale(*scene, l_flags, l_obj);
-                  f_r = y_alb * (kInvPi * cos_o * diff_scale);
-                  pdf_r = ns_sc.w * (kInvPi * cos_o);
+                  f_r = select(make_float3(0.0f), y_alb * (kInvPi * cos_o * diff_scale), allowed);
+                  pdf_r = select(0.0f, ns_sc.w * (kInvPi * cos_o), allowed);
                   vis_r = UInt{kRestirDiffuseVisibility};
                 },
                 rc_vis_items, counters, vis_cap, d_min);
@@ -625,10 +644,12 @@ inline void restir_compile_reuse_kernels(
                   emit_nonlamb_pair(
                       y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                       pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
-                      [&](Float3 dir_y, UInt l_flags, UInt l_obj,
+                      [&](Float3 dir_y, UInt l_flags, UInt l_obj, Bool is_rc_surf,
                           Float3 &f_r, Float &pdf_r, UInt &vis_r) noexcept {
+                        const Bool apply_lobe = is_rc_surf & (y_b == 1u);
                         const auto ev = partitioned_bsdf::evaluate_partition(
-                            surf_ctx, sd, pool, dir_y, Bool{true}, tau_r, l_flags, l_obj);
+                            surf_ctx, sd, pool, dir_y, Bool{true}, tau_r, l_flags, l_obj,
+                            &cam_hist, &limits, apply_lobe);
                         f_r = ev.f_cos;
                         pdf_r = ev.pdf_w;
                         vis_r = ev.traversal_visibility;
@@ -643,7 +664,7 @@ inline void restir_compile_reuse_kernels(
   }
 
   if (compile_temporal && !out.temporal_merge_k) {
-    Kernel1D k = [block_sz, has_non_lambertian](
+    Kernel1D k = [block_sz, has_non_lambertian, allow_signed](
                      BufferFloat4 prim_ng_depth_cur,
                      BufferFloat4 prim_ng_depth_prev,
                      BufferFloat4 di_fw_cur,
@@ -694,12 +715,12 @@ inline void restir_compile_reuse_kernels(
           const Float c_q = max(mp_q.x, 1.0f);
           const Float c_p = min(mp_p.x, temp_m_cap);
           const Float lam = c_p / c_q;
-          const Float phat_q = restir_target_pdf(dq.xyz());
-          const Float phat_p = restir_target_pdf(dp.xyz());
+          const Float phat_q = restir_target_pdf(dq.xyz(), allow_signed);
+          const Float phat_p = restir_target_pdf(dp.xyz(), allow_signed);
           const Float4 fwd4 = shift_di.read(pix * 2u + 0u);
           const Float4 rev4 = shift_di.read(pix * 2u + 1u);
-          const Float phat_fwd = select(0.0f, restir_target_pdf(fwd4.xyz()), fwd4.w > 0.5f);
-          const Float phat_rev = select(0.0f, restir_target_pdf(rev4.xyz()), rev4.w > 0.5f);
+          const Float phat_fwd = select(0.0f, restir_target_pdf(fwd4.xyz(), allow_signed), fwd4.w > 0.5f);
+          const Float phat_rev = select(0.0f, restir_target_pdf(rev4.xyz(), allow_signed), rev4.w > 0.5f);
           Float w_p = 0.0f;
           $if((phat_fwd > 0.0f) & (phat_p > 0.0f) & (dp.w > 0.0f)) {
             w_p = ((lam * phat_p) / max(phat_fwd + lam * phat_p, 1.0e-20f)) * phat_fwd * dp.w;
@@ -713,7 +734,7 @@ inline void restir_compile_reuse_kernels(
             win_F = fwd4.xyz();
             di_picked_prev = true;
           };
-          const Float wp = restir_target_pdf(win_F);
+          const Float wp = restir_target_pdf(win_F, allow_signed);
           out_di_fw = make_float4(win_F, reuse_weight(w_sum, wp));
           out_di_m = min(c_q + c_p, temp_m_cap + 1.0f);
         };
@@ -726,12 +747,12 @@ inline void restir_compile_reuse_kernels(
           const Float c_q = max(mp_q.y, 1.0f);
           const Float c_p = min(mp_p.y, temp_m_cap);
           const Float lam = c_p / c_q;
-          const Float phat_q = restir_target_pdf(gq.xyz());
-          const Float phat_p = restir_target_pdf(gp.xyz());
+          const Float phat_q = restir_target_pdf(gq.xyz(), allow_signed);
+          const Float phat_p = restir_target_pdf(gp.xyz(), allow_signed);
           const Float4 fwd4 = shift_gi.read(pix * 2u + 0u);
           const Float4 rev4 = shift_gi.read(pix * 2u + 1u);
-          const Float phat_fwd = select(0.0f, restir_target_pdf(fwd4.xyz()), fwd4.w > 0.5f);
-          const Float phat_rev = select(0.0f, restir_target_pdf(rev4.xyz()), rev4.w > 0.5f);
+          const Float phat_fwd = select(0.0f, restir_target_pdf(fwd4.xyz(), allow_signed), fwd4.w > 0.5f);
+          const Float phat_rev = select(0.0f, restir_target_pdf(rev4.xyz(), allow_signed), rev4.w > 0.5f);
           Float w_p = 0.0f;
           $if((phat_fwd > 0.0f) & (phat_p > 0.0f) & (gp.w > 0.0f)) {
             w_p = ((lam * phat_p) / max(phat_fwd + lam * phat_p, 1.0e-20f)) * phat_fwd * gp.w;
@@ -745,7 +766,7 @@ inline void restir_compile_reuse_kernels(
             win_F = fwd4.xyz();
             gi_picked_prev = true;
           };
-          const Float wp = restir_target_pdf(win_F);
+          const Float wp = restir_target_pdf(win_F, allow_signed);
           out_gi_fw = make_float4(win_F, reuse_weight(w_sum, wp));
           out_gi_m = min(c_q + c_p, temp_m_cap + 1.0f);
         };

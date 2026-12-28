@@ -43,7 +43,8 @@ struct SubpathRecorder {
       }
     }
     $elif(max_verts > 0u) {
-      const auto v0 = camera_endpoint(cam, cam_ray);
+      const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
+      const auto v0 = camera_endpoint(cam, cam_ray, params.max_bounces);
       cam_verts.write(0u, v0);
       cam_cnt = 1u;
 
@@ -53,6 +54,11 @@ struct SubpathRecorder {
       Float ray_dD = cam_ray.dD;
       Float3 beta = make_float3(1.0f);
       Float pdf_fwd = cam_ray.pdf_we_dir;
+      Float cur_min_bsdf_pdf = std::numeric_limits<float>::max();
+      Float3 seg_non_adv_beta = make_float3(1.0f);
+      Float3 seg_first_dir = ray_d;
+      Float seg_dist_accum = 0.0f;
+      Bool crossed_portal = false;
       UInt skip_inst = kInvalidId;
       UInt skip_prim = kInvalidId;
       SurfaceHistory history{v0.scattered_history};
@@ -64,60 +70,91 @@ struct SubpathRecorder {
       const Bool opaque_bg = params.transparent_background == 0u;
 
       UInt cur_idx = 1u;
-      Bool active = cur_idx < max_verts;
+      UInt total_steps = 0u;
+      const UInt step_cap = max_verts + params.transparent_max_bounces + 8u;
+      Bool active = (cur_idx < max_verts) & (total_steps < step_cap);
       $while(active) {
-        const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
+        total_steps += 1u;
+        Bool cont = false;
+        const Bool ao_bounce =
+            surf_ctx.options.ambient_occlusion_bounce_approximation
+                ? bidir_is_ao_bounce(history, params)
+                : Bool{false};
+        const Float ray_tmax =
+            surf_ctx.options.ambient_occlusion_bounce_approximation
+                ? bidir_ao_ray_tmax(scene, params, ao_bounce, mis_origin_obj)
+                : Float{kInfDist};
         const auto hit = scheduler::record_intersection(
             cuts, camera_queue,
             [&] {
-              return bidir_trace_closest(scene, ray, skip_inst, skip_prim, history.traversal_visibility());
+              const auto trace_ray = make_ray(ray_o, ray_d, 0.0f, ray_tmax);
+              return bidir_trace_closest(scene, trace_ray, skip_inst, skip_prim, history.traversal_visibility());
             });
         const auto fwd_rcvr = make_forward_receiver_context(
             has_mis_origin, mis_origin_p, mis_origin_ns,
             mis_origin_has_trans, mis_origin_obj,
-            history.traversal_visibility(), cur_idx == 1u);
-        const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
+            history.traversal_visibility(), (cur_idx == 1u) & (history.transparent_bounce() == 0u) & (history.portal_bounce() == 0u));
+        const Float tri_t = select(ray_tmax, hit->committed_ray_t, !hit->miss());
         Var<BidirAnalyticAreaHit> al_hit{};
         al_hit.valid = false;
         Bool terminated_primary = false;
-        $if(cur_idx == 1u) {
-          const auto al = bidir_accumulate_forward_analytic_lights(
-              scene, light_meta, params, ray_o, ray_d, tri_t, history, Bool{false}, &fwd_rcvr);
-          if (out_direct_light != nullptr) {
-            *out_direct_light += sanitize_radiance(beta * al.radiance);
+        $if(!ao_bounce) {
+          $if((cur_idx == 1u) & (history.transparent_bounce() == 0u) & (history.portal_bounce() == 0u)) {
+            const auto al = bidir_accumulate_forward_analytic_lights(
+                scene, light_meta, params, ray_o, ray_d, tri_t, history, Bool{false}, &fwd_rcvr);
+            if (out_direct_light != nullptr) {
+              *out_direct_light += sanitize_radiance(beta * al.radiance, allow_signed);
+            }
+            terminated_primary = al.terminated;
           }
-          terminated_primary = al.terminated;
-        }
-        $else {
-          al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, params, ray_o, ray_d, tri_t, history, mis_origin_has_trans, &fwd_rcvr);
+          $else {
+            al_hit = bidir_intersect_analytic_area_light(
+                scene, light_meta, params, ray_o, ray_d, tri_t, history, mis_origin_has_trans, &fwd_rcvr);
+          };
         };
-        $if(terminated_primary) {
-          active = false;
-        }
-        $else {
+        $if(!terminated_primary) {
         Var<BidirDistantLightHit> dist_hit{};
-        $if(!al_hit.valid & !!hit->miss()) {
+        $if(!ao_bounce & !al_hit.valid & !!hit->miss()) {
           dist_hit = bidir_intersect_distant_light(scene, light_meta, params, ray_o, ray_d, history, &fwd_rcvr);
         };
+        Bool ao_term_imm = false;
+        UInt ao_def_flags = 0u;
+        if (surf_ctx.options.ambient_occlusion_bounce_approximation) {
+          $if(ao_bounce & !hit->miss()) {
+            bidir_ao_surface_decision(
+                scene, ao_bounce, hit.inst, hit.prim, ao_term_imm, ao_def_flags);
+          };
+        }
+        $if(!ao_term_imm) {
         Var<BidirVertexGpu> prev = cam_verts[cur_idx - 1u];
+        prev.scattered_history =
+            surf_ctx.options.ambient_occlusion_bounce_approximation
+                ? history.with_flags(ao_def_flags).bits
+                : history.bits;
         const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
             cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
 
         const Float distance = select(select(light_meta.scene_radius * 2.0f, tri_t, !hit->miss()),
                                       al_hit.t, al_hit.valid);
-        $if(al_hit.valid | !hit->miss() | dist_hit.valid) {
-          edge.complete(cam_verts, {scene, surf_ctx, params}, distance);
-        }
-        $elif(Bool{light_meta.has_background} &
-              (opaque_bg | !history.transparent_background())) {
-          edge.complete(cam_verts, {scene, surf_ctx, params}, distance);
+        const Bool need_edge_complete =
+            !ao_bounce & !crossed_portal &
+            (al_hit.valid | !hit->miss() | dist_hit.valid |
+             (Bool{light_meta.has_background} &
+              (opaque_bg | !history.transparent_background())));
+        $if(need_edge_complete) {
+          edge.complete(cam_verts, {scene, surf_ctx, params}, seg_dist_accum + distance);
         };
         $if(al_hit.valid) {
-          const auto vl = edge.analytic_light(al_hit);
+          auto vl = edge.analytic_light(al_hit);
+          vl.beta = beta;
+          vl.portal_seg_beta = seg_non_adv_beta;
+          vl.pre_portal_dir = seg_first_dir;
+          $if(crossed_portal) {
+            vl.packed_type_flags |= pack_type_flags(0u, kFlagPortalExit | kFlagCameraOnlyEmission);
+            vl.pdf_fwd = 0.0f;
+          };
           cam_verts.write(cur_idx, vl);
           cam_cnt = cur_idx + 1u;
-          active = false;
         }
         $elif(!!hit->miss()) {
           $if(!opaque_bg & history.transparent_background()) {
@@ -126,26 +163,45 @@ struct SubpathRecorder {
             }
           };
           $if(dist_hit.valid) {
-            const auto vd = edge.distant_light(light_meta, dist_hit);
+            auto vd = edge.distant_light(light_meta, dist_hit);
+            vd.beta = beta;
+            vd.portal_seg_beta = seg_non_adv_beta;
+            vd.pre_portal_dir = seg_first_dir;
+            $if(crossed_portal) {
+              vd.packed_type_flags |= pack_type_flags(0u, kFlagPortalExit | kFlagCameraOnlyEmission);
+              vd.pdf_fwd = 0.0f;
+            };
             cam_verts.write(cur_idx, vd);
             cam_cnt = cur_idx + 1u;
           }
           $elif(opaque_bg | !history.transparent_background()) {
             if (light_meta.has_background) {
-              const auto venv = edge.environment(
+              auto venv = edge.environment(
                   scene, light_meta, params, &fwd_rcvr, ray_dD,
                   has_rng ? std::optional<UInt>{bidir_shader_lcg_state(
                                 rng_hash, history.rng_offset(), sample_index)}
                           : std::nullopt);
-              $if(!is_black(venv.emission)) {
+              venv.beta = beta;
+              venv.portal_seg_beta = seg_non_adv_beta;
+              venv.pre_portal_dir = seg_first_dir;
+              $if(ao_bounce) {
+                venv.emission = sanitize_radiance(
+                    venv.emission * params.ambient_occlusion_factor, allow_signed);
+                venv.packed_type_flags |= pack_type_flags(0u, kFlagCameraOnlyEmission);
+              };
+              $if(crossed_portal) {
+                venv.packed_type_flags |= pack_type_flags(0u, kFlagPortalExit | kFlagCameraOnlyEmission);
+                venv.pdf_fwd = 0.0f;
+              };
+              $if(!is_zero_radiance(venv.emission, allow_signed)) {
                 cam_verts.write(cur_idx, venv);
                 cam_cnt = cur_idx + 1u;
               };
             }
           };
-          active = false;
         }
         $else {
+          const auto ray = make_ray(ray_o, ray_d, 0.0f, ray_tmax);
           const Float hit_t = hit->committed_ray_t;
           BidirSurfaceEvalInput eval_in{};
           eval_in.ray_dP = ray_dP;
@@ -158,6 +214,7 @@ struct SubpathRecorder {
           eval_in.has_rng = has_rng;
           eval_in.full_pixel_idx = full_pixel_idx;
           eval_in.record_lod_telemetry = record_lod_telemetry;
+          eval_in.minimum_bsdf_pdf = cur_min_bsdf_pdf;
           SurfaceStep step;
           BidirPcgSubsurfaceDraw sss_draw{rng};
           step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
@@ -168,30 +225,67 @@ struct SubpathRecorder {
             };
           }
 
-          $if(!step.vertex_valid) {
-            active = false;
+          $if(step.vertex_valid) {
+          const Bool non_advancing_pass =
+              (step.is_transparent | step.is_portal) &
+              !has_flag(step.vertex, kFlagEmissive) &
+              step.valid;
+          $if(non_advancing_pass) {
+            advance_bidir_ray_cone(
+                ray_dP, ray_dD, hit_t, step.roughness_sq,
+                step.is_transparent, step.is_delta, ray_dP, ray_dD);
+            $if(step.is_portal) {
+              crossed_portal = true;
+              seg_dist_accum = 0.0f;
+              pdf_fwd = 0.0f;
+            }
+            $else {
+              $if(SurfaceHistory{step.vertex.scattered_history}.portal_bounce() >
+                  history.portal_bounce()) {
+                crossed_portal = true;
+              };
+              seg_dist_accum += hit_t;
+              pdf_fwd = select(0.0f, pdf_fwd * step.bsdf_pick_pdf, pdf_fwd > 0.0f);
+            };
+            seg_non_adv_beta = sanitize_radiance(seg_non_adv_beta * step.step_weight, allow_signed);
+            ray_o = step.origin;
+            ray_d = step.direction;
+            beta = step.beta;
+            skip_inst = step.next_skip_inst;
+            skip_prim = step.next_skip_prim;
+            cur_min_bsdf_pdf = step.next_min_bsdf_pdf;
+            history.bits = step.vertex.scattered_history;
+            cont = true;
           }
           $else {
+          step.vertex.portal_seg_beta = seg_non_adv_beta;
+          step.vertex.pre_portal_dir = seg_first_dir;
+          $if(crossed_portal) {
+            step.vertex.packed_type_flags |= pack_type_flags(0u, kFlagPortalExit);
+            step.vertex.pdf_fwd = 0.0f;
+          };
           cam_verts.write(cur_idx, step.vertex);
           cam_cnt = cur_idx + 1u;
+          crossed_portal = false;
+          seg_dist_accum = 0.0f;
+          seg_non_adv_beta = make_float3(1.0f);
+          seg_first_dir = step.direction;
 
-          $if(!step.valid) {
-            active = false;
-          }
-          $else {
+          $if(step.valid) {
+            Bool survived = true;
             if (roulette) {
               $if(cur_idx >= 3u) {
-                const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
+                const Float q = min(0.95f, max(0.05f, max_component(abs(step.beta)) / max(max_component(abs(beta)), 1.0e-6f)));
                 $if(rng.next_float() > q) {
-                  active = false;
+                  survived = false;
                 }
                 $else {
                   step.beta /= q;
                 };
               };
             }
-            $if(active) {
-              $if(!has_flag(step.vertex, kFlagTransparentPass)) {
+            $if(survived) {
+              $if(!has_flag(step.vertex, kFlagTransparentPass) & !step.is_portal) {
                 has_mis_origin = true;
                 mis_origin_p = step.vertex.p;
                 mis_origin_ns = step.vertex.ns;
@@ -205,16 +299,20 @@ struct SubpathRecorder {
               ray_d = step.direction;
               beta = step.beta;
               pdf_fwd = step.pdf;
+              cur_min_bsdf_pdf = step.next_min_bsdf_pdf;
               skip_inst = step.next_skip_inst;
               skip_prim = step.next_skip_prim;
               history.bits = step.vertex.scattered_history;
               cur_idx += 1u;
-              active = cur_idx < max_verts;
+              cont = true;
             };
           };
           };
+          };
         };
+        }; // $if(!ao_term_imm)
         }; // $if(!terminated_primary)
+        active = cont & (cur_idx < max_verts) & (total_steps < step_cap);
       };
     };
     return cam_cnt;
@@ -227,6 +325,7 @@ struct SubpathRecorder {
                            UInt sample_index = UInt{0u},
                            bool has_rng = false) const noexcept {
     UInt light_cnt = 0u;
+    BidirCausticsScope light_caustics{surf_ctx.kg, Bool{true}, Bool{true}};
     $if((max_verts > 0u) & (light_meta.light_dist_count > 0u)) {
       const Float u_l = rng.next_float();
       const Float2 u_p = rng.next_float2();
@@ -240,6 +339,9 @@ struct SubpathRecorder {
         Float3 ray_d = le.dir;
         Float3 beta = v0.beta;
         Float pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
+        Float cur_min_bsdf_pdf = std::numeric_limits<float>::max();
+        Float3 seg_non_adv_beta = make_float3(1.0f);
+        Float seg_dist_accum = 0.0f;
         UInt skip_inst = kInvalidId;
         UInt skip_prim = kInvalidId;
         SurfaceHistory history{v0.scattered_history};
@@ -248,23 +350,26 @@ struct SubpathRecorder {
         const auto v0_meta = bidir_light_vertex_meta(scene, v0);
 
         UInt cur_idx = 1u;
-        Bool active = cur_idx < max_verts;
+        UInt total_steps = 0u;
+        const UInt step_cap = max_verts + params.transparent_max_bounces + 8u;
+        Bool active = (cur_idx < max_verts) & (total_steps < step_cap);
         $while(active) {
-          const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
+          total_steps += 1u;
+          Bool cont = false;
           const auto hit = scheduler::record_intersection(
               cuts, light_queue,
               [&] {
-                return bidir_trace_closest(scene, ray, skip_inst, skip_prim, history.traversal_visibility());
+                const auto trace_ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
+                return bidir_trace_closest(scene, trace_ray, skip_inst, skip_prim, history.traversal_visibility());
               });
-          $if(!!hit->miss()) {
-            active = false;
-          }
-          $else {
+          $if(!hit->miss()) {
+            const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
             const Float hit_t = hit->committed_ray_t;
             Var<BidirVertexGpu> prev = light_verts[cur_idx - 1u];
+            prev.scattered_history = history.bits;
             const SubpathEdge edge{adjoint_importance, prev_is_inf,
                 cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
-            edge.complete(light_verts, {scene, surf_ctx, params}, hit_t);
+            edge.complete(light_verts, {scene, surf_ctx, params}, seg_dist_accum + hit_t);
             BidirSurfaceEvalInput eval_in{};
             eval_in.has_ray_differentials = false;
             eval_in.ray_time = kBidirDefaultRayTime;
@@ -273,12 +378,13 @@ struct SubpathRecorder {
             eval_in.sample_index = sample_index;
             eval_in.has_rng = has_rng;
             eval_in.record_lod_telemetry = false;
+            eval_in.minimum_bsdf_pdf = cur_min_bsdf_pdf;
             SurfaceStep step;
             step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
                         [&] { return rng.next_float3(); }, nullptr, eval_in);
-            const Bool first_nontrans = !adjusted_v0 & !has_flag(step.vertex, kFlagTransparentPass);
-            Bool recv_ok = true;
-            $if(first_nontrans) {
+            const Bool first_nontrans = !adjusted_v0 & !step.is_transparent & !step.is_portal;
+            Bool recv_ok = !step.is_portal;
+            $if(recv_ok & first_nontrans) {
               adjusted_v0 = true;
               if (scene->has_receiver_links) {
                 recv_ok = !excludes_light_path(
@@ -307,43 +413,58 @@ struct SubpathRecorder {
               };
             };
 
-            $if(!recv_ok) {
-              active = false;
-            }
-            $else {
-              light_verts.write(cur_idx, step.vertex);
-              light_cnt = cur_idx + 1u;
-
-              $if(!step.valid) {
-                active = false;
+            $if(recv_ok) {
+              $if(step.is_transparent & !has_flag(step.vertex, kFlagEmissive) & step.valid) {
+                seg_non_adv_beta = sanitize_radiance(seg_non_adv_beta * step.step_weight, false);
+                seg_dist_accum += hit_t;
+                pdf_fwd = select(0.0f, pdf_fwd * step.bsdf_pick_pdf, pdf_fwd > 0.0f);
+                ray_o = step.origin;
+                ray_d = step.direction;
+                beta = step.beta;
+                cur_min_bsdf_pdf = step.next_min_bsdf_pdf;
+                skip_inst = hit.inst;
+                skip_prim = hit.prim;
+                history.bits = step.vertex.scattered_history;
+                cont = true;
               }
               $else {
-                if (roulette) {
-                  $if(cur_idx >= 3u) {
-                    const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
-                    $if(rng.next_float() > q) {
-                      active = false;
-                    }
-                    $else {
-                      step.beta /= q;
+                step.vertex.portal_seg_beta = seg_non_adv_beta;
+                light_verts.write(cur_idx, step.vertex);
+                light_cnt = cur_idx + 1u;
+                seg_dist_accum = 0.0f;
+                seg_non_adv_beta = make_float3(1.0f);
+
+                $if(step.valid) {
+                  Bool survived = true;
+                  if (roulette) {
+                    $if(cur_idx >= 3u) {
+                      const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
+                      $if(rng.next_float() > q) {
+                        survived = false;
+                      }
+                      $else {
+                        step.beta /= q;
+                      };
                     };
+                  }
+                  $if(survived) {
+                    ray_o = step.origin;
+                    ray_d = step.direction;
+                    beta = step.beta;
+                    pdf_fwd = step.pdf;
+                    cur_min_bsdf_pdf = step.next_min_bsdf_pdf;
+                    skip_inst = hit.inst;
+                    skip_prim = hit.prim;
+                    history.bits = step.vertex.scattered_history;
+                    prev_is_inf = false;
+                    cur_idx += 1u;
+                    cont = true;
                   };
-                }
-                $if(active) {
-                  ray_o = step.origin;
-                  ray_d = step.direction;
-                  beta = step.beta;
-                  pdf_fwd = step.pdf;
-                  skip_inst = hit.inst;
-                  skip_prim = hit.prim;
-                  history.bits = step.vertex.scattered_history;
-                  prev_is_inf = false;
-                  cur_idx += 1u;
-                  active = cur_idx < max_verts;
                 };
               };
             };
           };
+          active = cont & (cur_idx < max_verts) & (total_steps < step_cap);
         };
       });
     };

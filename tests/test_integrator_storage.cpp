@@ -161,8 +161,14 @@ void check_restir_ray(Device &device) {
     bs.wo = make_float3(0.0f, -1.0f, 0.0f);
     bs.pdf_w = 0.25f;
     Var<Walk> walk{};
-    impl::ris::store_continuation(walk, make_float3(1.0f, 2.0f, 3.0f), bs,
-                                  make_float3(0.5f, 0.25f, 0.125f), hit);
+    $if(lane == 1u) {
+      impl::ris::store_continuation(walk, make_float3(1.0f, 2.0f, 3.0f), bs,
+                                    make_float3(0.5f, 0.25f, 0.125f), hit, 4.5f);
+    }
+    $else {
+      impl::ris::store_continuation(walk, make_float3(1.0f, 2.0f, 3.0f), bs,
+                                    make_float3(0.5f, 0.25f, 0.125f), hit);
+    };
     walks.write(lane, walk);
   };
   Kernel1D unpack = [](BufferVar<Walk> walks, BufferVar<Ray> rays) noexcept {
@@ -184,10 +190,11 @@ void check_restir_ray(Device &device) {
   for (std::size_t i = 0u; i < ids.size(); ++i) {
     const auto &ray = result[i];
     const auto &beta = packed[i].beta_skip_prim;
+    const float expected_tmax = (i == 1u) ? 4.5f : impl::bidir::kInfDist;
     require(ray.skip_inst == ids[i].x && ray.skip_prim == ids[i].y &&
                 ray.origin.x == 1.0f && ray.origin.y == 2.0f && ray.origin.z == 3.0f &&
                 ray.dir.x == 0.0f && ray.dir.y == -1.0f && ray.dir.z == 0.0f &&
-                ray.t_max == impl::bidir::kInfDist && packed[i].ray_o_pdf.w == 0.25f &&
+                ray.t_max == expected_tmax && packed[i].ray_o_pdf.w == 0.25f &&
                 beta.x == 0.5f && beta.y == 0.25f && beta.z == 0.125f,
             "ReSTIR PT continuation changed the ray, skip IDs, PDF or throughput");
   }

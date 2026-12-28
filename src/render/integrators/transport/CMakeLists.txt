@@ -11,6 +11,7 @@ psycles_engine_component(bidir
     bidir/history.cpp
     bidir/connection_surface.cpp
     bidir/light.cpp
+    bidir/light_analytic.cpp
     bidir/shadow.cpp
     bidir/subsurface.cpp
     bidir/surface.cpp

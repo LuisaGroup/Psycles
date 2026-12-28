@@ -38,6 +38,10 @@ inline constexpr std::uint32_t kFlagTransparentPass = 1u << 9u;
 inline constexpr std::uint32_t kFlagSubsurfaceExit = 1u << 10u;
 inline constexpr std::uint32_t kFlagBssrdfEntryBsdfBranch = 1u << 11u;
 inline constexpr std::uint32_t kFlagBumpMapCorrection = 1u << 12u;
+inline constexpr std::uint32_t kFlagTerminal = 1u << 13u;
+inline constexpr std::uint32_t kFlagPortalExit = 1u << 14u;
+inline constexpr std::uint32_t kFlagFilterGlossyBlurred = 1u << 15u;
+inline constexpr std::uint32_t kFlagHasGlossyOrTransmission = 1u << 16u;
 
 // Invalid sentinel matching surface_ray::invalid_primitive.
 inline constexpr std::uint32_t kInvalidId = 0xffffffffu;
@@ -72,15 +76,18 @@ struct BidirVertexGpu {
   luisa::uint prim_id{kInvalidId};
   luisa::uint light_dist_idx{kInvalidId};
   luisa::uint packed_type_flags{};
-  luisa::uint incident_history{};
-  luisa::uint scattered_history{};
+  luisa::uint2 incident_history{};
+  luisa::uint2 scattered_history{};
   float incident_distance{};
   float incident_dP{};
   float incident_dI{};
   luisa::uint lcg_hash{};
   luisa::uint sample_idx{};
+  float min_bsdf_pdf{3.402823466e+38f};
   luisa::float3 sss_weight{1.0f};
   luisa::uint diffusion_table{0u};
+  luisa::float3 portal_seg_beta{1.0f};
+  luisa::float3 pre_portal_dir{0.0f};
 };
 
 } // namespace psycles::render::detail::bidir
@@ -89,8 +96,8 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirVertexGpu,
              p, ng, ns, wo, beta, emission, bary, pdf_fwd, pdf_rev,
              spec_eta, inst_id, prim_id, light_dist_idx, packed_type_flags,
              incident_history, scattered_history, incident_distance,
-             incident_dP, incident_dI, lcg_hash, sample_idx,
-             sss_weight, diffusion_table){};
+             incident_dP, incident_dI, lcg_hash, sample_idx, min_bsdf_pdf,
+             sss_weight, diffusion_table, portal_seg_beta, pre_portal_dir){};
 
 namespace psycles::render::detail::bidir {
 
@@ -120,8 +127,9 @@ namespace psycles::render::detail::bidir {
          !isnan(c.z) & !isinf(c.z);
 }
 
-[[nodiscard]] inline Float3 sanitize_radiance(Float3 c) noexcept {
-  return select(make_float3(0.0f), max(c, make_float3(0.0f)), is_finite3(c));
+[[nodiscard]] inline Float3 sanitize_radiance(Float3 c, bool allow_signed = false) noexcept {
+  const Float3 clamped = allow_signed ? c : max(c, make_float3(0.0f));
+  return select(make_float3(0.0f), clamped, is_finite3(c));
 }
 
 [[nodiscard]] inline Float average_transparency(Float3 c) noexcept {
@@ -131,6 +139,10 @@ namespace psycles::render::detail::bidir {
 
 [[nodiscard]] inline Bool is_black(Float3 c) noexcept {
   return (c.x <= 0.0f) & (c.y <= 0.0f) & (c.z <= 0.0f);
+}
+
+[[nodiscard]] inline Bool is_zero_radiance(Float3 c, bool allow_signed = false) noexcept {
+  return allow_signed ? all(c == 0.0f) : is_black(c);
 }
 
 [[nodiscard]] inline Float max_component(Float3 c) noexcept {
@@ -233,13 +245,19 @@ private:
 
 inline void atomic_splat_rgb(const BufferVar<float> &splat_rgb,
                              UInt px, UInt py, UInt width, UInt height,
-                             Float3 c) noexcept {
+                             Float3 c, bool allow_signed = false) noexcept {
   $if((px < width) & (py < height) & is_finite3(c)) {
-    const Float3 sc = max(c, make_float3(0.0f));
+    const Float3 sc = allow_signed ? c : max(c, make_float3(0.0f));
     const UInt base = (py * width + px) * 3u;
-    $if(sc.x > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 0u).fetch_add(sc.x)); };
-    $if(sc.y > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 1u).fetch_add(sc.y)); };
-    $if(sc.z > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 2u).fetch_add(sc.z)); };
+    if (allow_signed) {
+      $if(sc.x != 0.0f) { static_cast<void>(splat_rgb.atomic(base + 0u).fetch_add(sc.x)); };
+      $if(sc.y != 0.0f) { static_cast<void>(splat_rgb.atomic(base + 1u).fetch_add(sc.y)); };
+      $if(sc.z != 0.0f) { static_cast<void>(splat_rgb.atomic(base + 2u).fetch_add(sc.z)); };
+    } else {
+      $if(sc.x > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 0u).fetch_add(sc.x)); };
+      $if(sc.y > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 1u).fetch_add(sc.y)); };
+      $if(sc.z > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 2u).fetch_add(sc.z)); };
+    }
   };
 }
 

@@ -2,6 +2,7 @@
 
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/light.h"
+#include "../transport/bidir/shadow.h"
 #include "../transport/bidir/subsurface.h"
 #include "../transport/bidir/surface.h"
 #include "../transport/bidir/wavefront.h"
@@ -17,7 +18,8 @@ namespace psycles::render::detail::gdpt {
     UInt entry_prim, Float3 wi, Bool backfacing,
     const Var<partitioned_bsdf::Sample> &bs,
     Float3 beta, Float3 beta_sub,
-    UInt depth, UInt path_seed, UInt rc_state, UInt history) noexcept {
+    UInt depth, UInt path_seed, UInt rc_state, UInt2 history,
+    Float min_bsdf_pdf = std::numeric_limits<float>::max()) noexcept {
   Var<GdptSssWalkItemGpu> swi{};
   swi.entry_p = entry_p;
   swi.entry_inst = entry_inst;
@@ -39,6 +41,7 @@ namespace psycles::render::detail::gdpt {
   swi.path_seed = path_seed;
   swi.rc_state = rc_state;
   swi.history = history;
+  swi.min_bsdf_pdf = min_bsdf_pdf;
   swi.backfacing = select(0u, 1u, backfacing);
   return swi;
 }
@@ -98,6 +101,20 @@ struct ExitLighting {
                                   ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1,
                                   vis_mask);
   }
+
+  [[nodiscard]] Float3 transmittance(const std::shared_ptr<SceneData> &scene,
+                                     const Var<RenderKernelParameters> &params,
+                                     UInt2 history_bits) const noexcept {
+    if (scene->has_transparent_shadow_materials) {
+      Var<bidir::WfShadowItemGpu> ray{};
+      set_ray(ray);
+      return bidir::connection_transmittance(
+          scene, params, make_ray(ray.origin, ray.dir, 0.0f, ray.t_max),
+          ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1,
+          bidir::SurfaceHistory{history_bits});
+    }
+    return select(make_float3(0.0f), make_float3(1.0f), visible(scene));
+  }
 };
 
 template<typename Visit>
@@ -106,29 +123,37 @@ inline void visit_exit_light(const std::shared_ptr<SceneData> &scene,
                              const bidir::BidirLightMeta &lights,
                              const Var<RenderKernelParameters> &params,
                              const Var<GdptSssExitResult> &exit,
-                             const UInt &seed, UInt entry_history_bits, Visit &&visit) noexcept {
+                             const UInt &seed, UInt2 entry_history_bits, Visit &&visit,
+                             const bidir::BidirSurfaceContextOptions &surf_opts = {}) noexcept {
   if (lights.light_dist_count == 0u) { return; }
   const auto exit_hist = bidir::SurfaceHistory{entry_history_bits}.subsurface_exit();
-  const UInt vis_mask = exit_hist.traversal_visibility();
-  const UInt bounce = exit_hist.bounce();
-  const Float choice = gdpt_rand_sss_nee_light(seed);
-  const Float2 uv = gdpt_rand_sss_nee_2d(seed);
-  const auto rcvr = bidir::make_shading_receiver_context(
-      exit.exit_p, exit.exit_normal, Bool{false},
-      bidir::bidir_instance_source_object(scene, exit.exit_inst),
-      vis_mask, Bool{true}, bounce == 0u, bounce);
-  const auto light = bidir::bidir_light_sample_li(
-      scene, lights, params, exit.exit_p, choice, uv, nullptr, &rcvr);
-  $if(light.valid & (light.pdf_solid > 0.0f) & (dot(exit.exit_ng, light.wi) > 0.0f)) {
-    const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
-    const auto ev = bidir::bidir_eval_subsurface_exit(
-        surf_ctx, exit.exit_p, exit.exit_ng, exit.exit_ns, exit.exit_normal,
-        exit.bump_map_correction, exit.diffusion_table, exit.walk_dir, light.wi,
-        physical_radiance, light.shader_flags, light.light_obj);
-    $if(!bidir::is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
-      const Float mis = select(light.pdf_solid / max(light.pdf_solid + ev.pdf_w, 1.0e-12f),
-                               1.0f, light.is_delta | !light.use_mis);
-      visit(ExitLighting{exit, light, ev.f_cos, mis, vis_mask});
+  const Bool ao_bounce =
+      surf_opts.ambient_occlusion_bounce_approximation
+          ? bidir::bidir_is_ao_bounce(exit_hist, params)
+          : Bool{false};
+  $if(!ao_bounce) {
+    const UInt vis_mask = exit_hist.traversal_visibility();
+    const UInt bounce = exit_hist.bounce();
+    const Float choice = gdpt_rand_sss_nee_light(seed);
+    const Float2 uv = gdpt_rand_sss_nee_2d(seed);
+    const auto rcvr = bidir::make_shading_receiver_context(
+        exit.exit_p, exit.exit_normal, Bool{false},
+        bidir::bidir_instance_source_object(scene, exit.exit_inst),
+        vis_mask, Bool{true}, bounce == 0u, bounce)
+        .with_history(exit_hist);
+    const auto light = bidir::bidir_light_sample_li(
+        scene, lights, params, exit.exit_p, choice, uv, nullptr, &rcvr);
+    $if(light.valid & (light.pdf_solid > 0.0f) & (dot(exit.exit_ng, light.wi) > 0.0f)) {
+      const bidir::BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
+      const auto ev = bidir::bidir_eval_subsurface_exit(
+          surf_ctx, exit.exit_p, exit.exit_ng, exit.exit_ns, exit.exit_normal,
+          exit.bump_map_correction, exit.diffusion_table, exit.walk_dir, light.wi,
+          physical_radiance, light.shader_flags, light.light_obj);
+      $if(!bidir::is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
+        const Float mis = select(light.pdf_solid / max(light.pdf_solid + ev.pdf_w, 1.0e-12f),
+                                 1.0f, light.is_delta | !light.use_mis);
+        visit(ExitLighting{exit, light, ev.f_cos, mis, vis_mask});
+      };
     };
   };
 }
@@ -138,8 +163,9 @@ inline void visit_exit_light(const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &params,
     CameraProjection proj,
     const Var<GdptSssExitResult> &res,
-    const UInt &sss_seed) noexcept {
-  const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+    const UInt &sss_seed,
+    const bidir::BidirSurfaceContextOptions &surf_opts = {}) noexcept {
+  const bidir::BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
   bidir::BidirSubsurfaceExit exit_ctx{};
   exit_ctx.valid = res.valid;
   exit_ctx.p = res.exit_p;
@@ -163,7 +189,8 @@ inline void visit_exit_light(const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &params,
     CameraProjection proj,
     const Var<GdptSssWalkItemGpu> &it,
-    UInt sss_seed) noexcept {
+    UInt sss_seed,
+    const bidir::BidirSurfaceContextOptions &surf_opts = {}) noexcept {
   Var<GdptSssExitResult> out{};
   out.valid = false;
   out.exit_inst = kInvalidId;
@@ -174,7 +201,7 @@ inline void visit_exit_light(const std::shared_ptr<SceneData> &scene,
     return out;
   }
 
-  const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
+  const bidir::BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
   bidir::BidirSubsurfaceRequest req{};
   req.active = true;
   req.entry_p = it.entry_p;
@@ -228,7 +255,8 @@ inline void gdpt_flush_rc_rec(
     const BufferVar<float> &gy_buf,
     UInt base_lane,
     UInt grad_idx,
-    UInt axis_and_sign) noexcept {
+    UInt axis_and_sign,
+    bool allow_signed = false) noexcept {
   const auto rc = rc_recs.read(base_lane);
   Float3 sum = make_float3(0.0f);
   $if(base_rc_nee_vis.read(base_lane) != 0u) {
@@ -238,7 +266,7 @@ inline void gdpt_flush_rc_rec(
     sum += rc.rc_next_em_base_C;
   };
   sum += gdpt_read_rgb3(rc_base_C_deeper, base_lane);
-  $if(!bidir::is_black(sum)) {
+  $if(!bidir::is_zero_radiance(sum, allow_signed)) {
     gdpt_accum_grad(gx_buf, gy_buf, grad_idx, axis_and_sign, -sum);
   };
 }
@@ -263,7 +291,8 @@ inline void gdpt_flush_failed_from(
     Bool inc_sss_nee_start,
     Bool inc_em_rc_start_p1,
     UInt min_rc_d,
-    bool has_sss) noexcept {
+    bool has_sss,
+    bool allow_signed = false) noexcept {
   Float3 sum = make_float3(0.0f);
   UInt j = start_d;
   $while(j <= base_max_d) {
@@ -295,7 +324,7 @@ inline void gdpt_flush_failed_from(
     };
     sum += gdpt_read_rgb3(rc_base_C_deeper, base_lane);
   };
-  $if(!bidir::is_black(sum)) {
+  $if(!bidir::is_zero_radiance(sum, allow_signed)) {
     gdpt_accum_grad(gx_buf, gy_buf, grad_idx, axis_and_sign, -sum);
   };
 }
@@ -307,9 +336,10 @@ inline void gdpt_flush_failed_from(
     Float3 beta, Float3 beta_sub,
     UInt lane_idx, UInt base_lane, UInt pixel_idx, UInt depth,
     UInt path_seed, UInt rc_state, UInt grad_idx, UInt grad_axis_and_sign,
-    UInt history) noexcept {
+    UInt2 history,
+    Float min_bsdf_pdf = std::numeric_limits<float>::max()) noexcept {
   auto swi = make_sss_item(entry_p, entry_inst, entry_ng, entry_ns, entry_prim, wi,
-                           backfacing, bs, beta, beta_sub, depth, path_seed, rc_state, history);
+                           backfacing, bs, beta, beta_sub, depth, path_seed, rc_state, history, min_bsdf_pdf);
   swi.lane_idx = lane_idx;
   swi.base_lane = base_lane;
   swi.pixel_idx = pixel_idx;
@@ -322,33 +352,37 @@ template<typename Emit, typename Shadow>
 inline void scatter_base(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const bidir::BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
-    const Var<GdptSssWalkItemGpu> &it, Emit emit, Shadow shadow) noexcept {
+    const Var<GdptSssWalkItemGpu> &it, Emit emit, Shadow shadow,
+    const bidir::BidirSurfaceContextOptions &surf_opts = {}) noexcept {
   const UInt sss_seed = gdpt_sss_seed(it.path_seed, it.depth);
-  const auto res = gdpt_run_sss_random_walk(scene, params, proj, it, sss_seed);
+  const auto res = gdpt_run_sss_random_walk(scene, params, proj, it, sss_seed, surf_opts);
+  const bool allow_signed = bidir::bidir_scene_may_have_ray_portal(*scene);
   $if(res.valid) {
-    const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
-    const Float3 exit_beta_sub = bidir::sanitize_radiance(it.beta_sub * res.walk_throughput);
+    const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput, allow_signed);
+    const Float3 exit_beta_sub = bidir::sanitize_radiance(it.beta_sub * res.walk_throughput, allow_signed);
     visit_exit_light(scene, proj, light_meta, params, res, sss_seed,
                      it.history, [&](const ExitLighting &light) {
       const Float3 unit_nee = light.unit();
-      const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
-      $if(!bidir::is_black(contrib_p)) {
+      const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee, allow_signed);
+      $if(!bidir::is_zero_radiance(contrib_p, allow_signed)) {
         Var<GdptBaseShadowItemGpu> si{};
         light.set_ray(si);
         si.contrib_primal = contrib_p;
         si.contrib_sub = select(
-            make_float3(0.0f), bidir::sanitize_radiance(exit_beta_sub * unit_nee), it.rc_state >= 2u);
+            make_float3(0.0f), bidir::sanitize_radiance(exit_beta_sub * unit_nee, allow_signed),
+            it.rc_state >= 2u);
         si.base_lane = it.base_lane;
         si.depth = it.depth;
         si.pixel_idx = it.pixel_idx;
         si.target_mode = select(UInt{2u}, UInt{3u}, it.rc_state == 0u);
+        si.history = bidir::SurfaceHistory{it.history}.subsurface_exit().bits;
         shadow(si);
       };
-    });
+    }, surf_opts);
 
-    const auto bs_exit = sample_exit_bsdf(scene, params, proj, res, sss_seed);
-    const Float3 cont_beta = bidir::sanitize_radiance(exit_beta * bs_exit.weight);
-    $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !bidir::is_black(cont_beta)) {
+    const auto bs_exit = sample_exit_bsdf(scene, params, proj, res, sss_seed, surf_opts);
+    const Float3 cont_beta = bidir::sanitize_radiance(exit_beta * bs_exit.weight, allow_signed);
+    $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !bidir::is_zero_radiance(cont_beta, allow_signed)) {
       const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, bs_exit.wo);
       Float exit_dP = 0.0f;
       Float exit_dD = 0.0f;
@@ -359,8 +393,9 @@ inline void scatter_base(
       nws.ray_o = next_o;
       nws.ray_d = bs_exit.wo;
       nws.beta = cont_beta;
-      nws.beta_sub = bidir::sanitize_radiance(exit_beta_sub * bs_exit.weight);
+      nws.beta_sub = bidir::sanitize_radiance(exit_beta_sub * bs_exit.weight, allow_signed);
       nws.prev_bsdf_pdf = bs_exit.pdf_w;
+      nws.min_bsdf_pdf = min(it.min_bsdf_pdf, bs_exit.pdf_w);
       nws.prev_p = res.exit_p;
       nws.skip_inst = res.exit_inst;
       nws.skip_prim = res.exit_prim;
@@ -376,9 +411,17 @@ inline void scatter_base(
       nws.full_pixel_idx = sensors::full_raster_pixel(params, it.pixel_idx);
       nws.history = bidir::SurfaceHistory{it.history}
                         .subsurface_exit()
-                        .scatter(bs_exit.label, UInt{0u})
+                        .scatter(bs_exit.label, UInt{0u},
+                                 bidir::bidir_state_limits(params, surf_opts.surface_reflection_limit))
                         .bits;
-      emit(nws);
+      const Float next_tmax =
+          surf_opts.ambient_occlusion_bounce_approximation
+              ? bidir::bidir_ao_ray_tmax(
+                    scene, params,
+                    bidir::bidir_is_ao_bounce(bidir::SurfaceHistory{nws.history}, params),
+                    nws.mis_receiver_obj)
+              : Float{kInfDist};
+      emit(nws, next_tmax);
     };
   };
 }
@@ -391,17 +434,19 @@ inline void scatter_shift(
     const BufferFloat &base_nee_replay_rgb, const BufferFloat &base_sss_nee_rgb,
     const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
     const BufferFloat &rc_base_C_deeper, const BufferFloat &accum_gx, const BufferFloat &accum_gy,
-    const Var<GdptSssWalkItemGpu> &it, UInt s_d, Emit emit, Shadow shadow) noexcept {
+    const Var<GdptSssWalkItemGpu> &it, UInt s_d, Emit emit, Shadow shadow,
+    const bidir::BidirSurfaceContextOptions &surf_opts = {}) noexcept {
   const UInt b = it.base_lane;
   const UInt rbase = b * s_d;
   const auto rc_meta = rc_recs.read(b);
   const UInt base_max_d = rc_meta.base_max_d;
   const UInt sss_seed = gdpt_sss_seed(it.path_seed, it.depth);
   const Float3 C_sss_x = gdpt_read_rgb3(base_sss_nee_rgb, rbase + it.depth);
-  const auto res = gdpt_run_sss_random_walk(scene, params, proj, it, sss_seed);
+  const auto res = gdpt_run_sss_random_walk(scene, params, proj, it, sss_seed, surf_opts);
+  const bool allow_signed = bidir::bidir_scene_may_have_ray_portal(*scene);
 
   $if(!res.valid) {
-    $if(!bidir::is_black(C_sss_x)) {
+    $if(!bidir::is_zero_radiance(C_sss_x, allow_signed)) {
       gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
     };
     gdpt_flush_failed_from(
@@ -409,16 +454,17 @@ inline void scatter_shift(
         rc_meta, base_rc_nee_vis, rc_base_C_deeper,
         accum_gx, accum_gy, b, rbase, base_max_d,
         it.grad_idx, it.grad_axis_and_sign,
-        it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true);
+        it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true,
+        allow_signed);
   }
   $else {
-    const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
-    $if(!bidir::is_black(C_sss_x)) {
+    const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput, allow_signed);
+    $if(!bidir::is_zero_radiance(C_sss_x, allow_signed)) {
       Bool enqueued = false;
       visit_exit_light(scene, proj, light_meta, params, res, sss_seed,
                        it.history, [&](const ExitLighting &light) {
-        const Float3 C_sss_y = light.shifted(exit_beta);
-        $if(!bidir::is_black(C_sss_y)) {
+        const Float3 C_sss_y = bidir::sanitize_radiance(exit_beta * light.unit(), allow_signed);
+        $if(!bidir::is_zero_radiance(C_sss_y, allow_signed)) {
           Var<GdptGradShadowItemGpu> gi{};
           light.set_ray(gi);
           gi.C_base = C_sss_x;
@@ -427,20 +473,21 @@ inline void scatter_shift(
           gi.grad_axis_and_sign = it.grad_axis_and_sign;
           gi.shift_w = 0.5f;
           gi.vis_mask = light.vis_mask;
+          gi.history = bidir::SurfaceHistory{it.history}.subsurface_exit().bits;
           shadow(gi);
           enqueued = true;
         };
-      });
+      }, surf_opts);
       $if(!enqueued) {
         gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
       };
     };
 
     $if(it.depth + 1u <= base_max_d) {
-      const auto bs_exit = sample_exit_bsdf(scene, params, proj, res, sss_seed);
-      const Float3 cont_beta = bidir::sanitize_radiance(exit_beta * bs_exit.weight);
+      const auto bs_exit = sample_exit_bsdf(scene, params, proj, res, sss_seed, surf_opts);
+      const Float3 cont_beta = bidir::sanitize_radiance(exit_beta * bs_exit.weight, allow_signed);
       Bool replayed = false;
-      $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !bidir::is_black(cont_beta)) {
+      $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !bidir::is_zero_radiance(cont_beta, allow_signed)) {
         const Float3 next_o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, bs_exit.wo);
         Float exit_dP = 0.0f;
         Float exit_dD = 0.0f;
@@ -452,6 +499,7 @@ inline void scatter_shift(
         nsw.ray_d = bs_exit.wo;
         nsw.beta = cont_beta;
         nsw.prev_bsdf_pdf = bs_exit.pdf_w;
+        nsw.min_bsdf_pdf = min(it.min_bsdf_pdf, bs_exit.pdf_w);
         nsw.prev_p = res.exit_p;
         nsw.skip_inst = res.exit_inst;
         nsw.skip_prim = res.exit_prim;
@@ -467,9 +515,17 @@ inline void scatter_shift(
         nsw.path_seed = it.path_seed;
         nsw.history = bidir::SurfaceHistory{it.history}
                           .subsurface_exit()
-                          .scatter(bs_exit.label, UInt{0u})
+                          .scatter(bs_exit.label, UInt{0u},
+                                   bidir::bidir_state_limits(params, surf_opts.surface_reflection_limit))
                           .bits;
-        emit(nsw);
+        const Float next_tmax =
+            surf_opts.ambient_occlusion_bounce_approximation
+                ? bidir::bidir_ao_ray_tmax(
+                      scene, params,
+                      bidir::bidir_is_ao_bounce(bidir::SurfaceHistory{nsw.history}, params),
+                      nsw.mis_receiver_obj)
+                : Float{kInfDist};
+        emit(nsw, next_tmax);
         replayed = true;
       };
       $if(!replayed) {
@@ -478,7 +534,8 @@ inline void scatter_shift(
             rc_meta, base_rc_nee_vis, rc_base_C_deeper,
             accum_gx, accum_gy, b, rbase, base_max_d,
             it.grad_idx, it.grad_axis_and_sign,
-            it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true);
+            it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true,
+            allow_signed);
       };
     };
   };

@@ -1652,3 +1652,36 @@ if(TEST psycles.luisa_custom_integrators_bssrdf_vk)
         PROPERTIES ENVIRONMENT
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
+
+if(TARGET psycles_bridge_blender_import)
+    psycles_add_luisa_backend_test(
+        TARGET psycles_luisa_custom_integrators_limits_caustics_ao_portal_tests
+        SOURCE tests/test_luisa_custom_integrators_limits_caustics_ao_portal.cpp
+        TEST_STEM luisa_custom_integrators_limits_caustics_ao_portal
+        TIMEOUT 1200
+        LIBRARIES Psycles::engine Psycles::scene Psycles::bridge_blender_import)
+    target_include_directories(
+        psycles_luisa_custom_integrators_limits_caustics_ao_portal_tests
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_compile_definitions(
+        psycles_luisa_custom_integrators_limits_caustics_ao_portal_tests
+        PRIVATE
+            PSYCLES_RAY_PORTAL_RENDER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_ray_portal_render")
+    if(PSYCLES_ENABLE_OPENIMAGEIO)
+        target_link_libraries(
+            psycles_luisa_custom_integrators_limits_caustics_ao_portal_tests
+            PRIVATE OpenImageIO::OpenImageIO)
+    endif()
+    foreach(_backend IN LISTS _psycles_backends)
+        set(_c10_case "psycles.luisa_custom_integrators_limits_caustics_ao_portal_${_backend}")
+        if(TEST "${_c10_case}" AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
+            set_tests_properties("${_c10_case}" PROPERTIES TIMEOUT 3600 RUN_SERIAL TRUE)
+        endif()
+    endforeach()
+    if(TEST psycles.luisa_custom_integrators_limits_caustics_ao_portal_vk)
+        set_tests_properties(
+            psycles.luisa_custom_integrators_limits_caustics_ao_portal_vk
+            PROPERTIES ENVIRONMENT
+                "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+    endif()
+endif()

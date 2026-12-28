@@ -62,7 +62,8 @@ namespace psycles::render::detail::bidir {
     const Float3 dir = edge.direction();
     const auto owned_rcvr = make_shading_receiver_context(
         target.p, target.ns, has_flag(target, kFlagHasTransmission),
-        bidir_instance_source_object(scene, target.inst_id));
+        bidir_instance_source_object(scene, target.inst_id))
+        .with_history(SurfaceHistory{target.incident_history});
     const BidirLightReceiverContext *eff_rcvr =
         (receiver != nullptr) ? receiver : &owned_rcvr;
     const auto lp_flat = bidir_light_pdf_le(scene, light_meta, params, v_light, dir, nullptr, nullptr);
@@ -119,7 +120,8 @@ namespace psycles::render::detail::bidir {
   }
   const auto owned_rcvr = make_shading_receiver_context(
       prev_on_cam.p, prev_on_cam.ns, has_flag(prev_on_cam, kFlagHasTransmission),
-      bidir_instance_source_object(scene, prev_on_cam.inst_id));
+      bidir_instance_source_object(scene, prev_on_cam.inst_id))
+      .with_history(SurfaceHistory{prev_on_cam.incident_history});
   const auto lp = bidir_light_pdf_le(
       scene, light_meta, params, v_light, dir, &prev_on_cam.p, &owned_rcvr);
   return select(lp.pdf_pos, lp.pdf_dir, has_flag(v_light, kFlagInfiniteLight));

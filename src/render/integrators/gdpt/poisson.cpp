@@ -71,7 +71,7 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
       // radiance stay inside the active Poisson domain; output RGB is never multiplied by Alpha.
       const auto is_empty_bg = [&](UInt idx) noexcept -> Bool {
         return (accum_transparency.read(idx) >= full_trans_thresh) &
-               bidir::is_black(gdpt_read_rgb3(P_avg, idx));
+               all(gdpt_read_rgb3(P_avg, idx) == 0.0f);
       };
       $if((x < width) & (y < height) & (((x + y) & 1u) == parity)) {
         const UInt pix = y * width + x;
@@ -133,7 +133,7 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
       const UInt y = dispatch_y();
       const auto is_empty_bg = [&](UInt idx) noexcept -> Bool {
         return (accum_transparency.read(idx) >= full_trans_thresh) &
-               bidir::is_black(gdpt_read_rgb3(P_avg, idx));
+               all(gdpt_read_rgb3(P_avg, idx) == 0.0f);
       };
       $if((x < width) & (y < height)) {
         const UInt pix = y * width + x;
@@ -188,7 +188,7 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
       const UInt y = dispatch_y();
       const auto is_empty_bg = [&](UInt idx) noexcept -> Bool {
         return (accum_transparency.read(idx) >= full_trans_thresh) &
-               bidir::is_black(gdpt_read_rgb3(P_avg, idx));
+               all(gdpt_read_rgb3(P_avg, idx) == 0.0f);
       };
       $if((x < width) & (y < height) & (((x + y) & 1u) == parity)) {
         const UInt pix = y * width + x;

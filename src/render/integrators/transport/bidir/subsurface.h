@@ -25,7 +25,7 @@ struct BidirSubsurfaceRequest {
   Float anisotropy{0.0f};
   UInt method{0u};
   UInt diffusion_table{0u};
-  UInt history_bits{0u};
+  UInt2 history_bits{make_uint2(0u)};
   UInt rng_hash{0u};
   UInt sample_index{0u};
 };
@@ -80,7 +80,7 @@ struct BidirSubsurfaceExit {
     const UInt &entry_inst,
     const UInt &entry_prim,
     const Bool &backfacing,
-    const UInt &history_bits,
+    const UInt2 &history_bits,
     const UInt &rng_hash,
     const UInt &sample_index) noexcept;
 
@@ -90,7 +90,8 @@ struct BidirSubsurfaceExit {
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
     const bsdf::ClosurePick &pick,
-    BsdfTransport transport) noexcept;
+    BsdfTransport transport,
+    const shaders::TransformState *transforms = nullptr) noexcept;
 
 struct BidirSubsurfaceRawExit {
   Bool hit{false};
@@ -121,7 +122,7 @@ struct BidirSubsurfaceRawExit {
     const BidirSurfaceContext &surf_ctx,
     const Var<RenderKernelParameters> &params,
     const BidirSubsurfaceRawExit &raw,
-    const UInt &history_bits,
+    const UInt2 &history_bits,
     const UInt &rng_hash,
     const UInt &sample_index,
     const UInt &diffusion_table) noexcept;

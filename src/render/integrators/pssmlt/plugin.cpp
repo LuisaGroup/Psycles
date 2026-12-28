@@ -49,9 +49,7 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
             config.scene, config.background_sampling, config.use_light_tree)},
-        _surf_opts{config.project_secondary_footprint,
-                   config.texture_lod_pixel_buffer,
-                   config.texture_lod_stat_buffer} {
+        _surf_opts{make_bidir_surface_context_options(config)} {
     _buffers.splat.compile(_scene->device, _enable_cache);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) !=
         scheduler::SubpathMode::queued) {
@@ -65,7 +63,7 @@ public:
     }
     compile_kernels(platform::execution_policy(_scene->device).is_scalar_cpu());
     if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
-      _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg);
+      _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg, _surf_opts);
     }
   }
 
@@ -130,33 +128,39 @@ public:
       stream << (*_start_k)(storage.pss_buffer, storage.chain_states, storage.chain_seeds,
                             storage.walk_states, storage.prop_L, queue.active_a, queue.trace_rays,
                             storage.counters, cam_params, lanes, phase, offset, batch_seed,
-                            sample_iter)
+                            sample_iter, dispatch.parameters.max_bounces)
                     .dispatch(lanes);
       const std::uint32_t sss_clear_slot = use_sss_queue ? 3u : kInvalidId;
-      traversal.walk(0u, max_depth + 1u, lanes, [&](std::uint32_t d, auto step) {
+      const std::uint32_t extra_steps =
+          (_scene->may_have_transparent_surfaces() || bidir_scene_may_have_ray_portal(*_scene))
+              ? (dispatch.parameters.transparent_max_bounces + 8u)
+              : 0u;
+      traversal.walk(0u, max_depth + 1u + extra_steps, lanes, [&](std::uint32_t d, auto step) {
         traversal.shadows(storage.shadow_items, 2u, lanes, storage.prop_L, dispatch.parameters, [&] {
           auto [in_idx, out_idx, in_off, out_off] = step;
+          const std::uint32_t walk_depth = std::min(d, max_depth);
           if (use_sss_queue) {
             stream << (*_bounce_sss_k)(storage.pss_buffer, storage.chain_states,
                                        storage.walk_states, storage.prop_L, in_idx, queue.trace_hits,
                                        out_idx, queue.trace_rays, storage.shadow_items,
                                        _sss_buffers.items, storage.counters, in_off, out_off,
-                                       lanes, dispatch.parameters, d, max_depth, phase)
+                                       lanes, dispatch.parameters, walk_depth, max_depth, phase)
                           .dispatch(lanes)
                    << (*_sss_trace_k)(storage.chain_states, _sss_buffers.items,
-                                      _sss_buffers.exits, storage.counters, lanes, d, phase)
+                                      _sss_buffers.exits, storage.counters, lanes, walk_depth, phase)
                           .dispatch(lanes)
                    << (*_sss_shade_k)(storage.pss_buffer, storage.chain_states,
                                       storage.walk_states, storage.prop_L, _sss_buffers.items,
                                       _sss_buffers.exits, out_idx, queue.trace_rays,
                                       storage.shadow_items, storage.counters, out_off, lanes,
-                                      dispatch.parameters, d, phase)
+                                      dispatch.parameters, walk_depth, phase)
                           .dispatch(lanes);
           } else {
             stream << (*_bounce_k)(storage.pss_buffer, storage.chain_states,
                                    storage.walk_states, storage.prop_L, in_idx, queue.trace_hits,
                                    out_idx, queue.trace_rays, storage.shadow_items, storage.counters,
-                                   in_off, out_off, lanes, dispatch.parameters, d, max_depth, phase)
+                                   in_off, out_off, lanes, dispatch.parameters, walk_depth,
+                                   max_depth, phase)
                           .dispatch(lanes);
           }
         }, true);
@@ -189,12 +193,11 @@ public:
       return;
     }
 
-    HostAliasTable alias;
-    alias.build(host_weights);
+    const auto picks = mlt_stratified_resample_indices(
+        host_weights, num_chains, batch_seed ^ 0x243f6a88u);
     _init_seeds.resize(num_chains);
     for (std::uint32_t c = 0u; c < num_chains; ++c) {
-      const std::uint32_t bi = alias.sample_host(samplers::pcg::sample(batch_seed ^ 0x243f6a88u, c));
-      _init_seeds[c] = mlt_boot_seed(batch_seed, bi);
+      _init_seeds[c] = mlt_boot_seed(batch_seed, picks[c]);
     }
 
     // 2. Initialize chains via replay
@@ -244,13 +247,14 @@ private:
                        UInt mode,
                        UInt boot_off,
                        UInt batch_seed,
-                       UInt sample_iter) noexcept {
+                       UInt sample_iter,
+                       UInt max_bounces) noexcept {
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < count) {
           Var<PssmltWalkStateGpu> ws{};
           const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma};
-          path.start(large_prob, chain_seeds, cam, mode, boot_off, batch_seed, sample_iter,
+          path.start(large_prob, chain_seeds, cam, max_bounces, mode, boot_off, batch_seed, sample_iter,
                      [&]() noexcept {
                        walks.write(lane, ws);
                        enqueue_walk_ray(ws, lane, active_out, trace_rays, counters, 0u);
@@ -290,11 +294,18 @@ private:
             const auto hit = trace_hits.read(tid);
             auto ws = walks.read(lane);
             const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma, surf_opts};
+            const auto emit_fn = [&]() noexcept {
+              walks.write(lane, ws);
+              Float next_t_max = Float{kInfDist};
+              if (surf_opts.ambient_occlusion_bounce_approximation) {
+                const SurfaceHistory nh{ws.history};
+                next_t_max = bidir_ao_ray_tmax(
+                    scene, params, bidir_is_ao_bounce(nh, params), ws.mis_receiver_obj);
+              }
+              enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off, next_t_max);
+            };
             path.shade(scene, proj, light_meta, params, depth, max_depth, phase != 2u, phase != 0u, hit,
-                       [&]() noexcept {
-                         walks.write(lane, ws);
-                         enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
-                       },
+                       emit_fn, emit_fn,
                        [&](const auto &item) noexcept {
                          enqueue_shadow_task(shadow_items, counters, 2u, count, item);
                        },
@@ -361,7 +372,13 @@ private:
                   scene, proj, light_meta, params, depth, phase != 2u, phase != 0u, item, ex,
                   [&]() noexcept {
                     walks.write(lane, ws);
-                    enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
+                    Float next_t_max = Float{kInfDist};
+                    if (surf_opts.ambient_occlusion_bounce_approximation) {
+                      const SurfaceHistory nh{ws.history};
+                      next_t_max = bidir_ao_ray_tmax(
+                          scene, params, bidir_is_ao_bounce(nh, params), ws.mis_receiver_obj);
+                    }
+                    enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off, next_t_max);
                   },
                   [&](const auto &sh_item) noexcept {
                     enqueue_shadow_task(shadow_items, counters, 2u, count, sh_item);
@@ -398,11 +415,18 @@ private:
             const auto hit = trace_hits.read(tid);
             auto ws = walks.read(lane);
             const pssmlt::Walk path{pss, chains, ws, prop_L, lane, count, sigma, surf_opts};
+            const auto emit_fn = [&]() noexcept {
+              walks.write(lane, ws);
+              Float next_t_max = Float{kInfDist};
+              if (surf_opts.ambient_occlusion_bounce_approximation) {
+                const SurfaceHistory nh{ws.history};
+                next_t_max = bidir_ao_ray_tmax(
+                    scene, params, bidir_is_ao_bounce(nh, params), ws.mis_receiver_obj);
+              }
+              enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off, next_t_max);
+            };
             path.shade(scene, proj, light_meta, params, depth, max_depth, phase != 2u, phase != 0u, hit,
-                       [&]() noexcept {
-                         walks.write(lane, ws);
-                         enqueue_walk_ray(ws, lane, active_out, out_rays, counters, out_cnt_off);
-                       },
+                       emit_fn, emit_fn,
                        [&](const auto &item) noexcept {
                          enqueue_shadow_task(shadow_items, counters, 2u, count, item);
                        });
@@ -413,14 +437,15 @@ private:
       }
     }
 
+    const bool allow_signed = bidir_scene_may_have_ray_portal(*_scene);
     {
-      Kernel1D k = [block_sz](BufferFloat prop_L, BufferFloat boot_w, UInt off, UInt cnt) noexcept {
+      Kernel1D k = [block_sz, allow_signed](BufferFloat prop_L, BufferFloat boot_w, UInt off, UInt cnt) noexcept {
         set_block_size(block_sz);
         const UInt tid = dispatch_x();
         $if(tid < cnt) {
           const UInt b = tid * 3u;
           const Float3 L = make_float3(prop_L.read(b + 0u), prop_L.read(b + 1u), prop_L.read(b + 2u));
-          const Float w = max(0.0f, luminance(L));
+          const Float w = max(0.0f, luminance(allow_signed ? abs(L) : L));
           boot_w.write(off + tid, select(0.0f, w, !isnan(w) & !isinf(w)));
         };
       };
@@ -429,16 +454,16 @@ private:
     }
 
     {
-      Kernel1D k = [block_sz](BufferVar<PssmltChainStateGpu> chains, BufferFloat prop_L, UInt cnt) noexcept {
+      Kernel1D k = [block_sz, allow_signed](BufferVar<PssmltChainStateGpu> chains, BufferFloat prop_L, UInt cnt) noexcept {
         set_block_size(block_sz);
         const UInt c = dispatch_x();
         $if(c < cnt) {
           auto ch = chains.read(c);
           const UInt b = c * 3u;
           const Float3 L = sanitize_radiance(make_float3(
-              prop_L.read(b + 0u), prop_L.read(b + 1u), prop_L.read(b + 2u)));
+              prop_L.read(b + 0u), prop_L.read(b + 1u), prop_L.read(b + 2u)), allow_signed);
           ch.cur_L = L;
-          ch.cur_I = max(0.0f, luminance(L));
+          ch.cur_I = max(0.0f, luminance(allow_signed ? abs(L) : L));
           ch.cur_px = ch.prop_px;
           ch.cur_py = ch.prop_py;
           chains.write(c, ch);
@@ -450,7 +475,7 @@ private:
 
     {
       Kernel1D k = record_metropolis_step<PssmltChainStateGpu>(
-          sigma, block_sz, [](const auto &, const Float3 &raw) { return raw; });
+          sigma, block_sz, [](const auto &, const Float3 &raw) { return raw; }, allow_signed);
       k.function()->set_name("pssmlt_wf_mh_step");
       _mh_step_k = _scene->device.compile(k, opt);
     }
@@ -474,7 +499,7 @@ private:
       Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<luisa::uint>,
       Buffer<PssmltWalkStateGpu>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<WfTraceRayGpu>, Buffer<luisa::uint>, BidirCameraParams,
-      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _start_k;
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _start_k;
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<PssmltWalkStateGpu>,
       Buffer<float>, Buffer<luisa::uint>, Buffer<WfTraceHitGpu>, Buffer<luisa::uint>,

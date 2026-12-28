@@ -49,9 +49,15 @@ inline void compile_walks(
                UInt max_d, Float tau_r, Float d_min, UInt shifted) noexcept {
       const UInt lane = dispatch_id().x;
       const UInt stride = max_d + 1u;
+      const UInt runtime_extra =
+          (bidir::bidir_scene_may_have_transparent_surface(*scene) ||
+           bidir::bidir_scene_may_have_ray_portal(*scene))
+              ? params.transparent_max_bounces + 16u
+              : UInt{0u};
       $if(shifted == 0u) {
         $if(lane >= num_base) { $return(); };
         Var<GdptBaseWalkGpu> walk{};
+        Float next_tmax = bidir::kInfDist;
         scheduler::record_subpath_walk(
             cuts, 0u, stride,
             [&](const auto &emit) {
@@ -59,15 +65,17 @@ inline void compile_walks(
                          lane, stride,
                          [&](const auto &start) { walk = start; emit(); });
             },
-            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk)); },
-            [&](UInt depth, const auto &hit, const auto &emit) {
+            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, walk.history, next_tmax)); },
+            [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
               scheduler::LaneTasks shadows{base_shadows, lane, num_base, Shape::base_slots(has_sss)};
               const auto shadow = [&](const auto &item) { shadows.append(item); };
               Bool pending = false;
               step_base(scene, proj, light_meta, params, recs, rc, deeper, base_deeper,
                         primal, transparency, walk, hit, lane, depth, stride, max_d,
                         tau_r, d_min, has_sss,
-                        [&](const auto &) { emit(); }, shadow,
+                        [&](const auto &, Float tmax) { next_tmax = tmax; emit(); },
+                        [&](const auto &, Float tmax) { next_tmax = tmax; emit_same(); },
+                        shadow,
                         [&](const auto &item) { scatter.write(lane, item); pending = true; },
                         surf_opts);
 
@@ -77,34 +85,49 @@ inline void compile_walks(
                 $if(pending) {
                   maybe_suspend(cuts, gdpt_base_subsurface);
                   scatter_base(scene, proj, light_meta, params, scatter.read(lane),
-                               [&](const auto &next) { walk = next; emit(); }, shadow);
+                               [&](const auto &next, Float tmax) {
+                                 walk = next;
+                                 next_tmax = tmax;
+                                 emit();
+                               },
+                               shadow, surf_opts);
                 };
               }
               shadows.drain(cuts, gdpt_base_shadow, [&](const auto &task) {
-                resolve_base_shadow(scene, task, primal, nee, sss_nee, rc_vis, deeper, base_deeper, stride);
+                resolve_base_shadow(scene, params, task, primal, nee, sss_nee, rc_vis, deeper, base_deeper, stride, rc);
               });
-            }, gdpt_base_closest);
+            }, gdpt_base_closest, runtime_extra);
       }
       $else {
         const UInt num_shift = num_base * kGdptNeighborCount;
         $if(lane >= num_shift) { $return(); };
         Var<GdptShiftWalkGpu> walk{};
+        Float next_tmax = bidir::kInfDist;
         scheduler::record_subpath_walk(
             cuts, 0u, stride,
             [&](const auto &emit) {
               start_shift(params, cam, p_off, p_cnt, sample_first, lane, num_base,
                           [&](const auto &start) { walk = start; emit(); });
             },
-            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk)); },
-            [&](UInt depth, const auto &hit, const auto &emit) {
+            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, walk.history, next_tmax)); },
+            [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
               scheduler::LaneTasks shadows{gradient_shadows, lane, num_shift, Shape::shift_slots(has_sss)};
               const auto shadow = [&](const auto &item) { shadows.append(item); };
-              const auto advance = [&](const auto &next) { walk = next; emit(); };
+              const auto advance = [&](const auto &next, Float tmax) {
+                walk = next;
+                next_tmax = tmax;
+                emit();
+              };
+              const auto advance_same = [&](const auto &next, Float tmax) {
+                walk = next;
+                next_tmax = tmax;
+                emit_same();
+              };
               Bool pending = false;
               Bool reconnect = false;
               step_shift(scene, proj, light_meta, params, recs, nee, sss_nee, rc, rc_vis,
                          base_deeper, gx, gy, walk, hit, lane, depth, stride, max_d,
-                         tau_r, d_min, has_sss, advance, shadow,
+                         tau_r, d_min, has_sss, advance, advance_same, shadow,
                          [&](const auto &item) { scatter.write(lane, item); pending = true; },
                          [&](const auto &item) { connections.write(lane, item); reconnect = true; },
                          shift_surf_opts);
@@ -112,11 +135,12 @@ inline void compile_walks(
                 $if(pending) {
                   maybe_suspend(cuts, gdpt_shift_subsurface);
                   scatter_shift(scene, proj, light_meta, params, recs, nee, sss_nee, rc, rc_vis,
-                                base_deeper, gx, gy, scatter.read(lane), stride, advance, shadow);
+                                base_deeper, gx, gy, scatter.read(lane), stride, advance, shadow,
+                                shift_surf_opts);
                 };
               }
               shadows.drain(cuts, gdpt_shift_shadow, [&](const auto &task) {
-                resolve_shift_shadow(scene, task, gx, gy);
+                resolve_shift_shadow(scene, params, task, gx, gy);
               });
               $if(reconnect) {
                 maybe_suspend(cuts, gdpt_reconnect_visibility);
@@ -130,7 +154,7 @@ inline void compile_walks(
                                         shift_surf_opts);
                 };
               };
-            }, gdpt_shift_closest);
+            }, gdpt_shift_closest, runtime_extra);
       };
     };
   }, {gdpt_base_closest, gdpt_shift_closest});

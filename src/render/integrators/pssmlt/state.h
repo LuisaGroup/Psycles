@@ -14,7 +14,7 @@ struct PssmltWalkStateGpu {
   luisa::uint s1_cursor{};
   luisa::uint replay_seed{};
   luisa::uint spec_bounce{1u};
-  luisa::uint history{};
+  luisa::uint2 history{};
   luisa::float3 mis_origin_p{};
   luisa::uint packed_mis_ns{};
   luisa::uint mis_receiver_obj{bidir::kInvalidId};
@@ -23,6 +23,7 @@ struct PssmltWalkStateGpu {
   float ray_dD{0.0f};
   luisa::uint sample_iter{0u};
   luisa::uint full_pixel_idx{0u};
+  float min_bsdf_pdf{3.402823466e+38f};
 };
 
 struct PssmltChainStateGpu {
@@ -63,7 +64,8 @@ struct PssmltSubsurfaceItemGpu {
   float u_res{0.0f};
   float u_nee_l{0.0f};
   luisa::uint replay_seed{0u};
-  luisa::uint history_bits{0u};
+  luisa::uint2 history_bits{};
+  float min_bsdf_pdf{3.402823466e+38f};
 };
 
 struct PssmltSubsurfaceExitGpu {
@@ -105,7 +107,7 @@ LUISA_STRUCT(psycles::render::detail::pssmlt::PssmltWalkStateGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              s1_cursor, replay_seed, spec_bounce, history,
              mis_origin_p, packed_mis_ns, mis_receiver_obj, prev_flags,
-             ray_dP, ray_dD, sample_iter, full_pixel_idx){};
+             ray_dP, ray_dD, sample_iter, full_pixel_idx, min_bsdf_pdf){};
 
 LUISA_STRUCT(psycles::render::detail::pssmlt::PssmltChainStateGpu,
              cur_L, cur_I, cur_px, cur_py, prop_px, prop_py,
@@ -117,7 +119,7 @@ LUISA_STRUCT(psycles::render::detail::pssmlt::PssmltSubsurfaceItemGpu,
              wi, anisotropy, entry_weight, lane, albedo, entry_inst,
              radius, entry_prim, bssrdf_normal, packed_meta,
              u_entry, u_nee_2d, u_exit_bsdf, u_res, u_nee_l,
-             replay_seed, history_bits){};
+             replay_seed, history_bits, min_bsdf_pdf){};
 
 LUISA_STRUCT(psycles::render::detail::pssmlt::PssmltSubsurfaceExitGpu,
              thr, inst, ray_o, prim, ray_d, ray_t, bary){};

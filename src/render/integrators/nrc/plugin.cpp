@@ -45,9 +45,7 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
             config.scene, config.background_sampling, config.use_light_tree)},
-        _surf_opts{config.project_secondary_footprint,
-                   config.texture_lod_pixel_buffer,
-                   config.texture_lod_stat_buffer} {
+        _surf_opts{bidir::make_bidir_surface_context_options(config)} {
     if ((_int_cfg.nrc_mode & 0xffu) != 2u) {
       _pass = std::make_unique<OnlineCache>(_scene, _camera_projection, _light_meta,
                                             _int_cfg, exec_cfg,
@@ -72,7 +70,7 @@ public:
               const PathKernelDispatch &dispatch,
               bool is_first_batch) override {
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
-    const std::uint32_t max_bounces = std::clamp(dispatch.parameters.max_bounces, 1u, 32u);
+    const std::uint32_t max_bounces = std::min(dispatch.parameters.max_bounces, 32u);
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const float area_spread_c = std::max(_int_cfg.nrc_area_spread_threshold, 0.0f);
     const bool enable_profile = (_int_cfg.nrc_mode & 0x100u) != 0u;
@@ -233,29 +231,46 @@ private:
         RadianceWalk walk{scene, light_meta, surface, params, max_bounces, tri_area_pdf, light_sel_pdf};
         const UInt full_px = sensors::full_raster_pixel(cam, px, py);
         const UInt rng_hash = params.seed ^ full_px;
+        const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
+        const bool has_portal_lp = scene && nrc_scene_has_portal_light_path(*scene);
         walk.trace(cr, rng, cuts, &bg_alpha, [&](RadianceHit &hit) {
           const auto feat = nrc_extract_surface_features<
               std::is_same_v<Destination, CachedPrefix>>(hit.pool);
-          $if((walk.bounce == 0u) & (write_aux != 0u)) {
+          $if((walk.bounce == 0u) & (hit.history.transparent_bounce() == 0u) &
+              (hit.history.portal_bounce() == 0u) & (write_aux != 0u)) {
             aux_n = make_float4(hit.dg.ns, 1.0f);
             aux_a = make_float4(
                 feat.diffuse_albedo + feat.specular_albedo + feat.bssrdf_albedo, 1.0f);
           };
 
-          $if((feat.has_bsdf | feat.has_bssrdf) & (walk.bounce < max_bounces)) {
+          const Bool term_on_next = hit.history.terminate_on_next_surface();
+          const Bool term_after_trans = hit.history.terminate_after_transparent();
+          const Bool can_advance =
+              !term_on_next & !term_after_trans & (walk.bounce < max_bounces);
+          const Bool can_pass_through =
+              !term_on_next &
+              (bidir::bidir_pool_has_transparent(hit.pool) | Bool{allow_signed});
+
+          $if(can_advance & (feat.has_bsdf | feat.has_bssrdf)) {
             $if(feat.has_bssrdf) {
               $if(feat.has_bsdf & !feat.is_delta_only) {
                 hit.queue_direct_radiance(walk.beta);
               };
               const auto bs = hit.sample_or_subsurface(rng_hash, pass_id);
-              $if(!hit.pending_sss.req.active & bs.valid & !is_black(bs.weight)) {
-                walk.beta = sanitize_radiance(walk.beta * bs.weight);
+              const Bool is_non_adv =
+                  (bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u)) |
+                  bs.is_portal;
+              $if(!hit.pending_sss.req.active & bs.valid &
+                  !bidir::is_zero_radiance(bs.weight, allow_signed)) {
+                walk.beta = sanitize_radiance(walk.beta * bs.weight, allow_signed);
                 Float rr_prob = 1.0f;
-                $if(walk.bounce >= 3u) {
-                  rr_prob = clamp(max(max(walk.beta.x, walk.beta.y), walk.beta.z), 0.05f, 0.95f);
+                $if(!is_non_adv & (walk.bounce >= 3u)) {
+                  rr_prob = clamp(
+                      max(max(abs(walk.beta.x), abs(walk.beta.y)), abs(walk.beta.z)),
+                      0.05f, 0.95f);
                 };
-                $if(rng() < rr_prob) {
-                  walk.beta = sanitize_radiance(walk.beta / rr_prob);
+                $if(is_non_adv | (rng() < rr_prob)) {
+                  walk.beta = sanitize_radiance(walk.beta / rr_prob, allow_signed);
                   hit.advance(bs, bs.is_delta);
                 };
               };
@@ -266,14 +281,19 @@ private:
               };
               const auto scatter = [&] {
                 const auto bs = hit.sample();
-                $if(bs.valid & !is_black(bs.weight)) {
-                  walk.beta = sanitize_radiance(walk.beta * bs.weight);
+                const Bool is_non_adv =
+                    (bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u)) |
+                    bs.is_portal;
+                $if(bs.valid & !bidir::is_zero_radiance(bs.weight, allow_signed)) {
+                  walk.beta = sanitize_radiance(walk.beta * bs.weight, allow_signed);
                   Float rr_prob = 1.0f;
-                  $if(walk.bounce >= 3u) {
-                    rr_prob = clamp(max(max(walk.beta.x, walk.beta.y), walk.beta.z), 0.05f, 0.95f);
+                  $if(!is_non_adv & (walk.bounce >= 3u)) {
+                    rr_prob = clamp(
+                        max(max(abs(walk.beta.x), abs(walk.beta.y)), abs(walk.beta.z)),
+                        0.05f, 0.95f);
                   };
-                  $if(rng() < rr_prob) {
-                    walk.beta = sanitize_radiance(walk.beta / rr_prob);
+                  $if(is_non_adv | (rng() < rr_prob)) {
+                    walk.beta = sanitize_radiance(walk.beta / rr_prob, allow_signed);
                     hit.advance(bs, bs.is_delta);
                   };
                 };
@@ -281,53 +301,96 @@ private:
               if constexpr (std::is_same_v<Destination, DirectFilm>) {
                 destination.surface(feat, nee, scatter);
               } else {
+                const Bool blurred_fg = nrc_filter_glossy_blurred(
+                    surf_opts.has_filter_glossy, params, hit.min_bsdf_pdf, hit.pool);
+                const Bool lobe_near = nrc_lobe_cap_near(
+                    params, hit.history.diffuse_bounce(), hit.history.glossy_bounce(),
+                    hit.history.transmission_bounce(), surf_opts.surface_reflection_limit,
+                    !bidir::is_black(feat.diffuse_albedo),
+                    !bidir::is_black(feat.specular_albedo));
+                const Bool portal_lp =
+                    has_portal_lp ? (hit.history.portal_bounce() > 0u) : Bool{false};
+                const Bool std_allow =
+                    ((walk.bounce + 1u) < max_bounces) & !blurred_fg & !lobe_near & !portal_lp;
+                const Bool allow_query =
+                    select(Bool{true}, std_allow, (nrc_mode & 0xffu) == 0u);
                 destination.surface(feat, nee, scatter, nrc_mode, cache_ready,
                                     area_spread_c, walk.bounce, hit.distance, walk.prev_delta,
-                                    walk.prev_pdf, hit.dg.p, hit.wi, hit.dg.ns, walk.beta);
+                                    walk.prev_pdf, hit.dg.p, hit.wi, hit.dg.ns, walk.beta,
+                                    allow_query);
               }
+            };
+          }
+          $elif(can_pass_through & feat.has_bsdf) {
+            const auto bs = hit.sample();
+            const Bool is_non_adv =
+                (bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u)) |
+                bs.is_portal;
+            $if(bs.valid & is_non_adv & !bidir::is_zero_radiance(bs.weight, allow_signed)) {
+              walk.beta = sanitize_radiance(walk.beta * bs.weight, allow_signed);
+              hit.advance(bs, Bool{true});
             };
           };
         },
         {}, rng_hash, pass_id, full_px, true, true,
-        [&](const bidir::BidirSubsurfaceExit &exit, const bidir::SurfaceHistory &,
+        [&](const bidir::BidirSubsurfaceExit &exit, const bidir::SurfaceHistory &exit_hist,
             const Float &entry_dist, auto &&queue_exit_direct, auto &&sample_exit, auto &&advance_exit) {
-          Var<NrcSurfaceFeatures> exit_feat{};
-          exit_feat.diffuse_albedo = make_float3(1.0f);
-          exit_feat.specular_albedo = make_float3(0.0f);
-          exit_feat.bssrdf_albedo = make_float3(0.0f);
-          exit_feat.roughness = 1.0f;
-          exit_feat.is_delta_only = false;
-          exit_feat.has_bsdf = true;
-          exit_feat.has_bssrdf = false;
-          const auto exit_nee = [&] {
-            queue_exit_direct(walk.beta, UInt{kInvalidId});
-          };
-          const auto exit_scatter = [&] {
-            const auto bs_exit = sample_exit();
-            $if(bs_exit.valid & !is_black(bs_exit.weight)) {
-              walk.beta = sanitize_radiance(walk.beta * bs_exit.weight);
-              Float rr_prob = 1.0f;
-              $if(walk.bounce >= 3u) {
-                rr_prob = clamp(max(max(walk.beta.x, walk.beta.y), walk.beta.z), 0.05f, 0.95f);
-              };
-              $if(rng() < rr_prob) {
-                walk.beta = sanitize_radiance(walk.beta / rr_prob);
-                advance_exit(bs_exit);
+          const Bool exit_can_adv =
+              !exit_hist.terminate_on_next_surface() &
+              !exit_hist.terminate_after_transparent() &
+              (walk.bounce < max_bounces);
+          $if(exit_can_adv) {
+            Var<NrcSurfaceFeatures> exit_feat{};
+            exit_feat.diffuse_albedo = make_float3(1.0f);
+            exit_feat.specular_albedo = make_float3(0.0f);
+            exit_feat.bssrdf_albedo = make_float3(0.0f);
+            exit_feat.roughness = 1.0f;
+            exit_feat.is_delta_only = false;
+            exit_feat.has_bsdf = true;
+            exit_feat.has_bssrdf = false;
+            const auto exit_nee = [&] {
+              queue_exit_direct(walk.beta, UInt{kInvalidId});
+            };
+            const auto exit_scatter = [&] {
+              const auto bs_exit = sample_exit();
+              $if(bs_exit.valid & !bidir::is_zero_radiance(bs_exit.weight, allow_signed)) {
+                walk.beta = sanitize_radiance(walk.beta * bs_exit.weight, allow_signed);
+                Float rr_prob = 1.0f;
+                $if(walk.bounce >= 3u) {
+                  rr_prob = clamp(
+                      max(max(abs(walk.beta.x), abs(walk.beta.y)), abs(walk.beta.z)),
+                      0.05f, 0.95f);
+                };
+                $if(rng() < rr_prob) {
+                  walk.beta = sanitize_radiance(walk.beta / rr_prob, allow_signed);
+                  advance_exit(bs_exit);
+                };
               };
             };
+            if constexpr (std::is_same_v<Destination, DirectFilm>) {
+              destination.surface(exit_feat, exit_nee, exit_scatter);
+            } else {
+              const Bool exit_lobe_near = nrc_lobe_cap_near(
+                  params, exit_hist.diffuse_bounce(), exit_hist.glossy_bounce(),
+                  exit_hist.transmission_bounce(), surf_opts.surface_reflection_limit,
+                  Bool{true}, Bool{false});
+              const Bool exit_portal_lp =
+                  has_portal_lp ? (exit_hist.portal_bounce() > 0u) : Bool{false};
+              const Bool exit_allow = select(
+                  Bool{true},
+                  ((walk.bounce + 1u) < max_bounces) & !exit_lobe_near & !exit_portal_lp,
+                  (nrc_mode & 0xffu) == 0u);
+              destination.surface(exit_feat, exit_nee, exit_scatter, nrc_mode, cache_ready,
+                                  area_spread_c, walk.bounce, entry_dist, walk.prev_delta,
+                                  walk.prev_pdf, exit.p, exit.walk_dir, exit.normal, walk.beta,
+                                  exit_allow);
+            }
           };
-          if constexpr (std::is_same_v<Destination, DirectFilm>) {
-            destination.surface(exit_feat, exit_nee, exit_scatter);
-          } else {
-            destination.surface(exit_feat, exit_nee, exit_scatter, nrc_mode, cache_ready,
-                                area_spread_c, walk.bounce, entry_dist, walk.prev_delta,
-                                walk.prev_pdf, exit.p, exit.walk_dir, exit.normal, walk.beta);
-          }
         });
 
         destination.finish(target, pass_rad, pass_normal, pass_albedo, pid,
-                           make_float4(sanitize_radiance(walk.radiance), bg_alpha), aux_n, aux_a,
-                           write_aux);
+                           make_float4(sanitize_radiance(walk.radiance, allow_signed), bg_alpha),
+                           aux_n, aux_a, write_aux);
       };
   }
 

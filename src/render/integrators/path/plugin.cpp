@@ -43,7 +43,7 @@ class PathIntegratorPlugin final : public BuiltinPlugin<PathIntegratorInstance>,
                                    public AuxiliaryWavefrontProvider {
 public:
   [[nodiscard]] IntegratorSupport support() const noexcept override {
-    return {.tiled_film = true, .surface_cache = true};
+    return {.tiled_film = true, .surface_cache = true, .spectral = true};
   }
 
   [[nodiscard]] core::RenderMemoryPlan

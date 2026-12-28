@@ -61,19 +61,20 @@ namespace psycles::render::detail::nrc {
   if (light_meta.light_dist_count == 0u) {
     return L_nee;
   }
+  const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
   const auto li = bidir_light_sample_li(
       scene, light_meta, params, hit_p, light.choice, light.uv, nullptr, rcvr);
   $if(li.valid & (li.pdf_solid > 0.0f)) {
     const auto ev = bidir_bsdf_eval(
         surf_ctx, sd, pool, li.wi, reduced_radiance, li.shader_flags, li.light_obj);
-    $if(!is_black(ev.f_cos)) {
+    $if(!bidir::is_zero_radiance(ev.f_cos, allow_signed)) {
       const Float3 tr = bidir::connection_transmittance(
           scene, params, hit_p, hit_ng, hit_inst, hit_prim,
           li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite, history);
       $if(!bidir::is_black(tr)) {
         const Float mis_w = select(
             nrc_mis_weight(li.pdf_solid, ev.pdf_w), 1.0f, li.is_delta | !li.use_mis);
-        L_nee = sanitize_radiance(ev.f_cos * tr * (li.Le / li.pdf_solid) * mis_w);
+        L_nee = sanitize_radiance(ev.f_cos * tr * (li.Le / li.pdf_solid) * mis_w, allow_signed);
       };
     };
   };
