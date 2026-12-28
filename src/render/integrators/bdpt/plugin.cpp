@@ -214,10 +214,9 @@ public:
               queue.active_a, queue.active_b, {1u, max_verts},
               [&](std::uint32_t bounce, auto queues) {
                 auto [input, output, src, dst] = queues;
-                _tracer.trace_closest(stream, queue.trace_rays, queue.trace_hits, _buffers.counters, src, num_lanes);
+                _tracer.trace_closest(stream, queue.trace_rays, queue.trace_hits, _buffers.counters, src, num_lanes, dst);
                 if (from_light == 0u) {
                   batch.submit(
-                      (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u),
                       (*_walk_cam_k)(vertices, counts, _buffers.cam_transparency, _buffers.cam_rgb,
                                      _buffers.walk_states,
                                      input, queue.trace_hits, output, queue.trace_rays,
@@ -225,7 +224,6 @@ public:
                                      num_lanes, bounce, max_verts).dispatch(num_lanes));
                 } else {
                   batch.submit(
-                      (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u),
                       (*_walk_light_k)(vertices, counts, _buffers.walk_states,
                                        input, queue.trace_hits, output, queue.trace_rays,
                                        _buffers.counters, src, dst, dispatch.parameters, cam_params,
@@ -244,8 +242,15 @@ public:
           if (_int_cfg.bdpt_debug_t >= 0 && static_cast<std::uint32_t>(_int_cfg.bdpt_debug_t) != t) {
             continue;
           }
+          if (t >= 2u && (_int_cfg.bdpt_debug_s < 0 || _int_cfg.bdpt_debug_s == 0)) {
+            batch.push((*_connect_emit_k)(
+                _buffers.cam_verts, _buffers.cam_counts, _buffers.light_verts,
+                _buffers.cam_rgb, dispatch.parameters, p_off, p_cnt, num_lanes, t)
+                .dispatch(num_lanes));
+          }
           const std::uint32_t s_max = max_verts - t;
-          for (std::uint32_t s_beg = 0u; s_beg <= s_max; s_beg += max_s_per_chunk) {
+          const std::uint32_t s_first = (t == 1u) ? 2u : 1u;
+          for (std::uint32_t s_beg = s_first; s_beg <= s_max; s_beg += max_s_per_chunk) {
             const std::uint32_t s_end = std::min(s_max, s_beg + max_s_per_chunk - 1u);
             bool cleared_shadows = false;
             bool any_shadows = false;
@@ -255,19 +260,13 @@ public:
                 cleared_shadows = true;
               }
             };
+            std::uint32_t surf_s_beg = 0xffffffffu;
+            std::uint32_t surf_s_end = 0u;
             for (std::uint32_t s = s_beg; s <= s_end; ++s) {
-              if (s + t < 2u || (s == 1u && t == 1u)) {
-                continue;
-              }
               if (_int_cfg.bdpt_debug_s >= 0 && static_cast<std::uint32_t>(_int_cfg.bdpt_debug_s) != s) {
                 continue;
               }
-              if (t >= 2u && s == 0u) {
-                batch.push((*_connect_emit_k)(
-                    _buffers.cam_verts, _buffers.cam_counts, _buffers.light_verts,
-                    _buffers.cam_rgb, dispatch.parameters, p_off, p_cnt, num_lanes, t)
-                    .dispatch(num_lanes));
-              } else if (t == 1u) {
+              if (t == 1u) {
                 ensure_shadow_clear();
                 _connect_cam_k->dispatch(
                     batch, num_lanes, _buffers.cam_verts, _buffers.cam_counts,
@@ -284,14 +283,19 @@ public:
                     dispatch.parameters, cam_params, p_off, p_cnt, num_lanes, t);
                 any_shadows = true;
               } else {
-                ensure_shadow_clear();
-                _connect_surf_k->dispatch(
-                    batch, num_lanes, _buffers.cam_verts, _buffers.cam_counts,
-                    _buffers.light_verts, _buffers.light_counts,
-                    _buffers.shadow_items, _buffers.counters, shadow_cap,
-                    dispatch.parameters, cam_params, p_off, p_cnt, num_lanes, t, s);
-                any_shadows = true;
+                surf_s_beg = std::min(surf_s_beg, s);
+                surf_s_end = std::max(surf_s_end, s);
               }
+            }
+            if (surf_s_beg <= surf_s_end) {
+              ensure_shadow_clear();
+              _connect_surf_k->dispatch(
+                  batch, num_lanes, _buffers.cam_verts, _buffers.cam_counts,
+                  _buffers.light_verts, _buffers.light_counts,
+                  _buffers.shadow_items, _buffers.counters, shadow_cap,
+                  dispatch.parameters, cam_params, p_off, p_cnt, num_lanes, t,
+                  surf_s_beg, surf_s_end);
+              any_shadows = true;
             }
             batch.flush();
             if (any_shadows) {
@@ -299,6 +303,7 @@ public:
                                    shadow_cap, _buffers.cam_rgb, _buffers.splat_rgb, dispatch.parameters);
             }
           }
+          batch.flush();
         }
     });
 
@@ -677,24 +682,29 @@ private:
               UInt p_cnt,
               UInt num_lanes,
               UInt t,
-              UInt s) noexcept {
+              UInt s_beg,
+              UInt s_end) noexcept {
             const UInt lane = dispatch_x();
-            $if((lane < num_lanes) & (t <= cam_counts.read(lane)) &
-                (s <= connection_limit(light_meta, light_counts.read(lane)))) {
-              const StridedVertices camera{cam_verts, lane, num_lanes};
-              const StridedVertices light{light_verts, lane, num_lanes};
-              const auto pt = camera[t - 1u];
-              $if((unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta)) {
-                BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
-                const ConnectionRecorder<StridedVertices, true> connect{
-                    scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
-                const auto prior = camera[t - 2u];
-                const Float3 wi = safe_normalize(prior.p - pt.p);
-                const UInt pix = p_off + (lane % p_cnt);
-                connect.surfaces(pt, prior, wi, s, t,
-                                 [&](const ConnectionSegment &edge, const Contribution &value) {
-                                   enqueue_seg(shadow_items, counters, shadow_cap, edge, value, pix, false);
-                                 });
+            $if((lane < num_lanes) & (t <= cam_counts.read(lane))) {
+              const UInt s_lim = connection_limit(light_meta, light_counts.read(lane));
+              const UInt s_hi = min(s_end, s_lim);
+              $if(s_beg <= s_hi) {
+                const StridedVertices camera{cam_verts, lane, num_lanes};
+                const StridedVertices light{light_verts, lane, num_lanes};
+                const auto pt = camera[t - 1u];
+                $if((unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta)) {
+                  BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
+                  const ConnectionRecorder<StridedVertices, true> connect{
+                      scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
+                  const auto prior = camera[t - 2u];
+                  const Float3 wi = safe_normalize(prior.p - pt.p);
+                  const UInt pix = p_off + (lane % p_cnt);
+                  connect.surfaces_range(
+                      pt, prior, wi, s_beg, s_hi, t,
+                      [&](const ConnectionSegment &edge, const Contribution &value) {
+                        enqueue_seg(shadow_items, counters, shadow_cap, edge, value, pix, false);
+                      });
+                };
               };
             };
           },
@@ -967,7 +977,8 @@ private:
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _connect_surf_k;
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+      std::uint32_t, std::uint32_t>> _connect_surf_k;
   std::optional<Shader1D<
       Buffer<float>, Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t>> _combine_k;

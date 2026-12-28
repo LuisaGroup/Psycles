@@ -30,7 +30,7 @@ struct Shape {
     return std::min(depth + 2u, bidir::kMaxSubpathVerts);
   }
   [[nodiscard]] constexpr std::uint32_t shadows() const noexcept {
-    return waves.capacity() * 2u;
+    return waves.capacity() * 8u;
   }
 };
 

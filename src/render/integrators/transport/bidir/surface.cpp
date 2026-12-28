@@ -678,6 +678,49 @@ bool bidir_scene_may_have_transparent_surface(
          (cu.principled_mask & abi::ClosureUsage::principled_alpha) != 0u;
 }
 
+bool bidir_can_defer_camera_segment_transparency(
+    const SceneData &scene) noexcept {
+  if (!bidir_scene_may_have_transparent_surface(scene)) {
+    return true;
+  }
+  if (bidir_scene_may_have_holdout(scene)) {
+    return false;
+  }
+  if (!scene.shader_runtime || !scene.shader_runtime->compilation.table.valid) {
+    return false;
+  }
+  const auto &table = scene.shader_runtime->compilation.table;
+  const auto surface_usage = table.usage_for(abi::SHADER_TYPE_SURFACE);
+  if (surface_usage.node_types_used[abi::NODE_LIGHT_PATH]) {
+    return false;
+  }
+  if (!scene.has_transparent_shadow_materials ||
+      !scene.traversal_shadow_opacity_buffer) {
+    return false;
+  }
+  const auto &meta = scene.shader_runtime->compilation.shader_metadata;
+  const auto &kshaders = scene.shader_runtime->compilation.kernel_shaders;
+  for (std::size_t i = 0u; i < meta.size(); ++i) {
+    if (meta[i].has_surface_transparent &&
+        (i >= kshaders.size() ||
+         (kshaders[i].flags & abi::SD_HAS_TRANSPARENT_SHADOW) == 0u)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool bidir_can_defer_camera_segment_transparency(
+    const SceneData &scene, const BidirSurfaceContext &ctx) noexcept {
+  if (!bidir_scene_may_have_transparent_surface(scene, ctx)) {
+    return true;
+  }
+  if (ctx.entry_usage.node_types_used[abi::NODE_LIGHT_PATH]) {
+    return false;
+  }
+  return bidir_can_defer_camera_segment_transparency(scene);
+}
+
 Bool bidir_instance_camera_visible(const std::shared_ptr<SceneData> &scene,
                                    UInt inst_id) noexcept {
   Bool vis = false;

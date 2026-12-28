@@ -7,6 +7,12 @@ namespace psycles::render::detail::bidir {
 
 // A connection skips only its exact hardware endpoints. Shadow shaders
 // receive the incident path's counters and the shared shadow visibility.
+[[nodiscard]] Float3 connection_transmittance_with_visibility(
+    const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
+    const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
+    UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
+    std::uint32_t visibility_mask) noexcept;
+
 [[nodiscard]] Float3 connection_transmittance(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,

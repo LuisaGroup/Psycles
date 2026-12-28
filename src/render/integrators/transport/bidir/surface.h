@@ -28,6 +28,12 @@ struct BidirBsdfEval {
   luisa::uint traversal_visibility{0u};
 };
 
+struct BidirEvalSideResult {
+  luisa::float3 f_cos{};
+  float pdf_w{};
+  float bsdf_prob{1.0f};
+};
+
 struct BidirDiffGeom {
   luisa::float3 p{};
   luisa::float3 ng{};
@@ -47,6 +53,9 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfSample,
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfEval,
              f_cos, pdf_w, traversal_visibility){};
+
+LUISA_STRUCT(psycles::render::detail::bidir::BidirEvalSideResult,
+             f_cos, pdf_w, bsdf_prob){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirDiffGeom,
              p, ng, ns, T1, T2, dn_dx, dn_dy, smooth, backfacing){};
@@ -100,8 +109,15 @@ struct BidirSurfaceEvalInput {
 };
 
 struct BidirSurfaceContext {
+  using EvalSideCallable = luisa::compute::Callable<BidirEvalSideResult(
+      RenderKernelParameters, BidirVertexGpu,
+      luisa::float3, luisa::float3, float, luisa::uint, luisa::uint)>;
+
   mutable std::optional<UInt> active_vt_miss{};
   mutable std::optional<PartitionHitPayload> active_partition_hit{};
+  mutable std::optional<EvalSideCallable> eval_radiance_callable{};
+  mutable std::optional<EvalSideCallable> eval_importance_callable{};
+  mutable std::optional<EvalSideCallable> eval_importance_bssrdf_callable{};
   SceneKernelGlobals kg;
   shaders::closure::ClosureTypeMask closure_types{};
   shaders::ClosurePool::Options pool_opts{};
@@ -246,6 +262,10 @@ struct BidirHoldoutResult {
 [[nodiscard]] bool bidir_scene_may_have_transparent_surface(
     const SceneData &scene) noexcept;
 [[nodiscard]] bool bidir_scene_may_have_transparent_surface(
+    const SceneData &scene, const BidirSurfaceContext &ctx) noexcept;
+[[nodiscard]] bool bidir_can_defer_camera_segment_transparency(
+    const SceneData &scene) noexcept;
+[[nodiscard]] bool bidir_can_defer_camera_segment_transparency(
     const SceneData &scene, const BidirSurfaceContext &ctx) noexcept;
 
 // Check whether an instance is visible to primary camera rays.

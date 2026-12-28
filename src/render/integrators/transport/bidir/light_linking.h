@@ -269,7 +269,11 @@ struct BidirLightVertexMeta {
     const auto c = pool.common(ci);
     $if(c.sample_weight > 0.0f) {
       const UInt t = c.type;
-      $if(cc::is_bsdf_transmission(t) | cc::is_glass(t) | cc::is_scattering_glass(t)) {
+      $if(cc::is_bsdf_transmission(t) | cc::is_glass(t) | cc::is_scattering_glass(t) |
+          (t == cc::type_translucent) | (t == cc::type_thin_glass_transmission) |
+          (t == cc::type_scattering_diffuse_transmission) | (t == cc::type_hair_chiang) |
+          (t == cc::type_hair_huang) | (t == cc::type_scattering_fiber) |
+          (t == cc::type_frame_diffuse)) {
         has_trans = true;
       };
     };

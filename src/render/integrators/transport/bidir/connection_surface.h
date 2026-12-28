@@ -13,6 +13,11 @@ struct ConnectionEvaluation {
   Float camera_branch_prob = 1.0f;
 };
 
+struct ReverseEvaluation {
+  Float previous_pdf = 0.0f;
+  Float camera_branch_prob = 1.0f;
+};
+
 // Connections replay the recorded incident position, length and shader
 // history for both local and transposed vertex storage.
 struct ConnectionSurface {
@@ -22,9 +27,26 @@ struct ConnectionSurface {
 
   bool compute_pdfs = true;
 
+  // Geometric hemisphere pre-check for opaque non-transmissive surfaces.
+  [[nodiscard]] Bool can_scatter_to(
+      const Var<BidirVertexGpu> &from, const Float3 &outgoing) const noexcept;
+
   // Re-evaluate the graph from the opposite incident side. Only a
   // continuous density is converted to area. A delta remains discrete.
   [[nodiscard]] Float reverse_pdf(
+      BsdfTransport transport, const Var<BidirVertexGpu> &from,
+      const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
+      const Float3 &to_previous, const Float &distance) const noexcept;
+
+  // Evaluate only the forward side (f_cos and optional target_pdf), deferring
+  // the reverse-side SVM re-evaluation until both endpoints are known non-black.
+  [[nodiscard]] ConnectionEvaluation evaluate_forward(
+      BsdfTransport transport, const Var<BidirVertexGpu> &from,
+      const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
+      const Var<BidirVertexGpu> *target = nullptr) const noexcept;
+
+  // Evaluate the reverse-side density and optional BSSRDF camera branch probability.
+  [[nodiscard]] ReverseEvaluation evaluate_reverse(
       BsdfTransport transport, const Var<BidirVertexGpu> &from,
       const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
       const Float3 &to_previous, const Float &distance) const noexcept;

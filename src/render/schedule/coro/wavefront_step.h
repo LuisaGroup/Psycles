@@ -42,10 +42,12 @@ void record_wavefront_steps(Queue &a, Queue &b, WavefrontRange range, Record &&r
 // while constructing a command list.
 template<typename Queue, typename Tracer, typename Clear, typename Stream, typename Rays,
          typename Hits, typename Counters>
-void begin_wavefront_step(WavefrontStep<Queue> step, Tracer &tracer, Clear &clear, Stream &stream,
-                          Rays &rays, Hits &hits, Counters &counts, std::uint32_t capacity) {
-  tracer.trace_closest(stream, rays, hits, counts, step.input_count, capacity);
-  clear(stream, counts.view(step.output_count, 1u), 1u);
+void begin_wavefront_step(WavefrontStep<Queue> step, Tracer &tracer, Clear &, Stream &stream,
+                          Rays &rays, Hits &hits, Counters &counts, std::uint32_t capacity,
+                          std::uint32_t extra_clear_slot0 = 0xffffffffu,
+                          std::uint32_t extra_clear_slot1 = 0xffffffffu) {
+  tracer.trace_closest(stream, rays, hits, counts, step.input_count, capacity,
+                       step.output_count, extra_clear_slot0, extra_clear_slot1);
 }
 
 // Host recorder for one stream. The shade continuation emits commands now,
@@ -66,9 +68,12 @@ struct ImmediateWavefront {
   // Each walk starts on A, independent of the estimator's first depth.
   template<typename Shade>
   void walk(std::uint32_t first_depth, std::uint32_t end_depth,
-            std::uint32_t capacity, Shade &&shade) const {
+            std::uint32_t capacity, Shade &&shade,
+            std::uint32_t extra_clear_slot0 = 0xffffffffu,
+            std::uint32_t extra_clear_slot1 = 0xffffffffu) const {
     record_wavefront_steps(a, b, {first_depth, end_depth}, [&](auto depth, auto step) {
-      begin_wavefront_step(step, tracer, clear, stream, rays, hits, counts, capacity);
+      begin_wavefront_step(step, tracer, clear, stream, rays, hits, counts, capacity,
+                           extra_clear_slot0, extra_clear_slot1);
       shade(depth, step);
     });
   }
@@ -77,8 +82,11 @@ struct ImmediateWavefront {
   // producer can reuse the same counter and records on this stream.
   template<typename Items, typename Target, typename Parameters, typename Emit>
   void shadows(Items &items, std::uint32_t slot, std::uint32_t capacity,
-               Target &target, const Parameters &parameters, Emit &&emit) const {
-    clear(stream, counts.view(slot, 1u), 1u);
+               Target &target, const Parameters &parameters, Emit &&emit,
+               bool slot_precleared = false) const {
+    if (!slot_precleared) {
+      clear(stream, counts.view(slot, 1u), 1u);
+    }
     emit();
     tracer.trace_shadow_single(stream, items, counts, slot, capacity, target, parameters);
   }

@@ -201,7 +201,8 @@ make_shadow_intersection_component(
     const std::shared_ptr<SceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage,
     std::uint32_t max_transparent_bounces,
-    bool enable_ooc_accel_cache) noexcept {
+    bool enable_ooc_accel_cache,
+    std::uint32_t visibility_mask) noexcept {
   const auto traversal =
       make_scene_traversal_component(make_scene_traversal_stage_plan(
           scene->geometries.size(), scene->curve_geometries.size(),
@@ -210,13 +211,13 @@ make_shadow_intersection_component(
   if (storage) {
     auto captured_storage = storage;
     IntersectShadowCallable intersect_summary =
-        [scene, traversal, captured_storage, max_transparent_bounces](
+        [scene, traversal, captured_storage, max_transparent_bounces, visibility_mask](
             Var<luisa::compute::Ray> shadow_ray, UInt source_object,
             UInt source_primitive, UInt light_object, UInt light_primitive,
             UInt2 previous_triangle, UInt transparent_maximum, UInt storage_invocation,
             UInt storage_capacity) noexcept {
           return traversal->collect_shadow_summary(
-              scene, shadow_ray, shadow_visibility,
+              scene, shadow_ray, visibility_mask,
               {.object = source_object, .primitive = source_primitive},
               {.object = light_object, .primitive = light_primitive},
               previous_triangle, transparent_maximum, *captured_storage, storage_invocation,
@@ -225,12 +226,12 @@ make_shadow_intersection_component(
     std::optional<ResumeShadowSummaryCallable> resume;
     if (enable_ooc_accel_cache && scene->ooc_accel_cache &&
         scene->ooc_accel_cache->has_ooc_geometries()) {
-      resume.emplace([scene, traversal, captured_storage](
+      resume.emplace([scene, traversal, captured_storage, visibility_mask](
           Var<luisa::compute::Ray> ray, UInt src_obj, UInt src_prim, UInt dst_obj,
           UInt dst_prim, UInt2 previous_triangle, UInt remaining, UInt slot, UInt capacity,
           UInt first_geometry, UInt count, UInt total) noexcept {
         return traversal->collect_shadow_prefix(
-            scene, ray, shadow_visibility, {.object = src_obj, .primitive = src_prim},
+            scene, ray, visibility_mask, {.object = src_obj, .primitive = src_prim},
             {.object = dst_obj, .primitive = dst_prim}, previous_triangle, remaining, *captured_storage,
             slot, capacity, first_geometry, count, total);
       });
@@ -241,21 +242,21 @@ make_shadow_intersection_component(
     std::optional<LocalShadowPrefixCallable> prefix;
     if (enable_ooc_accel_cache && scene->ooc_accel_cache &&
         scene->ooc_accel_cache->has_ooc_geometries()) {
-      prefix.emplace([scene, traversal](Var<luisa::compute::Ray> ray,
+      prefix.emplace([scene, traversal, visibility_mask](Var<luisa::compute::Ray> ray,
           UInt src_obj, UInt src_prim, UInt dst_obj, UInt dst_prim,
           UInt2 previous_triangle, UInt remaining, UInt cursor, Var<ShadowIntersectionBatchCall> &batch) noexcept {
         return traversal->collect_local_shadow_prefix(
-            scene, ray, shadow_visibility, {.object = src_obj, .primitive = src_prim},
+            scene, ray, visibility_mask, {.object = src_obj, .primitive = src_prim},
             {.object = dst_obj, .primitive = dst_prim}, previous_triangle, remaining, cursor, batch);
       });
     }
     auto intersect_local = LocalShadowIntersectionCallable{
-        [scene, traversal](Var<luisa::compute::Ray> shadow_ray,
+        [scene, traversal, visibility_mask](Var<luisa::compute::Ray> shadow_ray,
                            UInt source_object, UInt source_primitive,
                            UInt light_object, UInt light_primitive,
                            UInt2 previous_triangle, UInt transparent_maximum) noexcept {
           return traversal->collect_shadow(
-              scene, shadow_ray, shadow_visibility,
+              scene, shadow_ray, visibility_mask,
               {.object = source_object, .primitive = source_primitive},
               {.object = light_object, .primitive = light_primitive},
               previous_triangle, transparent_maximum);
@@ -270,9 +271,10 @@ ShadowTraceCallables make_shadow_trace_callables(
     const std::shared_ptr<SceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage,
     bool enable_vt,
-    bool enable_ooc_accel_cache) noexcept {
+    bool enable_ooc_accel_cache,
+    std::uint32_t visibility_mask) noexcept {
   auto intersection = make_shadow_intersection_component(
-      scene, std::move(storage), ~0u, enable_ooc_accel_cache);
+      scene, std::move(storage), ~0u, enable_ooc_accel_cache, visibility_mask);
   auto evaluate_shadow_surface =
       make_evaluate_shadow_surface_callable(scene, enable_vt);
   auto trace_shadow = make_fused_shadow_trace_callable(

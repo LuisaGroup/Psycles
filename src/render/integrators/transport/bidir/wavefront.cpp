@@ -1,10 +1,29 @@
 #include "traversal.h"
 #include "wavefront.h"
 #include "shadow.h"
+#include "surface.h"
 
 #include <psycles/platform/device_execution.h>
 
 namespace psycles::render::detail::bidir {
+
+namespace {
+
+inline void accumulate_shadow_item(
+    const Var<WfShadowItemGpu> &it,
+    const BufferVar<float> &cam_rgb,
+    const BufferVar<float> &splat_rgb) noexcept {
+  const UInt target = it.target_and_flag & kWfTargetMask;
+  const Bool is_splat = (it.target_and_flag & kWfSplatFlag) != 0u;
+  $if(is_splat) {
+    wf_atomic_add_rgb3(splat_rgb, target, it.contrib);
+  }
+  $else {
+    wf_atomic_add_rgb3(cam_rgb, target, it.contrib);
+  };
+}
+
+} // namespace
 
 Var<WfTraceHitGpu> intersect_closest_task(
     const std::shared_ptr<SceneData> &sc,
@@ -35,12 +54,21 @@ Bool resolve_shadow_task(
   $if(item.t_max > 0.0f) {
     const auto ray = make_ray(item.origin, item.dir, 0.0f, item.t_max);
     $if((item.target_and_flag & kWfCameraSegmentFlag) != 0u) {
-      const Bool visible = segment_visible(
-          scene, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1, item.skip_prim1,
-          UInt{scene::visibility_bit(scene::RayVisibility::camera)});
-      $if(!visible) {
-        item.contrib = make_float3(0.0f);
-      };
+      if (bidir_scene_may_have_transparent_surface(*scene) &&
+          bidir_can_defer_camera_segment_transparency(*scene)) {
+        // Camera segments are enqueued directly in cam_pos -> surface orientation.
+        item.contrib *= connection_transmittance_with_visibility(
+            scene, params, ray, item.skip_inst0, item.skip_prim0,
+            item.skip_inst1, item.skip_prim1, SurfaceHistory::camera(),
+            scene::visibility_bit(scene::RayVisibility::camera));
+      } else {
+        const Bool visible = segment_visible(
+            scene, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1, item.skip_prim1,
+            UInt{scene::visibility_bit(scene::RayVisibility::camera)});
+        $if(!visible) {
+          item.contrib = make_float3(0.0f);
+        };
+      }
     }
     $else {
       item.contrib *= connection_transmittance(
@@ -60,9 +88,23 @@ void BidirWavefrontTracer::compile_closest(const std::shared_ptr<SceneData> &sc,
                    BufferVar<WfTraceHitGpu> hits,
                    BufferUInt count_buf,
                    UInt count_offset,
-                   UInt max_dispatch) noexcept {
+                   UInt max_dispatch,
+                   UInt clear_offset0,
+                   UInt clear_offset1,
+                   UInt clear_offset2) noexcept {
     set_block_size(block_sz);
     const UInt tid = dispatch_x();
+    $if(tid == 0u) {
+      $if(clear_offset0 != kInvalidId) {
+        count_buf.write(clear_offset0, 0u);
+      };
+      $if(clear_offset1 != kInvalidId) {
+        count_buf.write(clear_offset1, 0u);
+      };
+      $if(clear_offset2 != kInvalidId) {
+        count_buf.write(clear_offset2, 0u);
+      };
+    };
     const UInt n = min(count_buf.read(count_offset), max_dispatch);
     $if(tid < n) {
       hits.write(tid, intersect_closest_task(sc, rays.read(tid)));
@@ -95,14 +137,7 @@ void BidirWavefrontTracer::compile_shadow(
         $if(tid < n) {
           auto it = items.read(tid);
           $if(resolve_shadow_task(sc, params, it)) {
-            const UInt target = it.target_and_flag & kWfTargetMask;
-            const Bool is_splat = (it.target_and_flag & kWfSplatFlag) != 0u;
-            $if(is_splat) {
-              wf_atomic_add_rgb3(splat_rgb, target, it.contrib);
-            }
-            $else {
-              wf_atomic_add_rgb3(cam_rgb, target, it.contrib);
-            };
+            accumulate_shadow_item(it, cam_rgb, splat_rgb);
           };
         };
       });
@@ -120,11 +155,15 @@ void BidirWavefrontTracer::trace_closest(Stream &stream,
                                          Buffer<WfTraceHitGpu> &hits,
                                          const Buffer<luisa::uint> &count_buf,
                                          std::uint32_t count_offset,
-                                         std::uint32_t max_dispatch) {
+                                         std::uint32_t max_dispatch,
+                                         std::uint32_t clear_offset0,
+                                         std::uint32_t clear_offset1,
+                                         std::uint32_t clear_offset2) {
   if (max_dispatch == 0u) {
     return;
   }
-  stream << (*_trace_closest_kernel)(rays, hits, count_buf, count_offset, max_dispatch)
+  stream << (*_trace_closest_kernel)(rays, hits, count_buf, count_offset, max_dispatch,
+                                     clear_offset0, clear_offset1, clear_offset2)
                 .dispatch(max_dispatch);
 }
 

@@ -164,12 +164,14 @@ make_shadow_intersection_component(
     const std::shared_ptr<SceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage = {},
     std::uint32_t max_transparent_bounces = ~0u,
-    bool enable_ooc_accel_cache = false) noexcept;
+    bool enable_ooc_accel_cache = false,
+    std::uint32_t visibility_mask = shadow_visibility) noexcept;
 
 [[nodiscard]] ShadowTraceCallables make_shadow_trace_callables(
     const std::shared_ptr<SceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage = {},
     bool enable_vt = false,
-    bool enable_ooc_accel_cache = false) noexcept;
+    bool enable_ooc_accel_cache = false,
+    std::uint32_t visibility_mask = shadow_visibility) noexcept;
 
 }// namespace psycles::render::detail

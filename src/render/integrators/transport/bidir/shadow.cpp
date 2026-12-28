@@ -9,13 +9,14 @@
 
 namespace psycles::render::detail::bidir {
 
-Float3 connection_transmittance(
+Float3 connection_transmittance_with_visibility(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
-    UInt target_instance, UInt target_primitive, const SurfaceHistory &history) noexcept {
+    UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
+    std::uint32_t visibility_mask) noexcept {
   if (!scene->has_transparent_shadow_materials) {
     const Bool visible = segment_visible(scene, ray, source_instance, source_primitive,
-                                         target_instance, target_primitive, shadow_visibility);
+                                         target_instance, target_primitive, visibility_mask);
     return select(make_float3(0.0f), make_float3(1.0f), visible);
   }
   const auto source = bidir_endpoint_object_prim(scene, source_instance, source_primitive);
@@ -38,7 +39,7 @@ Float3 connection_transmittance(
       };
     }
     scene->ooc_instance_partition_cache->emit_trace_shadow_any_blocking(
-        ray, shadow_visibility, source.x, source.y, part_occluded, part_wait,
+        ray, visibility_mask, source.x, source.y, part_occluded, part_wait,
         shadow_link_obj, target_obj, target_prim);
   }
 
@@ -59,7 +60,8 @@ Float3 connection_transmittance(
                             scene->ooc_accel_cache &&
                             scene->ooc_accel_cache->has_ooc_geometries();
     if (enable_vt || enable_ooc) {
-      const auto shadow = make_shadow_trace_callables(scene, {}, enable_vt, enable_ooc);
+      const auto shadow = make_shadow_trace_callables(
+          scene, {}, enable_vt, enable_ooc, visibility_mask);
       std::function<void(Expr<luisa::uint>)> wait_geom;
       std::function<void(Expr<luisa::uint>)> wait_tex;
       if (enable_ooc) {
@@ -92,15 +94,83 @@ Float3 connection_transmittance(
       }
     } else {
       // Local bounded hits, including ordered continuation through more than one
-      // batch. The normal path's external queue storage belongs to its executor.
-      const auto shadow = make_shadow_trace_callables(scene);
-      const auto result = shadow.trace(
-          ray, ray_dP, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
-          0u, 0u, make_float3(1.0f), context, params);
-      out_transmittance = result.transmittance;
+      // batch. When no shadow-linking or curves are active, run a minimal
+      // opaque-first traverse_any probe to avoid the 4-hit sorted batch and
+      // shadow SVM for rays that miss or hit an opaque blocker first.
+      const auto run_full_transparent = [&]() noexcept {
+        const auto shadow = make_shadow_trace_callables(
+            scene, {}, false, false, visibility_mask);
+        const auto result = shadow.trace(
+            ray, ray_dP, 0.0f, source.x, source.y, target_obj, target_prim,
+            params.transparent_max_bounces, 0u, 0u, make_float3(1.0f), context, params);
+        out_transmittance = result.transmittance;
+      };
+      const bool has_ooc_geoms =
+          scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries();
+      if (scene->traversal_shadow_opacity_buffer.has_value() &&
+          scene->curve_geometries.empty() &&
+          !scene->indexed_quads &&
+          !scene->has_shadow_links &&
+          !has_ooc_geoms) {
+        const auto opacity_words =
+            Expr<Buffer<luisa::uint>>{*scene->traversal_shadow_opacity_buffer};
+        Bool need_transparent = target_is_light_obj;
+        $if(!need_transparent) {
+          const auto any_hit =
+              scene->accel->traverse_any(ray, {.visibility_mask = visibility_mask})
+                  .on_surface_candidate([&](auto &candidate) noexcept {
+                    const auto ch = candidate.hit();
+                    const Bool s0 = (source_instance != kInvalidId) &
+                                    (ch->inst == source_instance) &
+                                    (ch->prim == source_primitive);
+                    const Bool s1 = (target_instance != kInvalidId) &
+                                    (ch->inst == target_instance) &
+                                    (ch->prim == target_primitive);
+                    $if(!s0 & !s1) {
+                      const auto code = opacity_words.read(ch->inst);
+                      Bool is_trans = code != 0u;
+                      if (scene->has_mixed_shadow_opacity_instances) {
+                        is_trans = code == ~0u;
+                        $if((code != 0u) & (code != ~0u)) {
+                          const auto word = opacity_words.read(code + (ch->prim >> 5u));
+                          is_trans = ((word >> (ch->prim & 31u)) & 1u) != 0u;
+                        };
+                      }
+                      $if(is_trans) {
+                        need_transparent = true;
+                        candidate.terminate();
+                      }
+                      $else {
+                        candidate.commit();
+                        candidate.terminate();
+                      };
+                    };
+                  })
+                  .trace();
+          $if(any_hit->miss()) {
+            $if(!need_transparent) {
+              out_transmittance = make_float3(1.0f);
+            };
+          };
+        };
+        $if(need_transparent) {
+          run_full_transparent();
+        };
+      } else {
+        run_full_transparent();
+      }
     }
   };
   return out_transmittance;
+}
+
+Float3 connection_transmittance(
+    const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
+    const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
+    UInt target_instance, UInt target_primitive, const SurfaceHistory &history) noexcept {
+  return connection_transmittance_with_visibility(
+      scene, params, ray, source_instance, source_primitive, target_instance,
+      target_primitive, history, shadow_visibility);
 }
 
 Float3 connection_transmittance(

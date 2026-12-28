@@ -179,9 +179,21 @@ inline void wf_enqueue_shadow(
   $if((preverified | (d2 > 1.0e-12f)) & is_finite3(contrib.rgb) & !is_black(contrib.rgb)) {
     const Float dist = sqrt(max(d2, 1.0e-12f));
     const Float3 dir = d / dist;
-    const auto item = make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
-                                       is_infinite_p1, target_idx, is_splat, contrib, history,
-                                       camera_segment, preverified);
+    auto item = make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
+                                 is_infinite_p1, target_idx, is_splat, contrib, history,
+                                 camera_segment, preverified);
+    // Keep camera segments in exact cam_pos -> surface orientation to match
+    // bidir_camera_segment_transmittance (backfacing and grazing epsilon).
+    $if(camera_segment & !preverified) {
+      const Float3 wi_from_cam = -dir;
+      item.origin = p1 + wi_from_cam * kRayEps;
+      item.dir = wi_from_cam;
+      item.t_max = max(dist - 2.0f * kRayEps, 0.0f);
+      item.skip_inst0 = kInvalidId;
+      item.skip_prim0 = kInvalidId;
+      item.skip_inst1 = inst0;
+      item.skip_prim1 = prim0;
+    };
     enqueue_shadow_task(shadow_items, shadow_count, shadow_count_off, shadow_cap, item);
   };
 }
@@ -200,7 +212,10 @@ public:
                      Buffer<WfTraceHitGpu> &hits,
                      const Buffer<luisa::uint> &count_buf,
                      std::uint32_t count_offset,
-                     std::uint32_t max_dispatch);
+                     std::uint32_t max_dispatch,
+                     std::uint32_t clear_offset0 = kInvalidId,
+                     std::uint32_t clear_offset1 = kInvalidId,
+                     std::uint32_t clear_offset2 = kInvalidId);
 
   void trace_shadow(Stream &stream,
                     const Buffer<WfShadowItemGpu> &items,
@@ -230,7 +245,8 @@ public:
 private:
   std::optional<Shader1D<
       Buffer<WfTraceRayGpu>, Buffer<WfTraceHitGpu>,
-      Buffer<luisa::uint>, std::uint32_t, std::uint32_t>> _trace_closest_kernel;
+      Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
+      std::uint32_t, std::uint32_t, std::uint32_t>> _trace_closest_kernel;
   std::optional<ResidencyProgram1D<
       Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
       Buffer<float>, Buffer<float>, RenderKernelParameters>> _trace_shadow_kernel;
