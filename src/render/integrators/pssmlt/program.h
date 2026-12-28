@@ -35,8 +35,8 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
                UInt max_depth, UInt sample_iter) noexcept {
       const UInt lane = dispatch_x();
       $if(lane >= count) { $return(); };
-      const Bool is_replay = scheduler::pin_coro_predicate(phase != 2u);
-      const Bool write_pss = scheduler::pin_coro_predicate(phase != 0u);
+      const Bool is_replay = phase != 2u;
+      const Bool write_pss = phase != 0u;
       Var<PssmltWalkStateGpu> ws{};
       const Walk path{pss, chains, ws, radiance, lane, count, sigma, surf_opts};
       scheduler::record_subpath_walk(

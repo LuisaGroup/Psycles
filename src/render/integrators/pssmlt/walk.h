@@ -136,7 +136,7 @@ struct Walk {
     const Float3 beta = ws.beta;
     const Bool spec_bounce = ws.spec_bounce != 0u;
     const SurfaceHistory history{ws.history};
-    const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+    const Bool opaque_bg = params.transparent_background == 0u;
     const Bool prev_valid_mis = (ws.prev_flags & 1u) != 0u;
     const Bool prev_has_trans = (ws.prev_flags & 2u) != 0u;
     const auto fwd_rcvr = make_forward_receiver_context(

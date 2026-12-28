@@ -269,7 +269,7 @@ void CandidateKernels::compile(
             UInt pass_id,
             Float tau_r) noexcept {
       const UInt pix = dispatch_x();
-      const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+      const Bool opaque_bg = params.transparent_background == 0u;
       $if(pix < pixel_count) {
         const auto cr = cam_rays.read(pix);
         const auto hit = trace_hits.read(pix);

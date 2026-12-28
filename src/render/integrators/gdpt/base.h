@@ -107,7 +107,7 @@ inline void step_base(
   const SurfaceHistory cur_history{ws.history};
   const Bool prev_trans_bg = cur_history.transparent_background();
   const UInt rc_state = ws.rc_state;
-  const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+  const Bool opaque_bg = params.transparent_background == 0u;
   const auto fwd_rcvr = make_forward_receiver_context(
       prev_valid_mis, ws.mis_origin_p, bidir_unpack_octahedral_normal(ws.packed_mis_ns),
       prev_has_trans, ws.mis_receiver_obj, cur_history.traversal_visibility(), depth == 0u);

@@ -231,7 +231,7 @@ struct Walk {
 
       const Float3 ray_o = ws.ray_o;
       const Float3 ray_d = ws.ray_d;
-      const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+      const Bool opaque_bg = params.transparent_background == 0u;
       Var<BidirVertexGpu> prev = verts.read((cur_idx - 1u) * num_lanes + lane);
       const SubpathEdge edge{is_cam ? physical_radiance : adjoint_importance,
           is_cam ? (cam.is_ortho != 0u) : has_flag(prev, kFlagInfiniteLight),

@@ -226,7 +226,7 @@ class Traversal {
               maybe_suspend(cuts, path_transition::residency_entry);
               const UInt tid = dispatch_x();
               const UInt active_n = min(mut_counts.read(kind), chains);
-              $if(scheduler::pin_coro_predicate(tid < active_n)) {
+              $if(tid < active_n) {
                 const UInt c = mut_queues.read(chains * kind + tid);
                 const auto info = mut_info.read(c);
                 BidirSurfaceContext surf_ctx{scene, params, proj, indirect_surf_opts};

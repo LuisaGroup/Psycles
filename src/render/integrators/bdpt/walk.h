@@ -86,7 +86,7 @@ struct Walk {
     rng.inc = ws.rng_inc;
     const Float3 ray_o = ws.ray_o;
     const Float3 ray_d = ws.ray_d;
-    const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+    const Bool opaque_bg = params.transparent_background == 0u;
     const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
     Var<BidirAnalyticAreaHit> al_hit{};
     al_hit.valid = false;

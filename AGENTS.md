@@ -10,9 +10,11 @@ when changing rendering behavior.
 - Check the branch, working tree, upstream SHA and LuisaCompute gitlink. Preserve
   unrelated edits and other worktrees, including their submodules. Use an
   isolated worktree and build tree for concurrent changes or comparisons.
-- Treat `third_party/` as pinned source. Fix renderer-specific problems in
-  Psycles. A necessary Luisa change needs its own generic test and a published
-  commit before the Psycles gitlink can advance.
+- Treat `third_party/` as pinned source and fix renderer-specific problems in
+  Psycles. When a failure is confirmed to be a LuisaCompute bug, fix it at the
+  root in LuisaCompute with a generic regression test, push the fix to
+  LuisaCompute upstream first, and then advance the Psycles gitlink—never pile
+  up host- or shader-side workarounds in Psycles to paper over a Luisa bug.
 - Establish the reproducer or behavior to preserve. Keep file moves, numerical
   changes and performance changes in separately reviewable commits. Avoid a
   whole-tree reformat. Recheck upstream before integration and preserve every

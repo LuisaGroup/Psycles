@@ -216,7 +216,7 @@ struct RadianceWalk {
     Float3 mis_origin_ns = make_float3(0.0f, 0.0f, 1.0f);
     Bool mis_origin_has_trans = false;
     UInt mis_origin_obj = kInvalidId;
-    const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+    const Bool opaque_bg = params.transparent_background == 0u;
     Bool active = bounce <= max_bounces;
     $while(active) {
       maybe_suspend(cuts, path_transition::intersect_closest);

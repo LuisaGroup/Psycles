@@ -566,7 +566,7 @@ inline Float veach_mutate_bidir_full(
   const UInt max_len = min(max_verts, UInt{kVeachMaxVerts});
   const UInt eff_min_len = max(min_len, UInt{2u});
   const UInt cur_len = cur_hdr.len;
-  $if(scheduler::pin_coro_predicate((max_len >= eff_min_len) & (cur_len >= eff_min_len))) {
+  $if((max_len >= eff_min_len) & (cur_len >= eff_min_len)) {
     const UInt len_cnt = max_len - eff_min_len + 1u;
     const UInt new_len = eff_min_len + min(cast<luisa::uint>(rng.next_float() * cast<float>(len_cnt)), len_cnt - 1u);
     const UInt s_add = select(

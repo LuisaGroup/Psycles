@@ -424,8 +424,8 @@ inline void veach_direct_pixel(
   const UInt raster = sensors::full_raster_pixel(cam, px, py);
   const UInt rng_hash = params.seed ^ raster;
   BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
-  const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
-  const Bool allow_bounce1 = scheduler::pin_coro_predicate(max_depth >= 1u);
+  const Bool opaque_bg = params.transparent_background == 0u;
+  const Bool allow_bounce1 = max_depth >= 1u;
   Float3 acc = make_float3(0.0f);
   UInt s_i = 0u;
   $while(s_i < total_samples) {

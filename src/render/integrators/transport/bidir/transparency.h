@@ -133,8 +133,8 @@ private:
         Float trans_acc = 0.0f;
 
         UInt s_i = 0u;
-        const Bool use_filter = scheduler::pin_coro_predicate(has_filter != 0u);
-        const Bool transparent_bg = scheduler::pin_coro_predicate(params.transparent_background != 0u);
+        const Bool use_filter = has_filter != 0u;
+        const Bool transparent_bg = params.transparent_background != 0u;
         $while(s_i < total_samples) {
           maybe_suspend(cuts, "bidir_transparency_sample");
           const UInt sample_id = sample_first + s_i;

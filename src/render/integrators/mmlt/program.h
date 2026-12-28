@@ -39,9 +39,9 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
                UInt from_camera, UInt sample_iter) noexcept {
       const UInt lane = dispatch_x();
       $if(lane >= lanes) { $return(); };
-      const Bool is_cam = scheduler::pin_coro_predicate(from_camera != 0u);
-      const Bool is_replay = scheduler::pin_coro_predicate(phase != 2u);
-      const Bool write_pss = scheduler::pin_coro_predicate(phase != 0u);
+      const Bool is_cam = from_camera != 0u;
+      const Bool is_replay = phase != 2u;
+      const Bool write_pss = phase != 0u;
       Var<MmltWalkStateGpu> ws{};
       const Walk path{pss, chains, vertices, counts, ws, lane, lanes, sigma, surf_opts};
       scheduler::record_subpath_walk(

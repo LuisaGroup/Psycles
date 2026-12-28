@@ -61,7 +61,7 @@ struct SubpathRecorder {
       Float3 mis_origin_ns = make_float3(0.0f, 0.0f, 1.0f);
       Bool mis_origin_has_trans = false;
       UInt mis_origin_obj = kInvalidId;
-      const Bool opaque_bg = scheduler::pin_coro_predicate(params.transparent_background == 0u);
+      const Bool opaque_bg = params.transparent_background == 0u;
 
       UInt cur_idx = 1u;
       Bool active = cur_idx < max_verts;
