@@ -7,6 +7,7 @@
 #include "contribution.h"
 #include "endpoints.h"
 #include "pdf.h"
+#include "residency.h"
 #include "../shift/geometry.h"
 #include "../shift/visibility.h"
 #include "shadow.h"
@@ -432,7 +433,10 @@ struct ConnectionRecorder {
       };
     };
 
-    if (bidir_scene_has_subsurface(*scene)) {
+    const auto *res = current_coro_residency();
+    if (res != nullptr && res->stages.textures) {
+      run_per_s();
+    } else if (bidir_scene_has_subsurface(*scene)) {
       $if(has_flag(pt, kFlagSubsurfaceExit)) { run_per_s(); }
       $else { run_batched_pt(); };
     } else {
