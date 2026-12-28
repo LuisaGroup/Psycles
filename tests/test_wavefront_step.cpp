@@ -20,11 +20,22 @@ struct Recorder {
   unsigned read_slot{};
   unsigned capacity{};
   unsigned trace_order{};
+  unsigned cleared_slot{~0u};
+  unsigned extra0{~0u};
+  unsigned extra1{~0u};
 
-  void trace_closest(unsigned &seq, int &, int &, Counts &, unsigned slot, unsigned lanes) {
+  void trace_closest(unsigned &seq, int &, int &, Counts &counts, unsigned slot,
+                     unsigned lanes, unsigned clear0 = ~0u,
+                     unsigned clear1 = ~0u, unsigned clear2 = ~0u) {
     read_slot = slot;
     capacity = lanes;
     trace_order = ++seq;
+    cleared_slot = clear0;
+    extra0 = clear1;
+    extra1 = clear2;
+    for (unsigned c : {clear0, clear1, clear2}) {
+      if (c < 5u) { counts.slots[c] = 0u; }
+    }
   }
 };
 
@@ -122,8 +133,16 @@ struct ClearRecorder {
 
 struct TraceRecorder {
 
-  void trace_closest(Commands &log, int &, int &, Counts &, unsigned slot, unsigned lanes) {
+  void trace_closest(Commands &log, int &, int &, Counts &counts, unsigned slot,
+                     unsigned lanes, unsigned clear0 = ~0u,
+                     unsigned clear1 = ~0u, unsigned clear2 = ~0u) {
     log.push_back({Op::closest, slot, lanes});
+    for (unsigned c : {clear0, clear1, clear2}) {
+      if (c != ~0u) {
+        log.push_back({Op::clear, c, 1u});
+        if (c < 5u) { counts.slots[c] = 0u; }
+      }
+    }
   }
   void trace_shadow_single(Commands &log, int &, Counts &active, unsigned slot,
                            unsigned lanes, unsigned &target, unsigned parameters) {
@@ -252,7 +271,7 @@ int main() {
   for (unsigned i = 0; i < 65; ++i) {
     Recorder recorder;
     ClearOrder clear;
-    Counts counts{{7, 7, 13, 17}};
+    Counts counts{{7, 7, 13, 17, 19}};
     unsigned seq = 0;
     auto step = wavefront_step(a, b, i);
     begin_wavefront_step(step, recorder, clear, seq, rays, hits, counts, i * 3);
@@ -260,8 +279,22 @@ int main() {
     if (&in != (i % 2 ? &b : &a) || &out != (i % 2 ? &a : &b) ||
         src != i % 2 || dst != 1 - src || recorder.read_slot != src ||
         recorder.capacity != i * 3 || recorder.trace_order != 1 ||
-        clear.order != 2 || counts.slots[src] != 7 || counts.slots[dst] ||
-        counts.slots[2] != 13 || counts.slots[3] != 17) {
+        clear.order != 0 || recorder.cleared_slot != dst ||
+        recorder.extra0 != ~0u || recorder.extra1 != ~0u ||
+        counts.slots[src] != 7 || counts.slots[dst] != 0 ||
+        counts.slots[2] != 13 || counts.slots[3] != 17 || counts.slots[4] != 19) {
+      return 1;
+    }
+
+    Recorder recorder2;
+    ClearOrder clear2;
+    Counts counts2{{7, 7, 13, 17, 19}};
+    unsigned seq2 = 0;
+    begin_wavefront_step(step, recorder2, clear2, seq2, rays, hits, counts2, i * 3, 2u, 3u);
+    if (recorder2.cleared_slot != dst || recorder2.extra0 != 2u ||
+        recorder2.extra1 != 3u || counts2.slots[src] != 7 ||
+        counts2.slots[dst] != 0 || counts2.slots[2] != 0 ||
+        counts2.slots[3] != 0 || counts2.slots[4] != 19) {
       return 1;
     }
   }
