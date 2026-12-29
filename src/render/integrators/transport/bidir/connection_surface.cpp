@@ -72,8 +72,9 @@ struct ReversePdfEval {
 
 // Keep closure storage local to one orientation. In particular, backface
 // tests, normal maps, Fresnel weights and dielectric IOR all depend on wi.
-// Reuse a kernel-scoped Callable when no VT coroutine suspension is active so
-// multi-endpoint connections emit the scene SVM switch once per transport mode.
+// Reuse a kernel-scoped Callable across all endpoints; when Coro VT or OOC
+// geometry replay is active, coro_call lowers the suspendable Callable into a
+// single shared suspendable region per transport mode.
 [[nodiscard]] Var<BidirBsdfEval> evaluate_side(
     const ConnectionSurface &surface, const Var<BidirVertexGpu> &v, BsdfTransport transport,
     const Float3 &wi, const Float3 &wo, const Float &distance,
@@ -82,42 +83,32 @@ struct ReversePdfEval {
     Float *out_bsdf_prob = nullptr) noexcept {
   const bool want_bsdf_prob =
       out_bsdf_prob != nullptr && bidir_scene_has_subsurface(*surface.scene);
-  const auto *res = current_coro_residency();
-  const bool allow_callable =
-      ((res == nullptr) || !res->stages.textures) &&
-      !surface.context.active_ao.ooc_miss_geometry.has_value();
-  Var<BidirEvalSideResult> evaluated{};
-  if (allow_callable) {
-    auto &slot = (transport.mode == TransportMode::radiance)
-                     ? surface.context.eval_radiance_callable
-                     : (want_bsdf_prob
-                            ? surface.context.eval_importance_bssrdf_callable
-                            : surface.context.eval_importance_callable);
-    if (!slot.has_value()) {
-      const auto sc = surface.scene;
-      const auto proj = surface.context.projection;
-      const auto opts = surface.context.options.without_lod_telemetry();
-      slot.emplace(
-          [sc, proj, opts, transport, want_bsdf_prob](
-              Var<RenderKernelParameters> params, Var<BidirVertexGpu> vert,
-              Float3 in_wi, Float3 in_wo, Float in_dist,
-              UInt in_flags, UInt in_light_obj,
-              Bool in_caust_refl, Bool in_caust_refr) noexcept {
-            BidirSurfaceContext local_ctx{sc, params, proj, opts};
-            BidirCausticsScope caustics_scope{local_ctx.kg, in_caust_refl, in_caust_refr};
-            return evaluate_side_impl(
-                sc, local_ctx, params, vert, transport, in_wi, in_wo,
-                in_dist, in_flags, in_light_obj, want_bsdf_prob);
-          });
-    }
-    evaluated = (*slot)(surface.params, v, wi, wo, distance, light_shader_flags, light_obj,
-                        surface.context.kg.caustics_reflective(),
-                        surface.context.kg.caustics_refractive());
-  } else {
-    evaluated = evaluate_side_impl(
-        surface.scene, surface.context, surface.params, v, transport, wi, wo,
-        distance, light_shader_flags, light_obj, want_bsdf_prob);
+  auto &slot = (transport.mode == TransportMode::radiance)
+                   ? surface.context.eval_radiance_callable
+                   : (want_bsdf_prob
+                          ? surface.context.eval_importance_bssrdf_callable
+                          : surface.context.eval_importance_callable);
+  if (!slot.has_value()) {
+    const auto sc = surface.scene;
+    const auto proj = surface.context.projection;
+    const auto opts = surface.context.options.without_lod_telemetry();
+    slot.emplace(
+        [sc, proj, opts, transport, want_bsdf_prob](
+            Var<RenderKernelParameters> params, Var<BidirVertexGpu> vert,
+            Float3 in_wi, Float3 in_wo, Float in_dist,
+            UInt in_flags, UInt in_light_obj,
+            Bool in_caust_refl, Bool in_caust_refr) noexcept {
+          BidirSurfaceContext local_ctx{sc, params, proj, opts};
+          BidirCausticsScope caustics_scope{local_ctx.kg, in_caust_refl, in_caust_refr};
+          return evaluate_side_impl(
+              sc, local_ctx, params, vert, transport, in_wi, in_wo,
+              in_dist, in_flags, in_light_obj, want_bsdf_prob);
+        });
   }
+  const auto evaluated = (*slot)(
+      surface.params, v, wi, wo, distance, light_shader_flags, light_obj,
+      surface.context.kg.caustics_reflective(),
+      surface.context.kg.caustics_refractive());
   if (out_bsdf_prob != nullptr) {
     *out_bsdf_prob = evaluated.bsdf_prob;
   }
