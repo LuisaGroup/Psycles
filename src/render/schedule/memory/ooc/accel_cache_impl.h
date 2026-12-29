@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "../../coro/residency_request.h"
 #include "accel_cache.h"
 #include "../cache_queue_trace.h"
 #include "../geometry_residency_plan.h"
@@ -199,18 +200,6 @@ inline void pad_degenerate_bounds(luisa::float3 &bmin, luisa::float3 &bmax) noex
   return true;
 }
 
-struct CollectShaderKey {
-  bool soa{};
-  bool single_field{};
-  std::size_t field_index{};
-  std::uint64_t layout_hash{};
-  const luisa::compute::CoroFrameDesc *frame_desc{};
-  luisa::uint boundary_index{};
-
-  [[nodiscard]] bool operator==(const CollectShaderKey &rhs) const noexcept =
-      default;
-};
-
 } // namespace blas_storage
 
 struct OocAccelCache::Impl {
@@ -258,7 +247,7 @@ struct OocAccelCache::Impl {
   };
 
   struct CollectShaderEntry {
-    blas_storage::CollectShaderKey key;
+    scheduler::RequestShaderKey key;
     CollectShader shader;
     FilterReadyShader filter_shader;
   };

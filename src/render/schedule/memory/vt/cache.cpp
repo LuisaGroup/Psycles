@@ -98,57 +98,16 @@ public:
 private:
   CacheQueueTrace _queue_trace;
   std::shared_ptr<VirtualTextureCache> _cache;
-  bool _use_fast_field_read{false};
-  std::uint32_t _field_index{0u};
-  coro::CoroFrameStorageLayout _layout{};
-  bool _soa{true};
-  const luisa::compute::CoroFrameDesc *_frame_desc{nullptr};
-  const coro::CoroSlotAccess *_page_binding{nullptr};
-  luisa::vector<size_t> _reconstruct_fields;
-  luisa::compute::Shader1D<luisa::compute::ByteBuffer,
-                           luisa::compute::Buffer<luisa::uint>,
-                           luisa::compute::Buffer<luisa::uint>,
-                           luisa::uint, luisa::uint>
-      _fallback_collect_shader;
-  const luisa::compute::Shader1D<luisa::compute::ByteBuffer,
-                                 luisa::compute::Buffer<luisa::uint>,
-                                 luisa::compute::Buffer<luisa::uint>,
-                                 luisa::uint, luisa::uint>
-      *_cached_shader{nullptr};
-  const VirtualTextureCache::FilterReadyShader *_cached_filter_shader{nullptr};
+  const VirtualTextureCache::CollectShader &_collect_shader;
+  const VirtualTextureCache::FilterReadyShader &_filter_shader;
   bool _defer_service{true};
 
 public:
   VtWavefrontExtensionHandler(
       std::shared_ptr<VirtualTextureCache> cache,
-      bool use_fast_field_read,
-      std::uint32_t field_index,
-      const coro::CoroFrameStorageLayout &layout,
-      bool soa,
-      const luisa::compute::CoroFrameDesc *frame_desc,
-      const coro::CoroSlotAccess *page_binding,
-      luisa::vector<size_t> reconstruct_fields,
-      luisa::compute::Shader1D<luisa::compute::ByteBuffer,
-                               luisa::compute::Buffer<luisa::uint>,
-                               luisa::compute::Buffer<luisa::uint>,
-                               luisa::uint, luisa::uint>
-          fallback_collect_shader,
-      const luisa::compute::Shader1D<luisa::compute::ByteBuffer,
-                                     luisa::compute::Buffer<luisa::uint>,
-                                     luisa::compute::Buffer<luisa::uint>,
-                                     luisa::uint, luisa::uint> *cached_shader,
-      const VirtualTextureCache::FilterReadyShader *cached_filter_shader)
-      : _cache{std::move(cache)},
-        _use_fast_field_read{use_fast_field_read},
-        _field_index{field_index},
-        _layout{layout},
-        _soa{soa},
-        _frame_desc{frame_desc},
-        _page_binding{page_binding},
-        _reconstruct_fields{std::move(reconstruct_fields)},
-        _fallback_collect_shader{std::move(fallback_collect_shader)},
-        _cached_shader{cached_shader},
-        _cached_filter_shader{cached_filter_shader} {
+      const VirtualTextureCache::CollectShader &collect,
+      const VirtualTextureCache::FilterReadyShader &filter)
+      : _cache{std::move(cache)}, _collect_shader{collect}, _filter_shader{filter} {
     // In staged mode a deferred VT producer also blocks other deferred
     // handlers, including instance faults. Test early synchronous service
     // without changing page contents, residency or the asynchronous path.
@@ -156,13 +115,6 @@ public:
         value && std::string_view{value} == "1" && _cache && !_cache->async_worker_enabled()) {
       _defer_service = false;
     }
-    static_cast<void>(_use_fast_field_read);
-    static_cast<void>(_field_index);
-    static_cast<void>(_layout);
-    static_cast<void>(_soa);
-    static_cast<void>(_frame_desc);
-    static_cast<void>(_page_binding);
-    static_cast<void>(_reconstruct_fields);
   }
 
   [[nodiscard]] luisa::string_view name() const noexcept override {
@@ -171,7 +123,7 @@ public:
 
   [[nodiscard]] luisa::compute::coro::WavefrontCoroExtensionExecution
   execution() const noexcept override {
-    return (_cache && _cache->async_worker_enabled())
+    return (_cache && _cache->extension_memory_binding().blocking_async)
                ? coro::WavefrontCoroExtensionExecution::blocking_async
                : coro::WavefrontCoroExtensionExecution::stage;
   }
@@ -181,7 +133,7 @@ public:
   }
 
   [[nodiscard]] luisa::uint max_async_in_flight_batches() const noexcept override {
-    return _cache ? _cache->async_batch_slots() : 1u;
+    return _cache ? _cache->extension_memory_binding().max_in_flight : 1u;
   }
 
   [[nodiscard]] luisa::uint
@@ -206,23 +158,16 @@ public:
   }
 
   [[nodiscard]] bool supports_filtered_advance() const noexcept override {
-    return _cache && _cache->filtered_advance_enabled() &&
-           _cache->has_virtual_images() && _cached_filter_shader != nullptr;
+    return _cache->extension_memory_binding().filtered_advance;
   }
 
   void encode_advance_filter(
       const coro::WavefrontCoroAdvanceFilterContext &ctx) noexcept override {
-    if (_cache && _cached_filter_shader != nullptr) {
-      _cache->encode_wavefront_filter_ready(ctx, *_cached_filter_shader);
-    }
+    _cache->encode_wavefront_filter_ready(ctx, _filter_shader);
   }
 
-  [[nodiscard]] const luisa::compute::Shader1D<
-      luisa::compute::ByteBuffer, luisa::compute::Buffer<luisa::uint>,
-      luisa::compute::Buffer<luisa::uint>, luisa::uint, luisa::uint> &
-  collect_shader() const noexcept {
-    return _cached_shader != nullptr ? *_cached_shader
-                                     : _fallback_collect_shader;
+  [[nodiscard]] const VirtualTextureCache::CollectShader &collect_shader() const noexcept {
+    return _collect_shader;
   }
 
   [[nodiscard]] bool submit_async(
@@ -241,14 +186,6 @@ public:
 };
 
 } // namespace
-
-bool VirtualTextureCache::Impl::CollectShaderKey::operator==(
-    const CollectShaderKey &other) const noexcept {
-  return soa == other.soa && single_field == other.single_field &&
-         field_index == other.field_index && layout_hash == other.layout_hash &&
-         frame_desc == other.frame_desc &&
-         boundary_index == other.boundary_index;
-}
 
 bool VirtualTextureCache::Impl::is_virtual_binding(
     std::int32_t binding_id) const noexcept {
@@ -473,51 +410,8 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
       return nullptr;
     }
     const auto &page_binding = stage.binding(vt_extension_binding);
-    const auto pieces = page_binding.pieces();
-    const bool single_field =
-        (pieces.size() == 1u) && (pieces.front().bit_offset == 0u) &&
-        (pieces.front().logical_type == Type::of<luisa::uint>()) &&
-        (pieces.front().physical_type == Type::of<luisa::uint>());
-    const std::uint32_t field_index =
-        single_field ? static_cast<std::uint32_t>(pieces.front().field_index)
-                     : 0u;
-    const auto fields = page_binding.reconstruct_slots();
-    const auto &layout = ctx.frame_layout;
-
-    std::uint64_t hash = 14695981039346656037ull;
-    const auto mix_u64 = [&](std::uint64_t v) noexcept {
-      hash ^= v;
-      hash *= 1099511628211ull;
-    };
-    mix_u64(layout.has_runtime_capacity() ? 1ull : 0ull);
-    if (single_field) {
-      mix_u64(layout.field_offsets[field_index]);
-      mix_u64(layout.field_strides[field_index]);
-      mix_u64(field_index < layout.field_capacity_strides.size()
-                  ? layout.field_capacity_strides[field_index]
-                  : 0ull);
-    } else {
-      for (const auto f : fields) {
-        mix_u64(f);
-        mix_u64(f < layout.field_offsets.size() ? layout.field_offsets[f] : 0ull);
-        mix_u64(f < layout.field_strides.size() ? layout.field_strides[f] : 0ull);
-        mix_u64(f < layout.field_capacity_strides.size()
-                    ? layout.field_capacity_strides[f]
-                    : 0ull);
-      }
-    }
-
-    const Impl::CollectShaderKey key{
-        .soa = ctx.global_memory_soa,
-        .single_field = single_field,
-        .field_index = single_field ? field_index : 0u,
-        .layout_hash = hash,
-        .frame_desc = single_field ? nullptr : &ctx.frame_desc,
-        .boundary_index =
-            (single_field || stage.boundary == nullptr)
-                ? 0u
-                : static_cast<luisa::uint>(stage.boundary->index)};
-
+    const scheduler::ResidencyRequest emit_read_page_id{ctx, page_binding};
+    const auto key = emit_read_page_id.shader_key();
     const CollectShader *cached_ptr = nullptr;
     const FilterReadyShader *cached_filter_ptr = nullptr;
     for (const auto &entry : self->_impl->_collect_shader_cache) {
@@ -530,33 +424,6 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
 
     if (cached_ptr == nullptr) {
       const auto total_pages = static_cast<luisa::uint>(self->_impl->_pages.size());
-      const coro::CoroSlotAccess *binding_ptr = &page_binding;
-      const luisa::compute::CoroFrameDesc *desc_ptr = &ctx.frame_desc;
-      luisa::vector<size_t> fields_copy{fields.begin(), fields.end()};
-      auto emit_read_page_id =
-          [single_field, field_index, binding_ptr, desc_ptr,
-           fields_copy = std::move(fields_copy), layout,
-           frame_soa = ctx.global_memory_soa](
-              const ByteBufferVar &storage, const UInt &idx,
-              const UInt &capacity) noexcept -> UInt {
-        if (single_field) {
-          return layout.has_runtime_capacity()
-                     ? coro::coro_frame_read_field<luisa::uint>(
-                           storage, idx, capacity, layout, frame_soa,
-                           field_index)
-                     : coro::coro_frame_read_field<luisa::uint>(
-                           storage, idx, layout, frame_soa, field_index);
-        }
-        auto frame = luisa::compute::CoroFrame::create(desc_ptr);
-        if (layout.has_runtime_capacity()) {
-          coro::coro_frame_load_into(frame, storage, idx, capacity, layout,
-                                     frame_soa, fields_copy, false, false);
-        } else {
-          coro::coro_frame_load_into(frame, storage, idx, layout, frame_soa,
-                                     fields_copy, false, false);
-        }
-        return binding_ptr->read<luisa::uint>(frame);
-      };
       const auto id_limit = self->_impl->_demand_id_limit;
       const auto warp_size = self->_impl->_warp_size;
       Kernel1D collect = [total_pages, emit_read_page_id, id_limit, warp_size](
@@ -616,13 +483,8 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
       }
     }
 
-    luisa::vector<size_t> reconstruct_copy{fields.begin(), fields.end()};
     return luisa::make_unique<VtWavefrontExtensionHandler>(
-        self, single_field, field_index, layout, ctx.global_memory_soa,
-        &ctx.frame_desc, &page_binding, std::move(reconstruct_copy),
-        Shader1D<ByteBuffer, Buffer<luisa::uint>, Buffer<luisa::uint>,
-                 luisa::uint, luisa::uint>{},
-        cached_ptr, cached_filter_ptr);
+        self, *cached_ptr, *cached_filter_ptr);
   };
 }
 

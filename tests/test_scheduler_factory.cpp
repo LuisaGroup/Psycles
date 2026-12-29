@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "../src/render/schedule/coro/frame_io.h"
 #include "../src/render/schedule/coro/scheduler_factory.h"
+#include "../src/render/schedule/coro/residency_request.h"
 
 #include <luisa/dsl/sugar.h>
 #include <luisa/luisa-compute.h>
@@ -7,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <iostream>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
@@ -23,9 +26,19 @@ struct FactoryExtHandler final : luisa::compute::coro::WavefrontCoroSchedulerExt
                     uint &frames) : visits{frames} {
     auto *desc = &ctx.frame_desc;
     auto *val = &stage.binding("val");
+    const sched::ResidencyRequest request{ctx, *val};
+    auto key = request.shader_key();
+    if (!std::holds_alternative<sched::RequestShaderKey::Column>(key.address) ||
+        key != request.shader_key()) {
+      throw std::runtime_error{"A direct uint key failed structural reuse"};
+    }
+    ++std::get<sched::RequestShaderKey::Column>(key.address).stride;
+    if (key == request.shader_key()) {
+      throw std::runtime_error{"Residency request ignored its physical addressing"};
+    }
     auto fields = stage.dataflow->reconstruct_slots;
     auto writes = stage.dataflow->required_def.slots;
-    Kernel1D k = [desc, val, fields, writes, layout = ctx.frame_layout,
+    Kernel1D k = [desc, val, request, fields, writes, layout = ctx.frame_layout,
                   soa = ctx.global_memory_soa](
                      ByteBufferVar storage, BufferUInt indices,
                      UInt capacity, UInt count) noexcept {
@@ -35,7 +48,8 @@ struct FactoryExtHandler final : luisa::compute::coro::WavefrontCoroSchedulerExt
       auto frame = CoroFrame::create(desc);
       coro_frame_load_into(frame, storage, slot, capacity, layout, soa,
                            luisa::span{fields}, false, false);
-      val->write<uint>(frame, val->read<uint>(frame) + 50u);
+      const auto id = request(storage, slot, capacity);
+      val->write<uint>(frame, ite(id == val->read<uint>(frame), id + 50u, 0xdeadbeefu));
       coro_frame_store(storage, slot, capacity, frame, layout, soa,
                        luisa::span{writes}, false, false);
     };
@@ -63,6 +77,10 @@ struct CacheProbe {
   luisa::string_view schema;
   uint registrations{};
   uint visits{};
+
+  [[nodiscard]] coro::CoroExtensionMemoryBinding extension_memory_binding() const noexcept {
+    return {.schema = schema};
+  }
 
   auto make_wavefront_extension_handler() {
     ++registrations;
@@ -125,7 +143,7 @@ int main(int argc, char **argv) {
            stats.extension_count == expected && stats.resumed_count == expected;
   };
 
-  // 1. All 4 scheduler kinds via polymorphic make_coro_scheduler on a coroutine with an $await group.
+  // Child domains require a scheduler supporting spawn and join.
   Coroutine<void(Buffer<uint>)> spawn_coro = [](BufferUInt out) noexcept {
     UInt tid = dispatch_id().x;
     UInt shared = tid * 5u + 3u;
@@ -160,13 +178,17 @@ int main(int argc, char **argv) {
     cfg.report_stats = kind == sched::SchedulerKind::fused;
     CacheProbe vt{"psycles.test.factory_add"};
     ProbeScene scene{&vt, nullptr, nullptr};
+    const sched::ReplayStages stages{.textures = kind == sched::SchedulerKind::fused};
     const auto static_quote = sched::quote_coro_scheduler_memory(
-        device, spawn_coro, cfg, false, false, false);
-    auto scheduler = sched::make_coro_scheduler(device, spawn_coro, cfg);
+        device, spawn_coro, cfg, stages.memory_bindings(scene));
+    auto scheduler = sched::make_coro_scheduler(device, spawn_coro, cfg, stream, stages, scene);
+    if (kind == sched::SchedulerKind::wavefront) {
+      const auto &wavefront = dynamic_cast<const coro::WavefrontCoroScheduler<Buffer<uint>> &>(*scheduler);
+      sched::log_frame_io("factory_spawn", spawn_coro, wavefront);
+    }
     if (kind == sched::SchedulerKind::fused) {
       // The scene has virtual textures, but this particular program has no
       // extension sites. Binding before its first dispatch must be a no-op.
-      sched::bind_scheduler_residency(*scheduler, kind, stream, {.textures = true}, scene);
       auto &fused = static_cast<luisa::compute::coro::FusedCoroScheduler<Buffer<uint>> &>(*scheduler);
       if (fused.uses_cut_runtime() || fused.compiled_shader_count() != 1u) {
         std::cerr << "FusedCoroScheduler zero-cut 1-shader invariant violated.\n";
@@ -211,7 +233,45 @@ int main(int argc, char **argv) {
     }
   }
 
-  // 2. Different lane counts make misrouted or dropped bindings visible.
+  // Graph scheduling consumes a single continuation graph. Require a
+  // non-divisible capacity and enough work to exercise queue refills.
+  {
+    Coroutine<void(Buffer<uint>)> graph_coro = [](BufferUInt out) noexcept {
+      const UInt tid = dispatch_id().x;
+      const UInt value = tid * 3u + 7u;
+      $suspend("shade");
+      out.write(tid, value + 1u);
+    };
+    sched::SchedulerFactoryConfig cfg{};
+    cfg.kind = sched::SchedulerKind::graph_wavefront;
+    cfg.frame_capacity = 47u;
+    cfg.block_size = 32u;
+    cfg.refill_continuations = {"shade"};
+    const auto quote = sched::quote_coro_scheduler_memory(
+        device, graph_coro, cfg);
+    auto scheduler = sched::make_coro_scheduler(device, graph_coro, cfg);
+    if (quote != scheduler->planned_device_memory_usage()) {
+      std::cerr << "GraphWavefront planned allocation mismatch\n";
+      return 1;
+    }
+    scheduler->finalize();
+    std::vector<uint> got(kLanes, 0u);
+    stream << out_buf.copy_from(got.data()) << synchronize();
+    stream << (*scheduler)(out_buf).dispatch(kLanes)
+           << out_buf.copy_to(got.data()) << synchronize();
+    if (!check_memory(*scheduler, cfg.kind, false, quote)) {
+      std::cerr << "GraphWavefront live allocation mismatch\n";
+      return 1;
+    }
+    for (uint tid = 0u; tid < kLanes; ++tid) {
+      if (got[tid] != tid * 3u + 8u) {
+        std::cerr << "GraphWavefront value mismatch at " << tid << '\n';
+        return 1;
+      }
+    }
+  }
+
+  // Different lane counts make misrouted or dropped bindings visible.
   using Stages = sched::ReplayStages;
   auto check_bindings = [&](sched::SchedulerKind kind, Stages enabled) {
     Coroutine<void(Buffer<uint>)> ext_coro = [enabled](BufferUInt out) noexcept {
@@ -244,10 +304,8 @@ int main(int argc, char **argv) {
     CacheProbe partitions{"psycles.test.partition"};
     ProbeScene scene{&vt, &geometry, &partitions};
     const auto static_quote = sched::quote_coro_scheduler_memory(
-        device, ext_coro, cfg, true, false, false);
-    auto scheduler = sched::make_coro_scheduler(device, ext_coro, cfg);
-    sched::bind_scheduler_residency(*scheduler, kind, stream, {}, scene);
-    sched::bind_scheduler_residency(*scheduler, kind, stream, enabled, scene);
+        device, ext_coro, cfg, enabled.memory_bindings(scene));
+    auto scheduler = sched::make_coro_scheduler(device, ext_coro, cfg, stream, enabled, scene);
     if (vt.registrations != enabled.textures || geometry.registrations != enabled.geometry ||
         partitions.registrations != enabled.partitions) {
       std::cerr << "Unexpected cache registration counts " << vt.registrations << ", "
@@ -310,6 +368,6 @@ int main(int argc, char **argv) {
     std::cout << sched::scheduler_kind_name(kind) << " replay masks 1..7 passed\n";
   }
 
-  std::cout << "[PASS] scheduler_factory 4-scheduler parity + fused zero-cut/ext checks\n";
+  std::cout << "[PASS] scheduler_factory 5 schedulers, spawn, graph refill and replay masks\n";
   return 0;
 }

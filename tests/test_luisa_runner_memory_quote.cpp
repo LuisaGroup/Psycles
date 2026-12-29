@@ -162,6 +162,8 @@ void test_runner_memory_quote(Device &device) {
                           .lru_pin_steps = 0u,
                           .pin_auxiliary_geometries = false},
       .ooc_instance_partition = {.enabled = !is_cpu, .max_resident_slots = 1u},
+      // Inspect actual BDPT and MLT domains, including routed spill stages.
+      .tuning = {.dump_coroutine_frame = true},
       // Each reset below submits exactly one sample. A progressive request
       // reserves the largest future batch, which need not be allocated yet.
       .batch_film = {.samples = 1u}};

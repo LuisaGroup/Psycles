@@ -20,6 +20,7 @@
 #include "wavefront_config.h"
 #include "coro/frame_io.h"
 #include "coro/residency.h"
+#include "coro/scheduler_factory.h"
 #include "memory/subpath_frames.h"
 #include "memory/ooc/accel_cache.h"
 #include "memory/geometry_replay.h"
@@ -63,19 +64,7 @@ static_assert(
     wavefront_auto_tail_threshold ==
     luisa::compute::coro::graph_wavefront_auto_tail_threshold);
 
-template <typename Signature> struct RenderSchedulerTypes;
-
-template <typename... Args> struct RenderSchedulerTypes<void(Args...)> {
-    using Base = luisa::compute::coro::CoroScheduler<Args...>;
-  using Wavefront = luisa::compute::coro::WavefrontCoroScheduler<Args...>;
-    using GraphWavefront =
-        luisa::compute::coro::GraphWavefrontCoroScheduler<Args...>;
-    using Persistent =
-        luisa::compute::coro::PersistentThreadsCoroScheduler<Args...>;
-    using StateMachine = luisa::compute::coro::StateMachineCoroScheduler<Args...>;
-};
-
-using RenderSchedulers = RenderSchedulerTypes<RenderKernelSignature>;
+using RenderSchedulers = scheduler::SchedulerTypes<RenderKernelSignature>;
 
 void log_coroutine_frame_if_requested(
     const RenderCoroutine &coroutine, bool dump_coroutine_frame) noexcept {
@@ -1140,11 +1129,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
     }
-    auto scheduler = std::make_unique<RenderSchedulers::Wavefront>(
+    auto scheduler = scheduler::make_coro_scheduler<RenderSchedulers::Wavefront>(
                     device, coroutine, scheduler_config);
     if (config.tuning.dump_coroutine_frame) {
-        scheduler::log_frame_io("path_wavefront", coroutine.frame(), coroutine.graph(),
-                                scheduler->frame_io_plan());
+        scheduler::log_frame_io("path_wavefront", coroutine, *scheduler);
     }
     const auto pso_t1 = VtProfileRecorder::steady_ns();
     if (vt_active) {
@@ -1209,7 +1197,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             scheduler_config.shader_option = platform::with_cost_model_option(
                 device, config.shader_option, "path_wavefront_graph");
             auto scheduler =
-                std::make_unique<RenderSchedulers::GraphWavefront>(
+                scheduler::make_coro_scheduler<RenderSchedulers::GraphWavefront>(
                     device, coroutine, scheduler_config);
             LUISA_INFO(
                 "Psycles graph-wavefront path coroutine: subroutines={} "
@@ -1368,11 +1356,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
     }
-    auto scheduler = std::make_unique<RenderSchedulers::Wavefront>(
+    auto scheduler = scheduler::make_coro_scheduler<RenderSchedulers::Wavefront>(
                     device, coroutine, scheduler_config);
     if (config.tuning.dump_coroutine_frame) {
-        scheduler::log_frame_io("path_staged", coroutine.frame(), coroutine.graph(),
-                                scheduler->frame_io_plan());
+        scheduler::log_frame_io("path_staged", coroutine, *scheduler);
     }
     const auto pso_t1 = VtProfileRecorder::steady_ns();
     if (vt_active) {
@@ -1447,7 +1434,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
       local.shader_option = platform::with_cost_model_option(
           device, config.shader_option, "path_state_machine");
       return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
-          config.scheduler, std::make_unique<RenderSchedulers::StateMachine>(
+          config.scheduler, scheduler::make_coro_scheduler<RenderSchedulers::StateMachine>(
                                 device, coroutine, local))};
     }
     luisa::compute::coro::PersistentThreadsCoroSchedulerConfig scheduler_config;
@@ -1459,7 +1446,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 config.persistent_global_memory_extension;
     scheduler_config.shader_option = platform::with_cost_model_option(
         device, config.shader_option, "path_persistent");
-    auto scheduler = std::make_unique<RenderSchedulers::Persistent>(
+    auto scheduler = scheduler::make_coro_scheduler<RenderSchedulers::Persistent>(
                     device, coroutine, scheduler_config);
             LUISA_INFO(
                 "Psycles persistent path coroutine: subroutines={} "

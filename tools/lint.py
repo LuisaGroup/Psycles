@@ -29,6 +29,9 @@ INCLUDE = re.compile(r'(?m)^[ \t]*#[ \t]*include[ \t]*[<"]([^">\n]+)[">]')
 CORE_DEVICE = re.compile(r"\b(?:luisa\s*::|LUISA_(?:STRUCT|ASSERT|WARNING|ERROR)\b)")
 LEGACY_NAMESPACE = re.compile(
     r"\b(?:namespace\s+|psycles\s*::\s*)(?:frontend_\w+|cycles_\w+|luisa_backend)\b")
+SCHEDULER_OWNERSHIP = re.compile(
+    r"\b(?:GraphWavefront|Wavefront|StateMachine|Fused|PersistentThreads)CoroScheduler\b"
+    r"|::\s*quote_device_memory\s*\(")
 OLD_TASK_API = re.compile(
     r"\$(?:spawn|jobs?|spawn_with_name|job_with_name)\b"
     r"|\b(?:spawn_|job_)\s*\(|\.\s*job\s*\(")
@@ -89,6 +92,10 @@ def scan(path: Path, source: str) -> list[Finding]:
         chunks.append(" " * len(match[1]))
         start = match.end(1)
     code = "".join(chunks) + code[start:]
+    if path != Path("src/render/schedule/coro/scheduler_factory.h"):
+        for match in SCHEDULER_OWNERSHIP.finditer(code):
+            report(match.start(), "scheduler-factory",
+                   "Resolve scheduler types, construction and memory quotes through scheduler_factory.h")
     for match in OLD_TASK_API.finditer(code):
         report(match.start(), "task-api", "Use $await with named $async tasks or dsl::await_ and dsl::async_")
     for match in TASK_SCOPE.finditer(code):

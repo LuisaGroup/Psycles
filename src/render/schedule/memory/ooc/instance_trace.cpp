@@ -735,25 +735,8 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
       return nullptr;
     }
     const auto &cell_binding = stage.binding(ooc_part_extension_binding);
-    const auto pieces = cell_binding.pieces();
-    const bool single_field =
-        (pieces.size() == 1u) && pieces.front().access_chain.empty() &&
-        !pieces.front().bit_offset.has_value() &&
-        pieces.front().logical_type == pieces.front().physical_type;
-    const std::size_t field_index =
-        single_field ? pieces.front().field_index : 0u;
-    const auto layout = ctx.frame_layout;
-    const auto layout_hash = partition_storage::hash_frame_layout(layout);
-    const partition_storage::CollectShaderKey key{
-        .soa = ctx.global_memory_soa,
-        .single_field = single_field,
-        .field_index = field_index,
-        .layout_hash = layout_hash,
-        .frame_desc = single_field ? nullptr : &ctx.frame_desc,
-        .boundary_index = (single_field || stage.boundary == nullptr)
-                              ? 0u
-                              : static_cast<luisa::uint>(stage.boundary->index)};
-
+    const scheduler::ResidencyRequest emit_read_cell_id{ctx, cell_binding};
+    const auto key = emit_read_cell_id.shader_key();
     const CollectShader *cached_collect = nullptr;
     const FilterReadyShader *cached_filter = nullptr;
     {
@@ -767,41 +750,6 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
       }
       if (cached_collect == nullptr) {
         const auto total_cells = self->_impl->cell_count;
-        const luisa::compute::coro::CoroSlotAccess *binding_ptr = &cell_binding;
-        const luisa::compute::CoroFrameDesc *desc_ptr = &ctx.frame_desc;
-        const auto fields = stage.dataflow != nullptr
-                                ? stage.dataflow->reconstruct_slot_span()
-                                : cell_binding.reconstruct_slots();
-        luisa::vector<std::size_t> fields_copy{fields.begin(), fields.end()};
-        auto emit_read_cell_id =
-            [single_field, field_index, binding_ptr, desc_ptr,
-             fields_copy = std::move(fields_copy), layout,
-             frame_soa = ctx.global_memory_soa](
-                const luisa::compute::ByteBufferVar &storage,
-                const luisa::compute::UInt &idx,
-                const luisa::compute::UInt &capacity) noexcept
-            -> luisa::compute::UInt {
-          if (single_field) {
-            return layout.has_runtime_capacity()
-                       ? luisa::compute::coro::coro_frame_read_field<luisa::uint>(
-                             storage, idx, capacity, layout, frame_soa,
-                             field_index)
-                       : luisa::compute::coro::coro_frame_read_field<luisa::uint>(
-                             storage, idx, layout, frame_soa, field_index);
-          }
-          auto frame = luisa::compute::CoroFrame::create(desc_ptr);
-          if (layout.has_runtime_capacity()) {
-            luisa::compute::coro::coro_frame_load_into(
-                frame, storage, idx, capacity, layout, frame_soa, fields_copy,
-                false, false);
-          } else {
-            luisa::compute::coro::coro_frame_load_into(
-                frame, storage, idx, layout, frame_soa, fields_copy, false,
-                false);
-          }
-          return binding_ptr->read<luisa::uint>(frame);
-        };
-
         const auto warp_size = self->_impl->warp_size;
         luisa::compute::Kernel1D collect =
             [total_cells, emit_read_cell_id, warp_size](

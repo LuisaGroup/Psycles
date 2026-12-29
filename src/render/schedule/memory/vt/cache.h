@@ -22,6 +22,7 @@
 
 #include <luisa/core/basic_types.h>
 #include <luisa/core/stl/memory.h>
+#include <luisa/coro/coro_scheduler.h>
 #include <luisa/coro/schedulers/wavefront_extension.h>
 #include <luisa/dsl/syntax.h>
 #include <luisa/runtime/bindless_array.h>
@@ -598,6 +599,15 @@ public:
           luisa::compute::coro::WavefrontCoroExtensionPrepareContext &,
           const luisa::compute::coro::WavefrontCoroExtensionStage &)>
   make_wavefront_extension_handler() noexcept;
+
+  [[nodiscard]] luisa::compute::coro::CoroExtensionMemoryBinding
+  extension_memory_binding() const noexcept {
+    return {.schema = vt_extension_schema,
+            .filtered_advance = filtered_advance_enabled() && has_virtual_images(),
+            .blocking_async = async_worker_enabled(),
+            .async_domain = vt_extension_schema,
+            .max_in_flight = async_batch_slots()};
+  }
 
   void service_aux_misses(luisa::compute::Stream &stream) noexcept;
   void service_bitset_misses(luisa::compute::Stream &stream) noexcept;

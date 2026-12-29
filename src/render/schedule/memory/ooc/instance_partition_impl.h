@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../coro/residency_request.h"
 #include "../../../world/geometry/triangle_self_map.h"
 #include "instance_partition_cache.h"
 #include "../../../integrators/transport/lighting/links.h"
@@ -144,39 +145,6 @@ partition_sub_tlas_accel_option() noexcept {
   opt.allow_update = false;
   return opt;
 }
-
-[[nodiscard]] inline std::uint64_t hash_frame_layout(
-    const luisa::compute::coro::CoroFrameStorageLayout &layout) noexcept {
-  std::uint64_t h = 14695981039346656037ull;
-  h ^= static_cast<std::uint64_t>(layout.frame_stride);
-  h *= 1099511628211ull;
-  h ^= static_cast<std::uint64_t>(layout.has_runtime_capacity() ? 1u : 0u);
-  h *= 1099511628211ull;
-  for (const auto off : layout.field_offsets) {
-    h ^= static_cast<std::uint64_t>(off);
-    h *= 1099511628211ull;
-  }
-  for (const auto st : layout.field_strides) {
-    h ^= static_cast<std::uint64_t>(st);
-    h *= 1099511628211ull;
-  }
-  for (const auto cs : layout.field_capacity_strides) {
-    h ^= static_cast<std::uint64_t>(cs);
-    h *= 1099511628211ull;
-  }
-  return h;
-}
-
-struct CollectShaderKey {
-  bool soa{false};
-  bool single_field{false};
-  std::size_t field_index{0u};
-  std::uint64_t layout_hash{0ull};
-  const luisa::compute::CoroFrameDesc *frame_desc{nullptr};
-  luisa::uint boundary_index{0u};
-  [[nodiscard]] bool operator==(const CollectShaderKey &) const noexcept =
-      default;
-};
 
 [[nodiscard]] inline luisa::compute::Bool test_cell_bit(
     const luisa::compute::UInt4 &lo,
@@ -423,7 +391,7 @@ struct OocInstancePartitionCache::Impl {
   };
 
   struct CollectShaderEntry {
-    partition_storage::CollectShaderKey key;
+    scheduler::RequestShaderKey key;
     CollectShader shader;
     FilterReadyShader filter_shader;
   };

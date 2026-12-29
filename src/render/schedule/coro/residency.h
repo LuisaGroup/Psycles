@@ -7,6 +7,8 @@
 
 #include <luisa/dsl/coro_func.h>
 
+#include <array>
+
 namespace psycles::render::detail::scheduler {
 
 // A stage publishes the exact missing key. The resumed operation rechecks
@@ -35,6 +37,15 @@ inline void wait_partition(OocInstancePartitionCache &partitions,
   partitions.record_main_wait(cell, false);
 }
 
+struct ReplayBindings {
+  std::array<luisa::compute::coro::CoroExtensionMemoryBinding, 3u> handlers{};
+  std::size_t count{};
+
+  [[nodiscard]] luisa::compute::coro::CoroExtensionMemoryBindings view() const noexcept {
+    return {{handlers.data(), count}};
+  }
+};
+
 struct ReplayStages {
   bool textures{};
   bool geometry{};
@@ -42,20 +53,29 @@ struct ReplayStages {
 
   [[nodiscard]] bool active() const noexcept { return textures || geometry || partitions; }
 
+  // Enumerate the same handlers for the cold plan and the live binding.
+  // Luisa resolves actual suspension sites, domains and shared quotas.
+  template<typename Scene, typename Visit>
+  void for_each_cache(Scene &scene, Visit visit) const {
+    if (textures) { visit(*scene.virtual_texture_cache); }
+    if (geometry) { visit(*scene.ooc_accel_cache); }
+    if (partitions) { visit(*scene.ooc_instance_partition_cache); }
+  }
+
+  template<typename Scene>
+  [[nodiscard]] ReplayBindings memory_bindings(const Scene &scene) const noexcept {
+    ReplayBindings result{};
+    for_each_cache(scene, [&](const auto &cache) {
+      result.handlers[result.count++] = cache.extension_memory_binding();
+    });
+    return result;
+  }
+
   template<typename Scheduler, typename Scene>
   void bind(Scheduler &scheduler, luisa::compute::Stream &stream, Scene &scene) const {
-    if (textures) {
-      scheduler.register_extension_handler(
-          stream, scene.virtual_texture_cache->make_wavefront_extension_handler());
-    }
-    if (geometry) {
-      scheduler.register_extension_handler(
-          stream, scene.ooc_accel_cache->make_wavefront_extension_handler());
-    }
-    if (partitions) {
-      scheduler.register_extension_handler(
-          stream, scene.ooc_instance_partition_cache->make_wavefront_extension_handler());
-    }
+    for_each_cache(scene, [&](auto &cache) {
+      scheduler.register_extension_handler(stream, cache.make_wavefront_extension_handler());
+    });
   }
 };
 

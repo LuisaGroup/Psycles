@@ -6,6 +6,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/render/schedule/memory/options.h>
 
+#include <luisa/coro/coro_scheduler.h>
 #include <luisa/coro/schedulers/wavefront_extension.h>
 #include <luisa/dsl/sugar.h>
 #include <luisa/runtime/buffer.h>
@@ -273,6 +274,11 @@ public:
       const luisa::compute::coro::WavefrontCoroExtensionPrepareContext &,
       const luisa::compute::coro::WavefrontCoroExtensionStage &)>
   make_wavefront_extension_handler();
+
+  [[nodiscard]] luisa::compute::coro::CoroExtensionMemoryBinding
+  extension_memory_binding() const noexcept {
+    return {.schema = ooc_part_extension_schema, .filtered_advance = true};
+  }
 
   void encode_wavefront_filter_ready(
       const luisa::compute::coro::WavefrontCoroAdvanceFilterContext &ctx,

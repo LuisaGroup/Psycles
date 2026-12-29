@@ -17,6 +17,19 @@ def issues(text: str, path: str = "src/render/integrators/path/path.cpp"):
 
 
 class OwnershipLint(unittest.TestCase):
+    def test_scheduler_ownership(self):
+        factory = "src/render/schedule/coro/scheduler_factory.h"
+        for name in ("GraphWavefront", "Wavefront", "StateMachine", "Fused", "PersistentThreads"):
+            code = f"using S = coro::{name}CoroScheduler<Args...>;"
+            with self.subTest(name=name):
+                self.assertEqual([x.rule for x in issues(code)], ["scheduler-factory"])
+                self.assertFalse(issues(code, factory))
+        self.assertEqual([x.rule for x in issues("S :: quote_device_memory (program, config)")],
+                         ["scheduler-factory"])
+        self.assertFalse(issues("scheduler::make_coro_scheduler<S>(device, program, config)"))
+        self.assertFalse(issues("// FusedCoroScheduler\nWavefrontCoroSchedulerConfig config;"))
+        self.assertFalse(issues('log("coro::WavefrontCoroScheduler");'))
+
     def test_coroutine_tasks(self):
         for code in ('$spawn {}', '$job("j")', '$jobs(i, 4)', 'dsl::spawn_()', 'dsl::job_("j", f)',
                      'group.job("j", f)', '$spawn_with_name("x")'):

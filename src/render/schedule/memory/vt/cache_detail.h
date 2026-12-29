@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../coro/residency_request.h"
 #include "cache.h"
 #include "clear_dispatch.h"
 
@@ -240,19 +241,8 @@ struct VirtualTextureCache::Impl final {
     float last_inv_h{};
   };
 
-  struct CollectShaderKey {
-    bool soa{};
-    bool single_field{};
-    std::uint32_t field_index{};
-    std::uint64_t layout_hash{};
-    const luisa::compute::CoroFrameDesc *frame_desc{nullptr};
-    luisa::uint boundary_index{};
-
-    [[nodiscard]] bool operator==(const CollectShaderKey &other) const noexcept;
-  };
-
   struct CollectShaderEntry {
-    CollectShaderKey key;
+    scheduler::RequestShaderKey key;
     CollectShader shader;
     FilterReadyShader filter_shader;
   };
