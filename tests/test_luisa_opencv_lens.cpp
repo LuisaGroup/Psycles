@@ -102,8 +102,9 @@ using namespace psycles::render::detail;
 
     std::vector<float> buf;
     render::lenses::append_calibration(m, buf);
-    if (!check(buf.size() == 14u && buf[0] == 640.0f && buf[2] == 520.0f && buf[13] == 0.005f,
-               "opencv_pinhole table layout")) return false;
+    if (!check(buf.size() == 15u && buf[0] == 640.0f && buf[2] == 520.0f &&
+                   buf[13] == 0.005f && buf[14] > 0.5f,
+               "opencv_pinhole table layout and principal radius bound")) return false;
 
     // Non-finite distortion must be rejected.
     auto bad = m.opencv_pinhole;
@@ -529,6 +530,40 @@ using namespace psycles::render::detail;
         const auto out = probe(desc, 640u, 480u, 639.5f, 240.5f);
         if (!check(out.origin_tmax.w == 0.0f && out.dir_weight.w == 0.0f,
                    "out-of-domain folded barrel pinhole sample must be rejected")) {
+            return false;
+        }
+    }
+
+    // 3b. Non-monotone radial polynomial with disconnected outer positive-det branch
+    //     (k1 = -2, k2 = 1.2): principal branch ends at r_d ~= 0.29004.
+    //     Must keep valid inner samples and reject outer samples instead of jumping across fold.
+    {
+        scene::CameraDesc desc{};
+        desc.name = "disconnected_outer_branch_pinhole";
+        desc.near_clip = 0.1f;
+        desc.far_clip = 100.0f;
+        desc.model.kind = scene::CameraModelKind::opencv_pinhole;
+        desc.model.opencv_pinhole = {
+            .width = 640u, .height = 480u,
+            .fx = 500.0f, .fy = 500.0f, .cx = 320.0f, .cy = 240.0f,
+            .distortion = {-2.0f, 1.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
+        // Inner valid point: a = (420.5 - 320.5) / 500 = 0.20 < 0.29004.
+        const auto inner = probe(desc, 640u, 480u, 420.5f, 240.5f);
+        if (!check(inner.origin_tmax.w > 0.0f && inner.dir_weight.w == 1.0f,
+                   "inner principal-branch sample for k1=-2, k2=1.2 must succeed")) {
+            return false;
+        }
+        const double ix = static_cast<double>(inner.dir_weight.x) / (-static_cast<double>(inner.dir_weight.z));
+        const double iy = -static_cast<double>(inner.dir_weight.y) / (-static_cast<double>(inner.dir_weight.z));
+        const auto [iup, ivp] = forward_opencv_pinhole(desc.model.opencv_pinhole, 1.0, 1.0, ix, iy);
+        if (!check(std::hypot(iup - 420.5, ivp - 240.5) < 1.0e-3 && ix < 0.46,
+                   "inner principal-branch sample must land on principal root")) {
+            return false;
+        }
+        // Outer folded point: a = (620.5 - 320.5) / 500 = 0.60 > 0.29004.
+        const auto outer = probe(desc, 640u, 480u, 620.5f, 240.5f);
+        if (!check(outer.origin_tmax.w == 0.0f && outer.dir_weight.w == 0.0f,
+                   "outer folded sample for k1=-2, k2=1.2 must not jump to disconnected root")) {
             return false;
         }
     }

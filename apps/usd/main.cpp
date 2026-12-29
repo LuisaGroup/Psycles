@@ -566,7 +566,8 @@ int main(int argc, char **argv) {
         return usd_session.load_usd_file(args.usd_path, load_opts);
 #else
         return (args.usd_path.extension() == ".usda")
-                            ? usd_session.load_usda_file(args.usd_path)
+                            ? usd_session.load_usda_file(
+                                  args.usd_path, args.use_authored_camera_model)
                             : usd_session.load_usd_file(args.usd_path, load_opts);
 #endif
     }();
