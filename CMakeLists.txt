@@ -655,3 +655,7 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING AND
         (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
     include(cmake/PsyclesPackage.cmake)
 endif()
+
+if(PSYCLES_BUILD_TESTS)
+    include(cmake/PsyclesTestTiers.cmake)
+endif()
