@@ -238,6 +238,11 @@ struct MltWalkStream {
     $else { u = samplers::pcg::sample(sampler.replay_seed, dim); };
     return u;
   }
+
+  [[nodiscard]] Float next_float() const noexcept { return (*this)(); }
+  [[nodiscard]] Float2 next_float2() const noexcept {
+    return samplers::draw_2d([&] { return (*this)(); });
+  }
 };
 
 struct MltStreamAdapter {

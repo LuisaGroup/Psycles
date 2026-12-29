@@ -6,7 +6,8 @@
 #include "state.h"
 #include "../../schedule/coro/residency.h"
 #include "../transport/bidir/pdf.h"
-#include "../transport/bidir/contribution.h"
+#include "../transport/bidir/visibility.h"
+#include "../../schedule/stage_policy.h"
 #include "../transport/bidir/subsurface.h"
 
 namespace psycles::render::detail::pssmlt {
@@ -19,7 +20,7 @@ struct Walk {
   const BufferVar<PrimarySampleGpu> &pss;
   const BufferVar<PssmltChainStateGpu> &chains;
   Var<PssmltWalkStateGpu> &ws;
-  const BufferFloat &prop_L;
+  Float3 &radiance;
   const UInt &lane;
   const UInt &count;
   float sigma;
@@ -29,15 +30,12 @@ struct Walk {
   void start(float large_prob, const BufferUInt &chain_seeds, const Var<BidirCameraParams> &cam,
              UInt max_bounces, UInt mode, UInt boot_off, UInt batch_seed, UInt sample_iter,
              Emit &&emit) const noexcept {
-    prop_L.write(lane * 3u + 0u, 0.0f);
-    prop_L.write(lane * 3u + 1u, 0.0f);
-    prop_L.write(lane * 3u + 2u, 0.0f);
 
     Float ux = 0.0f;
     Float uy = 0.0f;
     Float2 lens_u = make_float2(0.0f);
     UInt rseed = 0u;
-    $if(mode == 0u) {
+    $if(mode == mlt::Range::bootstrap) {
       rseed = mlt_boot_seed(batch_seed, boot_off + lane);
       MltReplayStreamAdapter s0{rseed, 0u, kPSSMLTStreams, 0u};
       ux = s0.next_float();
@@ -46,7 +44,7 @@ struct Walk {
         lens_u = s0.next_float2();
       };
     }
-    $elif(mode == 1u) {
+    $elif(mode == mlt::Range::replay) {
       rseed = chain_seeds.read(lane);
       samplers::pcg::Stream rng{samplers::pcg::mix(batch_seed, lane + 0x517cc1b7u), lane + 1u};
       Var<PssmltChainStateGpu> ch{};
@@ -95,7 +93,7 @@ struct Walk {
     UInt px = 0u, py = 0u;
     Float2 sub_u = make_float2(0.0f);
     mlt_sample_pixel(cam, ux, uy, px, py, sub_u);
-    $if(mode != 0u) {
+    $if(mode != mlt::Range::bootstrap) {
       auto ch = chains.read(lane);
       ch.prop_px = px;
       ch.prop_py = py;
@@ -127,12 +125,12 @@ struct Walk {
     };
   }
 
-  template<typename Emit, typename EmitSame, typename Shadow, typename EmitSss = std::nullptr_t>
+  template<typename Emit, typename EmitSame, typename Shadow>
   void shade(const std::shared_ptr<SceneData> &scene, CameraProjection proj,
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
              UInt depth, UInt /*max_depth*/, Bool is_replay, Bool write_pss,
              const Var<WfTraceHitGpu> &hit, Emit &&emit, EmitSame &&emit_same,
-             Shadow &&emit_shadow, EmitSss &&emit_sss = nullptr) const noexcept {
+             PathCoroutineCutPolicy cuts, Shadow &&emit_shadow) const noexcept {
     const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
     const Float3 ray_o = ws.ray_o;
     const Float3 ray_d = ws.ray_d;
@@ -159,7 +157,7 @@ struct Walk {
     const auto hit_light = [&](const Float3 &value) {
       const Float3 sv = sanitize_radiance(value, allow_signed);
       const auto contribution = Contribution::emission(sv, history);
-      wf_atomic_add_rgb3(prop_L, lane, contribution.resolve(params, allow_signed), allow_signed);
+      radiance += sanitize_radiance(contribution.resolve(params, allow_signed), allow_signed);
     };
 
     const Float tri_t = select(ray_tmax, hit.t, hit.hit != 0u);
@@ -438,11 +436,11 @@ struct Walk {
                                 1.0f, li.is_delta | !li.use_mis);
                             const Float3 contrib = sanitize_radiance(
                                 (beta / p_B) * ev.f_cos * li.Le * (mis_w / li.pdf_solid), allow_signed);
-                            record_shadow_direction(
+                            record_visibility_direction(
                                 emit_shadow,
                                 hit_p, dg.ng, hit.inst, hit.prim,
                                 li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
-                                lane, Bool{false}, Contribution{contrib, eval_hist.bounce()},
+                                Contribution{contrib, eval_hist.bounce()},
                                 eval_hist.bits, allow_signed);
                           };
                         };
@@ -473,11 +471,11 @@ struct Walk {
                             1.0f, li.is_delta | !li.use_mis);
                         const Float3 contrib = sanitize_radiance(
                             beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid), allow_signed);
-                        record_shadow_direction(
+                        record_visibility_direction(
                             emit_shadow,
                             hit_p, dg.ng, hit.inst, hit.prim,
                             li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
-                            lane, Bool{false}, Contribution{contrib, eval_hist.bounce()},
+                            Contribution{contrib, eval_hist.bounce()},
                             eval_hist.bits, allow_signed);
                       };
                     };
@@ -507,11 +505,11 @@ struct Walk {
                           1.0f, li.is_delta | !li.use_mis);
                       const Float3 contrib = sanitize_radiance(
                           beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid), allow_signed);
-                      record_shadow_direction(
+                      record_visibility_direction(
                           emit_shadow,
                           hit_p, dg.ng, hit.inst, hit.prim,
                           li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
-                          lane, Bool{false}, Contribution{contrib, eval_hist.bounce()},
+                          Contribution{contrib, eval_hist.bounce()},
                           eval_hist.bits, allow_signed);
                     };
                   };
@@ -527,38 +525,6 @@ struct Walk {
           surf_eval);
 
       if (bidir_scene_has_subsurface(*scene)) {
-        if constexpr (!std::is_same_v<std::decay_t<EmitSss>, std::nullptr_t>) {
-          $if(sss_req.active) {
-            Var<PssmltSubsurfaceItemGpu> item{};
-            item.entry_p = sss_req.entry_p;
-            item.hit_t = hit.t;
-            item.entry_ng = sss_req.entry_ng;
-            item.ior = sss_req.ior;
-            item.entry_ns = sss_req.entry_ns;
-            item.roughness = sss_req.roughness;
-            item.wi = sss_req.wi;
-            item.anisotropy = sss_req.anisotropy;
-            item.entry_weight = sss_req.entry_weight;
-            item.lane = lane;
-            item.albedo = sss_req.albedo;
-            item.entry_inst = sss_req.entry_inst;
-            item.radius = sss_req.radius;
-            item.entry_prim = sss_req.entry_prim;
-            item.bssrdf_normal = sss_req.bssrdf_normal;
-            item.packed_meta = (sss_req.method & 0xffu) |
-                               ((sss_req.diffusion_table & 0xffffu) << 8u) |
-                               select(0u, 1u << 24u, sss_req.backfacing);
-            item.u_entry = samplers::draw_2d(next_rand);
-            item.u_res = next_rand();
-            item.u_nee_l = next_rand();
-            item.u_nee_2d = samplers::draw_yx(next_rand);
-            item.u_exit_bsdf = samplers::draw_2d(next_rand);
-            item.replay_seed = ws.replay_seed;
-            item.history_bits = eval_hist.bits;
-            item.min_bsdf_pdf = ws.min_bsdf_pdf;
-            emit_sss(item);
-          };
-        } else {
         $if(sss_req.active) {
           const Float2 u_entry = samplers::draw_2d(next_rand);
           const Float u_res = next_rand();
@@ -576,6 +542,9 @@ struct Walk {
           const UInt ov_base = kMaxPSSDims + depth * 1540u;
           const UInt lcg_seed =
               cast<luisa::uint>(draw_ov(ov_base) * 16777216.0f) ^ (depth * 0x9e3779b9u);
+          // Complete primary-space draws before entering the walk. The overflow
+          // stream then advances in transport order, including rejected steps.
+          maybe_suspend(cuts, path_transition::intersect_subsurface);
           const auto exit = bidir_run_subsurface_transport(
               scene, surf_ctx, params, sss_req, u_entry, u_res, lcg_seed,
               [&](UInt step, UInt slot) noexcept {
@@ -607,11 +576,11 @@ struct Walk {
                     const Float3 contrib = sanitize_radiance(
                         exit_beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid), allow_signed);
                     $if(!is_zero_radiance(contrib, allow_signed)) {
-                      record_shadow_direction(
+                      record_visibility_direction(
                           emit_shadow,
                           exit.p, exit.ng, exit.inst, exit.prim,
                           li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
-                          lane, Bool{false}, Contribution{contrib, exit_hist.bounce()},
+                          Contribution{contrib, exit_hist.bounce()},
                           exit_hist.bits, allow_signed);
                     };
                   };
@@ -643,7 +612,6 @@ struct Walk {
             };
           };
         };
-        }
       }
 
       $if(keep_going) {
@@ -705,204 +673,6 @@ struct Walk {
       }; // $if(!ao_term_imm)
     };
     }; // $if(!terminated_by_analytic)
-  }
-
-  // Pure OptiX subsurface ray transport (zero SVM, zero PSS buffer, zero light_meta).
-  [[nodiscard]] static Var<PssmltSubsurfaceExitGpu> trace_subsurface(
-      const std::shared_ptr<SceneData> &scene,
-      BufferVar<PssmltChainStateGpu> &chains,
-      const Var<PssmltSubsurfaceItemGpu> &item,
-      UInt depth, Bool is_replay, Bool write_pss) noexcept {
-    const UInt lane = item.lane;
-    samplers::pcg::Stream rng{};
-    const Bool use_step_rng = write_pss & !is_replay;
-    $if(use_step_rng) {
-      const auto ch = chains.read(lane);
-      rng.state = ch.rng_state;
-      rng.inc = ((lane + 1u) << 1u) | 1u;
-    };
-
-    BidirSubsurfaceRequest sss_req{};
-    sss_req.active = true;
-    sss_req.entry_p = item.entry_p;
-    sss_req.entry_ng = item.entry_ng;
-    sss_req.entry_ns = item.entry_ns;
-    sss_req.wi = item.wi;
-    sss_req.entry_inst = item.entry_inst;
-    sss_req.entry_prim = item.entry_prim;
-    sss_req.backfacing = (item.packed_meta & (1u << 24u)) != 0u;
-    sss_req.entry_weight = item.entry_weight;
-    sss_req.albedo = item.albedo;
-    sss_req.radius = item.radius;
-    sss_req.bssrdf_normal = item.bssrdf_normal;
-    sss_req.ior = item.ior;
-    sss_req.roughness = item.roughness;
-    sss_req.anisotropy = item.anisotropy;
-    sss_req.method = item.packed_meta & 0xffu;
-    sss_req.diffusion_table = (item.packed_meta >> 8u) & 0xffffu;
-    sss_req.history_bits = item.history_bits;
-    sss_req.rng_hash = item.replay_seed;
-    sss_req.sample_index = UInt{0u};
-
-    const auto draw_ov = [&](UInt ov_dim) noexcept -> Float {
-      Float u = 0.0f;
-      $if(use_step_rng) { u = rng.next_float(); }
-      $else { u = samplers::pcg::sample(item.replay_seed, ov_dim); };
-      return u;
-    };
-    const UInt ov_base = kMaxPSSDims + depth * 1540u;
-    const UInt lcg_seed =
-        cast<luisa::uint>(draw_ov(ov_base) * 16777216.0f) ^ (depth * 0x9e3779b9u);
-    const auto raw = bidir_trace_subsurface_transport(
-        scene, sss_req, item.u_entry, item.u_res, lcg_seed,
-        [&](UInt step, UInt slot) noexcept {
-          return draw_ov(ov_base + 1u + step * 6u + slot);
-        });
-
-    $if(use_step_rng) {
-      auto ch = chains.read(lane);
-      ch.rng_state = rng.state;
-      chains.write(lane, ch);
-    };
-
-    Var<PssmltSubsurfaceExitGpu> out{};
-    out.thr = raw.thr;
-    out.inst = select(UInt{kInvalidId}, raw.inst, raw.hit);
-    out.ray_o = raw.ray_o;
-    out.prim = raw.prim;
-    out.ray_d = raw.ray_d;
-    out.ray_t = raw.ray_t;
-    out.bary = raw.bary;
-    return out;
-  }
-
-  // Pure Compute subsurface exit finalization (BSSRDF bump SVM + NEE + exit BSDF + RR).
-  template<typename Emit, typename Shadow>
-  void shade_subsurface_exit(const std::shared_ptr<SceneData> &scene, CameraProjection proj,
-                             const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
-                             UInt depth, Bool is_replay, Bool write_pss,
-                             const Var<PssmltSubsurfaceItemGpu> &item,
-                             const Var<PssmltSubsurfaceExitGpu> &raw_gpu,
-                             Emit &&emit, Shadow &&emit_shadow) const noexcept {
-    const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
-    const Float3 beta = ws.beta;
-    const SurfaceHistory eval_hist{item.history_bits};
-    const Bool is_primary_cam =
-        (depth == 0u) & (eval_hist.transparent_bounce() == 0u) & (eval_hist.portal_bounce() == 0u);
-    BidirSubsurfaceRawExit raw{};
-    raw.hit = raw_gpu.inst != kInvalidId;
-    raw.inst = raw_gpu.inst;
-    raw.prim = raw_gpu.prim;
-    raw.bary = raw_gpu.bary;
-    raw.thr = raw_gpu.thr;
-    raw.ray_o = raw_gpu.ray_o;
-    raw.ray_d = raw_gpu.ray_d;
-    raw.ray_t = raw_gpu.ray_t;
-
-    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
-    const auto limits = bidir_state_limits(params, surf_opts.surface_reflection_limit);
-    const UInt diffusion_table = (item.packed_meta >> 8u) & 0xffffu;
-    const auto exit = bidir_finalize_subsurface_exit(
-        scene, surf_ctx, params, raw, item.history_bits, item.replay_seed,
-        UInt{0u}, diffusion_table);
-    $if(exit.valid) {
-      const Float3 exit_beta = sanitize_radiance(
-          beta * item.entry_weight * exit.walk_throughput, allow_signed);
-      const SurfaceHistory exit_hist = eval_hist.subsurface_exit();
-      const UInt exit_vis = exit_hist.traversal_visibility();
-      const UInt exit_obj = bidir_instance_source_object(scene, exit.inst);
-      if (light_meta.light_dist_count > 0u) {
-        $if(!is_zero_radiance(exit_beta, allow_signed)) {
-          const auto rcvr = make_shading_receiver_context(
-              exit.p, exit.normal, Bool{false}, exit_obj,
-              exit_vis, Bool{true}, is_primary_cam, exit_hist.bounce())
-              .with_history(exit_hist);
-          const auto li = bidir_light_sample_li(
-              scene, light_meta, params, exit.p, item.u_nee_l, item.u_nee_2d, nullptr, &rcvr);
-          $if(li.valid & (li.pdf_solid > 0.0f) & (dot(exit.ng, li.wi) > 0.0f)) {
-            const auto ev = bidir_eval_subsurface_exit(
-                surf_ctx, exit.p, exit.ng, exit.ns, exit.normal,
-                exit.bump_map_correction, exit.diffusion_table, exit.walk_dir,
-                li.wi, physical_radiance, li.shader_flags, li.light_obj);
-            $if(!is_zero_radiance(ev.f_cos, allow_signed) & (ev.pdf_w > 0.0f)) {
-              const Float mis_w = select(
-                  li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
-                  1.0f, li.is_delta | !li.use_mis);
-              const Float3 contrib = sanitize_radiance(
-                  exit_beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid), allow_signed);
-              $if(!is_zero_radiance(contrib, allow_signed)) {
-                record_shadow_direction(
-                    emit_shadow,
-                    exit.p, exit.ng, exit.inst, exit.prim,
-                    li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
-                    lane, Bool{false}, Contribution{contrib, exit_hist.bounce()},
-                    exit_hist.bits, allow_signed);
-              };
-            };
-          };
-        };
-      }
-      const auto bs_exit = bidir_sample_subsurface_exit(
-          surf_ctx, exit, item.u_exit_bsdf, physical_radiance);
-      Float3 next_beta = sanitize_radiance(exit_beta * bs_exit.weight, allow_signed);
-      $if(bs_exit.valid & (bs_exit.pdf_w > 0.0f) & !is_zero_radiance(next_beta, allow_signed)) {
-        const SurfaceHistory next_hist = exit_hist.scatter(bs_exit.label, UInt{0u}, limits);
-        $if(next_hist.bounce() <= params.max_bounces) {
-          Bool alive = true;
-          $if(depth >= 3u) {
-            samplers::pcg::Stream rng{};
-            UInt cur_iter = 0u, last_large = 0u, max_dim = 0u;
-            Bool is_large = false;
-            $if(write_pss) {
-              const auto ch = chains.read(lane);
-              rng.state = ch.rng_state;
-              rng.inc = ((lane + 1u) << 1u) | 1u;
-              cur_iter = ch.current_iter;
-              last_large = ch.last_large_iter;
-              max_dim = ch.max_used_dim;
-              is_large = ch.large_step != 0u;
-            };
-            PssSamplerDsl sampler{pss, lane, count, cur_iter, last_large, max_dim,
-                                  is_large, is_replay, ws.replay_seed, &rng, sigma};
-            const MltWalkStream next_rand{sampler, write_pss, ws.s1_cursor, 1u, kPSSMLTStreams};
-            const Float q = min(
-                0.95f,
-                max(0.05f, max_component(abs(next_beta)) / max(max_component(abs(beta)), 1.0e-6f)));
-            $if(next_rand() > q) { alive = false; }
-            $else { next_beta /= q; };
-            $if(write_pss) {
-              auto ch = chains.read(lane);
-              ch.rng_state = rng.state;
-              ch.max_used_dim = sampler.max_used_dim;
-              chains.write(lane, ch);
-            };
-          };
-          $if(alive) {
-            Float next_dP = ws.ray_dP;
-            Float next_dD = ws.ray_dD;
-            advance_bidir_ray_cone(
-                ws.ray_dP, ws.ray_dD, item.hit_t, 1.0f,
-                Bool{false}, Bool{false}, next_dP, next_dD);
-            ws.ray_d = bs_exit.wo;
-            ws.ray_o = offset_ray_origin_dir(exit.p, exit.ng, bs_exit.wo);
-            ws.beta = next_beta;
-            ws.prev_bsdf_pdf = bs_exit.pdf_w;
-            ws.spec_bounce = 0u;
-            ws.skip_inst = exit.inst;
-            ws.skip_prim = exit.prim;
-            ws.history = next_hist.bits;
-            ws.min_bsdf_pdf = min(item.min_bsdf_pdf, bs_exit.pdf_w);
-            ws.mis_origin_p = exit.p;
-            ws.packed_mis_ns = bidir_pack_octahedral_normal(exit.normal);
-            ws.mis_receiver_obj = exit_obj;
-            ws.prev_flags = 1u;
-            ws.ray_dP = next_dP;
-            ws.ray_dD = next_dD;
-            emit();
-          };
-        };
-      };
-    };
   }
 };
 

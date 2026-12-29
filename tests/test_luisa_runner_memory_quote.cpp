@@ -239,7 +239,7 @@ void test_runner_memory_quote(Device &device) {
       const auto &cfg = settings.integrator.integrator_config;
       auto runner = reg.create(cfg)->create_custom_runner(kcfg, exec_cfg);
       auto *depth = dynamic_cast<bd::DepthSpecializedKernels *>(runner.get());
-      require((depth != nullptr) == (key != "bdpt"),
+      require((depth != nullptr) == (key == "veach_mlt"),
               std::string{key} + ": unexpected depth specialization");
       const b::RenderMemoryRequest req_d3{
           device, cfg, 1024u, b::PathScheduler::wavefront_staged, 4u, 3u,
@@ -333,7 +333,7 @@ void test_runner_memory_quote(Device &device) {
               a_mmlt_rebuild.upcoming_additional_bytes >=
                   (a_mmlt_rebuild.runner_retained_bytes - a_mmlt_rebuild.runner_current_bytes) &&
               a_mmlt_rebuild.upcoming_additional_bytes < a_mmlt_rebuild.runner_retained_bytes,
-          "MMLT rebuild audit must consume cold connector quotes without double-charging eager walk/shadow");
+          "MMLT rebuild must reserve chain and vertex buffers without counting the live walk again");
 
   require(sess->render_samples({.first = 0u, .count = 1u, .offset = 0u, .total = 1u}, sink),
           "runner_memory_quote: mmlt_d1 render_samples failed");

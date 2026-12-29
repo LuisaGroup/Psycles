@@ -59,6 +59,21 @@ inline void orient_camera_segment(Ray &item, const Float3 &p1, const Float3 &dir
   };
 }
 
+template<typename Emit>
+inline void record_visibility_direction(
+    Emit &&emit, Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
+    Float3 dir, Float dist, UInt inst1, UInt prim1, Bool infinite,
+    const Contribution &contrib, UInt2 history, bool allow_signed) noexcept {
+  $if(((dist > 1.0e-6f) | infinite) & is_finite3(contrib.rgb) &
+      !is_zero_radiance(contrib.rgb, allow_signed)) {
+    Var<VisibilityRay> ray{};
+    set_shadow_ray(ray, p0, ng0, inst0, prim0, dir, dist, inst1, prim1, infinite);
+    ray.history = history;
+    ray.camera = false;
+    emit(ray, allow_signed ? contrib.rgb : max(contrib.rgb, make_float3(0.0f)), contrib.depth);
+  };
+}
+
 [[nodiscard]] Float3 resolve_visibility(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<VisibilityRay> &ray, Float3 rgb, UInt depth,

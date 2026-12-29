@@ -6,6 +6,7 @@
 #include "../src/render/integrators/bdpt/buffers.h"
 #include "../src/render/integrators/transport/bidir/connections.h"
 #include "../src/render/integrators/mmlt/state.h"
+#include "../src/render/integrators/transport/mlt/metropolis.h"
 #include "../src/render/integrators/pssmlt/state.h"
 #include "../src/render/integrators/veach_mlt/buffers.h"
 #include "../src/render/samplers/dimensions.h"
@@ -107,6 +108,88 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   std::cout << "surface, camera and preverified connections " << result[0] << ' '
             << result[1] << ' ' << result[2] << '\n';
   return result == std::array{1u, 1u, 1u};
+}
+
+[[nodiscard]] bool check_chain_ranges() {
+  using namespace b::detail::mlt;
+  const Batch batch = Batch::make(UINT32_MAX, 1u, 1u, UINT32_MAX - 1u, 65536u, 65537u, 6u);
+  std::vector<Range> work;
+  batch.record_bootstrap([&](Range range) { work.push_back(range); });
+  batch.record_chains(65537u, .5f, [&](Range range) { work.push_back(range); });
+  return work.size() == 5u &&
+         work[0].phase == Range::bootstrap && work[0].offset == 0u && work[0].lanes == UINT32_MAX - 1u &&
+         work[1].phase == Range::bootstrap && work[1].offset == UINT32_MAX - 1u && work[1].lanes == 1u &&
+         work[2].phase == Range::replay && work[2].offset == 0u && work[2].steps == 1u &&
+         work[3].phase == Range::mutate && work[3].offset == 1u && work[3].steps == UINT32_MAX &&
+         work[4].phase == Range::mutate && work[4].offset == 0u && work[4].steps == 65537u &&
+         work[3].normalization == .5f && work[4].normalization == .5f;
+}
+
+[[nodiscard]] bool check_chain_commit(Device &device) {
+  using namespace b::detail::bidir;
+  using Chain = b::detail::pssmlt::PssmltChainStateGpu;
+  using Range = b::detail::mlt::Range;
+  if (!check_chain_ranges()) { return false; }
+
+  // One forced accept, one forced reject and one replay. Interleaved
+  // primary dimensions distinguish the touched slot from its neighbour.
+  constexpr luisa::uint count = 3u;
+  Kernel1D probe = [](BufferFloat splat, BufferVar<PrimarySampleGpu> primary,
+                      BufferVar<Chain> chains) noexcept {
+    const UInt lane = dispatch_x();
+    Var<BidirCameraParams> camera{};
+    camera.window_w = 3u;
+    camera.window_h = 1u;
+    const UInt phase = select(Range::mutate, Range::replay, lane == 2u);
+    const Float3 value = make_float3(select(2.f, 0.f, lane == 1u));
+    finish_proposal(splat, primary, chains, camera, lane, 3u, phase, 1.f, value, .01f, false,
+                    [](const auto &, const Float3 &raw) { return raw; });
+  };
+  auto shader = device.compile(probe);
+  auto stream = device.create_stream();
+  auto primary = device.create_buffer<PrimarySampleGpu>(count * 2u);
+  auto states = device.create_buffer<Chain>(count);
+  auto film = device.create_buffer<float>(3u * count);
+  std::array<PrimarySampleGpu, count * 2u> samples{};
+  std::array<Chain, count> chains{};
+  std::array<float, count * 3u> pixels{};
+  for (unsigned i = 0u; i < count; ++i) {
+    auto &c = chains[i];
+    c.cur_L = luisa::make_float3(1.f);
+    c.cur_I = 1.f;
+    c.prop_px = i;
+    c.cur_px = 1u;
+    c.current_iter = 7u;
+    c.last_large_iter = 3u;
+    c.max_used_dim = 2u;
+    c.large_step = 1u;
+    c.rng_state = 42u;
+    samples[i].value = .75f;
+    samples[i].backup_value = .25f;
+    samples[i].last_mod_iter = 7u;
+    samples[i].backup_iter = 6u;
+    samples[count + i].value = .5f;
+    samples[count + i].last_mod_iter = 6u;
+  }
+  stream << film.copy_from(pixels.data()) << states.copy_from(chains.data())
+         << primary.copy_from(samples.data()) << shader(film, primary, states).dispatch(count)
+         << states.copy_to(chains.data()) << primary.copy_to(samples.data())
+         << film.copy_to(pixels.data()) << synchronize();
+  const auto &[accept, reject, replay] = chains;
+  if (accept.cur_px != 0u || accept.cur_L.x != 2.f || accept.current_iter != 7u ||
+      accept.last_large_iter != 7u || samples[0].value != .75f ||
+      reject.cur_px != 1u || reject.cur_L.x != 1.f || reject.current_iter != 6u ||
+      reject.last_large_iter != 3u || samples[1].value != .25f || samples[1].last_mod_iter != 6u ||
+      replay.cur_px != 2u || replay.cur_L.x != 2.f || replay.rng_state != 42u) {
+    return false;
+  }
+  for (unsigned i = 0u; i < count; ++i) {
+    if (samples[count + i].value != .5f || samples[count + i].last_mod_iter != 6u ||
+        std::abs(pixels[i] - 1.f) > 1.e-6f || pixels[3u + i] != 1.f || pixels[6u + i] != 0.f) {
+      return false;
+    }
+  }
+  return true;
 }
 
 [[nodiscard]] bool check_stream_values(Device &device) {
@@ -543,23 +626,26 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
   const auto first = make_batch(1u);
   const auto progressive = make_batch(0u);
   const auto deeper = make_batch(3u, 7u);
-  constexpr auto explicit_per_lane = sizeof(typename Storage::WalkState) + 2u * sizeof(luisa::uint) +
-      sizeof(impl::bidir::WfTraceRayGpu) + sizeof(impl::bidir::WfTraceHitGpu);
-  const auto queue_bytes = 19u * explicit_per_lane +
-      (Storage::paired ? 0u : 4u * sizeof(luisa::uint) + 19u * sizeof(impl::bidir::WfShadowItemGpu));
-  const auto explicit_plan = Storage{}.plan(first, true);
-  const auto local_plan = Storage{}.plan(first, false);
-  if (!local_plan.additional || explicit_plan.additional != local_plan.additional + queue_bytes ||
-      first.chains != 13u || progressive.chains != 37u) { return false; }
+  const auto local_plan = Storage{}.plan(first);
+  const auto chains = static_cast<std::uint64_t>(first.chains);
+  const auto expected_bytes =
+      impl::bidir::BidirSplatFilm::value_count(first.pixels) * sizeof(float) +
+      first.bootstrap * (Storage::paired ? first.depth + 1u : 1u) * sizeof(float) +
+      chains * (impl::bidir::kMaxPSSDims * sizeof(impl::bidir::PrimarySampleGpu) +
+                sizeof(typename Storage::ChainState) + sizeof(luisa::uint)) +
+      (Storage::paired ? (chains * sizeof(luisa::uint) + 2ull * first.lanes() *
+                          (first.depth + 2u) * sizeof(impl::bidir::BidirVertexGpu)) : 0ull);
+  if (local_plan.additional != expected_bytes || first.chains != 13u || progressive.chains != 37u) {
+    return false;
+  }
   const auto planned = impl::plan_integrator_memory({device, cfg, 13u, Scheduler::wavefront, 0u, 4u});
-  if (planned.peak() != Storage{}.plan(progressive, true).peak()) { return false; }
+  if (planned.peak() != Storage{}.plan(progressive).peak()) { return false; }
   const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
   for (auto schedule : {Scheduler::wavefront, Scheduler::megakernel, Scheduler::wavefront_staged}) {
     const b::RenderMemoryRequest request{device, cfg, 13u, schedule, 1u, 4u};
-    const auto expected = schedule == Scheduler::wavefront ? explicit_plan : local_plan;
     const bool staged = !scalar && schedule == Scheduler::wavefront_staged;
     const b::RenderMemoryRequest cold{device, cfg, 0u, schedule};
-    if (impl::plan_integrator_memory(request).peak() != expected.peak() ||
+    if (impl::plan_integrator_memory(request).peak() != local_plan.peak() ||
         impl::planned_wavefront_frames(request, 0u) != 0u ||
         impl::planned_wavefront_frames(request, 7u) != (staged ? 7u : 0u) ||
         impl::planned_wavefront_frames(request, 4096u) != (staged ? 37u : 0u) ||
@@ -567,21 +653,15 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
       return false;
     }
   }
-  for (const bool queues : {true, false}) {
-    Storage storage;
-    const auto cold = storage.plan(first, queues);
-    storage.reserve(device, first, queues);
-    const auto larger = storage.plan(deeper, queues);
-    if (larger.current != cold.retained || !larger.additional ||
-        larger.peak() != cold.retained + larger.additional ||
-        bool(storage.walk_states) != queues || bool(storage.closest.trace_rays) != queues ||
-        bool(storage.shadow_items) != (queues || Storage::paired)) { return false; }
-    storage.reserve(device, deeper, queues);
-    const auto smaller = storage.plan(first, queues);
-    if (smaller.current != larger.retained || smaller.additional ||
-        smaller.retained != larger.retained) { return false; }
-  }
-  return true;
+  Storage storage;
+  storage.reserve(device, first);
+  const auto larger = storage.plan(deeper);
+  if (larger.current != local_plan.retained || !larger.additional ||
+      larger.peak() != local_plan.retained + larger.additional) { return false; }
+  storage.reserve(device, deeper);
+  const auto smaller = storage.plan(first);
+  return smaller.current == larger.retained && !smaller.additional &&
+         smaller.retained == larger.retained;
 }
 
 bool check_bdpt_storage(Device &device) {
@@ -710,7 +790,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
     if (!session) { return false; }
     if (change_depth) {
       // Exercise both settings reuse paths. Veach switches to the direct-only
-      // program and back. The restored result still faces the queued oracle.
+      // program and back. Compare the restored result to the unsplit path.
       const auto builds = session->executor_build_count();
       const auto *compiled = dynamic_cast<const b::detail::DeviceScene *>(&scene);
       if (!compiled || !compiled->data()) { return false; }
@@ -760,6 +840,9 @@ int main(int argc, char **argv) {
 
   if (argc > 2 && std::string_view{argv[2]} == "--visibility-rays") {
     return check_visibility_rays(device) ? 0 : 42;
+  }
+  if (argc > 2 && std::string_view{argv[2]} == "--chain-commit") {
+    return check_chain_commit(device) ? 0 : 43;
   }
   if (argc > 2 && std::string_view{argv[2]} == "--stream-dimensions") {
     return check_stream_dimensions(device) ? 0 : 41;
@@ -832,7 +915,7 @@ int main(int argc, char **argv) {
       std::cerr << "MLT storage plan differs from actual allocations\n";
       return 33;
     }
-    std::cout << "[PASS] MLT chain growth, bootstrap and queue storage\n";
+    std::cout << "[PASS] MLT chain growth, bootstrap and vertex storage\n";
     if (!check_bdpt_storage(device)) {
       std::cerr << "BDPT storage plan differs from actual allocations\n";
       return 31;

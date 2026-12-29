@@ -150,13 +150,16 @@ void test_auxiliary_wavefront_provider_and_dedup(Device &device, bool is_cpu) {
             "PSSMLT transparency auxiliary pool mismatch");
 
     c::IntegratorConfig mmlt_cfg{.plugin_name = "mmlt", .mlt_bootstrap_samples = 256u, .mlt_num_chains = 64u};
-    require(query_aux(mmlt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, ray_only, false, true, false) ==
-                1ull * kPrimaryCap * kFrameBytes &&
-                query_aux(mmlt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, ray_only, false, true, true) ==
-                    (kPrimaryCap + 256u + 64u) * kFrameBytes &&
-                query_aux(mmlt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, all_replay, true, true, true) ==
-                    (kPrimaryCap + 256u + 64u + kPrimaryCap) * kFrameBytes,
-            "MMLT auxiliary pool accounting mismatch");
+    for (auto replay : {all_replay, ray_only, tex_only, bd::scheduler::ReplayStages{}}) {
+      for (bool transparent : {false, true}) {
+        require(query_aux(mmlt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap,
+                          replay, false, true, transparent) == 0ull &&
+                    query_aux(mmlt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap,
+                              replay, true, true, transparent) ==
+                        (replay.active() ? kPrimaryCap * kFrameBytes : 0ull),
+                "Only the separate transparency pass may add an MMLT scheduler");
+      }
+    }
 
     c::IntegratorConfig veach_cfg{.plugin_name = "veach_mlt", .mlt_num_chains = 128u};
     require(query_aux(veach_cfg, b::PathScheduler::wavefront_staged, 40000u, all_replay, false, true, false, 1u) == 0ull &&
@@ -475,13 +478,13 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
       require(live_plan.current > 0ull &&
                   live_plan.retained >= cold_plan.retained + live_plan.current,
               std::string{key} + ": live plan failed to charge coexisting Coro pools");
-      if (key == "bdpt") {
+      if (key == "bdpt" || key == "mmlt" || key == "pssmlt") {
         require(unprepared_plan.current == live_plan.current &&
                     live_plan.retained == cold_plan.retained + live_plan.current &&
                     live_plan.additional >= cold_plan.additional,
-                "BDPT must charge the complete paired scheduler exactly once");
+                std::string{key} + ": eager scheduler storage must be charged exactly once");
       }
-      if (key == "mmlt" || key == "veach_mlt") {
+      if (key == "veach_mlt") {
         require(unprepared_plan.retained == live_plan.retained &&
                     unprepared_plan.peak() == live_plan.peak() &&
                     live_plan.current > unprepared_plan.current,
@@ -1704,7 +1707,8 @@ int main(int argc, char **argv) try {
     else if (check == "coro_auxiliary_memory") { test_auxiliary_wavefront_provider_and_dedup(device, is_cpu); }
     else if (check == "restir_shadow_vt") { test_restir_shadow_vt(device); }
     else if (check == "restir_vt_only" || check == "bdpt_vt_only" ||
-             check == "mmlt_vt_only" || check == "veach_mlt_vt_only") {
+             check == "pssmlt_vt_only" || check == "mmlt_vt_only" ||
+             check == "veach_mlt_vt_only") {
       const auto plugin = check == "restir_vt_only" ? std::string_view{"restir_pt"}
                                                     : check.substr(0u, check.rfind("_vt_only"));
       test_small_budget_multi_integrator_replay(device, is_cpu, plugin);

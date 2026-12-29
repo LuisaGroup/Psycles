@@ -19,7 +19,7 @@ struct Walk {
   const BufferVar<PrimarySampleGpu> &pss;
   const BufferVar<MmltChainStateGpu> &chains;
   const BufferVar<BidirVertexGpu> &verts;
-  const BufferUInt &counts;
+  UInt &vertex_count;
   Var<MmltWalkStateGpu> &ws;
   const UInt &lane;
   const UInt &num_lanes;
@@ -31,12 +31,12 @@ struct Walk {
                     const Var<RenderKernelParameters> &params,
                     const Var<BidirCameraParams> &cam, UInt max_verts, float large_prob,
                     UInt mode, UInt boot_off, UInt batch_seed, UInt sample_iter, Emit &&emit) const noexcept {
-    counts.write(lane, 0u);
+    vertex_count = 0u;
     Float ux = 0.0f, uy = 0.0f, u_strat = 0.0f;
     Float2 lens_u = make_float2(0.0f);
     UInt rseed = 0u, target_d = 0u, s = 0u, t = 0u, max_cam = max_verts, s1_cur = 0u;
 
-    $if(mode == 0u) {
+    $if(mode == mlt::Range::bootstrap) {
       rseed = mlt_boot_seed(batch_seed, boot_off + lane);
       MltReplayStreamAdapter s0{rseed, 0u, kMMLTStreams, 0u};
       ux = s0.next_float();
@@ -46,7 +46,7 @@ struct Walk {
         lens_u = s0.next_float2();
       };
     }
-    $elif(mode == 1u) {
+    $elif(mode == mlt::Range::replay) {
       rseed = chain_seeds.read(lane);
       target_d = chain_depths.read(lane);
       samplers::pcg::Stream rng{samplers::pcg::mix(batch_seed, lane + 0x243f6a88u), lane + 3u};
@@ -109,7 +109,7 @@ struct Walk {
     UInt px = 0u, py = 0u;
     Float2 sub_u = make_float2(0.0f);
     mlt_sample_pixel(cam, ux, uy, px, py, sub_u);
-    $if(mode != 0u) {
+    $if(mode != mlt::Range::bootstrap) {
       auto ch = chains.read(lane);
       ch.prop_px = px;
       ch.prop_py = py;
@@ -120,7 +120,7 @@ struct Walk {
     $if(cr.valid & (max_cam > 0u)) {
       const auto v0 = camera_endpoint(cam, cr, params.max_bounces);
       verts.write(lane, v0);
-      counts.write(lane, 1u);
+      vertex_count = 1u;
 
       $if(max_cam > 1u) {
         ws.ray_o = cr.origin;
@@ -151,12 +151,12 @@ struct Walk {
                    const Var<RenderKernelParameters> &params,
                    const BufferUInt &chain_seeds, UInt max_verts, UInt mode, UInt boot_off,
                    UInt batch_seed, UInt sample_iter, Emit &&emit) const noexcept {
-    counts.write(lane, 0u);
+    vertex_count = 0u;
     $if(light_meta.light_dist_count > 0u) {
       UInt rseed = 0u, max_l = max_verts, cur = 0u;
       Float u_l = 0.0f;
       Float2 u_p = make_float2(0.0f), u_d = make_float2(0.0f);
-      $if(mode == 0u) {
+      $if(mode == mlt::Range::bootstrap) {
         rseed = mlt_boot_seed(batch_seed, boot_off + lane);
         MltReplayStreamAdapter s2{rseed, 2u, kMMLTStreams, 0u};
         u_l = s2.next_float();
@@ -167,13 +167,13 @@ struct Walk {
       $else {
         auto ch = chains.read(lane);
         max_l = ch.strat_s;
-        rseed = select(ch.replay_seed, chain_seeds.read(lane), mode == 1u);
+        rseed = select(ch.replay_seed, chain_seeds.read(lane), mode == mlt::Range::replay);
         $if(max_l > 0u) {
           samplers::pcg::Stream rng{};
           rng.state = ch.rng_state;
           rng.inc = ((lane + 1u) << 1u) | 1u;
           PssSamplerDsl sampler{pss, lane, num_lanes, ch.current_iter, ch.last_large_iter,
-                                ch.max_used_dim, ch.large_step != 0u, mode == 1u, rseed, &rng, sigma};
+                                ch.max_used_dim, ch.large_step != 0u, mode == mlt::Range::replay, rseed, &rng, sigma};
           MltStreamAdapter s2{&sampler, 2u, kMMLTStreams, 0u};
           u_l = s2.next_float();
           u_p = s2.next_float2();
@@ -188,7 +188,7 @@ struct Walk {
       $if(max_l > 0u) {
         start_emitter(scene, light_meta, params, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
           verts.write(lane, v0);
-          counts.write(lane, 1u);
+          vertex_count = 1u;
 
           $if(max_l > 1u) {
             const Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
@@ -220,7 +220,7 @@ struct Walk {
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
              const Var<BidirCameraParams> &cam, UInt /*step_idx*/, Bool is_replay, Bool write_pss,
              const Var<WfTraceHitGpu> &hit, Emit &&emit, EmitSame &&emit_same) const noexcept {
-    const UInt cur_idx = counts.read(lane);
+    const UInt cur_idx = vertex_count;
     $if(cur_idx < ws.max_verts) {
       const bool allow_signed = is_cam && scene && bidir_scene_may_have_ray_portal(*scene);
       const std::uint32_t stream_id = is_cam ? 1u : 2u;
@@ -294,7 +294,7 @@ struct Walk {
               vl.packed_type_flags = pack_type_flags(
                   kVertLight, kFlagEmissive | kFlagCameraOnlyEmission);
               verts.write(cur_idx * num_lanes + lane, vl);
-              counts.write(lane, cur_idx + 1u);
+              vertex_count = cur_idx + 1u;
               distance = al.opaque_t;
               handled = true;
             };
@@ -312,7 +312,7 @@ struct Walk {
                 vl.pdf_fwd = 0.0f;
               };
               verts.write(cur_idx * num_lanes + lane, vl);
-              counts.write(lane, cur_idx + 1u);
+              vertex_count = cur_idx + 1u;
               distance = al_hit.t;
               handled = true;
             };
@@ -380,7 +380,7 @@ struct Walk {
                 vd.pdf_fwd = 0.0f;
               };
               verts.write(cur_idx * num_lanes + lane, vd);
-              counts.write(lane, cur_idx + 1u);
+              vertex_count = cur_idx + 1u;
             }
             $elif(allow_env) {
               const UInt env_lcg = bidir_shader_lcg_state(
@@ -399,7 +399,7 @@ struct Walk {
               };
               $if(!is_zero_radiance(venv.emission, allow_signed)) {
                 verts.write(cur_idx * num_lanes + lane, venv);
-                counts.write(lane, cur_idx + 1u);
+                vertex_count = cur_idx + 1u;
               };
             }
             $elif(has_cam_primary_al) {
@@ -420,7 +420,7 @@ struct Walk {
                   kVertLight, kFlagEmissive | kFlagCameraOnlyEmission |
                                   select(0u, kFlagPortalExit, crossed_portal));
               verts.write(cur_idx * num_lanes + lane, vl);
-              counts.write(lane, cur_idx + 1u);
+              vertex_count = cur_idx + 1u;
             };
           }
         }
@@ -485,7 +485,7 @@ struct Walk {
                 vl.packed_type_flags = pack_type_flags(
                     kVertLight, kFlagEmissive | kFlagCameraOnlyEmission);
                 verts.write(cur_idx * num_lanes + lane, vl);
-                counts.write(lane, cur_idx + 1u);
+                vertex_count = cur_idx + 1u;
                 $if(!step.vertex_valid) { recv_ok = false; };
               }
               $else {
@@ -542,7 +542,7 @@ struct Walk {
                 step.vertex.pdf_fwd = 0.0f;
               };
               verts.write(cur_idx * num_lanes + lane, step.vertex);
-              counts.write(lane, cur_idx + 1u);
+              vertex_count = cur_idx + 1u;
               ws.walk_flags &= ~1u;
               ws.seg_dist_accum = 0.0f;
 

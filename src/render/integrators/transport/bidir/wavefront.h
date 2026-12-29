@@ -144,20 +144,6 @@ inline void wf_atomic_add_rgb3(const BufferVar<float> &buf,
   return item;
 }
 
-template<typename Emit>
-inline void record_shadow_direction(
-    Emit &&emit, Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
-    Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
-    UInt target_idx, Bool is_splat, const Contribution &contrib, UInt2 history,
-    bool allow_signed = false) noexcept {
-  $if(((dist > 1.0e-6f) | is_infinite_p1) & is_finite3(contrib.rgb) &
-      !is_zero_radiance(contrib.rgb, allow_signed)) {
-    emit(make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
-                          is_infinite_p1, target_idx, is_splat, contrib, history,
-                          Bool{false}, Bool{false}, allow_signed));
-  };
-}
-
 inline void enqueue_shadow_task(
     const BufferVar<WfShadowItemGpu> &items, const BufferVar<luisa::uint> &counters,
     UInt offset, UInt capacity, const Var<WfShadowItemGpu> &item) noexcept {

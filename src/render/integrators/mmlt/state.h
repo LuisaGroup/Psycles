@@ -45,7 +45,7 @@ struct MmltChainStateGpu {
   luisa::uint pad0{};
 };
 
-using Storage = mlt::Buffers<MmltWalkStateGpu, MmltChainStateGpu, mlt::Connections>;
+using Storage = mlt::Buffers<MmltChainStateGpu, mlt::Connections>;
 
 } // namespace psycles::render::detail::mmlt
 

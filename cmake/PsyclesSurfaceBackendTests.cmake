@@ -1505,13 +1505,13 @@ foreach(_backend IN LISTS _psycles_backends)
             coro_spawn_writeback coro_async_tickets coro_async_slots coro_async_domain
             coro_auxiliary_memory
             restir_shadow_vt restir_vt_only floor5tex runner_memory_quote
-            bdpt_vt_only mmlt_vt_only veach_mlt_vt_only)
+            bdpt_vt_only pssmlt_vt_only mmlt_vt_only veach_mlt_vt_only)
         set(_fast_case "${_replay_case}_${_check}")
         add_test(NAME "${_fast_case}"
             COMMAND psycles_luisa_custom_integrators_residency_replay_tests
                     "${_backend}" "${_check}")
         set(_check_timeout 300)
-        if(_check MATCHES "^(runner_memory_quote|(bdpt|mmlt|veach_mlt)_vt_only)$"
+        if(_check MATCHES "^(runner_memory_quote|(bdpt|pssmlt|mmlt|veach_mlt)_vt_only)$"
            AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
             set(_check_timeout 900)
         endif()

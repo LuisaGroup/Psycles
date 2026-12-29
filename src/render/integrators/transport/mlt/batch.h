@@ -11,6 +11,20 @@ namespace psycles::render::detail::mlt {
 
 // The chain count and bootstrap tile are part of the sampling sequence.
 // Frame capacity may throttle execution but cannot change either count.
+// Bootstrap addresses are absolute path indices. Mutations use the global
+// iteration modulo 2^32, including when one chain spans multiple dispatches.
+struct Range {
+  static constexpr std::uint32_t bootstrap = 0u;
+  static constexpr std::uint32_t replay = 1u;
+  static constexpr std::uint32_t mutate = 2u;
+
+  std::uint32_t lanes;
+  std::uint32_t phase;
+  std::uint32_t offset;
+  std::uint32_t steps;
+  float normalization;
+};
+
 struct Batch {
   std::uint32_t pixels;
   std::uint32_t bootstrap;
@@ -65,6 +79,25 @@ struct Batch {
       remaining -= count;
       dispatch(count, remaining == 0u);
     }
+  }
+
+  template<typename Dispatch>
+  constexpr void record_bootstrap(Dispatch &&dispatch) const {
+    for (std::uint32_t offset = 0u; offset < bootstrap;) {
+      const auto count = std::min(tile, bootstrap - offset);
+      dispatch(Range{count, Range::bootstrap, offset, 1u, 0.f});
+      offset += count;
+    }
+  }
+
+  template<typename Dispatch>
+  constexpr void record_chains(std::uint32_t samples, float normalization, Dispatch &&dispatch) const {
+    dispatch(Range{chains, Range::replay, 0u, 1u, 0.f});
+    std::uint32_t first = 1u;
+    record_mutations(samples, [&](std::uint32_t count, bool) {
+      dispatch(Range{chains, Range::mutate, first, count, normalization});
+      first += count;
+    });
   }
 
   [[nodiscard]] constexpr float splat_scale(std::uint32_t samples) const noexcept {
