@@ -107,7 +107,10 @@ private:
     scene::PixelFilter _allocated_filter{scene::PixelFilter::box};
     float _allocated_filter_width{-1.0f};
     float _allocated_filter_sigma{-1.0f};
+    scene::CameraModelKind _allocated_model_kind{scene::CameraModelKind::standard};
     std::shared_ptr<const scene::CompoundLens> _allocated_lens;
+    scene::OpenCvPinholeCoefficients _allocated_opencv_pinhole{};
+    scene::EquidistantCoefficients _allocated_equidistant{};
     std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;
     std::shared_ptr<const VolumeMajorantRuntime> _volume_majorants;
     std::uint32_t _total_aa_samples{};

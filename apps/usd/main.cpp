@@ -566,7 +566,8 @@ int main(int argc, char **argv) {
         return usd_session.load_usd_file(args.usd_path, load_opts);
 #else
         return (args.usd_path.extension() == ".usda")
-                            ? usd_session.load_usda_file(args.usd_path)
+                            ? usd_session.load_usda_file(
+                                  args.usd_path, args.use_authored_camera_model)
                             : usd_session.load_usd_file(args.usd_path, load_opts);
 #endif
     }();
@@ -629,6 +630,18 @@ int main(int argc, char **argv) {
                 if (s.radius == 0.f) { std::cout << " stop_mm=" << s.opening * 2000.f; }
             }
             std::cout << '\n';
+        } else if (model.effective_kind() == CameraModelKind::opencv_pinhole) {
+            const auto &c = model.opencv_pinhole;
+            std::cout << "PSYCLES_CAMERA_MODEL opencv_pinhole"
+                      << " image_size=" << c.width << 'x' << c.height
+                      << " fx=" << c.fx << " fy=" << c.fy
+                      << " cx=" << c.cx << " cy=" << c.cy << '\n';
+        } else if (model.effective_kind() == CameraModelKind::equidistant) {
+            const auto &c = model.equidistant;
+            std::cout << "PSYCLES_CAMERA_MODEL equidistant"
+                      << " image_size=" << c.width << 'x' << c.height
+                      << " fx=" << c.fx << " fy=" << c.fy
+                      << " cx=" << c.cx << " cy=" << c.cy << '\n';
         } else {
             std::cout << "PSYCLES_CAMERA_MODEL "
                       << (model.effective_kind() == CameraModelKind::classic_3de

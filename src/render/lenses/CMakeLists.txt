@@ -1,6 +1,7 @@
 psycles_engine_component(lens
     compound.cpp
     lens.cpp
+    opencv.cpp
     optics/device/fitted.cpp
     optics/device/program.cpp
     optics/device/trace.cpp

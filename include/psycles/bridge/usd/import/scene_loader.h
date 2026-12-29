@@ -239,14 +239,17 @@ public:
 
     [[nodiscard]] UsdLoadResult load_usda_stage(
         const UsdaStage &stage,
-        const std::filesystem::path &asset_base_dir = {});
+        const std::filesystem::path &asset_base_dir = {},
+        bool use_authored_camera_model = false);
 
     [[nodiscard]] UsdLoadResult load_usda_string(
         std::string_view usda_text,
-        const std::filesystem::path &asset_base_dir = {});
+        const std::filesystem::path &asset_base_dir = {},
+        bool use_authored_camera_model = false);
 
     [[nodiscard]] UsdLoadResult load_usda_file(
-        const std::filesystem::path &usda_path);
+        const std::filesystem::path &usda_path,
+        bool use_authored_camera_model = false);
 
     [[nodiscard]] UsdLoadResult load_usd_file(
         const std::filesystem::path &usd_path,

@@ -164,10 +164,18 @@ void DeviceSession::validate_camera_support(const SessionKernelSignature &signat
 
 void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) {
     [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.session.prepare_camera");
-    const auto lens = _camera.model.effective_kind() == scene::CameraModelKind::compound_lens
+    const auto kind = _camera.model.effective_kind();
+    const auto lens = kind == scene::CameraModelKind::compound_lens
                           ? _camera.model.compound_lens : nullptr;
+    const bool model_changed =
+        kind != _allocated_model_kind ||
+        (kind == scene::CameraModelKind::compound_lens && _allocated_lens != lens) ||
+        (kind == scene::CameraModelKind::opencv_pinhole &&
+         !(_allocated_opencv_pinhole == _camera.model.opencv_pinhole)) ||
+        (kind == scene::CameraModelKind::equidistant &&
+         !(_allocated_equidistant == _camera.model.equidistant));
     const bool rebuild_filter =
-        !_pixel_filter_table || _allocated_lens != lens ||
+        !_pixel_filter_table || model_changed ||
         settings.pixel_filter != _allocated_filter ||
         settings.filter_width != _allocated_filter_width ||
         (settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian &&
@@ -175,14 +183,18 @@ void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) 
     if (rebuild_filter) {
         const auto generated_filter_table = sensors::make_pixel_filter_table(
             settings.pixel_filter, settings.filter_width, settings.filter_sigma);
+        const auto cal_words = lenses::calibration_words(_camera.model);
         luisa::vector<float> filter_table;
-        filter_table.reserve(generated_filter_table.size() +
-                             (lens ? lenses::calibration_words(*lens) : 0u));
+        filter_table.reserve(generated_filter_table.size() + cal_words);
         for (const auto value : generated_filter_table) {
             filter_table.emplace_back(value);
         }
-        if (lens) { lenses::append_calibration(*lens, filter_table); }
-        const bool calibration_change = lens || _allocated_lens;
+        lenses::append_calibration(_camera.model, filter_table);
+        const bool had_calibration =
+            _allocated_lens != nullptr ||
+            _allocated_model_kind == scene::CameraModelKind::opencv_pinhole ||
+            _allocated_model_kind == scene::CameraModelKind::equidistant;
+        const bool calibration_change = (cal_words > 0u) || had_calibration;
         if (!calibration_change || !_pixel_filter_table || _pixel_filter_table.size() != filter_table.size()) {
             // A large calibration need not coexist with its replacement.
             if (calibration_change && _pixel_filter_table) {
@@ -195,7 +207,10 @@ void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) 
         // VT preflight can read this table from a different stream. Publish
         // the binding only when its new contents are visible there as well.
         if (calibration_change) { _stream << synchronize(); }
+        _allocated_model_kind = kind;
         _allocated_lens = lens;
+        _allocated_opencv_pinhole = _camera.model.opencv_pinhole;
+        _allocated_equidistant = _camera.model.equidistant;
         _allocated_filter = settings.pixel_filter;
         _allocated_filter_width = settings.filter_width;
         _allocated_filter_sigma = settings.filter_sigma;

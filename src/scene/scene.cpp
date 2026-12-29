@@ -626,6 +626,18 @@ struct SceneEdits {
             diagnose(SceneDiagnosticCode::invalid_camera,
                      "camera '" + camera.name + "' has an invalid lens prescription");
         }
+        if (camera.model.kind == CameraModelKind::opencv_pinhole &&
+            (camera.projection != CameraProjection::perspective ||
+             !camera.model.opencv_pinhole.valid())) {
+            diagnose(SceneDiagnosticCode::invalid_camera,
+                     "camera '" + camera.name + "' has invalid OpenCV pinhole calibration");
+        }
+        if (camera.model.kind == CameraModelKind::equidistant &&
+            (camera.projection != CameraProjection::perspective ||
+             !camera.model.equidistant.valid())) {
+            diagnose(SceneDiagnosticCode::invalid_camera,
+                     "camera '" + camera.name + "' has invalid equidistant calibration");
+        }
         if (camera.near_clip <= 0.0f ||
             camera.far_clip <= camera.near_clip) {
             diagnose(
