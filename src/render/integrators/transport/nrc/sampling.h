@@ -70,7 +70,8 @@ namespace psycles::render::detail::nrc {
     $if(!bidir::is_zero_radiance(ev.f_cos, allow_signed)) {
       const Float3 tr = bidir::connection_transmittance(
           scene, params, hit_p, hit_ng, hit_inst, hit_prim,
-          li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite, history);
+          li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite, history,
+          surf_ctx.options.residency);
       $if(!bidir::is_black(tr)) {
         const Float mis_w = select(
             nrc_mis_weight(li.pdf_solid, ev.pdf_w), 1.0f, li.is_delta | !li.use_mis);

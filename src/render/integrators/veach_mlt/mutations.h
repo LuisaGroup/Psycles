@@ -585,7 +585,8 @@ inline void veach_retrace_camera_chain(
         maybe_suspend(cuts, ray_stage);
         const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
         const auto hit = bidir_trace_closest(
-            scene, ray, skip_inst, skip_prim, cam_hist.traversal_visibility());
+            scene, ray, skip_inst, skip_prim, cam_hist.traversal_visibility(),
+            surf_ctx.options.residency);
         const auto fwd_rcvr = make_forward_receiver_context(
             has_mis_origin, mis_origin_p, mis_origin_ns,
             mis_origin_has_trans, mis_origin_obj,
@@ -788,7 +789,8 @@ inline void veach_retrace_camera_chain(
 // retains its direction and uses the same visibility segment in both mutations.
 [[nodiscard]] inline Bool veach_reconnect_prefix(
     const std::shared_ptr<SceneData> &scene, const BufferVar<VeachVertexGpu> &vertices,
-    UInt base, Int endpoint, PathCoroutineCutPolicy cuts, const char *stage) noexcept {
+    UInt base, Int endpoint, PathCoroutineCutPolicy cuts, const char *stage,
+    scheduler::ReplayStages residency = {}) noexcept {
   Bool visible = true;
   $if(endpoint >= 1) {
     visible = scheduler::record_intersection(cuts, stage, [&] {
@@ -815,7 +817,7 @@ inline void veach_retrace_camera_chain(
           prim = vp_meta.light_obj;
         };
         vis = bidir_test_visibility(scene, v.p, v.ng, v.inst_id, v.prim_id,
-                                    target, vp.ng, inst, prim, infinite);
+                                    target, vp.ng, inst, prim, infinite, 0xffu, residency);
       };
       return vis;
     });
@@ -857,7 +859,8 @@ inline Float veach_mutate_lens(
                              cur_hdr.pixel, new_pix, trace_ok, cuts, path_transition::veach_lens_ray);
   $if(trace_ok) {
     const Bool vis_ok = veach_reconnect_prefix(
-        scene, prop_verts, prop_base, a, cuts, path_transition::veach_lens_connect);
+        scene, prop_verts, prop_base, a, cuts, path_transition::veach_lens_connect,
+        surf_ctx.options.residency);
     $if(vis_ok) {
       Float3 S_unch = make_float3(1.0f);
       $if(a > 0) {
@@ -946,7 +949,8 @@ inline Float veach_mutate_caustic(
   $while((vi_idx <= cast<int>(len) - 2) & ok) {
     maybe_suspend(cuts, path_transition::veach_caustic_ray);
     const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-    const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
+    const auto hit = bidir_trace_closest(
+        scene, ray, skip_inst, skip_prim, 0xffu, surf_ctx.options.residency);
     $if(!!hit->miss()) {
       ok = false;
     }
@@ -1038,7 +1042,8 @@ inline Float veach_mutate_caustic(
         const Bool vis = bidir_test_visibility(
             scene, vr.p, vr.ng, vr.inst_id, vr.prim_id,
             cw.cam_pos, cam.cam_forward, kInvalidId, kInvalidId, false,
-            UInt{scene::visibility_bit(scene::RayVisibility::camera)});
+            UInt{scene::visibility_bit(scene::RayVisibility::camera)},
+            surf_ctx.options.residency);
         $if(vis) {
           prop_hdr.pixel = cw.pixel;
           const Float3 S_unch = veach_eval_unchanged_spectrum(
@@ -1420,7 +1425,8 @@ inline Float veach_mutate_multichain(
           maybe_suspend(cuts, path_transition::veach_multichain_ray);
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           const auto hit = bidir_trace_closest(
-              scene, ray, skip_inst, skip_prim, cam_hist.traversal_visibility());
+              scene, ray, skip_inst, skip_prim, cam_hist.traversal_visibility(),
+              surf_ctx.options.residency);
           const auto fwd_rcvr = make_forward_receiver_context(
               has_mis_origin, mis_origin_p, mis_origin_ns,
               mis_origin_has_trans, mis_origin_obj,
@@ -1678,7 +1684,8 @@ inline Float veach_mutate_multichain(
 
         $if(ok) {
           const Bool vis_ok = veach_reconnect_prefix(
-              scene, prop_verts, prop_base, b, cuts, path_transition::veach_multichain_connect);
+              scene, prop_verts, prop_base, b, cuts, path_transition::veach_multichain_connect,
+              surf_ctx.options.residency);
           $if(vis_ok) {
             Float3 S_unch = make_float3(1.0f);
             $if(b > 0) {
@@ -1823,7 +1830,8 @@ inline Float veach_mutate_manifold(
             anchor_link_ok &
             bidir_test_visibility(
                 scene, vc1.p, vc1.ng, vc1.inst_id, vc1.prim_id,
-                vc.p, vc.ng, vc.inst_id, vc_prim1, false);
+                vc.p, vc.ng, vc.inst_id, vc_prim1, false, 0xffu,
+                surf_ctx.options.residency);
         $if(vis_ca) {
           maybe_suspend(cuts, path_transition::veach_manifold_reverse);
           // 4. Two-way reversibility check: reverse manifold walk back to cur.v[b]

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.h"
+#include "../../../schedule/coro/residency.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -19,14 +20,16 @@ namespace psycles::render::detail::bidir {
     UInt skip_prim0,
     UInt skip_inst1,
     UInt skip_prim1,
-    UInt visibility = 0xffu) noexcept;
+    UInt visibility = 0xffu,
+    scheduler::ReplayStages residency = {}) noexcept;
 
 [[nodiscard]] Var<CommittedHit> bidir_trace_closest(
     const std::shared_ptr<SceneData> &scene,
     const Var<luisa::compute::Ray> &ray,
     UInt skip_inst,
     UInt skip_prim,
-    UInt visibility = 0xffu) noexcept;
+    UInt visibility = 0xffu,
+    scheduler::ReplayStages residency = {}) noexcept;
 
 [[nodiscard]] Var<CommittedHit> bidir_trace_object(
     const std::shared_ptr<SceneData> &scene,
@@ -40,6 +43,7 @@ namespace psycles::render::detail::bidir {
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 p1, Float3 ng1, UInt inst1, UInt prim1,
     Bool is_infinite_p1,
-    UInt visibility = 0xffu) noexcept;
+    UInt visibility = 0xffu,
+    scheduler::ReplayStages residency = {}) noexcept;
 
 } // namespace psycles::render::detail::bidir

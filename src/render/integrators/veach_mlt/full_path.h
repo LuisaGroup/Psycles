@@ -973,7 +973,7 @@ inline Float veach_mutate_bidir_full(
         conn_tr = connection_transmittance(
             scene, params, conn_p0, conn_ng0, conn_i0, conn_pr0,
             conn_p1, conn_i1, conn_pr1, conn_inf,
-            SurfaceHistory{conn_hist_bits});
+            SurfaceHistory{conn_hist_bits}, surf_ctx.options.residency);
         vis = !is_black(conn_tr);
       } else {
         const UInt vis_mask = select(
@@ -982,7 +982,8 @@ inline Float veach_mutate_bidir_full(
             conn_is_cam_seg);
         vis = bidir_test_visibility(
             scene, conn_p0, conn_ng0, conn_i0, conn_pr0,
-            conn_p1, conn_ng1, conn_i1, conn_pr1, conn_inf, vis_mask);
+            conn_p1, conn_ng1, conn_i1, conn_pr1, conn_inf, vis_mask,
+            surf_ctx.options.residency);
       }
       $if(!vis) {
         ok = false;

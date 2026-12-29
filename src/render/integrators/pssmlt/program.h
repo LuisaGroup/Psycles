@@ -26,8 +26,10 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
   const float sigma = std::max(config.mlt_sigma, 1.0e-5f);
   bidir::compile_staged_subpath(
       program, scene, execution, "pssmlt_subpath",
-      [scene, proj, lights, probability, sigma, surf_opts](PathCoroutineCutPolicy cuts) {
-        return [scene, proj, lights, probability, sigma, surf_opts, cuts](
+      [scene, proj, lights, probability, sigma, surf_opts](
+          PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+        return [scene, proj, lights = lights.with_residency(residency), probability, sigma,
+                surf_opts = surf_opts.with_residency(residency), cuts, residency](
                BufferVar<PrimarySampleGpu> pss, BufferVar<PssmltChainStateGpu> chains,
                BufferUInt seeds, BufferFloat radiance,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> camera,
@@ -57,7 +59,7 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
               t_max = bidir::bidir_ao_ray_tmax(
                   scene, params, bidir::bidir_is_ao_bounce(hist, params), ws.mis_receiver_obj);
             }
-            return intersect_closest_task(scene, walk_ray(ws, ws.history, t_max));
+            return intersect_closest_task(scene, walk_ray(ws, ws.history, t_max), residency);
           },
           [&](UInt depth, const Var<WfTraceHitGpu> &hit,
               const auto &emit, const auto &emit_same) noexcept {
@@ -67,7 +69,9 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
                   path.shade(scene, proj, lights, params, depth, max_depth, is_replay,
                              write_pss, hit, emit, emit_same, shadow);
                 },
-                [&](auto &item) noexcept { return resolve_shadow_task(scene, params, item); },
+                [&](auto &item) noexcept {
+                  return resolve_shadow_task(scene, params, item, residency);
+                },
                 [&](const auto &item) noexcept {
                   wf_atomic_add_rgb3(
                       radiance, item.target_and_flag & kWfTargetMask, item.contrib, allow_signed);

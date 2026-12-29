@@ -489,6 +489,9 @@ private:
           scene, _exec_cfg, connect_domain,
           "mmlt_wf_connect_boot", block_sz,
           [scene, proj, light_meta, num_depths, connect_surf_opts](
+              scheduler::ReplayStages residency) {
+            return [scene, proj, light_meta = light_meta.with_residency(residency),
+                    num_depths, connect_surf_opts = connect_surf_opts.with_residency(residency)](
                        BufferVar<BidirVertexGpu> cam_verts,
                        BufferUInt cam_counts,
                        BufferVar<BidirVertexGpu> light_verts,
@@ -526,6 +529,7 @@ private:
                 s3, spx, spy, is_sp);
           };
         };
+      };
       }, std::min<std::uint32_t>(65536u, std::max(1u, mlt::Batch::staged_lane_limit(_int_cfg))),
       opt);
     }
@@ -536,6 +540,9 @@ private:
           scene, _exec_cfg, connect_domain,
           "mmlt_wf_connect_chain", block_sz,
           [scene, proj, light_meta, sigma, connect_surf_opts](
+              scheduler::ReplayStages residency) {
+            return [scene, proj, light_meta = light_meta.with_residency(residency),
+                    sigma, connect_surf_opts = connect_surf_opts.with_residency(residency)](
                        BufferVar<PrimarySampleGpu> pss,
                        BufferVar<MmltChainStateGpu> chains,
                        BufferVar<BidirVertexGpu> cam_verts,
@@ -581,6 +588,7 @@ private:
             chains.write(c, ch);
           };
         };
+      };
       },
       std::min<std::uint32_t>(
           65536u,

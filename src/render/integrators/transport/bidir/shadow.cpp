@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "shadow.h"
-#include "residency.h"
 #include "../shift/visibility.h"
 #include "traversal.h"
 #include "../traversal/shadow_intersection.h"
@@ -13,10 +12,12 @@ Float3 connection_transmittance_with_visibility(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
     UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
-    std::uint32_t visibility_mask) noexcept {
+    std::uint32_t visibility_mask,
+    scheduler::ReplayStages residency) noexcept {
   if (!scene->has_transparent_shadow_materials) {
     const Bool visible = segment_visible(scene, ray, source_instance, source_primitive,
-                                         target_instance, target_primitive, visibility_mask);
+                                         target_instance, target_primitive, visibility_mask,
+                                         residency);
     return select(make_float3(0.0f), make_float3(1.0f), visible);
   }
   const auto source = bidir_endpoint_object_prim(scene, source_instance, source_primitive);
@@ -29,11 +30,10 @@ Float3 connection_transmittance_with_visibility(
   const UInt shadow_link_obj = scene->has_shadow_links
                                    ? select(UInt{kInvalidId}, target_primitive, target_is_light_obj)
                                    : UInt{kInvalidId};
-  auto *res = current_coro_residency();
   Bool part_occluded = false;
   if (scene->ooc_instance_partition_cache != nullptr) {
     std::function<void(Expr<luisa::uint>)> part_wait;
-    if (res != nullptr && res->stages.partitions) {
+    if (residency.partitions) {
       part_wait = [cache = scene->ooc_instance_partition_cache](Expr<luisa::uint> cell) noexcept {
         scheduler::wait_partition(*cache, cell);
       };
@@ -55,8 +55,8 @@ Float3 connection_transmittance_with_visibility(
         pack_shader_evaluation_state(state), kBidirDefaultRayTime, 0u, params.seed, offset);
     const Float ray_dP =
         bidir_projected_footprint_dP(scene->camera.projection, params, ray->origin());
-    const bool enable_vt = res != nullptr && res->stages.textures;
-    const bool enable_ooc = res != nullptr && res->stages.geometry &&
+    const bool enable_vt = residency.textures;
+    const bool enable_ooc = residency.geometry &&
                             scene->ooc_accel_cache &&
                             scene->ooc_accel_cache->has_ooc_geometries();
     if (enable_vt || enable_ooc) {
@@ -167,21 +167,23 @@ Float3 connection_transmittance_with_visibility(
 Float3 connection_transmittance(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
-    UInt target_instance, UInt target_primitive, const SurfaceHistory &history) noexcept {
+    UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
+    scheduler::ReplayStages residency) noexcept {
   return connection_transmittance_with_visibility(
       scene, params, ray, source_instance, source_primitive, target_instance,
-      target_primitive, history, shadow_visibility);
+      target_primitive, history, shadow_visibility, residency);
 }
 
 Float3 connection_transmittance(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Float3 &start, const Float3 &normal, UInt source_instance, UInt source_primitive,
     const Float3 &end, UInt target_instance, UInt target_primitive, Bool infinite,
-    const SurfaceHistory &history) noexcept {
+    const SurfaceHistory &history,
+    scheduler::ReplayStages residency) noexcept {
   Float3 weight = make_float3(0.0f);
   shift::trace_connection(start, normal, end, infinite, [&](const auto &ray) {
     weight = connection_transmittance(scene, params, ray, source_instance, source_primitive,
-                                      target_instance, target_primitive, history);
+                                      target_instance, target_primitive, history, residency);
   });
   return weight;
 }

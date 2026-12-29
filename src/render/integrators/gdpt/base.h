@@ -674,19 +674,20 @@ inline void resolve_base_shadow(
     const BufferFloat &accum_primal, const BufferFloat &base_nee_replay_rgb,
     const BufferFloat &base_sss_nee_rgb, const BufferUInt &base_rc_nee_vis,
     const BufferFloat &rc_L_deeper, const BufferFloat &rc_base_C_deeper, UInt s_d,
-    const BufferVar<GdptReconnectRecGpu> &rc_recs) noexcept {
+    const BufferVar<GdptReconnectRecGpu> &rc_recs,
+    scheduler::ReplayStages residency = {}) noexcept {
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   Float3 tr = make_float3(1.0f);
   Bool missed = false;
   if (scene->has_transparent_shadow_materials) {
     tr = bidir::connection_transmittance(
         scene, params, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
-        bidir::SurfaceHistory{it.history});
+        bidir::SurfaceHistory{it.history}, residency);
     missed = !bidir::is_black(tr);
   } else {
     missed = bidir::segment_visible(
         scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
-        UInt{kGdptShadowVisibility});
+        UInt{kGdptShadowVisibility}, residency);
   }
   $if(missed) {
     const Float3 primal_vis = it.contrib_primal * tr;

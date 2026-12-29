@@ -2,6 +2,7 @@
 #pragma once
 
 #include "history.h"
+#include "../../../schedule/coro/residency.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -11,17 +12,20 @@ namespace psycles::render::detail::bidir {
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
     UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
-    std::uint32_t visibility_mask) noexcept;
+    std::uint32_t visibility_mask,
+    scheduler::ReplayStages residency = {}) noexcept;
 
 [[nodiscard]] Float3 connection_transmittance(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
-    UInt target_instance, UInt target_primitive, const SurfaceHistory &history) noexcept;
+    UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
+    scheduler::ReplayStages residency = {}) noexcept;
 
 [[nodiscard]] Float3 connection_transmittance(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Float3 &start, const Float3 &normal, UInt source_instance, UInt source_primitive,
     const Float3 &end, UInt target_instance, UInt target_primitive, Bool infinite,
-    const SurfaceHistory &history) noexcept;
+    const SurfaceHistory &history,
+    scheduler::ReplayStages residency = {}) noexcept;
 
 } // namespace psycles::render::detail::bidir

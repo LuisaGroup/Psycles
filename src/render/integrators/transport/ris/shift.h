@@ -164,14 +164,15 @@ inline void restir_xor_pair_pixel(
     UInt skip_prim0,
     UInt skip_inst1,
     UInt skip_prim1,
-    UInt visibility = UInt{kRestirShadowVisibility}) noexcept {
+    UInt visibility = UInt{kRestirShadowVisibility},
+    scheduler::ReplayStages residency = {}) noexcept {
   if (!scene->curve_geometries.empty() ||
       scene->has_shadow_links ||
       platform::execution_policy(scene->device).is_scalar_cpu() ||
       (scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries()) ||
       scene->ooc_instance_partition_cache != nullptr) {
     return bidir::segment_visible(
-        scene, ray, skip_inst0, skip_prim0, skip_inst1, skip_prim1, visibility);
+        scene, ray, skip_inst0, skip_prim0, skip_inst1, skip_prim1, visibility, residency);
   }
   // Both endpoints have already been offset for hardware intersection.
   return !scene->accel->intersect_any(ray, {.visibility_mask = visibility});

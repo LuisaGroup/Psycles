@@ -88,7 +88,9 @@ struct SubpathRecorder {
             cuts, camera_queue,
             [&] {
               const auto trace_ray = make_ray(ray_o, ray_d, 0.0f, ray_tmax);
-              return bidir_trace_closest(scene, trace_ray, skip_inst, skip_prim, history.traversal_visibility());
+              return bidir_trace_closest(scene, trace_ray, skip_inst, skip_prim,
+                                         history.traversal_visibility(),
+                                         surf_ctx.options.residency);
             });
         const auto fwd_rcvr = make_forward_receiver_context(
             has_mis_origin, mis_origin_p, mis_origin_ns,
@@ -360,7 +362,9 @@ struct SubpathRecorder {
               cuts, light_queue,
               [&] {
                 const auto trace_ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-                return bidir_trace_closest(scene, trace_ray, skip_inst, skip_prim, history.traversal_visibility());
+                return bidir_trace_closest(scene, trace_ray, skip_inst, skip_prim,
+                                           history.traversal_visibility(),
+                                           surf_ctx.options.residency);
               });
           $if(!hit->miss()) {
             const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);

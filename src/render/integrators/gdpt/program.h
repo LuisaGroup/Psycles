@@ -32,8 +32,13 @@ inline void compile_walks(
   const auto shift_surf_opts = surf_opts.without_lod_telemetry();
   bidir::compile_staged_subpath(
       program, scene, execution, "gdpt_subpaths",
-      [&](PathCoroutineCutPolicy cuts) {
-        return [scene, proj, light_meta, has_sss, surf_opts, shift_surf_opts, cuts](
+      [&](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+        const auto base_surf_opts = surf_opts.with_residency(residency);
+        const auto shift_res_opts = shift_surf_opts.with_residency(residency);
+        const auto replay_lights = light_meta.with_residency(residency);
+        return [scene, proj, light_meta = replay_lights, has_sss,
+                surf_opts = base_surf_opts, shift_surf_opts = shift_res_opts,
+                cuts, residency](
                BufferFloat primal, BufferFloat gx, BufferFloat gy,
                BufferFloat transparency,
                BufferVar<GdptBaseBounceRecGpu> recs,
@@ -65,7 +70,10 @@ inline void compile_walks(
                          lane, stride,
                          [&](const auto &start) { walk = start; emit(); });
             },
-            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, walk.history, next_tmax)); },
+            [&] {
+              return bidir::intersect_closest_task(
+                  scene, bidir::walk_ray(walk, walk.history, next_tmax), residency);
+            },
             [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
               scheduler::LaneTasks shadows{base_shadows, lane, num_base, Shape::base_slots(has_sss)};
               const auto shadow = [&](const auto &item) { shadows.append(item); };
@@ -94,7 +102,8 @@ inline void compile_walks(
                 };
               }
               shadows.drain(cuts, gdpt_base_shadow, [&](const auto &task) {
-                resolve_base_shadow(scene, params, task, primal, nee, sss_nee, rc_vis, deeper, base_deeper, stride, rc);
+                resolve_base_shadow(scene, params, task, primal, nee, sss_nee, rc_vis, deeper,
+                                    base_deeper, stride, rc, residency);
               });
             }, gdpt_base_closest, runtime_extra);
       }
@@ -109,7 +118,10 @@ inline void compile_walks(
               start_shift(params, cam, p_off, p_cnt, sample_first, lane, num_base,
                           [&](const auto &start) { walk = start; emit(); });
             },
-            [&] { return bidir::intersect_closest_task(scene, bidir::walk_ray(walk, walk.history, next_tmax)); },
+            [&] {
+              return bidir::intersect_closest_task(
+                  scene, bidir::walk_ray(walk, walk.history, next_tmax), residency);
+            },
             [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
               scheduler::LaneTasks shadows{gradient_shadows, lane, num_shift, Shape::shift_slots(has_sss)};
               const auto shadow = [&](const auto &item) { shadows.append(item); };
@@ -140,13 +152,13 @@ inline void compile_walks(
                 };
               }
               shadows.drain(cuts, gdpt_shift_shadow, [&](const auto &task) {
-                resolve_shift_shadow(scene, params, task, gx, gy);
+                resolve_shift_shadow(scene, params, task, gx, gy, residency);
               });
               $if(reconnect) {
                 maybe_suspend(cuts, gdpt_reconnect_visibility);
                 Bool visible = false;
                 check_reconnection(scene, connections.read(lane), rc, rc_vis, base_deeper,
-                                   gx, gy, [&] { visible = true; });
+                                   gx, gy, [&] { visible = true; }, residency);
                 $if(visible) {
                   maybe_suspend(cuts, gdpt_reconnect_surface);
                   evaluate_reconnection(scene, proj, params, connections.read(lane), rc,

@@ -7,7 +7,6 @@
 #include "contribution.h"
 #include "endpoints.h"
 #include "pdf.h"
-#include "residency.h"
 #include "../shift/geometry.h"
 #include "../shift/visibility.h"
 #include "shadow.h"
@@ -62,14 +61,16 @@ struct ConnectionRecorder {
           shift::trace_connection(v.p, v.ng, edge.end, edge.infinite, [&](const auto &ray) {
             const Bool vis = segment_visible(
                 scene, ray, v.inst_id, v.prim_id, edge.instance, edge.primitive,
-                UInt{scene::visibility_bit(scene::RayVisibility::camera)});
+                UInt{scene::visibility_bit(scene::RayVisibility::camera)},
+                surf_ctx.options.residency);
             weight = select(make_float3(0.0f), make_float3(1.0f), vis);
           });
         }
         $else {
           weight = connection_transmittance(
               scene, params, v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
-              edge.primitive, edge.infinite, SurfaceHistory{v.incident_history});
+              edge.primitive, edge.infinite, SurfaceHistory{v.incident_history},
+              surf_ctx.options.residency);
         };
         $if(!is_black(weight)) {
           emit(Contribution{sanitize_radiance(weighted() * weight, allow_signed),
@@ -730,11 +731,10 @@ struct ConnectionRecorder {
       };
     };
 
-    const auto *res = current_coro_residency();
+    const auto &res = surf_ctx.options.residency;
     const bool suspendable_callback =
-        res != nullptr &&
-        (res->stages.textures ||
-         (res->stages.geometry && surf_ctx.active_ao.ooc_miss_geometry.has_value()));
+        res.textures ||
+        (res.geometry && surf_ctx.active_ao.ooc_miss_geometry.has_value());
     if (suspendable_callback) {
       run_per_s();
     } else if (bidir_scene_has_subsurface(*scene)) {

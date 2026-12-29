@@ -29,8 +29,10 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
   const float sigma = std::max(config.mlt_sigma, 1.0e-5f);
   bidir::compile_staged_subpath(
       program, scene, execution, "mmlt_subpaths",
-      [scene, proj, lights, probability, sigma, surf_opts](PathCoroutineCutPolicy cuts) {
-        return [scene, proj, lights, probability, sigma, surf_opts, cuts](
+      [scene, proj, lights, probability, sigma, surf_opts](
+          PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+        return [scene, proj, lights = lights.with_residency(residency), probability, sigma,
+                surf_opts = surf_opts.with_residency(residency), cuts, residency](
                BufferVar<PrimarySampleGpu> pss, BufferVar<MmltChainStateGpu> chains,
                BufferUInt seeds, BufferUInt depths, BufferVar<BidirVertexGpu> vertices,
                BufferUInt counts,
@@ -69,7 +71,7 @@ inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig executi
                 t_max = bidir::bidir_ao_ray_tmax(scene, params, ao_b, ws.mis_origin_obj);
               };
             }
-            return intersect_closest_task(scene, walk_ray(ws, ws.history, t_max));
+            return intersect_closest_task(scene, walk_ray(ws, ws.history, t_max), residency);
           },
           [&](UInt index, const Var<WfTraceHitGpu> &hit,
               const auto &emit, const auto &emit_same) noexcept {
