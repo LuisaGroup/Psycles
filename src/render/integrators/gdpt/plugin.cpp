@@ -74,7 +74,9 @@ public:
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _buffers.plan(gdpt::Shape::for_render(request));
-    account_live_coro_program(plan, _program ? _program->live_frame_bytes() : 0ull);
+    CoroSchedulerMemoryAccounting acc{plan};
+    if (_program) { acc.add_live(_program->device_memory_usage()); }
+    acc.finish();
     return plan;
   }
 

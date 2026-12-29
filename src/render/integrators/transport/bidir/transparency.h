@@ -97,8 +97,10 @@ public:
   [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept {
     return _kernel ? _kernel->bound_residency() : scheduler::ReplayStages{};
   }
-  [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept {
-    return _kernel ? _kernel->live_frame_bytes() : 0ull;
+  [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  device_memory_usage() const noexcept {
+    return _kernel ? _kernel->device_memory_usage()
+                   : luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{};
   }
 
 private:

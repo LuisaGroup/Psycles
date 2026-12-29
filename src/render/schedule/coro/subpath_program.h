@@ -89,12 +89,14 @@ public:
     LUISA_ASSERT(_staged, "Residency extensions require staged traversal.");
     auto stream = scene.device.create_stream();
     stages.bind(*_staged, stream, scene);
+    _staged->finalize();
     stream << luisa::compute::synchronize();
     _bound_residency = stages;
   }
 
   template<typename... Bound>
   void dispatch(luisa::compute::Stream &stream, std::uint32_t lanes, Bound &&...args) {
+    if (lanes == 0u) { return; }
     [[maybe_unused]] auto zone = platform::host_profiler::zone(
         _staged ? "psycles.subpath.staged" : "psycles.subpath.scalar");
     if (_staged) {
@@ -109,8 +111,13 @@ public:
   [[nodiscard]] std::uint32_t capacity() const noexcept { return _capacity; }
   [[nodiscard]] ReplayStages bound_residency() const noexcept { return _bound_residency; }
   [[nodiscard]] bool replays_geometry() const noexcept { return _bound_residency.geometry; }
+  [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  device_memory_usage() const noexcept {
+    return _staged ? _staged->device_memory_usage()
+                   : luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{};
+  }
   [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept {
-    return _staged ? SubpathFrames::live_bytes(_capacity, _frame_bytes) : 0ull;
+    return device_memory_usage().resident_bytes();
   }
 };
 

@@ -1070,6 +1070,10 @@ void DeviceSession::initialize(const RenderSettings &settings,
         const auto pass_memory = plan_integrator_memory(
             memory_request, will_rebuild ? nullptr : _custom_integrator_runner.get());
         auto upcoming = pass_memory;
+        if (!will_rebuild && !_custom_integrator_runner && _render_executor) {
+            CoroSchedulerMemoryAccounting acc{upcoming};
+            acc.add_live(_render_executor.device_memory_usage());
+        }
         upcoming.request(0u, upcoming_wf_bytes);
         upcoming.request(0u, upcoming_aux_wf_bytes(signature.wavefront_frame_capacity));
         upcoming.request(0u, upcoming_sppm_bytes);

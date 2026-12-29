@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 
+#include <luisa/coro/coro_scheduler.h>
 #include <luisa/runtime/buffer.h>
 #include <luisa/runtime/device.h>
 #include <luisa/runtime/shader.h>
@@ -114,7 +115,8 @@ public:
     [[nodiscard]] explicit operator bool() const noexcept;
     [[nodiscard]] PathScheduler scheduler() const noexcept;
     [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept;
-    [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept;
+    [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+    device_memory_usage() const noexcept;
 
   void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) const noexcept;

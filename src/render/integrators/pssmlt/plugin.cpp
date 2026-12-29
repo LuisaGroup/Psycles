@@ -83,8 +83,10 @@ public:
     if (!_program && bidir_scene_has_subsurface(*_scene) && batch.pixels) {
       _sss_buffers.plan(plan, batch.lanes());
     }
-    account_live_coro_program(plan, _program ? _program->live_frame_bytes() : 0ull);
-    account_live_coro_program(plan, _transparency.live_frame_bytes());
+    CoroSchedulerMemoryAccounting acc{plan};
+    if (_program) { acc.add_live(_program->device_memory_usage()); }
+    acc.add_live(_transparency.device_memory_usage());
+    acc.finish();
     return plan;
   }
 

@@ -487,6 +487,7 @@ struct IndirectBounce {
 
                   if (delayed_di) {
                     emit_di_nee_at_primary(
+                        light_meta,
                         surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                         ws.beta_skip_prim.xyz(), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
                         eval_hist, pix, eval_hist.bounce(), path_seed, pass_id, params, tau_r,

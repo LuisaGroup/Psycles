@@ -328,23 +328,130 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
       .render_pixel_count = 1024u,
       .wavefront_frame_capacity = 2048u};
 
-  // Verify ResidencyProgram1D::uses_coro() is false on resident no-replay scene and !is_cpu on replay scene.
+  // Verify ResidencyProgram1D compiles scalar on resident no-replay scenes,
+  // compiles a zero-cut 0-frame-bytes FusedCoroScheduler when no residency wait
+  // is recorded, and allocates packed cut-runtime storage with zero spills on
+  // resident batches when a residency wait cut is present.
   {
-    auto compile_probe = [&](const std::shared_ptr<bd::SceneData> &s) {
+    auto compile_zero_cut = [&](const std::shared_ptr<bd::SceneData> &s) {
       bd::bidir::ResidencyProgram1D<Buffer<float>> prog;
       prog.compile(
-          s, exec_cfg, bd::bidir::ResidencyDomain::rays_and_shading, "residency_probe", 64u,
+          s, exec_cfg, bd::bidir::ResidencyDomain::rays_and_shading, "residency_probe_zero_cut", 64u,
           [](BufferFloat out) noexcept { out.write(dispatch_x(), 1.0f); }, 512u,
           ShaderOption{.enable_cache = true});
       return prog;
     };
-    const auto resident_probe = compile_probe(resident_ds->data());
-    require(!resident_probe.uses_coro() && resident_probe.live_frame_bytes() == 0ull,
-            "Resident no-replay ResidencyProgram1D must compile scalar with 0 frame bytes");
-    const auto replay_probe = compile_probe(replay_ds->data());
-    require(replay_probe.uses_coro() == !is_cpu &&
-                (is_cpu || replay_probe.live_frame_bytes() > 0ull),
-            "Replay ResidencyProgram1D mismatch");
+    auto compile_with_cut = [&](const std::shared_ptr<bd::SceneData> &s) {
+      bd::bidir::ResidencyProgram1D<Buffer<float>, std::uint32_t> prog;
+      prog.compile(
+          s, exec_cfg, bd::bidir::ResidencyDomain::rays_and_shading, "residency_probe_cut", 64u,
+          [](bd::scheduler::ReplayStages residency) {
+            return [residency](BufferFloat out, UInt take_miss) noexcept {
+              const UInt tid = dispatch_x();
+              if (residency.textures) {
+                $if(take_miss != 0u) {
+                  bd::scheduler::wait_texture(UInt{0u});
+                };
+              }
+              out.write(tid, 2.0f);
+            };
+          },
+          512u, ShaderOption{.enable_cache = true});
+      return prog;
+    };
+    const auto resident_zero = compile_zero_cut(resident_ds->data());
+    require(!resident_zero.uses_coro() && !resident_zero.uses_cut_runtime() &&
+                resident_zero.device_memory_usage() ==
+                    luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{},
+            "Resident no-replay ResidencyProgram1D must compile scalar with 0 device bytes");
+    auto replay_zero = compile_zero_cut(replay_ds->data());
+    require(replay_zero.uses_coro() == !is_cpu &&
+                !replay_zero.uses_cut_runtime() &&
+                replay_zero.device_memory_usage() ==
+                    luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{},
+            "Zero-cut replay ResidencyProgram1D must use 0-byte fused register path");
+
+    const auto resident_cut = compile_with_cut(resident_ds->data());
+    require(!resident_cut.uses_coro() && !resident_cut.uses_cut_runtime() &&
+                resident_cut.device_memory_usage() ==
+                    luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{},
+            "Resident cut-bearing ResidencyProgram1D must still compile scalar");
+    auto replay_cut = compile_with_cut(replay_ds->data());
+    const auto cut_mem = replay_cut.device_memory_usage();
+    const bool vt_async =
+        replay_ds->data()->virtual_texture_cache != nullptr &&
+        replay_ds->data()->virtual_texture_cache->async_worker_enabled();
+    const std::uint64_t expected_cut_transient =
+        vt_async ? (512ull * sizeof(luisa::uint)) : 0ull;
+    require(replay_cut.uses_coro() == !is_cpu &&
+                replay_cut.uses_cut_runtime() == !is_cpu &&
+                (is_cpu ||
+                 (cut_mem.frame_bytes > 0ull &&
+                  cut_mem.other_resident_bytes == 20ull * 512ull + 36ull &&
+                  cut_mem.resident_bytes() == cut_mem.frame_bytes + cut_mem.other_resident_bytes &&
+                  cut_mem.dispatch_transient_peak_bytes == expected_cut_transient)),
+            "Cut-bearing replay ResidencyProgram1D must report exact fused frame, runtime, and async transient bytes");
+
+    // Verify schedule-layer CoroSchedulerMemoryAccounting distinguishes
+    // coexisting vs reused, cold vs replacement peak, and sequential transient max.
+    {
+      using Mem = luisa::compute::coro::CoroSchedulerDeviceMemoryUsage;
+      const Mem p1{.frame_bytes = 1000ull, .other_resident_bytes = 500ull,
+                   .dispatch_transient_peak_bytes = 400ull};
+      const Mem p2{.frame_bytes = 2000ull, .other_resident_bytes = 600ull,
+                   .dispatch_transient_peak_bytes = 900ull};
+      // Coexisting reused programs: resident sums into current/retained; additional = max(transient).
+      psycles::core::RenderMemoryPlan reused{};
+      {
+        bd::CoroSchedulerMemoryAccounting acc{reused};
+        acc.add_live(p1);
+        acc.add_live(p2);
+        acc.add_live(Mem{});
+      }
+      require(reused.current == 4100ull && reused.retained == 4100ull &&
+                  reused.additional == 900ull && reused.peak() == 5000ull,
+              "Reused coexisting scheduler memory accounting mismatch");
+      // Cold build: current == 0, retained == sum(resident), peak == retained + max(transient).
+      psycles::core::RenderMemoryPlan cold{};
+      {
+        bd::CoroSchedulerMemoryAccounting acc{cold};
+        acc.add_cold(p1);
+        acc.add_cold(p2);
+      }
+      require(cold.current == 0ull && cold.retained == 4100ull &&
+                  cold.additional == 5000ull && cold.peak() == 5000ull,
+              "Cold coexisting scheduler memory accounting mismatch");
+      // Replacement peak: covers max(old + new, new + transient) without stacking transient on retired old.
+      psycles::core::RenderMemoryPlan repl{};
+      {
+        bd::CoroSchedulerMemoryAccounting acc{repl};
+        acc.add_live(p1, /*will_replace=*/true);
+      }
+      require(repl.current == 1500ull && repl.retained == 1500ull &&
+                  repl.additional == 1500ull && repl.peak() == 3000ull,
+              "Replacement scheduler memory peak accounting mismatch");
+    }
+
+    auto probe_stream = device.create_stream();
+    auto probe_buf = device.create_buffer<float>(32u);
+    std::vector<float> vals(32u, 0.0f);
+    replay_zero.dispatch(probe_stream, 32u, probe_buf);
+    probe_stream << probe_buf.copy_to(vals.data()) << synchronize();
+    for (float v : vals) {
+      require(v == 1.0f, "Zero-cut ResidencyProgram1D dispatch mismatch");
+    }
+    std::fill(vals.begin(), vals.end(), 0.0f);
+    probe_stream << probe_buf.copy_from(vals.data()) << synchronize();
+    replay_cut.dispatch(probe_stream, 32u, probe_buf, 0u);
+    probe_stream << probe_buf.copy_to(vals.data()) << synchronize();
+    for (float v : vals) {
+      require(v == 2.0f, "Cut-bearing ResidencyProgram1D resident-batch dispatch mismatch");
+    }
+    if (!is_cpu) {
+      const auto st = replay_cut.last_dispatch_stats();
+      require(st.cut_spills == 0ull,
+              "Resident-batch fused ResidencyProgram1D must incur zero frame spills");
+    }
   }
 
   const auto replay_kcfg = make_kcfg(replay_ds->data());
@@ -432,9 +539,12 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
   }
 }
 
-void test_small_budget_multi_integrator_replay(Device &device, bool is_cpu) {
-  std::cout << "[Test 3] Isolated single-variable & combined small-budget VT/OOC/Partition "
-               "per-pixel parity across custom runners...\n";
+void test_small_budget_multi_integrator_replay(
+    Device &device, bool is_cpu, bool only_restir_vt = false) {
+  std::cout << (only_restir_vt
+                    ? "[Test 3 / fast] Isolated ReSTIR PT VT-only small-budget per-pixel parity...\n"
+                    : "[Test 3] Isolated single-variable & combined small-budget VT/OOC/Partition "
+                      "per-pixel parity across custom runners...\n");
   struct Case {
     const char *label;
     const char *plugin;
@@ -602,6 +712,7 @@ void test_small_budget_multi_integrator_replay(Device &device, bool is_cpu) {
 
   // Phase A: Single-variable isolated small-budget checks on bdpt and restir_pt.
   for (const char *plugin : {"bdpt", "restir_pt"}) {
+    if (only_restir_vt && std::string_view{plugin} != "restir_pt") { continue; }
     const auto settings = make_render_settings(plugin, 3u, false, true, 0u, 0u);
     TelemetrySnapshot ref_tel{};
     const auto ref_px = run_cfg(
@@ -620,6 +731,7 @@ void test_small_budget_multi_integrator_replay(Device &device, bool is_cpu) {
         {"part_only", &part_only_small_opts, false, false, true},
     }};
     for (const auto &sv : singles) {
+      if (only_restir_vt && std::string_view{sv.suffix} != "vt_only") { continue; }
       const std::string tag = std::string{plugin} + "_" + sv.suffix;
       TelemetrySnapshot tel{};
       const auto px = run_cfg(*sv.cfg, settings, tag, sv.vt_rel, sv.ooc_ev, sv.part_ev, tel);
@@ -636,6 +748,7 @@ void test_small_budget_multi_integrator_replay(Device &device, bool is_cpu) {
       assert_deterministic_diff(d, tag);
     }
   }
+  if (only_restir_vt) { return; }
 
   // Phase B: Triple-paged small budget vs large-budget reference across all custom runners + NRC.
   for (const auto &tc : cases) {
@@ -1851,26 +1964,20 @@ int main(int argc, char **argv) try {
   const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
   Context context{argv[0]};
   auto device = context.create_device(backend);
+  const bool is_cpu = psycles::platform::execution_policy(device).is_scalar_cpu();
   if (argc > 2) {
     const std::string_view check{argv[2]};
     std::cout << std::unitbuf << "Running " << check << " on " << backend << '\n';
-    if (check == "coro_spawn_writeback") {
-      test_coro_spawn_writeback(device);
-    } else if (check == "coro_async_tickets") {
-      test_coro_async_tickets(device);
-    } else if (check == "coro_async_slots") {
-      test_coro_async_slots(device);
-    } else if (check == "coro_async_domain") {
-      test_coro_async_domain(device);
-    } else if (check == "restir_shadow_vt") {
-      test_restir_shadow_vt(device);
-    } else {
-      throw std::invalid_argument{"Unknown replay check " + std::string{check}};
-    }
+    if (check == "coro_spawn_writeback") { test_coro_spawn_writeback(device); }
+    else if (check == "coro_async_tickets") { test_coro_async_tickets(device); }
+    else if (check == "coro_async_slots") { test_coro_async_slots(device); }
+    else if (check == "coro_async_domain") { test_coro_async_domain(device); }
+    else if (check == "restir_shadow_vt") { test_restir_shadow_vt(device); }
+    else if (check == "restir_vt_only") { test_small_budget_multi_integrator_replay(device, is_cpu, true); }
+    else if (check == "floor5tex") { test_multi_texture_sampling_floor_no_livelock(device, is_cpu); }
+    else { throw std::invalid_argument{"Unknown replay check " + std::string{check}}; }
     return EXIT_SUCCESS;
   }
-  const bool is_cpu = psycles::platform::execution_policy(device).is_scalar_cpu();
-
   std::cout << std::unitbuf << "Running test_luisa_custom_integrators_residency_replay on "
             << backend << "...\n";
   test_auxiliary_wavefront_provider_and_dedup(device, is_cpu);

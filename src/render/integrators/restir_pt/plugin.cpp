@@ -171,26 +171,22 @@ public:
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _buffers.plan(restir_pt::Shape::for_render(request));
-    account_live_coro_program(
-        plan, _candidates.program ? _candidates.program->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _candidates.primary ? _candidates.primary->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _aux_kernels.trace_primary_k ? _aux_kernels.trace_primary_k->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _aux_kernels.init_di_vis_k ? _aux_kernels.init_di_vis_k->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _aux_kernels.init_deep_vis_k ? _aux_kernels.init_deep_vis_k->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _shift_kernels.spatial_shift_lambert_k ? _shift_kernels.spatial_shift_lambert_k->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _shift_kernels.trace_rc_vis_k ? _shift_kernels.trace_rc_vis_k->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _shift_kernels.eval_x2_svm_k ? _shift_kernels.eval_x2_svm_k->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _reuse_kernels.spatial_prep_nonlamb_k ? _reuse_kernels.spatial_prep_nonlamb_k->live_frame_bytes() : 0ull);
-    account_live_coro_program(
-        plan, _reuse_kernels.temporal_prep_k ? _reuse_kernels.temporal_prep_k->live_frame_bytes() : 0ull);
+    CoroSchedulerMemoryAccounting acc{plan};
+    if (_candidates.program) { acc.add_live(_candidates.program->device_memory_usage()); }
+    if (_candidates.primary) { acc.add_live(_candidates.primary->device_memory_usage()); }
+    if (_aux_kernels.trace_primary_k) { acc.add_live(_aux_kernels.trace_primary_k->device_memory_usage()); }
+    if (_aux_kernels.init_di_vis_k) { acc.add_live(_aux_kernels.init_di_vis_k->device_memory_usage()); }
+    if (_aux_kernels.init_deep_vis_k) { acc.add_live(_aux_kernels.init_deep_vis_k->device_memory_usage()); }
+    if (_shift_kernels.spatial_shift_lambert_k) {
+      acc.add_live(_shift_kernels.spatial_shift_lambert_k->device_memory_usage());
+    }
+    if (_shift_kernels.trace_rc_vis_k) { acc.add_live(_shift_kernels.trace_rc_vis_k->device_memory_usage()); }
+    if (_shift_kernels.eval_x2_svm_k) { acc.add_live(_shift_kernels.eval_x2_svm_k->device_memory_usage()); }
+    if (_reuse_kernels.spatial_prep_nonlamb_k) {
+      acc.add_live(_reuse_kernels.spatial_prep_nonlamb_k->device_memory_usage());
+    }
+    if (_reuse_kernels.temporal_prep_k) { acc.add_live(_reuse_kernels.temporal_prep_k->device_memory_usage()); }
+    acc.finish();
     return plan;
   }
 

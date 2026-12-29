@@ -15,14 +15,25 @@ TraceTrainShader compile_training(
   const bool is_cpu = platform::execution_policy(scene->device).is_scalar_cpu();
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
   const auto train_surf_opts = surf_opts.without_lod_telemetry();
+  const auto replay = bidir::scene_replay_stages(scene, exec_cfg.scheduler);
+  auto train_exec = exec_cfg;
+  if (replay.active()) {
+    train_exec.wavefront_frame_capacity =
+        std::min(std::max(1u, exec_cfg.wavefront_frame_capacity), kMaxTrainRays);
+    train_exec.tuning.wavefront_refill_threshold.reset();
+  } else {
+    train_exec.scheduler = PathScheduler::megakernel;
+    train_exec.shader_option = option;
+  }
   TraceTrainShader program;
-  program.compile(
-      scene, exec_cfg, bidir::ResidencyDomain::rays_and_shading,
-      "nrc_trace_train_paths", block_sz,
-      [scene, light_meta, proj, train_surf_opts](
+  bidir::compile_staged_subpath(
+      program, scene, train_exec, "nrc_trace_train_paths",
+      [scene, light_meta, proj, train_surf_opts, block_sz,
+       use_scalar = !replay.active()](
           PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
         return [scene, light_meta = light_meta.with_residency(residency), proj,
-                train_surf_opts = train_surf_opts.with_residency(residency), cuts](
+                train_surf_opts = train_surf_opts.with_residency(residency), cuts,
+                block_sz, use_scalar](
             BufferVar<NrcTrainVertexGpu> chains,
             BufferVar<NrcTrainChainMetaGpu> metas,
             BufferVar<NrcQueryRecordGpu> tail_queries,
@@ -37,6 +48,7 @@ TraceTrainShader compile_training(
             UInt pass_seed,
             Float tri_area_pdf,
             Float light_sel_pdf) noexcept {
+    if (use_scalar) { luisa::compute::set_block_size(block_sz); }
     const UInt tid = dispatch_id().x;
     $if(tid == 0u) { sample_counter.write(0u, 0u); };
     $if(tid >= num_train_rays) { $return(); };
@@ -293,7 +305,7 @@ TraceTrainShader compile_training(
     metas.write(tid, meta);
     tail_queries.write(tid, tq);
         };
-      }, kMaxTrainRays, option);
+      });
   return program;
 }
 

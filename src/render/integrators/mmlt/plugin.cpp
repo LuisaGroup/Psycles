@@ -118,15 +118,16 @@ public:
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _buffers.plan(mlt::planned_batch(request), !_program);
-    account_live_coro_program(plan, _program ? _program->live_frame_bytes() : 0ull);
-    account_live_coro_program(plan, _tracer.shadow_live_frame_bytes());
-    account_live_coro_program(plan, _transparency.live_frame_bytes());
+    CoroSchedulerMemoryAccounting acc{plan};
+    if (_program) { acc.add_live(_program->device_memory_usage()); }
+    acc.add_live(_tracer.shadow_device_memory_usage());
+    acc.add_live(_transparency.device_memory_usage());
     const bool depth_changed = _prepared_depth != subpath_depth(request.max_bounces);
     if (_connect_boot_k) {
-      account_live_coro_program(plan, _connect_boot_k->live_frame_bytes(), depth_changed);
+      acc.add_live(_connect_boot_k->device_memory_usage(), depth_changed);
     }
     if (_connect_chain_k) {
-      account_live_coro_program(plan, _connect_chain_k->live_frame_bytes(), depth_changed);
+      acc.add_live(_connect_chain_k->device_memory_usage(), depth_changed);
     }
     const auto connect_domain = _scene->may_have_transparent_surfaces()
                                     ? ResidencyDomain::rays_and_shading
@@ -151,6 +152,7 @@ public:
                              _scene->ooc_wavefront_frame_bytes);
       }
     }
+    acc.finish();
     return plan;
   }
 

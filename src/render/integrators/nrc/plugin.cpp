@@ -62,7 +62,9 @@ public:
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _pass ? _pass->plan(request.pixels) : core::RenderMemoryPlan{};
-    account_live_coro_program(plan, _pass ? _cached.live_frame_bytes() : _direct.live_frame_bytes());
+    CoroSchedulerMemoryAccounting acc{plan};
+    acc.add_live(_pass ? _cached.device_memory_usage() : _direct.device_memory_usage());
+    acc.finish();
     return plan;
   }
 

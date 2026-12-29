@@ -66,8 +66,7 @@ public:
     CausticPhotonMap(const PathKernelConfig &path, const PathKernelExecutorConfig &options,
                      bool record_pass, bool record_volume);
     [[nodiscard]] std::uint64_t storage_bytes() const noexcept override {
-        const auto frames = _staged ? scheduler::SubpathFrames::live_bytes(
-            _staged->capacity(), _staged->frame_bytes()) : 0u;
+        const auto frames = _staged ? _staged->device_memory_usage().resident_bytes() : 0ull;
         return _buffers.plan().current + frames;
     }
     [[nodiscard]] const Buffer<luisa::float4> *radiance(bool volume) const noexcept override {

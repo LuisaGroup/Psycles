@@ -2,11 +2,16 @@
 
 #include "traversal.h"
 #include "../../../schedule/coro/residency.h"
+#include "../../../schedule/coro/scheduler_factory.h"
 #include "../../../schedule/coro/subpath_mode.h"
 #include "../../../schedule/coro/subpath_program.h"
+#include "../../../schedule/memory/render_memory.h"
 #include "../../../schedule/queues/command_batch.h"
 #include "../../../schedule/transitions.h"
 
+#include <luisa/coro/coro_scheduler.h>
+#include <luisa/coro/schedulers/fused.h>
+#include <luisa/dsl/coro_func.h>
 #include <psycles/core/render_memory.h>
 #include <psycles/platform/device_execution.h>
 
@@ -16,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -103,29 +109,42 @@ void compile_staged_subpath(
 template<typename... Args>
 class ResidencyProgram1D {
   using Scalar = luisa::compute::Shader1D<Args...>;
-  using Staged = scheduler::SubpathProgram<Args...>;
+  using Coro = luisa::compute::Coroutine<void(Args...)>;
+  using Scheduler = luisa::compute::coro::CoroScheduler<Args...>;
+  using Fused = luisa::compute::coro::FusedCoroScheduler<Args...>;
   std::unique_ptr<Scalar> _scalar;
-  std::unique_ptr<Staged> _staged;
+  std::unique_ptr<Scheduler> _fused;
+  std::uint32_t _capacity{0u};
+  std::uint32_t _frame_bytes{0u};
+  scheduler::ReplayStages _bound_residency{};
 
 public:
   ResidencyProgram1D() = default;
 
   [[nodiscard]] explicit operator bool() const noexcept {
-    return _scalar != nullptr || _staged != nullptr;
+    return _scalar != nullptr || _fused != nullptr;
   }
-  [[nodiscard]] bool uses_coro() const noexcept { return _staged != nullptr; }
+  [[nodiscard]] bool uses_coro() const noexcept { return _fused != nullptr; }
+  [[nodiscard]] bool uses_cut_runtime() const noexcept {
+    return _fused != nullptr && static_cast<const Fused &>(*_fused).uses_cut_runtime();
+  }
+  [[nodiscard]] luisa::compute::coro::FusedCoroDispatchStats last_dispatch_stats() const noexcept {
+    return _fused ? static_cast<const Fused &>(*_fused).last_dispatch_stats()
+                  : luisa::compute::coro::FusedCoroDispatchStats{};
+  }
+  [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  device_memory_usage() const noexcept {
+    return _fused ? _fused->device_memory_usage()
+                  : luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{};
+  }
   [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept {
-    return _staged ? _staged->bound_residency() : scheduler::ReplayStages{};
+    return _bound_residency;
   }
-  [[nodiscard]] bool replays_geometry() const noexcept { return bound_residency().geometry; }
-  [[nodiscard]] std::uint32_t capacity() const noexcept {
-    return _staged ? _staged->capacity() : 0u;
-  }
-  [[nodiscard]] std::uint32_t frame_bytes() const noexcept {
-    return _staged ? _staged->frame_bytes() : 0u;
-  }
+  [[nodiscard]] bool replays_geometry() const noexcept { return _bound_residency.geometry; }
+  [[nodiscard]] std::uint32_t capacity() const noexcept { return _capacity; }
+  [[nodiscard]] std::uint32_t frame_bytes() const noexcept { return _frame_bytes; }
   [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept {
-    return _staged ? _staged->live_frame_bytes() : 0ull;
+    return device_memory_usage().resident_bytes();
   }
 
   template<typename Recorder>
@@ -137,23 +156,23 @@ public:
                Recorder &&recorder,
                std::uint32_t max_frames = 65536u,
                std::optional<luisa::compute::ShaderOption> scalar_option = std::nullopt) {
-    LUISA_ASSERT(!_scalar && !_staged,
+    LUISA_ASSERT(!_scalar && !_fused,
                  "ResidencyProgram1D '{}' was already compiled.", label);
     const auto scene_stages = scene_replay_stages(scene, execution.scheduler);
     const auto stages = domain_replay_stages(scene_stages, domain);
-    const auto make_fn = [&](PathCoroutineCutPolicy cuts) {
+    const auto make_fn = [&]() {
       if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy, scheduler::ReplayStages>) {
-        return recorder(cuts, stages);
+        return recorder(PathCoroutineCutPolicy::none, stages);
       } else if constexpr (std::is_invocable_v<Recorder &, scheduler::ReplayStages>) {
         return recorder(stages);
       } else if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy>) {
-        return recorder(cuts);
+        return recorder(PathCoroutineCutPolicy::none);
       } else {
         return recorder;
       }
     };
     if (!stages.active()) {
-      auto fn = make_fn(PathCoroutineCutPolicy::none);
+      auto fn = make_fn();
       luisa::compute::Kernel1D k =
           [fn = std::move(fn), block_size](luisa::compute::Var<Args>... args) mutable noexcept {
             luisa::compute::set_block_size(block_size);
@@ -165,29 +184,49 @@ public:
       return;
     }
 
-    auto exec = execution;
-    exec.shader_option.name = "";
-    exec.wavefront_frame_capacity =
+    // FusedCoroScheduler runs single-stage residency kernels straight in
+    // registers and only spills frames when a lane actually hits an active
+    // residency wait cut. Multi-bounce walks with PathCoroutineCutPolicy belong
+    // on staged SubpathProgram instead.
+    const Coro program{make_fn()};
+    scheduler::SchedulerFactoryConfig cfg{};
+    cfg.kind = scheduler::SchedulerKind::fused;
+    cfg.frame_capacity =
         std::min(std::max(1u, execution.wavefront_frame_capacity), max_frames);
-    exec.tuning.wavefront_refill_threshold.reset();
-    _staged = std::make_unique<Staged>();
-    _staged->compile(
-        scene->device,
-        [&](PathCoroutineCutPolicy cuts) {
-          auto fn = make_fn(cuts);
-          return [fn = std::move(fn)](luisa::compute::Var<Args>... args) mutable noexcept {
-            $suspend(path_transition::residency_entry);
-            fn(std::move(args)...);
-          };
-        },
-        label, exec, {path_transition::residency_entry});
-    _staged->bind_residency(stages, *scene);
+    cfg.block_size = std::max(32u, (block_size / 32u) * 32u);
+    cfg.shader_compile_threads =
+        execution.tuning.shader_compile_threads != 0u
+            ? execution.tuning.shader_compile_threads
+            : std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
+    cfg.shader_option = scalar_option.value_or(execution.shader_option);
+    cfg.shader_option.name = "";
+
+    _fused = scheduler::make_coro_scheduler(scene->device, program, cfg);
+    auto stream = scene->device.create_stream();
+    scheduler::bind_scheduler_residency(
+        *_fused, scheduler::SchedulerKind::fused, stream, stages, *scene);
+    _fused->finalize();
+    stream << luisa::compute::synchronize();
+    _bound_residency = stages;
+    const auto mem = _fused->device_memory_usage();
+    if (uses_cut_runtime()) {
+      _capacity = cfg.frame_capacity;
+      _frame_bytes = static_cast<std::uint32_t>(program.frame().frame_type()->size());
+    } else {
+      _capacity = 0u;
+      _frame_bytes = 0u;
+    }
+    LUISA_INFO("Psycles fused residency program '{}': cut_runtime={} frame_bytes={} capacity={} "
+               "device_frames={} device_other={} dispatch_transient_peak={}.",
+               label, uses_cut_runtime(), _frame_bytes, _capacity,
+               mem.frame_bytes, mem.other_resident_bytes, mem.dispatch_transient_peak_bytes);
   }
 
   template<typename... Bound>
   void dispatch(luisa::compute::Stream &stream, std::uint32_t lanes, Bound &&...args) {
-    if (_staged) {
-      _staged->dispatch(stream, lanes, std::forward<Bound>(args)...);
+    if (lanes == 0u) { return; }
+    if (_fused) {
+      stream << (*_fused)(std::forward<Bound>(args)...).dispatch(lanes);
     } else if (_scalar) {
       stream << (*_scalar)(std::forward<Bound>(args)...).dispatch(lanes);
     }
@@ -196,26 +235,14 @@ public:
   template<typename Stream, typename List, typename... Bound>
   void dispatch(scheduler::CommandBatch<Stream, List> &batch,
                 std::uint32_t lanes, Bound &&...args) {
-    if (_staged) {
+    if (lanes == 0u) { return; }
+    if (_fused) {
       batch.flush();
-      _staged->dispatch(batch.stream(), lanes, std::forward<Bound>(args)...);
+      batch.stream() << (*_fused)(std::forward<Bound>(args)...).dispatch(lanes);
     } else if (_scalar) {
       batch.push((*_scalar)(std::forward<Bound>(args)...).dispatch(lanes));
     }
   }
 };
-
-inline void account_live_coro_program(core::RenderMemoryPlan &plan,
-                                      std::uint64_t live_bytes,
-                                      bool will_replace = false) noexcept {
-  if (live_bytes == 0ull) {
-    return;
-  }
-  if (will_replace) {
-    plan.merge({live_bytes, live_bytes, live_bytes});
-  } else {
-    plan.request(live_bytes, live_bytes);
-  }
-}
 
 } // namespace psycles::render::detail::bidir

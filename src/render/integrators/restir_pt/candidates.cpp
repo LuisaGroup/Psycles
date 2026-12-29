@@ -44,7 +44,8 @@ void CandidateKernels::compile(
 
   // Select a light at the first rough vertex, then evaluate the chosen BSDF once.
   const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
-  auto emit_di_nee_at_primary = [scene, light_meta, m_di_cands, allow_signed](
+  auto emit_di_nee_at_primary = [scene, m_di_cands, allow_signed](
+                                    const BidirLightMeta &light_meta,
                                     const BidirSurfaceContext &surf_ctx,
                                     shaders::ShaderData &sd,
                                     const shaders::ClosurePool &pool,
@@ -429,6 +430,7 @@ void CandidateKernels::compile(
 
                 $if(has_bsdf & can_advance) {
                   emit_di_nee_at_primary(
+                      light_meta,
                       surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                       make_float3(1.0f), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
                       cam_hist, pix, UInt{0u}, path_seed, pass_id, params, tau_r,

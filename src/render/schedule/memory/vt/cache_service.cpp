@@ -333,7 +333,7 @@ void VirtualTextureCache::Impl::compute_active_source_hints(
             ((ep & 1u) == 1u) && (ep + 1u > hit_window_lo) &&
             (ep + 1u <= readback_ep) &&
             (next_wf <= pr.host_slot_meta[s].load_wf + 1ull);
-        active = hit_in_window || fresh_in_window;
+        active = hit_in_window || ((pin_ctx != nullptr || same_or_stale_rb) && fresh_in_window);
       }
       if (active) {
         const std::uint32_t src_idx = _pages[p].source_index;
@@ -620,7 +620,9 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
                 }
                 v.tier = 3u;
               } else if (fresh_in_window) {
-                v.tier = 3u;
+                // On synchronous pools the consumer wave already ran before this
+                // readback; an unhit freshly loaded slot must yield to actively hit slots.
+                v.tier = (pin_ctx != nullptr || same_or_stale_readback) ? 3u : 2u;
               } else if (next_wf <=
                          std::max(meta.last_hit_wf, meta.load_wf) + 3ull) {
                 if (!same_or_stale_readback && next_wf >= meta.last_hit_wf + 2ull) {
@@ -834,15 +836,24 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
           scratch.block_cnt[bid] = 0u;
         }
         auto miss_prio_src = [&](std::uint32_t src_idx) noexcept -> std::uint8_t {
-          if (src_idx < src_partner_hit.size() &&
-              src_partner_hit[src_idx] != 0u) {
+          const bool partner =
+              (src_idx < src_partner_hit.size() &&
+               src_partner_hit[src_idx] != 0u);
+          const bool self_hit =
+              (src_idx < src_hit_slots.size() && src_hit_slots[src_idx] > 0u);
+          if (partner && !self_hit) {
+            return 4u;
+          }
+          if (partner) {
             return 3u;
           }
-          if (src_idx < src_hit_slots.size() && src_hit_slots[src_idx] > 0u) {
+          if (self_hit) {
             return 2u;
           }
           return 1u;
         };
+        const bool narrow_evict_pressure =
+            cache_was_full && unpinned_safe_count < batch_budget;
         auto ranked_better = [&](const RankedMiss &a,
                                  const RankedMiss &b) noexcept {
           const auto pa = miss_prio_src(a.source_index);
@@ -858,6 +869,17 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
                               : 0ull;
           if (da != db) {
             return da > db;
+          }
+          if (narrow_evict_pressure && pa >= 3u) {
+            const auto ha = a.source_index < src_hit_slots.size()
+                                ? src_hit_slots[a.source_index]
+                                : 0u;
+            const auto hb = b.source_index < src_hit_slots.size()
+                                ? src_hit_slots[b.source_index]
+                                : 0u;
+            if (ha != hb) {
+              return ha < hb;
+            }
           }
           if (a.source_index != b.source_index) {
             return a.source_index < b.source_index;

@@ -70,7 +70,9 @@ public:
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _cache.plan(request.pixels);
     scheduler::MeasureBuffers{plan}(_prefix_counts, request.pixels);
-    bidir::account_live_coro_program(plan, _executor.live_frame_bytes());
+    CoroSchedulerMemoryAccounting acc{plan};
+    acc.add_live(_executor.device_memory_usage());
+    acc.finish();
     return plan;
   }
 

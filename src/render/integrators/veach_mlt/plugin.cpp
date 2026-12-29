@@ -94,17 +94,18 @@ public:
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _buffers.plan(veach_mlt::Shape::for_render(request));
-    account_live_coro_program(plan, _transparency.live_frame_bytes());
+    CoroSchedulerMemoryAccounting acc{plan};
+    acc.add_live(_transparency.device_memory_usage());
     if (_traversal) {
       if (_traversal->has_direct()) {
-        account_live_coro_program(plan, _traversal->direct_live_frame_bytes());
+        _traversal->account_direct_memory(acc);
       } else {
         plan.request(0u, static_cast<std::uint64_t>(
                              std::max(1u, _exec_cfg.wavefront_frame_capacity)) *
                              _scene->ooc_wavefront_frame_bytes);
       }
       if (_traversal->has_indirect()) {
-        account_live_coro_program(plan, _traversal->indirect_live_frame_bytes());
+        _traversal->account_indirect_memory(acc);
       } else if (veach_mlt::Shape::for_render(request).vertices() >= veach_mlt::kVeachIndirectMinLen) {
         const auto indirect_cap = std::min(
             std::max(1u, _exec_cfg.wavefront_frame_capacity),
@@ -113,6 +114,7 @@ public:
                              _scene->ooc_wavefront_frame_bytes);
       }
     }
+    acc.finish();
     return plan;
   }
 

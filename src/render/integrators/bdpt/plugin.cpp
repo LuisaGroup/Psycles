@@ -119,14 +119,13 @@ public:
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _buffers.plan(planned_shape(_execution, request));
-    account_live_coro_program(plan, _walk_program ? _walk_program->live_frame_bytes() : 0ull);
-    account_live_coro_program(plan, _tracer.shadow_live_frame_bytes());
+    CoroSchedulerMemoryAccounting acc{plan};
+    if (_walk_program) { acc.add_live(_walk_program->device_memory_usage()); }
+    acc.add_live(_tracer.shadow_device_memory_usage());
     if (_connect_cam_k) {
-      account_live_coro_program(plan, _connect_cam_k->live_frame_bytes());
-      account_live_coro_program(
-          plan, _connect_light_k ? _connect_light_k->live_frame_bytes() : 0ull);
-      account_live_coro_program(
-          plan, _connect_surf_k ? _connect_surf_k->live_frame_bytes() : 0ull);
+      acc.add_live(_connect_cam_k->device_memory_usage());
+      if (_connect_light_k) { acc.add_live(_connect_light_k->device_memory_usage()); }
+      if (_connect_surf_k) { acc.add_live(_connect_surf_k->device_memory_usage()); }
     } else if (_execution == bdpt::Execution::staged) {
       const auto scene_stages = scene_replay_stages(_scene, _exec_cfg.scheduler);
       const auto cam_domain = _scene->may_have_transparent_surfaces()
@@ -143,6 +142,7 @@ public:
                : 0ull);
       plan.request(0u, pools * pool_bytes);
     }
+    acc.finish();
     return plan;
   }
 

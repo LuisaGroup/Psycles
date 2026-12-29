@@ -1,12 +1,13 @@
 #pragma once
 
 #include "types.h"
+#include "../../../schedule/coro/subpath_program.h"
 #include "../bidir/residency.h"
 #include "../bidir/surface.h"
 
 namespace psycles::render::detail::nrc {
 
-using TraceTrainShader = bidir::ResidencyProgram1D<
+using TraceTrainShader = scheduler::SubpathProgram<
     Buffer<NrcTrainVertexGpu>,
     Buffer<NrcTrainChainMetaGpu>,
     Buffer<NrcQueryRecordGpu>,

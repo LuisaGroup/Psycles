@@ -132,7 +132,9 @@ inline void restir_compile_reuse_kernels(
   const auto reuse_surf_opts = surf_opts.without_lod_telemetry();
   const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
 
-  auto emit_nonlamb_pair = [scene, light_meta, allow_signed](Float3 y_p,
+  auto emit_nonlamb_pair = [scene, allow_signed](
+                              const bidir::BidirLightMeta &light_meta,
+                              Float3 y_p,
                               Float3 y_ng,
                               Float3 y_beta,
                               UInt y_inst,
@@ -234,9 +236,10 @@ inline void restir_compile_reuse_kernels(
     out.spatial_prep_nonlamb_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_spatial_prep_nonlamb", block_sz,
-        [scene, proj, emit_nonlamb_pair, reuse_surf_opts](
+        [scene, proj, light_meta, emit_nonlamb_pair, reuse_surf_opts](
             PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
-          return [scene, proj, emit_nonlamb_pair,
+          return [scene, proj, light_meta = light_meta.with_residency(residency),
+                  emit_nonlamb_pair,
                   reuse_surf_opts = reuse_surf_opts.with_residency(residency), cuts](
               BufferUInt nonlamb_queue,
               BufferFloat4 prim_ng_depth,
@@ -316,6 +319,7 @@ inline void restir_compile_reuse_kernels(
                     UInt nbr = 0u;
                     restir_xor_pair_pixel(px, py, w, h, off, k2, in_b, nbr);
                     emit_nonlamb_pair(
+                        light_meta,
                         y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                         nbr, slot_base + k2,
                         di_fw.read(nbr), di_geom, gi_fw.read(nbr), gi_geom,
@@ -563,8 +567,10 @@ inline void restir_compile_reuse_kernels(
     out.temporal_prep_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_temporal_prep", block_sz,
-        [scene, proj, emit_nonlamb_pair, reuse_surf_opts](scheduler::ReplayStages residency) {
-          return [scene, proj, emit_nonlamb_pair,
+        [scene, proj, light_meta, emit_nonlamb_pair, reuse_surf_opts](
+            scheduler::ReplayStages residency) {
+          return [scene, proj, light_meta = light_meta.with_residency(residency),
+                  emit_nonlamb_pair,
                   reuse_surf_opts = reuse_surf_opts.with_residency(residency)](
             BufferFloat4 prim_ng_depth_dst,
             BufferFloat4 prim_p_flags_dst,
@@ -618,6 +624,7 @@ inline void restir_compile_reuse_kernels(
             const Float4 ns_sc = prim_ns_scale_dst.read(pix);
             const Float3 y_alb = prim_alb_dst.read(pix).xyz();
             emit_nonlamb_pair(
+                light_meta,
                 y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                 pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
                 [&](Float3 dir_y, UInt l_flags, UInt l_obj, Bool is_rc_surf,
@@ -646,6 +653,7 @@ inline void restir_compile_reuse_kernels(
                     const shaders::TriangleNormals &,
                     Bool) noexcept {
                   emit_nonlamb_pair(
+                      light_meta,
                       y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                       pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
                       [&](Float3 dir_y, UInt l_flags, UInt l_obj, Bool is_rc_surf,

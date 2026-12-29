@@ -75,7 +75,9 @@ core::RenderMemoryPlan OnlineCache::plan(std::uint32_t pixels) const noexcept {
   if (!pixels) { return {}; }
   const auto shape = nrc_training_shape(pixels, _impl->requested_batch, _impl->scalar);
   auto out = _impl->model.plan(pixels, shape.rays, shape.batch_size);
-  bidir::account_live_coro_program(out, _impl->trace.live_frame_bytes());
+  CoroSchedulerMemoryAccounting acc{out};
+  acc.add_live(_impl->trace.device_memory_usage());
+  acc.finish();
   return out;
 }
 
@@ -87,8 +89,9 @@ scheduler::ReplayStages OnlineCache::bound_residency() const noexcept {
   return _impl->trace.bound_residency();
 }
 
-std::uint64_t OnlineCache::live_frame_bytes() const noexcept {
-  return _impl->trace.live_frame_bytes();
+luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+OnlineCache::device_memory_usage() const noexcept {
+  return _impl->trace.device_memory_usage();
 }
 
 BufferView<NrcQueryRecordGpu> OnlineCache::bind_queries(std::uint32_t capacity) {

@@ -427,8 +427,9 @@ public:
   [[nodiscard]] virtual scheduler::ReplayStages bound_residency() const noexcept {
     return {};
   }
-  [[nodiscard]] virtual std::uint64_t live_frame_bytes() const noexcept {
-    return 0ull;
+  [[nodiscard]] virtual luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  device_memory_usage() const noexcept {
+    return {};
   }
   virtual void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) noexcept = 0;
@@ -460,6 +461,15 @@ public:
 
   [[nodiscard]] PathScheduler scheduler() const noexcept override {
         return PathScheduler::megakernel;
+    }
+
+  [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  device_memory_usage() const noexcept override {
+        return {
+            .frame_bytes = 0ull,
+            .other_resident_bytes =
+                _profile_buffer ? static_cast<std::uint64_t>(_profile_buffer->size_bytes()) : 0ull,
+            .dispatch_transient_peak_bytes = 0ull};
     }
 
   void dispatch(luisa::compute::Stream &stream,
@@ -703,7 +713,6 @@ private:
     std::shared_ptr<DirectLightQueueWork> _trace_queue;
     WavefrontPixelOrder _order;
     scheduler::ReplayStages _bound_residency{};
-    std::uint64_t _live_frame_bytes{};
 
     [[nodiscard]] const char *dispatch_zone() const noexcept {
       if constexpr (!platform::host_profiler::enabled) { return nullptr; }
@@ -722,12 +731,10 @@ public:
                     std::unique_ptr<RenderSchedulers::Base> scheduler,
                     std::shared_ptr<DirectLightQueueWork> trace_queue = {},
                     WavefrontPixelOrder order = {},
-                    scheduler::ReplayStages bound_residency = {},
-                    std::uint64_t live_frame_bytes = 0ull) noexcept
+                    scheduler::ReplayStages bound_residency = {}) noexcept
       : _scheduler_kind{scheduler_kind},
         _scheduler{std::move(scheduler)}, _trace_queue{std::move(trace_queue)},
-        _order{order}, _bound_residency{bound_residency},
-        _live_frame_bytes{live_frame_bytes} {}
+        _order{order}, _bound_residency{bound_residency} {}
 
   [[nodiscard]] PathScheduler scheduler() const noexcept override {
         return _scheduler_kind;
@@ -737,8 +744,10 @@ public:
         return _bound_residency;
     }
 
-  [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept override {
-        return _live_frame_bytes;
+  [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  device_memory_usage() const noexcept override {
+        return _scheduler ? _scheduler->device_memory_usage()
+                          : luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{};
     }
 
   void dispatch(luisa::compute::Stream &stream,
@@ -842,8 +851,11 @@ scheduler::ReplayStages PathKernelExecutor::bound_residency() const noexcept {
   return _impl == nullptr ? scheduler::ReplayStages{} : _impl->bound_residency();
 }
 
-std::uint64_t PathKernelExecutor::live_frame_bytes() const noexcept {
-  return _impl == nullptr ? 0ull : _impl->live_frame_bytes();
+luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+PathKernelExecutor::device_memory_usage() const noexcept {
+  return _impl == nullptr
+             ? luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{}
+             : _impl->device_memory_usage();
 }
 
 void PathKernelExecutor::dispatch(
@@ -1146,6 +1158,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         const auto ext_t0 = VtProfileRecorder::steady_ns();
         auto preparation_stream = device.create_stream();
         extensions.bind(*scheduler, preparation_stream, *shadow_path.scene);
+        scheduler->finalize();
         preparation_stream << luisa::compute::synchronize();
         const auto ext_t1 = VtProfileRecorder::steady_ns();
         if (vt_active) {
@@ -1153,12 +1166,8 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 ext_t0, ext_t1, "VT Extension Handler Compile");
         }
     }
-    const auto live_bytes = scheduler::SubpathFrames::live_bytes(
-        scheduler_config.thread_count,
-        static_cast<std::uint32_t>(coroutine.frame().frame_type()->size()));
     return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
-        config.scheduler, std::move(scheduler), nullptr, order, extensions,
-        live_bytes)};
+        config.scheduler, std::move(scheduler), nullptr, order, extensions)};
         }
         case PathScheduler::wavefront_graph: {
             LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
@@ -1387,6 +1396,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             *preparation_stream, make_surface_sort_handler_factory());
       }
       extensions.bind(*scheduler, *preparation_stream, *staged_path.scene);
+      scheduler->finalize();
       *preparation_stream << luisa::compute::synchronize();
     }
     const auto ext_t1 = VtProfileRecorder::steady_ns();
@@ -1411,13 +1421,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
                path.staged_surface_sorting,
                staged_path.staged_surface_sort_annotation,
                direct_light_queue.work != nullptr);
-    const auto live_bytes = scheduler::SubpathFrames::live_bytes(
-        scheduler_config.thread_count,
-        static_cast<std::uint32_t>(coroutine.frame().frame_type()->size()));
     return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
         config.scheduler, std::move(scheduler),
-        trace_queue ? direct_light_queue.work : nullptr, order, extensions,
-        live_bytes)};
+        trace_queue ? direct_light_queue.work : nullptr, order, extensions)};
         }
         case PathScheduler::persistent: {
     LUISA_ASSERT(config.persistent_worker_count != 0u,

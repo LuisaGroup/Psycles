@@ -1500,7 +1500,8 @@ foreach(_backend IN LISTS _psycles_backends)
     # Independent checks share the replay binary, not the full integrator sweep.
     set(_replay_tests "${_replay_case}")
     foreach(_check IN ITEMS
-            coro_spawn_writeback coro_async_tickets coro_async_slots coro_async_domain restir_shadow_vt)
+            coro_spawn_writeback coro_async_tickets coro_async_slots coro_async_domain
+            restir_shadow_vt restir_vt_only floor5tex)
         set(_fast_case "${_replay_case}_${_check}")
         add_test(NAME "${_fast_case}"
             COMMAND psycles_luisa_custom_integrators_residency_replay_tests

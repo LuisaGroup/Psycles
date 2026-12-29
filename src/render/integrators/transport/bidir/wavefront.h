@@ -254,8 +254,10 @@ public:
     return _trace_shadow_kernel ? _trace_shadow_kernel->bound_residency()
                                  : scheduler::ReplayStages{};
   }
-  [[nodiscard]] std::uint64_t shadow_live_frame_bytes() const noexcept {
-    return _trace_shadow_kernel ? _trace_shadow_kernel->live_frame_bytes() : 0ull;
+  [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  shadow_device_memory_usage() const noexcept {
+    return _trace_shadow_kernel ? _trace_shadow_kernel->device_memory_usage()
+                                : luisa::compute::coro::CoroSchedulerDeviceMemoryUsage{};
   }
 
 private:

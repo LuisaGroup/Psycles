@@ -290,16 +290,15 @@ public:
 
   [[nodiscard]] bool has_direct() const noexcept { return _direct.has_value(); }
   [[nodiscard]] bool has_indirect() const noexcept { return _bootstrap.has_value(); }
-  [[nodiscard]] std::uint64_t direct_live_frame_bytes() const noexcept {
-    return _direct ? _direct->live_frame_bytes() : 0ull;
+  void account_direct_memory(CoroSchedulerMemoryAccounting &acc) const noexcept {
+    if (_direct) { acc.add_live(_direct->device_memory_usage()); }
   }
-  [[nodiscard]] std::uint64_t indirect_live_frame_bytes() const noexcept {
-    std::uint64_t bytes = _bootstrap ? _bootstrap->live_frame_bytes() : 0ull;
-    if (_step_bidir) { bytes += _step_bidir->live_frame_bytes(); }
+  void account_indirect_memory(CoroSchedulerMemoryAccounting &acc) const noexcept {
+    if (_bootstrap) { acc.add_live(_bootstrap->device_memory_usage()); }
+    if (_step_bidir) { acc.add_live(_step_bidir->device_memory_usage()); }
     for (const auto &p : _perturb) {
-      if (p) { bytes += p->live_frame_bytes(); }
+      if (p) { acc.add_live(p->device_memory_usage()); }
     }
-    return bytes;
   }
   [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept {
     if (!_direct) { return {}; }
