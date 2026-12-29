@@ -1,9 +1,12 @@
 #pragma once
 
+#include <psycles/core/constants.h>
 #include <psycles/scene/compound_lens.h>
 #include <psycles/scene/lens.h>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 // Relative to the start of a lens calibration block. The caller owns
 // the buffer layout, including any preceding sensor data.
@@ -13,9 +16,58 @@ inline constexpr unsigned pupil_base=lens_header+4u;
 inline constexpr unsigned surface_base=pupil_base+4u*scene::CompoundLens::ring_count;
 
 // Calibrated OpenCV / equidistant table layout:
-//   [0]=width, [1]=height, [2]=fx, [3]=fy, [4]=cx, [5]=cy, [6..]=distortion
+//   opencv_pinhole (14): [0]=width, [1]=height, [2]=fx, [3]=fy, [4]=cx, [5]=cy, [6..13]=k1,k2,p1,p2,k3,k4,k5,k6
+//   equidistant    (12): [0]=width, [1]=height, [2]=fx, [3]=fy, [4]=cx, [5]=cy, [6..9]=k1..k4, [10]=theta_max, [11]=theta_d_max
 inline constexpr unsigned opencv_pinhole_words = 14u;
-inline constexpr unsigned equidistant_words = 10u;
+inline constexpr unsigned equidistant_words = 12u;
+
+// Compute the maximal strictly monotone invertible domain [0, theta_max] <= pi
+// for Kannala-Brandt forward polynomial p(theta) = theta * (1 + k1*t^2 + ... + k4*t^8).
+[[nodiscard]] inline std::pair<float, float> equidistant_invertible_domain(
+    const scene::EquidistantCoefficients &c) noexcept {
+    constexpr double kPi = 3.14159265358979323846;
+    const double k1 = c.distortion[0];
+    const double k2 = c.distortion[1];
+    const double k3 = c.distortion[2];
+    const double k4 = c.distortion[3];
+    if (k1 == 0.0 && k2 == 0.0 && k3 == 0.0 && k4 == 0.0) {
+        return {static_cast<float>(kPi), static_cast<float>(kPi)};
+    }
+    const auto poly = [&](double t) noexcept {
+        const double t2 = t * t;
+        return t * (1.0 + t2 * (k1 + t2 * (k2 + t2 * (k3 + t2 * k4))));
+    };
+    const auto dpoly = [&](double t) noexcept {
+        const double t2 = t * t;
+        return 1.0 + t2 * (3.0 * k1 + t2 * (5.0 * k2 + t2 * (7.0 * k3 + t2 * 9.0 * k4)));
+    };
+    constexpr int kSteps = 2048;
+    double theta_max = kPi;
+    double prev_t = 0.0;
+    double prev_p = 0.0;
+    for (int i = 1; i <= kSteps; ++i) {
+        const double t = kPi * (static_cast<double>(i) / static_cast<double>(kSteps));
+        const double p = poly(t);
+        const double dp = dpoly(t);
+        if (dp <= 0.0 || p <= prev_p) {
+            double lo = prev_t;
+            double hi = t;
+            for (int iter = 0; iter < 48; ++iter) {
+                const double mid = 0.5 * (lo + hi);
+                if (dpoly(mid) > 0.0) { lo = mid; }
+                else { hi = mid; }
+            }
+            theta_max = lo;
+            break;
+        }
+        prev_t = t;
+        prev_p = p;
+    }
+    // Step down 1 float ULP so float evaluation stays strictly inside the monotone branch.
+    const float tmax_f = std::nextafter(static_cast<float>(theta_max), 0.0f);
+    const float tdmax_f = static_cast<float>(poly(static_cast<double>(tmax_f)));
+    return {tmax_f, tdmax_f};
+}
 
 [[nodiscard]] inline std::size_t calibration_words(const scene::CompoundLens &lens) noexcept {
     if (lens.program) { return lens.program->words.size(); }
@@ -86,6 +138,9 @@ void append_calibration(const scene::EquidistantCoefficients &c, Container &tabl
     table.emplace_back(c.cx);
     table.emplace_back(c.cy);
     for (const float d : c.distortion) { table.emplace_back(d); }
+    const auto [theta_max, theta_d_max] = equidistant_invertible_domain(c);
+    table.emplace_back(theta_max);
+    table.emplace_back(theta_d_max);
 }
 
 template<class Container>

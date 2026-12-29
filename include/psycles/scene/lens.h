@@ -34,9 +34,10 @@ struct Classic3DECoefficients {
 };
 
 // OpenCV rational 8-parameter Brown-Conrady pinhole camera model.
-// Intrinsics (fx, fy, cx, cy) are in top-left pixel coordinates of the
-// calibration resolution (width, height); if width or height is 0, the active
-// render resolution is used directly without rescaling.
+// Intrinsics (fx, fy, cx, cy) follow OpenCV's top-left pixel-center convention
+// (integer (i, j) is the center of pixel (i, j)) at calibration resolution
+// (width, height); if width or height is 0, the active render resolution is
+// used directly without rescaling.
 // Forward projection from undistorted normalized coordinates (x, y) = (X/-Z, -Y/-Z):
 //   r2 = x^2 + y^2
 //   radial = (1 + k1*r2 + k2*r2^2 + k3*r2^3) / (1 + k4*r2 + k5*r2^2 + k6*r2^3)
@@ -69,8 +70,9 @@ struct OpenCvPinholeCoefficients {
 };
 
 // Equidistant / Kannala-Brandt (OpenCV fisheye) camera model.
-// Intrinsics (fx, fy, cx, cy) are in top-left pixel coordinates of (width, height);
-// if width or height is 0, the active render resolution is used directly.
+// Intrinsics (fx, fy, cx, cy) follow OpenCV's top-left pixel-center convention
+// at calibration resolution (width, height); if width or height is 0, the
+// active render resolution is used directly.
 // Forward projection from unit camera ray (dx, dy, dz) in Cycles camera space
 // (+X right, +Y up, -Z forward):
 //   theta = atan2(hypot(dx, -dy), -dz)

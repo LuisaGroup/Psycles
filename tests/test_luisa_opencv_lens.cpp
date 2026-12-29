@@ -62,7 +62,7 @@ using namespace psycles::render::detail;
         (1.0 + r2 * (k4 + r2 * (k5 + r2 * k6)));
     const double xd = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
     const double yd = y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y;
-    return {c.fx * sx * xd + c.cx * sx, c.fy * sy * yd + c.cy * sy};
+    return {c.fx * sx * xd + (c.cx + 0.5) * sx, c.fy * sy * yd + (c.cy + 0.5) * sy};
 }
 
 [[nodiscard]] std::pair<double, double> forward_equidistant(
@@ -80,7 +80,7 @@ using namespace psycles::render::detail;
     const double scale = (r > 1.0e-12) ? (theta_d / r) : 1.0;
     const double xd = dx * scale;
     const double yd = (-dy) * scale;
-    return {c.fx * sx * xd + c.cx * sx, c.fy * sy * yd + c.cy * sy};
+    return {c.fx * sx * xd + (c.cx + 0.5) * sx, c.fy * sy * yd + (c.cy + 0.5) * sy};
 }
 
 [[nodiscard]] bool test_host_validation_and_table() {
@@ -121,8 +121,10 @@ using namespace psycles::render::detail;
                "equidistant word count")) return false;
     buf.clear();
     render::lenses::append_calibration(eq, buf);
-    if (!check(buf.size() == 10u && buf[0] == 320.0f && buf[9] == -0.002f,
-               "equidistant table layout")) return false;
+    if (!check(buf.size() == 12u && buf[0] == 320.0f && buf[9] == -0.002f &&
+                   buf[10] > 1.5f && buf[10] < 3.15f &&
+                   buf[11] > 1.88f && buf[11] < 1.89f,
+               "equidistant table layout and invertible domain")) return false;
 
     // Non-perspective projection must throw from LensPlugin::support().
     scene::CameraDesc ortho{};
@@ -390,6 +392,178 @@ using namespace psycles::render::detail;
     return true;
 }
 
+[[nodiscard]] bool test_principal_point_convergence_and_domain_rejection(
+    Device &device, Stream &stream) {
+    std::vector<float> filter_host(render::sensors::pixel_filter_table_size);
+    for (std::size_t i = 0u; i < filter_host.size(); ++i) {
+        filter_host[i] = static_cast<float>(i) / static_cast<float>(filter_host.size() - 1u);
+    }
+
+    struct ProbeOut {
+        luisa::float4 origin_tmax;
+        luisa::float4 dir_weight;
+    };
+    auto probe_buf = device.create_buffer<luisa::float4>(2u);
+
+    const auto probe = [&](const scene::CameraDesc &desc,
+                           std::uint32_t render_w, std::uint32_t render_h,
+                           float raster_u, float raster_v) -> ProbeOut {
+        std::vector<float> table_host(filter_host.begin(), filter_host.end());
+        render::lenses::append_calibration(desc.model, table_host);
+        auto table_buf = device.create_buffer<float>(table_host.size());
+        stream << table_buf.copy_from(table_host.data()) << synchronize();
+
+        RenderKernelParameters p{};
+        p.full_width = render_w;
+        p.full_height = render_h;
+        p.camera_transform = core::device::pack(Mat4f{});
+        p.camera_near = desc.near_clip;
+        p.camera_far = desc.far_clip;
+        p.camera_focal_distance = desc.focal_distance;
+        p.camera_aperture_radius = 0.0f;
+        p.camera_inv_aperture_ratio = 1.0f;
+        p.camera_differential_scale = 1.0f;
+
+        const auto cam_prog = bind_camera(desc, false, render_w, render_h);
+        Kernel1D<RenderKernelParameters, luisa::float2, Buffer<float>, Buffer<luisa::float4>> k =
+            [cam_prog](Var<RenderKernelParameters> params, Float2 raster,
+                       BufferFloat table, BufferFloat4 out) {
+                const UInt x = cast<unsigned>(floor(raster.x));
+                const UInt y = cast<unsigned>(floor(raster.y));
+                const Float fx_frac = raster.x - floor(raster.x);
+                const Float fy_frac = 1.0f - (raster.y - floor(raster.y));
+                CameraDimensionSample draw{
+                    params.full_height - 1u - y, UInt{0u},
+                    make_float2(fx_frac, fy_frac), make_float3(0.5f, 0.5f, 0.5f)};
+                const auto ray = construct_camera_ray(
+                    cam_prog, table, params, x, y, draw, UInt{0u});
+                Float w = 1.0f;
+                if (const auto *scalar = std::get_if<Float>(&ray.transmission)) {
+                    w = *scalar;
+                }
+                out.write(0u, make_float4(ray.ray->origin(), ray.ray->t_max()));
+                out.write(1u, make_float4(ray.ray->direction(), w));
+            };
+        auto shader = device.compile(k);
+        std::array<luisa::float4, 2u> host{};
+        stream << shader(p, luisa::make_float2(raster_u, raster_v), table_buf, probe_buf).dispatch(1u)
+               << probe_buf.copy_to(host.data()) << synchronize();
+        return {host[0], host[1]};
+    };
+
+    // 1. OpenCV pixel-center principal point convention:
+    //    5x5 camera with cx=cy=2 has optical axis at middle pixel (i=2, j=2) -> raster (2.5, 2.5).
+    for (const bool is_fisheye : {false, true}) {
+        scene::CameraDesc desc{};
+        desc.name = is_fisheye ? "center_5x5_fe" : "center_5x5_ph";
+        desc.near_clip = 0.1f;
+        desc.far_clip = 100.0f;
+        if (!is_fisheye) {
+            desc.model.kind = scene::CameraModelKind::opencv_pinhole;
+            desc.model.opencv_pinhole = {
+                .width = 5u, .height = 5u, .fx = 10.0f, .fy = 10.0f, .cx = 2.0f, .cy = 2.0f};
+        } else {
+            desc.model.kind = scene::CameraModelKind::equidistant;
+            desc.model.equidistant = {
+                .width = 5u, .height = 5u, .fx = 10.0f, .fy = 10.0f, .cx = 2.0f, .cy = 2.0f};
+        }
+        const auto native = probe(desc, 5u, 5u, 2.5f, 2.5f);
+        if (!check(native.origin_tmax.w > 0.0f && native.dir_weight.w == 1.0f &&
+                       std::abs(native.dir_weight.x) < 1.0e-6f &&
+                       std::abs(native.dir_weight.y) < 1.0e-6f &&
+                       std::abs(native.dir_weight.z + 1.0f) < 1.0e-6f,
+                   "5x5 center pixel (2.5, 2.5) must align with optical axis for cx=cy=2")) {
+            return false;
+        }
+        // Scaled 5x5 -> 10x10 maps calibration center (2.5, 2.5) to edge coordinate (5.0, 5.0).
+        const auto scaled = probe(desc, 10u, 10u, 5.0f, 5.0f);
+        if (!check(scaled.origin_tmax.w > 0.0f && scaled.dir_weight.w == 1.0f &&
+                       std::abs(scaled.dir_weight.x) < 1.0e-6f &&
+                       std::abs(scaled.dir_weight.y) < 1.0e-6f &&
+                       std::abs(scaled.dir_weight.z + 1.0f) < 1.0e-6f,
+                   "scaled 5x5->10x10 principal point must preserve optical axis")) {
+            return false;
+        }
+    }
+
+    // 2. Strong positive distortion (k1 = 0.5) must converge accurately at image edges & corners.
+    {
+        scene::CameraDesc desc{};
+        desc.name = "strong_k1_pinhole";
+        desc.near_clip = 0.1f;
+        desc.far_clip = 100.0f;
+        desc.model.kind = scene::CameraModelKind::opencv_pinhole;
+        desc.model.opencv_pinhole = {
+            .width = 640u, .height = 480u,
+            .fx = 160.0f, .fy = 160.0f, .cx = 320.0f, .cy = 240.0f,
+            .distortion = {0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
+        for (const auto [u, v] : std::array<std::pair<float, float>, 2>{{{639.5f, 239.5f}, {639.5f, 479.5f}}}) {
+            const auto out = probe(desc, 640u, 480u, u, v);
+            if (!check(out.origin_tmax.w > 0.0f && out.dir_weight.w == 1.0f,
+                       "strong k1=0.5 pinhole edge/corner must produce valid ray")) {
+                return false;
+            }
+            const double x_norm = static_cast<double>(out.dir_weight.x) / (-static_cast<double>(out.dir_weight.z));
+            const double y_norm = -static_cast<double>(out.dir_weight.y) / (-static_cast<double>(out.dir_weight.z));
+            const auto [up, vp] = forward_opencv_pinhole(desc.model.opencv_pinhole, 1.0, 1.0, x_norm, y_norm);
+            const double err = std::hypot(up - u, vp - v);
+            if (!check(err < 1.0e-3, "strong k1=0.5 pinhole reprojection error must be < 1e-3 px")) {
+                std::cerr << "  got err=" << err << " px at (" << u << ", " << v << ")\n";
+                return false;
+            }
+        }
+    }
+
+    // 3. Out-of-domain folded barrel pinhole sample must be rejected (t_max=0, transmission=0).
+    {
+        scene::CameraDesc desc{};
+        desc.name = "folded_barrel_pinhole";
+        desc.near_clip = 0.1f;
+        desc.far_clip = 100.0f;
+        desc.model.kind = scene::CameraModelKind::opencv_pinhole;
+        desc.model.opencv_pinhole = {
+            .width = 640u, .height = 480u,
+            .fx = 200.0f, .fy = 200.0f, .cx = 320.0f, .cy = 240.0f,
+            .distortion = {-0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
+        // Peak of x*(1 - 0.35*x^2) is ~0.651; at u=639.5, a=(639.5-320.5)/200=1.595 >> 0.651.
+        const auto out = probe(desc, 640u, 480u, 639.5f, 240.5f);
+        if (!check(out.origin_tmax.w == 0.0f && out.dir_weight.w == 0.0f,
+                   "out-of-domain folded barrel pinhole sample must be rejected")) {
+            return false;
+        }
+    }
+
+    // 4. Out-of-domain Kannala-Brandt fisheye corner sample must be rejected.
+    {
+        scene::CameraDesc desc{};
+        desc.name = "kb_corner_reject";
+        desc.near_clip = 0.1f;
+        desc.far_clip = 100.0f;
+        desc.model.kind = scene::CameraModelKind::equidistant;
+        desc.model.equidistant = {
+            .width = 320u, .height = 240u,
+            .fx = 102.0f, .fy = 102.0f, .cx = 160.0f, .cy = 120.0f,
+            .distortion = {0.06f, -0.02f, 0.008f, -0.002f}};
+        // Corner (319.5, 239.5) requests theta_d ~= 1.95 > poly peak (~1.886).
+        const auto corner = probe(desc, 320u, 240u, 319.5f, 239.5f);
+        if (!check(corner.origin_tmax.w == 0.0f && corner.dir_weight.w == 0.0f,
+                   "out-of-domain KB fisheye corner must be rejected")) {
+            return false;
+        }
+        // Pure equidistant beyond theta_d > pi must also be rejected.
+        desc.model.equidistant.fx = 40.0f;
+        desc.model.equidistant.fy = 40.0f;
+        desc.model.equidistant.distortion = {0.0f, 0.0f, 0.0f, 0.0f};
+        const auto beyond_pi = probe(desc, 320u, 240u, 319.5f, 239.5f);
+        if (!check(beyond_pi.origin_tmax.w == 0.0f && beyond_pi.dir_weight.w == 0.0f,
+                   "pure equidistant sample with theta_d > pi must be rejected")) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 [[nodiscard]] bool test_end_to_end_engine_render(Device &device) {
     auto snapshot = psycles::test_support::cornell::make_cornell_box(false, false);
     const auto cam_id = *snapshot.active_camera;
@@ -636,8 +810,8 @@ def Xform "World" {
         if (!check(fc.kind == scene::CameraModelKind::equidistant &&
                        fc.equidistant.width == 640u && fc.equidistant.height == 480u &&
                        std::abs(fc.equidistant.fx - 300.f) < 1e-5f &&
-                       std::abs(fc.equidistant.cx - 320.f) < 1e-5f &&
-                       std::abs(fc.equidistant.cy - 240.f) < 1e-5f &&
+                       std::abs(fc.equidistant.cx - 319.5f) < 1e-5f &&
+                       std::abs(fc.equidistant.cy - 239.5f) < 1e-5f &&
                        std::abs(fc.equidistant.distortion[0] - 0.05f) < 1e-6f &&
                        std::abs(fc.equidistant.distortion[3] - (-0.0005f)) < 1e-6f,
                    "standalone USDA opencvFisheye coefficients or default cx/cy mismatch")) {
@@ -812,8 +986,8 @@ def Mesh "Card" {
                        fc.equidistant.width == 640u && fc.equidistant.height == 480u &&
                        std::abs(fc.equidistant.fx - 310.f) < 1e-5f &&
                        std::abs(fc.equidistant.fy - 312.f) < 1e-5f &&
-                       std::abs(fc.equidistant.cx - 320.f) < 1e-5f &&
-                       std::abs(fc.equidistant.cy - 240.f) < 1e-5f &&
+                       std::abs(fc.equidistant.cx - 319.5f) < 1e-5f &&
+                       std::abs(fc.equidistant.cy - 239.5f) < 1e-5f &&
                        std::abs(fc.equidistant.distortion[0] - 0.07f) < 1e-6f &&
                        std::abs(fc.equidistant.distortion[3] - (-0.001f)) < 1e-6f,
                    "OpenUSD opencvFisheye coefficients or default cx/cy mismatch")) {
@@ -931,6 +1105,7 @@ int main(int argc, char **argv) {
     Stream stream = device.create_stream();
     if (!test_opencv_pinhole_rays(device, stream)) { return EXIT_FAILURE; }
     if (!test_equidistant_rays(device, stream)) { return EXIT_FAILURE; }
+    if (!test_principal_point_convergence_and_domain_rejection(device, stream)) { return EXIT_FAILURE; }
     if (!test_end_to_end_engine_render(device)) { return EXIT_FAILURE; }
 #ifdef PSYCLES_HAS_USD_IMPORT
     if (!test_usda_opencv_lens_schemas(device)) { return EXIT_FAILURE; }

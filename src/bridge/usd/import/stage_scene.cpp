@@ -142,8 +142,8 @@ namespace psycles::adapter::usd::stage_detail {
             !fx_present || !fy_present) {
             return unsupported("OpenCV pinhole calibration data is invalid");
         }
-        if (!cx_present && c.width > 0u) { c.cx = 0.5f * static_cast<float>(c.width); }
-        if (!cy_present && c.height > 0u) { c.cy = 0.5f * static_cast<float>(c.height); }
+        if (!cx_present && c.width > 0u) { c.cx = 0.5f * static_cast<float>(c.width) - 0.5f; }
+        if (!cy_present && c.height > 0u) { c.cy = 0.5f * static_cast<float>(c.height) - 0.5f; }
         float s1 = 0.f, s2 = 0.f, s3 = 0.f, s4 = 0.f;
         if (!get_float("omni:lensdistortion:opencvPinhole:s1", s1) ||
             !get_float("omni:lensdistortion:opencvPinhole:s2", s2) ||
@@ -188,8 +188,8 @@ namespace psycles::adapter::usd::stage_detail {
             !fx_present || !fy_present) {
             return unsupported("OpenCV fisheye calibration data is invalid");
         }
-        if (!cx_present && c.width > 0u) { c.cx = 0.5f * static_cast<float>(c.width); }
-        if (!cy_present && c.height > 0u) { c.cy = 0.5f * static_cast<float>(c.height); }
+        if (!cx_present && c.width > 0u) { c.cx = 0.5f * static_cast<float>(c.width) - 0.5f; }
+        if (!cy_present && c.height > 0u) { c.cy = 0.5f * static_cast<float>(c.height) - 0.5f; }
         if (!get_float("omni:lensdistortion:opencvFisheye:k1", c.distortion[0]) ||
             !get_float("omni:lensdistortion:opencvFisheye:k2", c.distortion[1]) ||
             !get_float("omni:lensdistortion:opencvFisheye:k3", c.distortion[2]) ||
