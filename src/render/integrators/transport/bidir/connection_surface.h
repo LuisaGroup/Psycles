@@ -6,6 +6,14 @@
 
 namespace psycles::render::detail::bidir {
 
+// Reconstruct the recorded incident ray, shader RNG and footprint once.
+// The callback owns no storage after the material is evaluated.
+void visit_connection_surface(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &context,
+    const Var<RenderKernelParameters> &params, const Var<BidirVertexGpu> &v,
+    const Float3 &wi, const Float &distance, const SurfaceCallback &callback) noexcept;
+
 struct ConnectionEvaluation {
   Float3 f_cos = make_float3(0.0f);
   Float3 diffuse_f_cos = make_float3(0.0f);
@@ -45,6 +53,10 @@ struct ConnectionSurface {
 
   // Evaluate only the forward side (f_cos and optional target_pdf), deferring
   // the reverse-side SVM re-evaluation until both endpoints are known non-black.
+  [[nodiscard]] ConnectionEvaluation forward_result(
+      const Var<BidirVertexGpu> &from, const Var<BidirBsdfEval> &forward,
+      const Var<BidirVertexGpu> *target) const noexcept;
+
   [[nodiscard]] ConnectionEvaluation evaluate_forward(
       BsdfTransport transport, const Var<BidirVertexGpu> &from,
       const Var<BidirVertexGpu> &previous, const Float3 &outgoing,

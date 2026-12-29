@@ -5,6 +5,36 @@
 #include "subsurface.h"
 
 namespace psycles::render::detail::bidir {
+
+void visit_connection_surface(
+    const std::shared_ptr<SceneData> &scene,
+    const BidirSurfaceContext &context,
+    const Var<RenderKernelParameters> &params, const Var<BidirVertexGpu> &v,
+    const Float3 &wi, const Float &distance, const SurfaceCallback &callback) noexcept {
+  const auto ray = make_ray(v.p + wi * distance, -wi, 0.0f, kInfDist);
+  const SurfaceHistory incident_hist{v.incident_history};
+  const Bool has_v_lcg = (v.lcg_hash != 0u) | (v.sample_idx != 0u);
+  const UInt fallback_lcg = core::device::lookup3::hash(
+      v.inst_id ^ 0xb4bc3953u, v.prim_id, incident_hist.bounce());
+  const Bool has_v_diffs = (v.incident_dP > 0.0f) | (v.incident_dI > 0.0f);
+  const Float fallback_dP =
+      bidir_projected_footprint_dP(context.projection, params, v.p);
+  BidirSurfaceEvalInput eval_in{};
+  eval_in.ray_dP = select(fallback_dP, v.incident_dP, has_v_diffs);
+  eval_in.ray_dD = select(0.0f, v.incident_dI, has_v_diffs);
+  eval_in.has_ray_differentials = true;
+  eval_in.dP_is_at_hit = true;
+  eval_in.ray_time = kBidirDefaultRayTime;
+  eval_in.lcg_state = select(
+      fallback_lcg,
+      bidir_shader_lcg_state(v.lcg_hash, incident_hist.rng_offset(), v.sample_idx),
+      has_v_lcg);
+  eval_in.has_explicit_lcg = true;
+  eval_in.minimum_bsdf_pdf = v.min_bsdf_pdf;
+  visit_surface_hit(scene, context, params, ray, v.inst_id, v.prim_id,
+                    v.bary, distance, incident_hist, callback, eval_in);
+}
+
 namespace {
 
 struct ReversePdfEval {
@@ -31,42 +61,21 @@ struct ReversePdfEval {
   out.glossy_f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
   out.bsdf_prob = 1.0f;
-  const auto ray = make_ray(v.p + wi * distance, -wi, 0.0f, kInfDist);
-  const SurfaceHistory incident_hist{v.incident_history};
-  const Bool has_v_lcg = (v.lcg_hash != 0u) | (v.sample_idx != 0u);
-  const UInt fallback_lcg = core::device::lookup3::hash(
-      v.inst_id ^ 0xb4bc3953u, v.prim_id, incident_hist.bounce());
-  const Bool has_v_diffs = (v.incident_dP > 0.0f) | (v.incident_dI > 0.0f);
-  const Float fallback_dP =
-      bidir_projected_footprint_dP(context.projection, params, v.p);
-  BidirSurfaceEvalInput eval_in{};
-  eval_in.ray_dP = select(fallback_dP, v.incident_dP, has_v_diffs);
-  eval_in.ray_dD = select(0.0f, v.incident_dI, has_v_diffs);
-  eval_in.has_ray_differentials = true;
-  eval_in.dP_is_at_hit = true;
-  eval_in.ray_time = kBidirDefaultRayTime;
-  eval_in.lcg_state = select(
-      fallback_lcg,
-      bidir_shader_lcg_state(v.lcg_hash, incident_hist.rng_offset(), v.sample_idx),
-      has_v_lcg);
-  eval_in.has_explicit_lcg = true;
-  eval_in.minimum_bsdf_pdf = v.min_bsdf_pdf;
-  visit_surface_hit(scene, context, params, ray,
-                    v.inst_id, v.prim_id, v.bary, distance, incident_hist,
-                    [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
-                        const shaders::TransformState &, const shaders::TriangleVertices &,
-                        const shaders::TriangleNormals &, Bool) noexcept {
-                      const auto ev = bidir_bsdf_eval(
-                          context, sd, pool, wo, transport, light_shader_flags, light_obj);
-                      out.f_cos = ev.f_cos;
-                      out.diffuse_f_cos = ev.diffuse_f_cos;
-                      out.glossy_f_cos = ev.glossy_f_cos;
-                      out.pdf_w = ev.pdf_w;
-                      if (compute_bsdf_prob && bidir_scene_has_subsurface(*scene)) {
-                        out.bsdf_prob = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
-                      }
-                    },
-                    eval_in);
+  visit_connection_surface(
+      scene, context, params, v, wi, distance,
+      [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+          const shaders::TransformState &, const shaders::TriangleVertices &,
+          const shaders::TriangleNormals &, Bool) noexcept {
+        const auto ev = bidir_bsdf_eval(
+            context, sd, pool, wo, transport, light_shader_flags, light_obj);
+        out.f_cos = ev.f_cos;
+        out.diffuse_f_cos = ev.diffuse_f_cos;
+        out.glossy_f_cos = ev.glossy_f_cos;
+        out.pdf_w = ev.pdf_w;
+        if (compute_bsdf_prob && bidir_scene_has_subsurface(*scene)) {
+          out.bsdf_prob = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
+        }
+      });
   return out;
 }
 
@@ -179,6 +188,30 @@ Float ConnectionSurface::reverse_pdf(
       .pdf;
 }
 
+ConnectionEvaluation ConnectionSurface::forward_result(
+    const Var<BidirVertexGpu> &from, const Var<BidirBsdfEval> &forward,
+    const Var<BidirVertexGpu> *target) const noexcept {
+  ConnectionEvaluation result;
+  result.f_cos = forward.f_cos;
+  result.diffuse_f_cos = forward.diffuse_f_cos;
+  result.glossy_f_cos = forward.glossy_f_cos;
+  if (compute_pdfs || context.options.has_filter_glossy) {
+    $if(!is_black(result.f_cos)) {
+      Float fwd_pdf_w = forward.pdf_w;
+      if (bidir_scene_has_subsurface(*scene)) {
+        $if(has_flag(from, kFlagBssrdfEntryBsdfBranch)) {
+          fwd_pdf_w *= from.sss_weight.x;
+        };
+      }
+      result.fwd_pdf_w = fwd_pdf_w;
+      if (compute_pdfs && target != nullptr) {
+        result.target_pdf = bidir_convert_pdf(fwd_pdf_w, from, *target);
+      }
+    };
+  }
+  return result;
+}
+
 ConnectionEvaluation ConnectionSurface::evaluate_forward(
     BsdfTransport transport, const Var<BidirVertexGpu> &from,
     const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
@@ -216,23 +249,7 @@ ConnectionEvaluation ConnectionSurface::evaluate_forward(
             *this, from, transport, from.wo, outgoing, from.incident_distance,
             lmeta.shader_flags, lmeta.light_obj);
       }
-      result.f_cos = forward.f_cos;
-      result.diffuse_f_cos = forward.diffuse_f_cos;
-      result.glossy_f_cos = forward.glossy_f_cos;
-      if (compute_pdfs || context.options.has_filter_glossy) {
-        $if(!is_black(result.f_cos)) {
-          Float fwd_pdf_w = forward.pdf_w;
-          if (bidir_scene_has_subsurface(*scene)) {
-            $if(has_flag(from, kFlagBssrdfEntryBsdfBranch)) {
-              fwd_pdf_w *= from.sss_weight.x;
-            };
-          }
-          result.fwd_pdf_w = fwd_pdf_w;
-          if (compute_pdfs && target != nullptr) {
-            result.target_pdf = bidir_convert_pdf(fwd_pdf_w, from, *target);
-          }
-        };
-      }
+      result = forward_result(from, forward, target);
     };
   };
   return result;

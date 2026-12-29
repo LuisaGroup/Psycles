@@ -17,6 +17,8 @@ struct Shape {
   // Both walks share this logical wave. The scheduler may admit fewer
   // frames at once. Only full-raster pixel and sample IDs seed the path.
   static constexpr std::uint32_t lane_limit = 131072u;
+  static constexpr std::uint32_t vertex_limit =
+      std::min(bidir::subpath_depth(UINT32_MAX) + 2u, bidir::kMaxSubpathVerts);
   Execution execution;
   scheduler::SampleWaves waves;
   std::uint32_t depth;
@@ -27,7 +29,7 @@ struct Shape {
     return {mode, {pixels, samples, lane_limit}, bidir::subpath_depth(bounces)};
   }
   [[nodiscard]] constexpr std::uint32_t max_vertices() const noexcept {
-    return std::min(depth + 2u, bidir::kMaxSubpathVerts);
+    return std::min(depth + 2u, vertex_limit);
   }
   [[nodiscard]] constexpr std::uint32_t shadows() const noexcept {
     return waves.capacity() * 8u;

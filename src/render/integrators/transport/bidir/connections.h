@@ -414,334 +414,236 @@ struct ConnectionRecorder {
     };
   }
 
-  template<typename Emit>
-  void surfaces(const Var<BidirVertexGpu> &pt, const Var<BidirVertexGpu> &pt_minus,
-                const Float3 &dir_to_ptm, const UInt &s, const UInt &t, Emit emit) const noexcept {
-    const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
-    const auto v0_meta = bidir_light_vertex_meta(scene, light_verts[0u]);
+  // The surface checks are independent of the connection strategy. Check them
+  // before running either shader, including when we fill a batch at fixed pt.
+  template<typename Visit>
+  void surface_candidate(const Var<BidirVertexGpu> &pt, const SurfaceHistory &pt_inc,
+                         const UInt &max_bounces, const UInt &s, Visit visit) const noexcept {
     const auto qs = light_verts[s - 1u];
-    const SurfaceHistory pt_inc{pt.incident_history};
-    const SurfaceHistory qs_inc{qs.incident_history};
-    const UInt scatter_count = pt_inc.bounce() + qs_inc.bounce() + 2u;
-    const UInt total_bounce = scatter_count - 1u;
-    const Bool is_ao_b =
-        surf_ctx.options.ambient_occlusion_bounce_approximation
-            ? bidir_is_ao_bounce(pt_inc, params)
-            : Bool{false};
+    const UInt scatter_count = pt_inc.bounce() + SurfaceHistory{qs.incident_history}.bounce() + 2u;
     $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta) &
-        !has_flag(pt, kFlagTerminal) & !is_ao_b &
-        !lighting::select_reached_max_bounces(total_bounce, v0_meta.max_bounces) &
-        (scatter_count <= params.max_bounces) &
-        ao_path_allowed(scatter_count)) {
+        !lighting::select_reached_max_bounces(scatter_count - 1u, max_bounces) &
+        (scatter_count <= params.max_bounces) & ao_path_allowed(scatter_count)) {
       const shift::Edge edge{pt.p, qs.p};
-      const Float d2 = edge.distance_squared;
-      $if(d2 > 1.0e-10f) {
-        const Float distance = sqrt(d2);
-        const Float3 w_zy = edge.direction();
-        const Float3 w_yz = -w_zy;
-        $if(surface.can_scatter_to(pt, w_zy) & surface.can_scatter_to(qs, w_yz)) {
-          const auto qs_minus = light_verts[s - 2u];
-          const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
+      $if(edge.distance_squared > 1.0e-10f) {
+        const Float3 direction = edge.direction();
+        $if(surface.can_scatter_to(pt, direction) & surface.can_scatter_to(qs, -direction)) {
+          visit(qs, direction, edge.distance_squared);
+        };
+      };
+    };
+  }
 
-          const auto at_pt = surface.evaluate_forward(
-              physical_radiance, pt, pt_minus, w_zy, &qs);
+  [[nodiscard]] Bool accepts_surface(const Var<BidirVertexGpu> &pt,
+                                     const SurfaceHistory &history) const noexcept {
+    Bool allowed = !has_flag(pt, kFlagTerminal);
+    if (surf_ctx.options.ambient_occlusion_bounce_approximation) {
+      allowed &= !bidir_is_ao_bounce(history, params);
+    }
+    return allowed;
+  }
 
-          $if(!is_black(at_pt.f_cos)) {
-            const Float3 pt_diff = at_pt.diffuse_f_cos;
-            const Float3 pt_glos = at_pt.glossy_f_cos;
-            const Float3 pt_tran = max(at_pt.f_cos - pt_diff - pt_glos, make_float3(0.0f));
-            const Bool pt_diff_only = !is_black(pt_diff) & is_black(pt_glos + pt_tran);
-            const Float next_min_pdf = select(
-                pt.min_bsdf_pdf, min(pt.min_bsdf_pdf, at_pt.fwd_pdf_w), at_pt.fwd_pdf_w > 0.0f);
-            $if(!would_filter_glossy_blur(qs, next_min_pdf)) {
-              ConnectionEvaluation at_qs{};
-              {
-                BidirCausticsScope qs_caustics{surf_ctx.kg, Bool{true}, Bool{true}};
-                at_qs = surface.evaluate_forward(
-                    adjoint_importance, qs, qs_minus, w_yz, &pt);
+  // Both one-strategy estimators and the BDPT range use the same lobe,
+  // reverse-density, MIS and visibility calculations.
+  template<typename Emit>
+  void finish_surface_pair(const Var<BidirVertexGpu> &pt, const Var<BidirVertexGpu> &pt_minus,
+                           const Float3 &dir_to_ptm, const SurfaceHistory &pt_inc,
+                           const Var<BidirVertexGpu> &qs, const Float3 &w_zy, const Float &d2,
+                           const UInt &s, const UInt &t, const ConnectionEvaluation &at_pt,
+                           Emit emit) const noexcept {
+    const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
+    const Float distance = sqrt(d2);
+    const Float3 w_yz = -w_zy;
+    const auto qs_minus = light_verts[s - 2u];
+    const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
+
+    $if(!is_black(at_pt.f_cos)) {
+      const Float3 pt_diff = at_pt.diffuse_f_cos;
+      const Float3 pt_glos = at_pt.glossy_f_cos;
+      const Float3 pt_tran = max(at_pt.f_cos - pt_diff - pt_glos, make_float3(0.0f));
+      const Bool pt_diff_only = !is_black(pt_diff) & is_black(pt_glos + pt_tran);
+      const Float next_min_pdf = select(
+          pt.min_bsdf_pdf, min(pt.min_bsdf_pdf, at_pt.fwd_pdf_w), at_pt.fwd_pdf_w > 0.0f);
+      $if(!would_filter_glossy_blur(qs, next_min_pdf)) {
+        ConnectionEvaluation at_qs{};
+        {
+          BidirCausticsScope qs_caustics{surf_ctx.kg, Bool{true}, Bool{true}};
+          at_qs = surface.evaluate_forward(
+              adjoint_importance, qs, qs_minus, w_yz, &pt);
+        }
+        $if(!is_black(at_qs.f_cos)) {
+          ReverseEvaluation qs_rev_eval{};
+          const Bool rev_refl = Bool{surf_ctx.options.reflective_caustics} | !pt_diff_only;
+          const Bool rev_refr = Bool{surf_ctx.options.refractive_caustics} | !pt_diff_only;
+          if (surf_ctx.options.has_filter_glossy) {
+            qs_rev_eval = surface.evaluate_reverse(
+                adjoint_importance, qs, qs_minus, w_yz, dir_to_qsm, distance,
+                rev_refl, rev_refr);
+          }
+          const Float3 qs_diff = at_qs.diffuse_f_cos;
+          const Float3 qs_glos = at_qs.glossy_f_cos;
+          const Float3 qs_tran = max(at_qs.f_cos - qs_diff - qs_glos, make_float3(0.0f));
+          const auto eval_pt_lobe = [&](const Float3 &pt_lobe_f, std::uint32_t pt_kind) noexcept -> Float3 {
+            Float3 term = make_float3(0.0f);
+            $if(!is_black(pt_lobe_f)) {
+              const Bool pt_seen_diff = pt_inc.diffuse_bounce() > 0u;
+              Bool pt_caust_ok = true;
+              if (!surf_ctx.options.reflective_caustics && pt_kind == 1u) {
+                pt_caust_ok = !pt_seen_diff;
               }
-              $if(!is_black(at_qs.f_cos)) {
-                ReverseEvaluation qs_rev_eval{};
-                const Bool rev_refl = Bool{surf_ctx.options.reflective_caustics} | !pt_diff_only;
-                const Bool rev_refr = Bool{surf_ctx.options.refractive_caustics} | !pt_diff_only;
-                if (surf_ctx.options.has_filter_glossy) {
+              if (!surf_ctx.options.refractive_caustics && pt_kind == 2u) {
+                pt_caust_ok = !pt_seen_diff;
+              }
+              const UInt d0 = pt_inc.diffuse_bounce() + UInt{pt_kind == 0u ? 1u : 0u};
+              const UInt g0 = pt_inc.glossy_bounce() + UInt{pt_kind == 1u ? 1u : 0u};
+              const UInt t0 = pt_inc.transmission_bounce() + UInt{pt_kind == 2u ? 1u : 0u};
+              $if(pt_caust_ok & lobe_counts_within_limits(d0, g0, t0)) {
+                const Float3 q_filt = filter_camera_qs_connection(
+                    qs_diff, qs_glos, qs_tran, s, pt_seen_diff | Bool{pt_kind == 0u},
+                    d0, g0, t0, next_min_pdf, qs_rev_eval.cam_pdf_w);
+                term = pt_lobe_f * q_filt;
+              };
+            };
+            return term;
+          };
+          const Float3 pair_f =
+              eval_pt_lobe(pt_diff, 0u) + eval_pt_lobe(pt_glos, 1u) + eval_pt_lobe(pt_tran, 2u);
+          const Float3 L_raw = sanitize_radiance(pt.beta * pair_f * qs.beta / d2, allow_signed);
+          $if(!is_zero_radiance(L_raw, allow_signed)) {
+            // Both endpoints scatter, so even the shortest such path is indirect.
+            submit({pt, qs.p, qs.inst_id, qs.prim_id, Bool{false}, 1u}, [&] {
+              Float mis_w = 1.0f;
+              if (apply_mis) {
+                const auto pt_rev = surface.evaluate_reverse(
+                    physical_radiance, pt, pt_minus, w_zy, dir_to_ptm, distance);
+                if (!surf_ctx.options.has_filter_glossy) {
                   qs_rev_eval = surface.evaluate_reverse(
                       adjoint_importance, qs, qs_minus, w_yz, dir_to_qsm, distance,
                       rev_refl, rev_refr);
                 }
-                const Float3 qs_diff = at_qs.diffuse_f_cos;
-                const Float3 qs_glos = at_qs.glossy_f_cos;
-                const Float3 qs_tran = max(at_qs.f_cos - qs_diff - qs_glos, make_float3(0.0f));
-                const auto eval_pt_lobe = [&](const Float3 &pt_lobe_f, std::uint32_t pt_kind) noexcept -> Float3 {
-                  Float3 term = make_float3(0.0f);
-                  $if(!is_black(pt_lobe_f)) {
-                    const Bool pt_seen_diff = pt_inc.diffuse_bounce() > 0u;
-                    Bool pt_caust_ok = true;
-                    if (!surf_ctx.options.reflective_caustics && pt_kind == 1u) {
-                      pt_caust_ok = !pt_seen_diff;
-                    }
-                    if (!surf_ctx.options.refractive_caustics && pt_kind == 2u) {
-                      pt_caust_ok = !pt_seen_diff;
-                    }
-                    const UInt d0 = pt_inc.diffuse_bounce() + UInt{pt_kind == 0u ? 1u : 0u};
-                    const UInt g0 = pt_inc.glossy_bounce() + UInt{pt_kind == 1u ? 1u : 0u};
-                    const UInt t0 = pt_inc.transmission_bounce() + UInt{pt_kind == 2u ? 1u : 0u};
-                    $if(pt_caust_ok & lobe_counts_within_limits(d0, g0, t0)) {
-                      const Float3 q_filt = filter_camera_qs_connection(
-                          qs_diff, qs_glos, qs_tran, s, pt_seen_diff | Bool{pt_kind == 0u},
-                          d0, g0, t0, next_min_pdf, qs_rev_eval.cam_pdf_w);
-                      term = pt_lobe_f * q_filt;
-                    };
-                  };
-                  return term;
-                };
-                const Float3 pair_f =
-                    eval_pt_lobe(pt_diff, 0u) + eval_pt_lobe(pt_glos, 1u) + eval_pt_lobe(pt_tran, 2u);
-                const Float3 L_raw = sanitize_radiance(pt.beta * pair_f * qs.beta / d2, allow_signed);
-                $if(!is_zero_radiance(L_raw, allow_signed)) {
-                  // Both endpoints scatter, so even the shortest such path is indirect.
-                  submit({pt, qs.p, qs.inst_id, qs.prim_id, Bool{false}, 1u}, [&] {
-                    Float mis_w = 1.0f;
-                    if (apply_mis) {
-                      const auto pt_rev = surface.evaluate_reverse(
-                          physical_radiance, pt, pt_minus, w_zy, dir_to_ptm, distance);
-                      if (!surf_ctx.options.has_filter_glossy) {
-                        qs_rev_eval = surface.evaluate_reverse(
-                            adjoint_importance, qs, qs_minus, w_yz, dir_to_qsm, distance,
-                            rev_refl, rev_refr);
-                      }
-                      Var<BidirVertexGpu> dummy_end{};
-                      const Float qs_rev = at_pt.target_pdf * qs_rev_eval.camera_branch_prob;
-                      mis_w = connection_weight(
-                          light_meta, light_verts, cam_verts, dummy_end, s, t,
-                          at_qs.target_pdf, pt_rev.previous_pdf, qs_rev, qs_rev_eval.previous_pdf,
-                          Bool{false}, Bool{false});
-                    }
-                    return L_raw * mis_w;
-                  }, emit);
-                };
-              };
-            };
+                Var<BidirVertexGpu> dummy_end{};
+                const Float qs_rev = at_pt.target_pdf * qs_rev_eval.camera_branch_prob;
+                mis_w = connection_weight(
+                    light_meta, light_verts, cam_verts, dummy_end, s, t,
+                    at_qs.target_pdf, pt_rev.previous_pdf, qs_rev, qs_rev_eval.previous_pdf,
+                    Bool{false}, Bool{false});
+              }
+              return L_raw * mis_w;
+            }, emit);
           };
         };
       };
     };
   }
 
-  // Batched surface-to-surface connection for fixed camera vertex `pt` across
-  // `s in [s_beg, s_hi]` (s_beg >= 2, t >= 2). Evaluates `pt`'s forward SVM
-  // once for the whole batch instead of once per `s`.
   template<typename Emit>
+  void surfaces(const Var<BidirVertexGpu> &pt, const Var<BidirVertexGpu> &pt_minus,
+                const Float3 &dir_to_ptm, const UInt &s, const UInt &t, Emit emit) const noexcept {
+    const SurfaceHistory history{pt.incident_history};
+    $if(accepts_surface(pt, history)) {
+      const auto meta = bidir_light_vertex_meta(scene, light_verts[0u]);
+      surface_candidate(pt, history, meta.max_bounces, s,
+                        [&](const auto &qs, const Float3 &w, const Float &d2) {
+        const auto forward = surface.evaluate_forward(physical_radiance, pt, pt_minus, w, &qs);
+        finish_surface_pair(pt, pt_minus, dir_to_ptm, history, qs, w, d2, s, t, forward, emit);
+      });
+    };
+  }
+
+  // A camera surface is independent of s. Its shader can miss and retry, then
+  // the ready callback evaluates the BSDF once per eligible outgoing direction.
+  // No closure, shader-data reference or pending emission crosses a later miss.
+  template<std::uint32_t MaxVertices, typename Emit>
   void surfaces_range(const Var<BidirVertexGpu> &pt, const Var<BidirVertexGpu> &pt_minus,
                       const Float3 &dir_to_ptm, const UInt &s_beg, const UInt &s_hi,
                       const UInt &t, Emit emit) const noexcept {
-    const auto run_per_s = [&]() noexcept {
-      UInt s = s_beg;
-      $while(s <= s_hi) {
-        surfaces(pt, pt_minus, dir_to_ptm, s, t, emit);
-        s += 1u;
-      };
-    };
-    const auto run_batched_pt = [&]() noexcept {
-      const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
-      const auto v0_meta = bidir_light_vertex_meta(scene, light_verts[0u]);
-      const SurfaceHistory pt_inc{pt.incident_history};
-      const UInt pt_bounce = pt_inc.bounce();
-      const Bool is_ao_b =
-          surf_ctx.options.ambient_occlusion_bounce_approximation
-              ? bidir_is_ao_bounce(pt_inc, params)
-              : Bool{false};
-      // Cheap pre-scan: skip `pt` SVM completely if `pt` is excluded or no `s`
-      // in [s_beg, s_hi] passes the geometric/hemisphere and bounce filter.
-      Bool any_cand = false;
-      $if(!has_flag(pt, kFlagTerminal) & !is_ao_b) {
-        UInt s_chk = s_beg;
-        $while(s_chk <= s_hi) {
-          const auto qs = light_verts[s_chk - 1u];
-          const UInt scatter_count = pt_bounce + SurfaceHistory{qs.incident_history}.bounce() + 2u;
-          const UInt total_bounce = scatter_count - 1u;
-          $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta) &
-              !lighting::select_reached_max_bounces(total_bounce, v0_meta.max_bounces) &
-              (scatter_count <= params.max_bounces) &
-              ao_path_allowed(scatter_count)) {
-            const shift::Edge edge{pt.p, qs.p};
-            $if(edge.distance_squared > 1.0e-10f) {
-              const Float3 w_zy = edge.direction();
-              $if(surface.can_scatter_to(pt, w_zy) & surface.can_scatter_to(qs, -w_zy)) {
-                any_cand = true;
-                $break;
-              };
-            };
-          };
-          s_chk += 1u;
+    const auto batch = [&] {
+      const SurfaceHistory history{pt.incident_history};
+      const auto meta = bidir_light_vertex_meta(scene, light_verts[0u]);
+      UInt candidates = 0u;
+      $if(accepts_surface(pt, history)) {
+        UInt s = s_beg;
+        $while(s <= s_hi) {
+          surface_candidate(pt, history, meta.max_bounces, s, [&](const auto &, const auto &, const auto &) {
+            candidates |= 1u << (s - 2u);
+          });
+          s += 1u;
         };
       };
-      $if(any_cand) {
-        const auto ray = make_ray(pt.p + pt.wo * pt.incident_distance, -pt.wo, 0.0f, kInfDist);
-        const Bool has_v_lcg = (pt.lcg_hash != 0u) | (pt.sample_idx != 0u);
-        const UInt fallback_lcg = core::device::lookup3::hash(
-            pt.inst_id ^ 0xb4bc3953u, pt.prim_id, pt_inc.bounce());
-        const Bool has_v_diffs = (pt.incident_dP > 0.0f) | (pt.incident_dI > 0.0f);
-        const Float fallback_dP =
-            bidir_projected_footprint_dP(surf_ctx.projection, params, pt.p);
-        BidirSurfaceEvalInput eval_in{};
-        eval_in.ray_dP = select(fallback_dP, pt.incident_dP, has_v_diffs);
-        eval_in.ray_dD = select(0.0f, pt.incident_dI, has_v_diffs);
-        eval_in.has_ray_differentials = true;
-        eval_in.dP_is_at_hit = true;
-        eval_in.ray_time = kBidirDefaultRayTime;
-        eval_in.lcg_state = select(
-            fallback_lcg,
-            bidir_shader_lcg_state(pt.lcg_hash, pt_inc.rng_offset(), pt.sample_idx),
-            has_v_lcg);
-        eval_in.has_explicit_lcg = true;
-        eval_in.minimum_bsdf_pdf = pt.min_bsdf_pdf;
-        visit_surface_hit(
-            scene, surf_ctx, params, ray, pt.inst_id, pt.prim_id, pt.bary,
-            pt.incident_distance, pt_inc,
-            [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
-                const shaders::TransformState &, const shaders::TriangleVertices &,
-                const shaders::TriangleNormals &, Bool) noexcept {
-              UInt s = s_beg;
-              $while(s <= s_hi) {
-                const auto qs = light_verts[s - 1u];
-                const UInt scatter_count =
-                    pt_bounce + SurfaceHistory{qs.incident_history}.bounce() + 2u;
-                const UInt total_bounce = scatter_count - 1u;
-                $if((unpack_type(qs.packed_type_flags) == kVertSurface) & !has_flag(qs, kFlagDelta) &
-                    !lighting::select_reached_max_bounces(total_bounce, v0_meta.max_bounces) &
-                    (scatter_count <= params.max_bounces) &
-                    ao_path_allowed(scatter_count)) {
-                  const shift::Edge edge{pt.p, qs.p};
-                  const Float d2 = edge.distance_squared;
-                  $if(d2 > 1.0e-10f) {
-                    const Float distance = sqrt(d2);
-                    const Float3 w_zy = edge.direction();
-                    const Float3 w_yz = -w_zy;
-                    $if(surface.can_scatter_to(pt, w_zy) & surface.can_scatter_to(qs, w_yz)) {
-                      const auto fwd_pt = bidir_bsdf_eval(
-                          surf_ctx, sd, pool, w_zy, physical_radiance);
-                      $if(!is_black(fwd_pt.f_cos)) {
-                        Float fwd_pdf_w = fwd_pt.pdf_w;
-                        if (bidir_scene_has_subsurface(*scene)) {
-                          $if(has_flag(pt, kFlagBssrdfEntryBsdfBranch)) {
-                            fwd_pdf_w *= pt.sss_weight.x;
-                          };
-                        }
-                        Float pt_target_pdf = 0.0f;
-                        if (apply_mis) {
-                          pt_target_pdf = bidir_convert_pdf(fwd_pdf_w, pt, qs);
-                        }
-                        const Float3 pt_diff = fwd_pt.diffuse_f_cos;
-                        const Float3 pt_glos = fwd_pt.glossy_f_cos;
-                        const Float3 pt_tran = max(fwd_pt.f_cos - pt_diff - pt_glos, make_float3(0.0f));
-                        const Bool pt_diff_only = !is_black(pt_diff) & is_black(pt_glos + pt_tran);
-                        const Float next_min_pdf = select(
-                            pt.min_bsdf_pdf, min(pt.min_bsdf_pdf, fwd_pdf_w), fwd_pdf_w > 0.0f);
-                        $if(!would_filter_glossy_blur(qs, next_min_pdf)) {
-                          const auto qs_minus = light_verts[s - 2u];
-                          const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
-                          ConnectionEvaluation at_qs{};
-                          {
-                            BidirCausticsScope qs_caustics{surf_ctx.kg, Bool{true}, Bool{true}};
-                            at_qs = surface.evaluate_forward(
-                                adjoint_importance, qs, qs_minus, w_yz, &pt);
-                          }
-                          $if(!is_black(at_qs.f_cos)) {
-                            ReverseEvaluation qs_rev_eval{};
-                            const Bool rev_refl =
-                                Bool{surf_ctx.options.reflective_caustics} | !pt_diff_only;
-                            const Bool rev_refr =
-                                Bool{surf_ctx.options.refractive_caustics} | !pt_diff_only;
-                            if (surf_ctx.options.has_filter_glossy) {
-                              qs_rev_eval = surface.evaluate_reverse(
-                                  adjoint_importance, qs, qs_minus, w_yz, dir_to_qsm, distance,
-                                  rev_refl, rev_refr);
-                            }
-                            const Float3 qs_diff = at_qs.diffuse_f_cos;
-                            const Float3 qs_glos = at_qs.glossy_f_cos;
-                            const Float3 qs_tran =
-                                max(at_qs.f_cos - qs_diff - qs_glos, make_float3(0.0f));
-                            const auto eval_pt_lobe =
-                                [&](const Float3 &pt_lobe_f, std::uint32_t pt_kind) noexcept -> Float3 {
-                              Float3 term = make_float3(0.0f);
-                              $if(!is_black(pt_lobe_f)) {
-                                const Bool pt_seen_diff = pt_inc.diffuse_bounce() > 0u;
-                                Bool pt_caust_ok = true;
-                                if (!surf_ctx.options.reflective_caustics && pt_kind == 1u) {
-                                  pt_caust_ok = !pt_seen_diff;
-                                }
-                                if (!surf_ctx.options.refractive_caustics && pt_kind == 2u) {
-                                  pt_caust_ok = !pt_seen_diff;
-                                }
-                                const UInt d0 =
-                                    pt_inc.diffuse_bounce() + UInt{pt_kind == 0u ? 1u : 0u};
-                                const UInt g0 =
-                                    pt_inc.glossy_bounce() + UInt{pt_kind == 1u ? 1u : 0u};
-                                const UInt t0 =
-                                    pt_inc.transmission_bounce() + UInt{pt_kind == 2u ? 1u : 0u};
-                                $if(pt_caust_ok & lobe_counts_within_limits(d0, g0, t0)) {
-                                  const Float3 q_filt = filter_camera_qs_connection(
-                                      qs_diff, qs_glos, qs_tran, s,
-                                      pt_seen_diff | Bool{pt_kind == 0u},
-                                      d0, g0, t0, next_min_pdf, qs_rev_eval.cam_pdf_w);
-                                  term = pt_lobe_f * q_filt;
-                                };
-                              };
-                              return term;
-                            };
-                            const Float3 pair_f =
-                                eval_pt_lobe(pt_diff, 0u) + eval_pt_lobe(pt_glos, 1u) +
-                                eval_pt_lobe(pt_tran, 2u);
-                            const Float3 L_raw = sanitize_radiance(
-                                pt.beta * pair_f * qs.beta / d2, allow_signed);
-                            $if(!is_zero_radiance(L_raw, allow_signed)) {
-                              submit({pt, qs.p, qs.inst_id, qs.prim_id, Bool{false}, 1u}, [&] {
-                                Float mis_w = 1.0f;
-                                if (apply_mis) {
-                                  const auto pt_rev = surface.evaluate_reverse(
-                                      physical_radiance, pt, pt_minus, w_zy, dir_to_ptm, distance);
-                                  if (!surf_ctx.options.has_filter_glossy) {
-                                    qs_rev_eval = surface.evaluate_reverse(
-                                        adjoint_importance, qs, qs_minus, w_yz, dir_to_qsm,
-                                        distance, rev_refl, rev_refr);
-                                  }
-                                  Var<BidirVertexGpu> dummy_end{};
-                                  const Float qs_rev =
-                                      pt_target_pdf * qs_rev_eval.camera_branch_prob;
-                                  mis_w = connection_weight(
-                                      light_meta, light_verts, cam_verts, dummy_end, s, t,
-                                      at_qs.target_pdf, pt_rev.previous_pdf,
-                                      qs_rev, qs_rev_eval.previous_pdf,
-                                      Bool{false}, Bool{false});
-                                }
-                                return L_raw * mis_w;
-                              }, emit);
-                            };
-                          };
-                        };
-                      };
-                    };
-                  };
-                };
-                s += 1u;
-              };
-            },
-            eval_in);
+      $if(candidates != 0u) {
+        const auto each = [&](auto visit) {
+          UInt s = s_beg;
+          $while(s <= s_hi) {
+            $if((candidates & (1u << (s - 2u))) != 0u) {
+              const auto qs = light_verts[s - 1u];
+              const shift::Edge edge{pt.p, qs.p};
+              const Float3 w = edge.direction();
+              visit(s, qs, w, edge.distance_squared);
+            };
+            s += 1u;
+          };
+        };
+        const auto finish = [&](const UInt &s, const auto &qs, const Float3 &w,
+                                const Float &d2, const Var<BidirBsdfEval> &eval) {
+          const auto forward = surface.forward_result(pt, eval, &qs);
+          finish_surface_pair(pt, pt_minus, dir_to_ptm, history, qs, w, d2, s, t, forward, emit);
+        };
+        const auto shade = [&](auto consume) {
+          visit_connection_surface(
+              scene, surf_ctx, params, pt, pt.wo, pt.incident_distance,
+              [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+                  const shaders::TransformState &, const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &, Bool) noexcept {
+                each([&](const UInt &s, const auto &qs, const Float3 &w, const Float &d2) {
+                  consume(s, qs, w, d2, bidir_bsdf_eval(surf_ctx, sd, pool, w, physical_radiance));
+                });
+              });
+        };
+        const auto &res = surf_ctx.options.residency;
+        if (res.textures || (res.geometry && surf_ctx.active_ao.ooc_miss_geometry.has_value())) {
+          // s >= 2, t >= 2 and s + t <= the strategy enumeration limit.
+          // Only ten floats per direction cross a suspension. The traversal
+          // mask and float3 padding have no role in the reverse evaluation.
+          static_assert(MaxVertices >= 4u && MaxVertices <= kMaxSubpathVerts);
+          constexpr auto count = MaxVertices - 3u;
+          static_assert(count <= 32u);
+          ArrayVar<luisa::float4, count> total_pdf;
+          ArrayVar<luisa::float4, count> diffuse_glossy_x;
+          ArrayVar<luisa::float2, count> glossy_yz;
+          shade([&](const UInt &s, const auto &, const auto &, const auto &, const auto &eval) {
+            const UInt i = s - 2u;
+            total_pdf[i] = make_float4(eval.f_cos, eval.pdf_w);
+            diffuse_glossy_x[i] = make_float4(eval.diffuse_f_cos, eval.glossy_f_cos.x);
+            glossy_yz[i] = eval.glossy_f_cos.yz();
+          });
+          each([&](const UInt &s, const auto &qs, const Float3 &w, const Float &d2) {
+            const UInt i = s - 2u;
+            const Float4 response = total_pdf[i];
+            const Float4 lobes = diffuse_glossy_x[i];
+            Var<BidirBsdfEval> eval{};
+            eval.f_cos = response.xyz();
+            eval.pdf_w = response.w;
+            eval.diffuse_f_cos = lobes.xyz();
+            eval.glossy_f_cos = make_float3(lobes.w, glossy_yz[i]);
+            finish(s, qs, w, d2, eval);
+          });
+        } else {
+          shade(finish);
+        }
       };
     };
-
-    const auto &res = surf_ctx.options.residency;
-    const bool suspendable_callback =
-        res.textures ||
-        (res.geometry && surf_ctx.active_ao.ooc_miss_geometry.has_value());
-    if (suspendable_callback) {
-      run_per_s();
-    } else if (bidir_scene_has_subsurface(*scene)) {
-      $if(has_flag(pt, kFlagSubsurfaceExit)) { run_per_s(); }
-      $else { run_batched_pt(); };
+    if (bidir_scene_has_subsurface(*scene)) {
+      // Exit vertices use the BSSRDF exit distribution instead of the hit shader.
+      $if(has_flag(pt, kFlagSubsurfaceExit)) {
+        UInt s = s_beg;
+        $while(s <= s_hi) {
+          surfaces(pt, pt_minus, dir_to_ptm, s, t, emit);
+          s += 1u;
+        };
+      }
+      $else { batch(); };
     } else {
-      run_batched_pt();
+      batch();
     }
   }
 };

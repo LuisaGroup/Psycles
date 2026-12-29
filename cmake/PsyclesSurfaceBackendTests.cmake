@@ -1479,6 +1479,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_custom_integrators_residency_replay.cpp
         tests/test_luisa_coro_spawn.cpp
         tests/test_luisa_restir_shadow_vt.cpp
+        tests/test_luisa_small_budget_replay.cpp
         tests/test_luisa_runner_memory_quote.cpp
     TEST_STEM luisa_custom_integrators_residency_replay
     TIMEOUT 1200
@@ -1503,13 +1504,15 @@ foreach(_backend IN LISTS _psycles_backends)
     foreach(_check IN ITEMS
             coro_spawn_writeback coro_async_tickets coro_async_slots coro_async_domain
             coro_auxiliary_memory
-            restir_shadow_vt restir_vt_only floor5tex runner_memory_quote)
+            restir_shadow_vt restir_vt_only floor5tex runner_memory_quote
+            bdpt_vt_only mmlt_vt_only veach_mlt_vt_only)
         set(_fast_case "${_replay_case}_${_check}")
         add_test(NAME "${_fast_case}"
             COMMAND psycles_luisa_custom_integrators_residency_replay_tests
                     "${_backend}" "${_check}")
         set(_check_timeout 300)
-        if(_check STREQUAL "runner_memory_quote" AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
+        if(_check MATCHES "^(runner_memory_quote|(bdpt|mmlt|veach_mlt)_vt_only)$"
+           AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
             set(_check_timeout 900)
         endif()
         set_tests_properties("${_fast_case}" PROPERTIES TIMEOUT ${_check_timeout} RUN_SERIAL TRUE)

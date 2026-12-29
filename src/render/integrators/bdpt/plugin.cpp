@@ -624,7 +624,7 @@ private:
               const auto prior = camera[t - 2u];
               const Float3 wi = safe_normalize(prior.p - pt.p);
               const UInt pix = p_off + (lane % p_cnt);
-              connect.surfaces_range(
+              connect.surfaces_range<bdpt::Shape::vertex_limit>(
                   pt, prior, wi, s_beg, s_hi, t,
                   [&](const ConnectionSegment &edge, const Contribution &value) {
                     enqueue_seg(shadow_items, counters, shadow_cap, edge, value, pix, false);
