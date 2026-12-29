@@ -285,6 +285,12 @@ void apply_usd_lux_color_temperature(
                    x.quartic == y.quartic &&
                    x.focal_over_radius == y.focal_over_radius;
         }
+        if (a.model.kind == scene::CameraModelKind::opencv_pinhole) {
+            return a.model.opencv_pinhole == b.model.opencv_pinhole;
+        }
+        if (a.model.kind == scene::CameraModelKind::equidistant) {
+            return a.model.equidistant == b.model.equidistant;
+        }
         return true;
     };
     const bool sensor_eq = a.sensor.has_value() == b.sensor.has_value() &&
