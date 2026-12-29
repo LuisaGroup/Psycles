@@ -23,6 +23,7 @@
 #include "../sensors/film/light_pass.h"
 #include "../sensors/film/layout.h"
 #include "../sensors/film/oidn3/filter.h"
+#include "memory/oidn3_readback.h"
 #include "../sensors/film/optional_light_passes.h"
 #include "memory/vt/clear_dispatch.h"
 #include "../world/volume_majorant.h"
@@ -212,7 +213,12 @@ void DeviceSession::prepare_film_buffers(
                 _scene->device, _stream, _options.oidn3_weights, !_options.tuning.disable_shader_cache);
         }
         _spatial_denoiser->resize(_window.width, _window.height, _options.oidn3_stripe_rows);
+        if (!_spatial_readback || _spatial_readback->pixels() != count) {
+            _spatial_readback.reset();
+            _spatial_readback = std::make_unique<scheduler::OidnReadback>(_scene->device, count);
+        }
     } else {
+        _spatial_readback.reset();
         _spatial_denoiser.reset();
     }
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);

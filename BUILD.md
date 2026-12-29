@@ -325,6 +325,14 @@ at least as large as the padded height processes the window in one stripe.
 The model uses one global exposure, retains neighboring rows at every scale,
 and delivers each pixel once. The host receives the same full RGBA window.
 
+On GPUs with Luisa's pinned-memory extension the session keeps a host-visible
+float32 RGBA frame (31.64 MiB at 1080p). A separate copy stream transfers
+completed chunks while inference continues. The two transfer slots share
+the existing 8 MiB film staging buffer. The driver and backend can allocate
+additional memory for streams and events. CPU sessions and devices without
+usable pinned memory use synchronous downloads. Only the denoised pass
+uses this transfer path.
+
 For C++ callers, set `EngineConfig::oidn3_weights` and request the four-channel
 `PassKind::denoised` when compiling the scene and creating the session. The
 filter uses linear Combined, albedo and signed normals, preserving Combined
@@ -340,14 +348,20 @@ and run `ctest --test-dir build -j1 -R luisa_oidn3 --output-on-failure`.
 The convolution test also runs without weights. For an isolated benchmark,
 use three consecutive row-major float32 planes of four components each,
 in the order Combined RGBA, albedo RGB0 and normal XYZ0. Choose a new output
-file for the resulting float32 RGBA. The last argument optionally sets the
-stripe height. Timings include stream synchronization and exclude setup,
-transfers and three warm-up iterations. The separate `readback_included_ms`
-median includes the chunked output transfer to the host.
+file for the resulting float32 RGBA. Optional arguments after the repeat
+count select stripe height and readback mode. Use `pageable` for synchronous
+host downloads, `pinned` for a mapped host frame on the compute stream or
+`overlap` (default) for double buffering with a separate copy stream.
+Check `readback_mode` for the actual path. All modes reserve the same
+film staging capacity. Timings include stream synchronization and exclude
+setup, transfers and three warm-up iterations. The separate
+`readback_included_ms` and `readback_p95_ms` include the transfer until the
+whole frame is CPU-readable. The test checks the first and last downloaded
+frames against a synchronous reference.
 
 ```bash
-./build/bin/psycles_luisa_oidn3_tests cuda "$model" 1920 1080 input.f32 cuda.f32 51 192
-./build/bin/psycles_luisa_oidn3_tests vk "$model" 1920 1080 input.f32 vk.f32 51 192
+./build/bin/psycles_luisa_oidn3_tests cuda "$model" 1920 1080 input.f32 cuda.f32 51 192 overlap
+./build/bin/psycles_luisa_oidn3_tests vk "$model" 1920 1080 input.f32 vk.f32 51 192 overlap
 ```
 
 ### Shader Cache Behavior

@@ -1,5 +1,6 @@
 psycles_engine_component(memory
     memory/attribute_residency.cpp
+    memory/oidn3_readback.cpp
     memory/render_memory.cpp)
 
 psycles_engine_component(ooc

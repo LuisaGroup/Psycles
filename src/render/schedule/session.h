@@ -2,6 +2,7 @@
 
 #include "executor.h"
 #include "kernel_signature.h"
+#include "memory/oidn3_readback.h"
 #include "../sensors/film/pass_accessor.h"
 #include "../sensors/film/oidn3/filter.h"
 #include "../integrators/transport/volume/guiding_filter.h"
@@ -61,6 +62,7 @@ private:
     Buffer<luisa::float4> _normal;
     Buffer<luisa::float4> _albedo;
     std::unique_ptr<oidn3::Filter> _spatial_denoiser;
+    std::unique_ptr<scheduler::OidnReadback> _spatial_readback;
     Buffer<luisa::float4> _light_passes;
     Buffer<luisa::uint> _sample_count;
     Buffer<luisa::float4> _volume_guiding_raw;

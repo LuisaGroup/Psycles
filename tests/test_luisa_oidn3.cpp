@@ -2,6 +2,7 @@
 #include "../src/render/sensors/film/oidn3/filter.h"
 #include "../src/render/sensors/film/oidn3/kernels.h"
 #include "../src/render/sensors/film/optional_light_passes.h"
+#include "../src/render/schedule/memory/oidn3_readback.h"
 #include <psycles/render/schedule/engine_config.h>
 #include <luisa/runtime/rhi/device_memory_info.h>
 
@@ -16,11 +17,13 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail::oidn3;
+using psycles::render::detail::scheduler::OidnReadback;
 
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error{what};
@@ -153,6 +156,30 @@ void test_stripes(Device &device, Stream &stream, Filter &filter) {
         check(std::memcmp(result.data(), reference.data(), n * sizeof(result[0])) == 0,
               "striped inference differs from full-frame inference");
     }
+    // Force repeated transfers per band and uneven final chunks. Alternate
+    // the frame content so stale reads from a previous slot are visible.
+    auto staging = device.create_buffer<float>(8192u + 19u);
+    std::vector<float> fallback;
+    for (const auto mode : {OidnReadback::Mode::pageable, OidnReadback::Mode::pinned,
+                            OidnReadback::Mode::overlap}) {
+        OidnReadback reader{device, n, mode};
+        for (unsigned frame = 0; frame < 3; ++frame) {
+            const float exposure = frame == 1 ? 0.f : 1.f;
+            const auto rgba = reader.download(filter, stream, film, albedo, normal, 1, exposure,
+                                              staging.view(), fallback);
+            check(rgba.size() == n * 4, "incomplete readback");
+            if (exposure == 0.f) {
+                for (unsigned i = 0; i < n; ++i) {
+                    check(rgba[i * 4 + 3] == reference[i].w, "stale readback alpha");
+                    for (unsigned c = 0; c < 3; ++c)
+                        check(rgba[i * 4 + c] == 0.f, "readback contains a stale stripe");
+                }
+            } else {
+                check(std::memcmp(rgba.data(), reference.data(), rgba.size_bytes()) == 0,
+                      "readback differs from reference");
+            }
+        }
+    }
 }
 
 void test_model(Device &device, Stream &stream, const char *weights) {
@@ -213,6 +240,9 @@ void benchmark(Device &device, Stream &stream, char **argv) {
     const auto repeats = std::stoul(argv[7]);
     check(width <= 65535 && height <= 65535 && repeats > 0 && repeats <= 10000, "invalid benchmark shape");
     const auto stripe = argv[8] ? std::stoul(argv[8]) : psycles::render::EngineConfig{}.oidn3_stripe_rows;
+    using Mode = OidnReadback::Mode;
+    const std::string_view mode = argv[8] && argv[9] ? argv[9] : "overlap";
+    check(mode == "pageable" || mode == "pinned" || mode == "overlap", "unknown readback mode");
     check(stripe <= 65536u, "invalid stripe height");
     const auto bytes = Filter::storage_bytes(width, height, stripe);
     const auto n = width * height;
@@ -231,9 +261,16 @@ void benchmark(Device &device, Stream &stream, char **argv) {
     const auto start = Clock::now();
     Filter filter{device, stream, argv[2]};
     filter.resize(width, height, stripe);
+    // Include exactly the same film staging allocation in every variant.
+    auto staging = device.create_buffer<float>(std::min<std::size_t>(n * 4, OidnReadback::chunk_floats));
+    OidnReadback reader{device, n, mode == "pageable" ? Mode::pageable :
+                                   mode == "pinned" ? Mode::pinned : Mode::overlap};
     stream << synchronize();
     std::cout << "setup_ms=" << elapsed(start) << " filter_bytes=" << bytes
-              << " input_bytes=" << pixels.size() * sizeof(pixels[0]) << std::endl;
+              << " input_bytes=" << pixels.size() * sizeof(pixels[0])
+              << " staging_bytes=" << staging.size_bytes() << " pinned_bytes=" << reader.pinned_bytes()
+              << " readback_mode=" << (reader.mode() == Mode::overlap ? "overlap" :
+                                       reader.mode() == Mode::pinned ? "pinned" : "pageable") << std::endl;
     memory(device, "allocated");
     const auto run = [&] {
         filter.execute(stream, src, alb, nrm, 1u, 1.f, {});
@@ -262,23 +299,33 @@ void benchmark(Device &device, Stream &stream, char **argv) {
     std::sort(times.begin(), times.end());
     std::cout << "n=" << repeats << " min_ms=" << times.front() << " median_ms=" << times[repeats / 2]
               << " p95_ms=" << times[(repeats * 95 - 1) / 100] << " max_ms=" << times.back() << std::endl;
+    std::vector<float> fallback;
+    const auto resolve = [&] {
+        return reader.download(filter, stream, src, alb, nrm, 1, 1.f, staging.view(), fallback);
+    };
+    auto rgba = resolve();
+    check(rgba.size() == n * 4 && std::memcmp(rgba.data(), cold.data(), rgba.size_bytes()) == 0,
+          "first readback differs from synchronous output");
     for (auto &time : times) {
         const auto begin = Clock::now();
-        download(filter, stream, src, alb, nrm, 1, warm);
+        rgba = resolve();
         time = elapsed(begin);
     }
     std::sort(times.begin(), times.end());
-    std::cout << "readback_included_ms=" << times[repeats / 2] << std::endl;
+    std::cout << "readback_included_ms=" << times[repeats / 2]
+              << " readback_p95_ms=" << times[(repeats * 95 - 1) / 100] << std::endl;
+    check(std::memcmp(rgba.data(), cold.data(), rgba.size_bytes()) == 0,
+          "last readback differs from synchronous output");
     check(!std::filesystem::exists(argv[6]), "output path already exists");
     std::ofstream file{argv[6], std::ios::binary};
-    check(bool(file.write(reinterpret_cast<const char *>(warm.data()), warm.size() * sizeof(warm[0]))),
+    check(bool(file.write(reinterpret_cast<const char *>(rgba.data()), rgba.size_bytes())),
           "output write failed");
 }
 } // namespace
 
 int main(int argc, char **argv) try {
-    check(argc == 2 || argc == 3 || argc == 8 || argc == 9,
-          "usage: backend [weights [width height input.f32 output.f32 repeats [stripe_rows]]]");
+    check(argc == 2 || argc == 3 || (argc >= 8 && argc <= 10),
+          "usage: backend [weights [width height input.f32 output.f32 repeats [stripe_rows [pageable|pinned|overlap]]]]");
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(argv[1]);
     auto stream = device.create_stream();

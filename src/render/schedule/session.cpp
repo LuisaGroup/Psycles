@@ -3,6 +3,7 @@
 #include "session.h"
 #include "../sensors/film/layout.h"
 #include "../sensors/film/oidn3/filter.h"
+#include "memory/oidn3_readback.h"
 #include "../sensors/film/optional_light_passes.h"
 #include "host_profiler_hook.h"
 #include "../world/geometry/curve_ribbon_component.h"
@@ -396,7 +397,7 @@ void DeviceSession::deliver_texture_lod_telemetry() {
 // Keep the staging buffer and any transient backend download bounded, even
 // if the OS reduces the memory budget during a long render. The host sink
 // still receives a single contiguous, full precision tile for each pass.
-static constexpr std::size_t film_chunk_floats = (8u << 20u) / sizeof(float);
+static constexpr std::size_t film_chunk_floats = scheduler::OidnReadback::chunk_floats;
 
 void DeviceSession::prepare_pass_staging() {
   std::uint32_t max_channels = 4u;
@@ -475,21 +476,13 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
                              ? _sample_combined : _combined;
   if (_spatial_denoiser) {
     [[maybe_unused]] auto zone = host_profile_zone("psycles.film.oidn3");
-    _resolved_pass_host.resize(count * 4u);
-    _spatial_denoiser->execute(
-        _stream, combined, _albedo, _normal, _rendered_samples, exposure,
-        [&](std::size_t pixel, oidn3::Filter::Image band) {
-          const auto result = band.as<float>();
-          for (std::size_t first = 0; first < result.size(); first += film_chunk_floats) {
-            const auto n = std::min(film_chunk_floats, result.size() - first);
-            _stream << result.subview(first, n).copy_to(_resolved_pass_host.data() + 4u * pixel + first)
-                    << synchronize();
-          }
-        });
+    const auto rgba = _spatial_readback->download(
+        *_spatial_denoiser, _stream, combined, _albedo, _normal, _rendered_samples, exposure,
+        _resolved_pass_staging.view(), _resolved_pass_host);
     for (const auto &pass : _settings.passes) {
       if (pass.kind == PassKind::denoised) {
         write_tile(PassTile{.pass = pass, .window = _window, .full_extent = _settings.full_extent,
-                            .pixels = std::span<const float>{_resolved_pass_host}});
+                            .pixels = rgba});
       }
     }
   }
