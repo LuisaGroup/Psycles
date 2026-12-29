@@ -38,7 +38,7 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
 // reference and each continuation of an indirect candidate.
 [[nodiscard]] inline Var<bidir::WfTraceHitGpu> trace_candidate(
     const std::shared_ptr<SceneData> &scene, const Var<bidir::WfTraceRayGpu> &r,
-    bool is_cpu) noexcept {
+    bool is_cpu, scheduler::ReplayStages residency = {}) noexcept {
   Var<bidir::WfTraceHitGpu> ho{};
   ho.hit = 0u;
   ho.t = kInfDist;
@@ -66,7 +66,8 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
         ho.prim = sh.prim;
       };
     } else {
-      const auto q = bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim, vis);
+      const auto q =
+          bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim, vis, residency);
       $if(!q->miss()) {
         ho.hit = 1u;
         ho.t = q->committed_ray_t;
@@ -80,12 +81,14 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
 }
 
 [[nodiscard]] inline Bool candidate_visible(
-    const std::shared_ptr<SceneData> &scene, const Var<RestirShadowRayGpu> &sr) noexcept {
+    const std::shared_ptr<SceneData> &scene, const Var<RestirShadowRayGpu> &sr,
+    scheduler::ReplayStages residency = {}) noexcept {
   Bool vis = true;
   $if(sr.origin_tmax.w > 0.0f) {
     const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
     vis = restir_traverse_any_visible(
-        scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w, UInt{kRestirShadowVisibility});
+        scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w,
+        UInt{kRestirShadowVisibility}, residency);
   };
   return vis;
 }
@@ -93,16 +96,17 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
 [[nodiscard]] inline Float3 candidate_transmittance(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &params,
-    const Var<RestirShadowRayGpu> &sr) noexcept {
+    const Var<RestirShadowRayGpu> &sr,
+    scheduler::ReplayStages residency = {}) noexcept {
   Float3 tr = make_float3(1.0f);
   $if(sr.origin_tmax.w > 0.0f) {
     if (scene->has_transparent_shadow_materials) {
       const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
       tr = bidir::connection_transmittance(
           scene, params, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w,
-          bidir::SurfaceHistory{sr.history_pad.xy()});
+          bidir::SurfaceHistory{sr.history_pad.xy()}, residency);
     } else {
-      tr = select(make_float3(0.0f), make_float3(1.0f), candidate_visible(scene, sr));
+      tr = select(make_float3(0.0f), make_float3(1.0f), candidate_visible(scene, sr, residency));
     }
   };
   return tr;

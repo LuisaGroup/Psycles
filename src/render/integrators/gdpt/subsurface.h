@@ -94,26 +94,28 @@ struct ExitLighting {
                           light.wi, light.dist, light.shadow_inst, light.shadow_prim, light.is_infinite);
   }
 
-  [[nodiscard]] Bool visible(const std::shared_ptr<SceneData> &scene) const noexcept {
+  [[nodiscard]] Bool visible(const std::shared_ptr<SceneData> &scene,
+                             scheduler::ReplayStages residency = {}) const noexcept {
     Var<bidir::WfShadowItemGpu> ray{};
     set_ray(ray);
     return bidir::segment_visible(scene, make_ray(ray.origin, ray.dir, 0.0f, ray.t_max),
                                   ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1,
-                                  vis_mask);
+                                  vis_mask, residency);
   }
 
   [[nodiscard]] Float3 transmittance(const std::shared_ptr<SceneData> &scene,
                                      const Var<RenderKernelParameters> &params,
-                                     UInt2 history_bits) const noexcept {
+                                     UInt2 history_bits,
+                                     scheduler::ReplayStages residency = {}) const noexcept {
     if (scene->has_transparent_shadow_materials) {
       Var<bidir::WfShadowItemGpu> ray{};
       set_ray(ray);
       return bidir::connection_transmittance(
           scene, params, make_ray(ray.origin, ray.dir, 0.0f, ray.t_max),
           ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1,
-          bidir::SurfaceHistory{history_bits});
+          bidir::SurfaceHistory{history_bits}, residency);
     }
-    return select(make_float3(0.0f), make_float3(1.0f), visible(scene));
+    return select(make_float3(0.0f), make_float3(1.0f), visible(scene, residency));
   }
 };
 

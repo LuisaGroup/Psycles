@@ -234,8 +234,10 @@ inline void restir_compile_reuse_kernels(
     out.spatial_prep_nonlamb_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_spatial_prep_nonlamb", block_sz,
-        [scene, proj, emit_nonlamb_pair, reuse_surf_opts](PathCoroutineCutPolicy cuts) {
-          return [scene, proj, emit_nonlamb_pair, reuse_surf_opts, cuts](
+        [scene, proj, emit_nonlamb_pair, reuse_surf_opts](
+            PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+          return [scene, proj, emit_nonlamb_pair,
+                  reuse_surf_opts = reuse_surf_opts.with_residency(residency), cuts](
               BufferUInt nonlamb_queue,
               BufferFloat4 prim_ng_depth,
               BufferFloat4 prim_p_flags,
@@ -561,7 +563,9 @@ inline void restir_compile_reuse_kernels(
     out.temporal_prep_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_temporal_prep", block_sz,
-        [scene, proj, emit_nonlamb_pair, reuse_surf_opts](
+        [scene, proj, emit_nonlamb_pair, reuse_surf_opts](scheduler::ReplayStages residency) {
+          return [scene, proj, emit_nonlamb_pair,
+                  reuse_surf_opts = reuse_surf_opts.with_residency(residency)](
             BufferFloat4 prim_ng_depth_dst,
             BufferFloat4 prim_p_flags_dst,
             BufferFloat4 prim_ns_scale_dst,
@@ -659,8 +663,9 @@ inline void restir_compile_reuse_kernels(
           };
         };
       };
-    },
-    65536u, opt);
+          };
+        },
+        65536u, opt);
   }
 
   if (compile_temporal && !out.temporal_merge_k) {

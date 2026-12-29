@@ -158,6 +158,9 @@ public:
     const bool tex =
         cand_geom.textures &&
         _candidates.primary && _candidates.primary->bound_residency().textures &&
+        (!_scene->has_transparent_shadow_materials ||
+         (_aux_kernels.init_di_vis_k && _aux_kernels.init_di_vis_k->bound_residency().textures &&
+          _aux_kernels.init_deep_vis_k && _aux_kernels.init_deep_vis_k->bound_residency().textures)) &&
         (!_has_non_lambertian ||
          (_shift_kernels.eval_x2_svm_k && _shift_kernels.eval_x2_svm_k->bound_residency().textures &&
           _reuse_kernels.spatial_prep_nonlamb_k && _reuse_kernels.spatial_prep_nonlamb_k->bound_residency().textures)) &&
@@ -499,7 +502,12 @@ public:
     if (!uses_wavefront_frames(request.memory)) {
       return 0ull;
     }
-    const std::uint64_t ray_pools = request.residency.rays() ? 5ull : 0ull;
+    const bool shadow_coro = request.has_transparent_surfaces
+                                 ? request.residency.active()
+                                 : request.residency.rays();
+    const std::uint64_t ray_pools =
+        (request.residency.rays() ? 3ull : 0ull) +
+        (shadow_coro ? 2ull : 0ull);
     const std::uint64_t tex_pools =
         request.residency.textures
             ? (1ull + (request.has_non_lambertian ? 2ull : 0ull) +

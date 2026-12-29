@@ -93,10 +93,12 @@ inline void enqueue_walk_ray(const State &state, const UInt &lane, const BufferU
 // does not affect skip IDs, curve traversal or the miss representation.
 [[nodiscard]] Var<WfTraceHitGpu> intersect_closest_task(
     const std::shared_ptr<SceneData> &scene,
-    const Var<WfTraceRayGpu> &ray) noexcept;
+    const Var<WfTraceRayGpu> &ray,
+    scheduler::ReplayStages residency = {}) noexcept;
 [[nodiscard]] Bool resolve_shadow_task(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
-    Var<WfShadowItemGpu> &item) noexcept;
+    Var<WfShadowItemGpu> &item,
+    scheduler::ReplayStages residency = {}) noexcept;
 
 // Atomically accumulate RGB into a flat float buffer of stride 3.
 inline void wf_atomic_add_rgb3(const BufferVar<float> &buf,

@@ -63,9 +63,10 @@ class Traversal {
     auto &program = _direct.emplace();
     bidir::compile_staged_subpath(
         program, _scene, _execution, "veach_direct",
-        [this](PathCoroutineCutPolicy cuts) {
-          return [scene = _scene, proj = _projection, lights = _lights,
-                  surf_opts = _surf_opts, cuts](
+        [this](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+          return [scene = _scene, proj = _projection,
+                  lights = _lights.with_residency(residency),
+                  surf_opts = _surf_opts.with_residency(residency), cuts](
                      BufferVar<float> splat_rgb, Var<RenderKernelParameters> params,
                      Var<BidirCameraParams> cam, UInt first_pixel, UInt pixel_count,
                      UInt first_sample, UInt num_lanes, UInt depth) noexcept {
@@ -84,8 +85,12 @@ class Traversal {
     {
       auto &program = _bootstrap.emplace();
       const auto indirect_surf_opts = _surf_opts.without_lod_telemetry();
-      const auto record_boot = [this, indirect_surf_opts](PathCoroutineCutPolicy cuts) {
-        return [scene = _scene, proj = _projection, lights = _lights, indirect_surf_opts, cuts](
+      const auto record_boot =
+          [this, indirect_surf_opts](PathCoroutineCutPolicy cuts,
+                                     scheduler::ReplayStages residency) {
+        return [scene = _scene, proj = _projection,
+                lights = _lights.with_residency(residency),
+                indirect_surf_opts = indirect_surf_opts.with_residency(residency), cuts](
                    BufferFloat weights, BufferVar<VeachPathHeaderGpu> headers,
                    BufferVar<VeachVertexGpu> vertices,
                    BufferVar<BidirVertexGpu> camera_scratch,
@@ -172,9 +177,11 @@ class Traversal {
       auto &program = _step_bidir.emplace();
       bidir::compile_staged_subpath(
           program, _scene, exec, "veach_step_bidir",
-          [this](PathCoroutineCutPolicy cuts) {
-            return [scene = _scene, proj = _projection, lights = _lights, cfg = _config,
-                    indirect_surf_opts = _surf_opts.without_lod_telemetry(), cuts](
+          [this](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+            return [scene = _scene, proj = _projection,
+                    lights = _lights.with_residency(residency), cfg = _config,
+                    indirect_surf_opts = _surf_opts.without_lod_telemetry().with_residency(residency),
+                    cuts](
                        BufferVar<VeachPathHeaderGpu> cur_hdrs,
                        BufferVar<VeachPathHeaderGpu> prop_hdrs,
                        BufferFloat prop_acc,
@@ -208,9 +215,11 @@ class Traversal {
       auto &program = _perturb[kind - 1u].emplace();
       bidir::compile_staged_subpath(
           program, _scene, exec, names[kind - 1u],
-          [this, kind](PathCoroutineCutPolicy cuts) {
-            return [scene = _scene, proj = _projection, lights = _lights, cfg = _config,
-                    indirect_surf_opts = _surf_opts.without_lod_telemetry(), kind, cuts](
+          [this, kind](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+            return [scene = _scene, proj = _projection,
+                    lights = _lights.with_residency(residency), cfg = _config,
+                    indirect_surf_opts = _surf_opts.without_lod_telemetry().with_residency(residency),
+                    kind, cuts](
                        BufferVar<VeachPathHeaderGpu> cur_hdrs,
                        BufferVar<VeachPathHeaderGpu> prop_hdrs,
                        BufferFloat prop_acc,

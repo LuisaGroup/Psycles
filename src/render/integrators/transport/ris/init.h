@@ -168,12 +168,16 @@ inline void restir_compile_init_aux_kernels(
     out.init_cam_k = scene->device.compile(k, opt);
   }
 
+  const auto vis_domain = scene->has_transparent_shadow_materials
+                              ? bidir::ResidencyDomain::rays_and_shading
+                              : bidir::ResidencyDomain::rays_only;
+
   if (!out.init_di_vis_k) {
     out.init_di_vis_k.emplace().compile(
-        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        scene, exec_cfg, vis_domain,
         "restir_pt_init_di_vis", block_sz,
-        [scene, allow_signed](PathCoroutineCutPolicy cuts) {
-          return [scene, allow_signed, cuts](
+        [scene, allow_signed](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+          return [scene, allow_signed, cuts, residency](
               BufferVar<RestirShadowRayGpu> rays,
               BufferFloat4 fw_pl,
               BufferVar<RestirDiGeomGpu> geom_pl,
@@ -190,7 +194,7 @@ inline void restir_compile_init_aux_kernels(
       $while(tid < n) {
         maybe_suspend(cuts, "restir_init_di_vis_step");
         const auto sr = rays.read(tid);
-        const Float3 tr = candidate_transmittance(scene, params, sr);
+        const Float3 tr = candidate_transmittance(scene, params, sr, residency);
         $if(!bidir::is_black(tr)) {
           const Float4 fw = fw_pl.read(tid);
           const Float3 vis_F = fw.xyz() * tr;
@@ -212,10 +216,10 @@ inline void restir_compile_init_aux_kernels(
 
   if (!out.init_deep_vis_k) {
     out.init_deep_vis_k.emplace().compile(
-        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        scene, exec_cfg, vis_domain,
         "restir_pt_init_deep_vis", block_sz,
-        [scene, allow_signed](PathCoroutineCutPolicy cuts) {
-          return [scene, allow_signed, cuts](
+        [scene, allow_signed](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+          return [scene, allow_signed, cuts, residency](
               BufferVar<RestirShadowRayGpu> rays,
               BufferVar<RestirDeepNeePayloadGpu> payloads,
               BufferUInt counters,
@@ -236,7 +240,7 @@ inline void restir_compile_init_aux_kernels(
       $while(tid < n) {
         maybe_suspend(cuts, "restir_init_deep_vis_step");
         const auto sr = rays.read(tid);
-        const Float3 tr = candidate_transmittance(scene, params, sr);
+        const Float3 tr = candidate_transmittance(scene, params, sr, residency);
         $if(!bidir::is_black(tr)) {
           const auto pl = payloads.read(tid);
           const UInt mode_flags = as<luisa::uint>(pl.L_tail_mode.w);
@@ -400,16 +404,18 @@ inline void restir_compile_init_aux_kernels(
     out.trace_primary_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::rays_only,
         "restir_pt_trace_primary", block_sz,
-        [scene, is_cpu](
-            BufferVar<bidir::WfTraceRayGpu> rays,
-            BufferVar<bidir::WfTraceHitGpu> hits,
-            UInt pixel_count) noexcept {
-      const UInt pix = dispatch_x();
-      $if(pix < pixel_count) {
-        hits.write(pix, trace_candidate(scene, rays.read(pix), is_cpu));
-      };
-    },
-    65536u, opt);
+        [scene, is_cpu](scheduler::ReplayStages residency) {
+          return [scene, is_cpu, residency](
+              BufferVar<bidir::WfTraceRayGpu> rays,
+              BufferVar<bidir::WfTraceHitGpu> hits,
+              UInt pixel_count) noexcept {
+            const UInt pix = dispatch_x();
+            $if(pix < pixel_count) {
+              hits.write(pix, trace_candidate(scene, rays.read(pix), is_cpu, residency));
+            };
+          };
+        },
+        65536u, opt);
   }
 
   if (queued && !out.trace_closest_gs_k) {

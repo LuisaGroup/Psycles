@@ -19,8 +19,10 @@ TraceTrainShader compile_training(
   program.compile(
       scene, exec_cfg, bidir::ResidencyDomain::rays_and_shading,
       "nrc_trace_train_paths", block_sz,
-      [scene, light_meta, proj, train_surf_opts](PathCoroutineCutPolicy cuts) {
-        return [scene, light_meta, proj, train_surf_opts, cuts](
+      [scene, light_meta, proj, train_surf_opts](
+          PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+        return [scene, light_meta = light_meta.with_residency(residency), proj,
+                train_surf_opts = train_surf_opts.with_residency(residency), cuts](
             BufferVar<NrcTrainVertexGpu> chains,
             BufferVar<NrcTrainChainMetaGpu> metas,
             BufferVar<NrcQueryRecordGpu> tail_queries,

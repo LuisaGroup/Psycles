@@ -1,7 +1,6 @@
 #pragma once
 
 #include "light.h"
-#include "residency.h"
 #include "traversal.h"
 
 #include "../../../schedule/coro/residency.h"
@@ -127,8 +126,9 @@ template<typename EvalFn>
 [[nodiscard]] inline Float3 evaluate_domain_with_vt_retry(
     const std::shared_ptr<SceneData> &scene,
     PathShaderDomain domain,
+    scheduler::ReplayStages residency,
     EvalFn &&eval_fn) noexcept {
-  if (auto *res = current_coro_residency(); res != nullptr && res->stages.textures) {
+  if (residency.textures) {
     const auto usage = domain_entry_usage(*scene, domain);
     const bool may_use_vt =
         usage.node_types_used[compiler::svm::NODE_TEX_IMAGE] ||
@@ -199,7 +199,7 @@ struct SampleEmission {
     }
     const auto component = make_light_emission_component(scene, scene->camera.projection, true, true);
     return evaluate_domain_with_vt_retry(
-        scene, PathShaderDomain::light_emission, [&](UInt *vt_miss) {
+        scene, PathShaderDomain::light_emission, meta.residency, [&](UInt *vt_miss) {
           return component->evaluate(task, params, vt_miss);
         });
   }

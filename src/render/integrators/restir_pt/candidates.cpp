@@ -252,6 +252,10 @@ void CandidateKernels::compile(
         scene, execution, bidir::ResidencyDomain::shading_only,
         "restir_pt_init_primary", block_sz,
         [scene, proj, light_meta, emit_di_nee_at_primary, surf_opts, allow_signed](
+            scheduler::ReplayStages residency) {
+          return [scene, proj, light_meta = light_meta.with_residency(residency),
+                  emit_di_nee_at_primary, surf_opts = surf_opts.with_residency(residency),
+                  allow_signed](
             BufferVar<WfTraceRayGpu> cam_rays,
             BufferVar<WfTraceHitGpu> trace_hits,
             BufferVar<RestirInitWalkGpu> walks,
@@ -644,7 +648,8 @@ void CandidateKernels::compile(
           };
         };
       };
-    },
+          };
+        },
     65536u, opt);
   }
 
@@ -655,9 +660,10 @@ void CandidateKernels::compile(
     program.emplace();
     bidir::compile_staged_subpath(
         *program, scene, config, "restir_candidates",
-        [&](PathCoroutineCutPolicy cuts) {
-      return [scene, proj, light_meta, is_cpu, cuts, emit_di_nee_at_primary,
-              delayed_di = has_non_lambertian, surf_opts](
+        [&](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+      return [scene, proj, light_meta = light_meta.with_residency(residency), is_cpu, cuts,
+              residency, emit_di_nee_at_primary, delayed_di = has_non_lambertian,
+              surf_opts = surf_opts.with_residency(residency)](
                  BufferVar<RestirInitWalkGpu> walks,
                  BufferUInt active_in,
                  BufferFloat4 prim_ng_depth,
@@ -715,7 +721,7 @@ void CandidateKernels::compile(
                 Var<WfTraceHitGpu> hit;
               };
               const auto ws = walks.read(pix);
-              return Vertex{ws, trace_candidate(scene, continuation_ray(ws), is_cpu)};
+              return Vertex{ws, trace_candidate(scene, continuation_ray(ws), is_cpu, residency)};
             },
             [&](UInt depth, const auto &vertex, const auto &emit, const auto &emit_same) noexcept {
               Float4 value_meta = make_float4(0.0f);
@@ -744,7 +750,7 @@ void CandidateKernels::compile(
                         });
                   },
                   [&](const auto &sr) noexcept {
-                    shadow_tr = candidate_transmittance(scene, params, sr);
+                    shadow_tr = candidate_transmittance(scene, params, sr, residency);
                     return !is_black(shadow_tr);
                   },
                   [&](const auto &) noexcept {

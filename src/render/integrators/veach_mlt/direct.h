@@ -91,7 +91,8 @@ inline Float3 veach_trace_direct_sample(
               : Float{kInfDist};
       const auto ray0 = make_ray(ray_o, ray_d, 0.0f, ray_tmax0);
       const auto hit0 = bidir_trace_closest(
-          scene, ray0, skip_inst0, skip_prim0, camera_history.traversal_visibility());
+          scene, ray0, skip_inst0, skip_prim0, camera_history.traversal_visibility(),
+          surf_ctx.options.residency);
       const Float tri_t0 = select(ray_tmax0, hit0->committed_ray_t, !hit0->miss());
       Bool terminated0 = false;
       $if(!ao_bounce0) {
@@ -331,7 +332,8 @@ inline Float3 veach_trace_direct_sample(
           $if(has_nee0) {
             const auto weight = connection_transmittance(
                 scene, params, hit_p0, nee_ng0, inst0, prim0, nee_li0.light_p,
-                nee_li0.shadow_inst, nee_li0.shadow_prim, nee_li0.is_infinite, eval_hist0);
+                nee_li0.shadow_inst, nee_li0.shadow_prim, nee_li0.is_infinite, eval_hist0,
+                surf_ctx.options.residency);
             $if(!is_zero_radiance(weight, allow_signed)) {
               const Float mis_w = select(
                   nee_li0.pdf_solid / max(nee_li0.pdf_solid + nee_pdf_w0, 1.0e-12f),
@@ -380,7 +382,8 @@ inline Float3 veach_trace_direct_sample(
                 $if(!is_zero_radiance(ev.f_cos, allow_signed) & (ev.pdf_w > 0.0f)) {
                   const auto weight = connection_transmittance(
                       scene, params, exit.p, exit.ng, exit.inst, exit.prim, li.light_p,
-                      li.shadow_inst, li.shadow_prim, li.is_infinite, exit_hist);
+                      li.shadow_inst, li.shadow_prim, li.is_infinite, exit_hist,
+                      surf_ctx.options.residency);
                   $if(!is_zero_radiance(weight, allow_signed)) {
                     const Float mis_w = select(
                         li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
@@ -435,7 +438,8 @@ inline Float3 veach_trace_direct_sample(
               : Float{kInfDist};
       const auto ray1 = make_ray(next_o, next_d, 0.0f, ray_tmax1);
       const auto hit1 = bidir_trace_closest(
-          scene, ray1, cont_skip_inst, cont_skip_prim, bounce_history.traversal_visibility());
+          scene, ray1, cont_skip_inst, cont_skip_prim, bounce_history.traversal_visibility(),
+          surf_ctx.options.residency);
       const auto fwd_rcvr1 = make_forward_receiver_context(
           !next_is_trans, hit0_rcvr_p, hit0_ns, has_trans0, hit0_obj,
           bounce_history.traversal_visibility(), next_is_trans)

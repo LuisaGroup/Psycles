@@ -592,6 +592,11 @@ private:
           _scene, _exec_cfg, cam_domain,
           "bdpt_wf_connect_cam", block_sz,
           [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts, allow_signed](
+              scheduler::ReplayStages residency) {
+            return [scene, proj, light_meta = light_meta.with_residency(residency),
+                    debug_mode, enqueue_seg,
+                    connect_surf_opts = connect_surf_opts.with_residency(residency),
+                    allow_signed](
               BufferVar<BidirVertexGpu> cam_verts,
               BufferUInt cam_counts,
               BufferVar<BidirVertexGpu> light_verts,
@@ -626,6 +631,7 @@ private:
                 };
               });
             };
+          };
           },
           65536u, opt);
     }
@@ -635,6 +641,10 @@ private:
           _scene, _exec_cfg, bidir::ResidencyDomain::shading_only,
           "bdpt_wf_connect_light", block_sz,
           [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
+              scheduler::ReplayStages residency) {
+            return [scene, proj, light_meta = light_meta.with_residency(residency),
+                    debug_mode, enqueue_seg,
+                    connect_surf_opts = connect_surf_opts.with_residency(residency)](
               BufferVar<BidirVertexGpu> cam_verts,
               BufferUInt cam_counts,
               BufferVar<BidirVertexGpu> light_verts,
@@ -674,6 +684,7 @@ private:
                 walk_states.write(lane, ws);
               };
             };
+          };
           },
           65536u, opt);
     }
@@ -683,6 +694,10 @@ private:
           _scene, _exec_cfg, bidir::ResidencyDomain::shading_only,
           "bdpt_wf_connect_surf", block_sz,
           [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
+              scheduler::ReplayStages residency) {
+            return [scene, proj, light_meta = light_meta.with_residency(residency),
+                    debug_mode, enqueue_seg,
+                    connect_surf_opts = connect_surf_opts.with_residency(residency)](
               BufferVar<BidirVertexGpu> cam_verts,
               BufferUInt cam_counts,
               BufferVar<BidirVertexGpu> light_verts,
@@ -721,6 +736,7 @@ private:
                 };
               };
             };
+          };
           },
           65536u, opt);
     }

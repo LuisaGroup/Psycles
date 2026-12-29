@@ -177,9 +177,9 @@ public:
 
 private:
   template<typename Destination>
-  auto record_prefix(PathCoroutineCutPolicy cuts) const {
-    return [scene = _scene, light_meta = _light_meta, proj = _camera_projection,
-            surf_opts = _surf_opts, cuts](
+  auto record_prefix(PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) const {
+    return [scene = _scene, light_meta = _light_meta.with_residency(residency),
+            proj = _camera_projection, surf_opts = _surf_opts.with_residency(residency), cuts](
           BufferVar<typename Destination::Slot> target,
           BufferVar<luisa::float4> pass_rad,
           BufferVar<luisa::float4> pass_normal,
@@ -414,14 +414,14 @@ private:
       }
       bidir::compile_staged_subpath(
           _cached, _scene, prefix, "nrc_trace_render_paths",
-          [this](PathCoroutineCutPolicy cuts) {
-            return record_prefix<CachedPrefix>(cuts);
+          [this](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+            return record_prefix<CachedPrefix>(cuts, residency);
           });
     } else {
       bidir::compile_staged_subpath(
           _direct, _scene, exec_cfg, "nrc_direct",
-          [this](PathCoroutineCutPolicy cuts) {
-            return record_prefix<DirectFilm>(cuts);
+          [this](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+            return record_prefix<DirectFilm>(cuts, residency);
           });
     }
   }

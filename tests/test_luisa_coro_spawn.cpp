@@ -1,0 +1,360 @@
+#include "coro_replay_checks.h"
+
+#include <luisa/coro/schedulers/fused.h>
+#include <luisa/coro/schedulers/persistent_threads.h>
+#include <luisa/coro/schedulers/state_machine.h>
+#include <luisa/coro/schedulers/wavefront.h>
+#include <luisa/dsl/coro_func.h>
+#include <luisa/dsl/sugar.h>
+#include <luisa/luisa-compute.h>
+
+#include <algorithm>
+#include <array>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+namespace psycles::test_support::custom_replay {
+namespace {
+
+using luisa::uint;
+using namespace luisa::compute;
+using namespace luisa::compute::coro;
+
+bool check_writeback(Device &device, bool spawn, bool suspend_inside) {
+  // The two calls share a formal argument but write distinct parent captures.
+  Callable<void(uint &)> bump = [=](UInt &value) {
+    if (suspend_inside) {
+      $suspend("bump");
+    }
+    value = value + 10u;
+  };
+  Coroutine<void(Buffer<uint>)> task = [&](BufferUInt output) {
+    UInt lane = dispatch_id().x;
+    UInt a = lane + 1u;
+    UInt b = lane + 100u;
+    auto update = [&] {
+      $suspend("child");
+      bump(a);
+      bump(b);
+    };
+    if (spawn) {
+      dsl::spawn_().job("update", update);
+    } else {
+      update();
+    }
+    output.write(2u * lane, a);
+    output.write(2u * lane + 1u, b);
+  };
+
+  constexpr uint count = 31u;
+  auto stream = device.create_stream();
+  auto buffer = device.create_buffer<uint>(2u * count);
+  auto check = [&](std::string_view name, auto &&scheduler) {
+    std::array<uint, 2u * count> values{};
+    stream << buffer.copy_from(values.data()) << synchronize();
+    stream << scheduler(buffer).dispatch(count) << buffer.copy_to(values.data()) << synchronize();
+    uint wrong = 0u;
+    for (uint i = 0u; i < count; ++i) {
+      if (values[2u * i] != i + 11u || values[2u * i + 1u] != i + 110u) {
+        if (wrong++ == 0u) {
+          std::cout << "lane " << i << " expected (" << i + 11u << ", " << i + 110u
+                    << ") got (" << values[2u * i] << ", " << values[2u * i + 1u] << ")\n";
+        }
+      }
+    }
+    std::cout << name << " spawn=" << spawn << " suspend_inside=" << suspend_inside
+              << " wrong=" << wrong << '/' << count << '\n';
+    return wrong == 0u;
+  };
+  bool ok = check("wavefront", WavefrontCoroScheduler{device, task, WavefrontCoroSchedulerConfig{
+      .thread_count = 16u, .execution_block_size = 32u, .child_frame_capacity = 7u}});
+  if (!spawn) {
+    return ok;
+  }
+  ok &= check("state_machine", StateMachineCoroScheduler{device, task});
+  ok &= check("persistent", PersistentThreadsCoroScheduler{
+      device, task, PersistentThreadsCoroSchedulerConfig{.thread_count = 32u, .block_size = 32u}});
+  ok &= check("fused", FusedCoroScheduler{device, task, FusedCoroSchedulerConfig{
+      .thread_count = 16u, .child_frame_capacity = 7u, .execution_block_size = 32u}});
+  return ok;
+}
+
+using Ticket = WavefrontCoroAsyncBatchTicket;
+enum class AsyncCase { stale, wrong_slot, fifo, shared_domain, independent_domains };
+using SlotOwners = std::array<uint, 2>;
+
+struct AsyncCounts {
+  uint submitted{};
+  uint frames{};
+  uint even_frames{};
+  uint published{};
+  uint invalid{};
+  uint reused{};
+  uint peak{};
+  uint collisions{};
+  uint premature{};
+  uint mismatched{};
+  std::array<SlotOwners, 2> caches{};
+  bool injected_poll{};
+  bool injected_wait{};
+};
+
+// No worker thread or timing dependency. One slot exercises unrelated poll
+// and wait notifications on separate batches. With two slots, retire in FIFO
+// order so the first slot becomes available while the second is still busy.
+class TicketProbe final : public WavefrontCoroSchedulerExtensionHandler {
+  AsyncCounts &_counts;
+  AsyncCase _case;
+  SlotOwners &_owners;
+  std::vector<Ticket> _pending;
+  Ticket _previous{};
+  bool _ready{};
+
+  bool inject_notifications() const noexcept {
+    return _case == AsyncCase::stale || _case == AsyncCase::wrong_slot;
+  }
+
+  void unrelated_ticket(Ticket &ticket) const noexcept {
+    ticket = _previous;
+    if (_case == AsyncCase::wrong_slot) {
+      ticket = _pending.front();
+      ++ticket.slot_index;
+    }
+  }
+
+public:
+  TicketProbe(AsyncCounts &counts, AsyncCase scenario, SlotOwners &owners) noexcept
+      : _counts{counts}, _case{scenario}, _owners{owners} {}
+
+  luisa::string_view name() const noexcept override { return "ticket-probe"; }
+  WavefrontCoroExtensionExecution execution() const noexcept override {
+    return WavefrontCoroExtensionExecution::blocking_async;
+  }
+  bool supports_command_list() const noexcept override { return true; }
+  luisa::string_view async_domain() const noexcept override {
+    return _case == AsyncCase::shared_domain ? "test.shared_cache" : "";
+  }
+  uint max_async_in_flight_batches() const noexcept override {
+    return _case == AsyncCase::fifo ? 2u : 1u;
+  }
+
+  bool submit_async(const WavefrontCoroExtensionDispatchContext &ctx) noexcept override {
+    ++_counts.submitted;
+    _counts.frames += ctx.frame_count;
+    if (ctx.stage.extension->schema() == "test.async.even") {
+      _counts.even_frames += ctx.frame_count;
+    }
+    const auto ticket = ctx.async_ticket;
+    if (!ticket.valid() || ticket.slot_index >= max_async_in_flight_batches()) {
+      ++_counts.invalid;
+    }
+    if (_counts.published > 0u && ticket == _previous) {
+      ++_counts.reused;
+    }
+    // The backing cache owns the slots, including when two handlers share it.
+    if (ticket.slot_index < _owners.size() && _owners[ticket.slot_index]++ != 0u) {
+      ++_counts.collisions;
+    }
+    _pending.push_back(ticket);
+    _counts.peak = std::max(_counts.peak, _counts.submitted - _counts.published);
+    return true;
+  }
+
+  bool poll_async_ready(Ticket &ticket) noexcept override {
+    if (!inject_notifications() || _pending.empty() || _ready ||
+        _counts.published == 0u || _counts.injected_poll) {
+      return false;
+    }
+    _counts.injected_poll = true;
+    unrelated_ticket(ticket);
+    return true;
+  }
+
+  bool wait_async_any(Ticket &ticket) noexcept override {
+    if (_pending.empty()) {
+      return false;
+    }
+    if (inject_notifications() && _counts.published >= 2u && !_counts.injected_wait) {
+      _counts.injected_wait = true;
+      unrelated_ticket(ticket);
+      return true;
+    }
+    _ready = true;
+    ticket = _pending.front();
+    return true;
+  }
+
+  void publish_async(const WavefrontCoroAsyncPublishContext &ctx) noexcept override {
+    ++_counts.published;
+    if (_pending.empty() || !_ready) {
+      ++_counts.premature;
+    }
+    if (_pending.empty() || !(ctx.async_ticket == _pending.front())) {
+      ++_counts.mismatched;
+    }
+    if (!_pending.empty()) {
+      const auto slot = _pending.front().slot_index;
+      if (slot < _owners.size()) {
+        --_owners[slot];
+      }
+      _pending.erase(_pending.begin());
+    }
+    _previous = ctx.async_ticket;
+    _ready = false;
+  }
+};
+
+template<typename Scheduler>
+bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase scenario) {
+  const bool two_slots = scenario == AsyncCase::fifo;
+  const bool independent = scenario == AsyncCase::independent_domains;
+  const bool split = independent || scenario == AsyncCase::shared_domain;
+  Coroutine<void(Buffer<uint>)> task = [=](BufferUInt output) {
+    UInt lane = dispatch_id().x;
+    UInt value = lane + 10u;
+    auto child = [&] {
+      UInt payload = value * 2u;
+      auto cut = [&] {
+        $suspend("async_cut", coro_stage("test.async").read("payload", payload).blocking_async());
+      };
+      if (split) {
+        // Both sites need slot zero. Only separate caches can use it concurrently.
+        $if ((lane & 1u) == 0u) {
+          $suspend("even", coro_stage("test.async.even").read("payload", payload).blocking_async()
+                               .async_domain(independent ? "test.even_cache" : "test.shared_cache"));
+        } $else {
+          $suspend("odd", coro_stage("test.async.odd").read("payload", payload).blocking_async()
+                              .async_domain(independent ? "test.odd_cache" : "test.shared_cache"));
+        };
+      } else if (two_slots) {
+        // Odd lanes free frames for the next batch before any completion.
+        $if ((lane & 1u) == 0u) { cut(); };
+      } else {
+        cut();
+      }
+      value = payload + 3u;
+    };
+    if (spawn) {
+      dsl::spawn_().job("delayed", child);
+    } else {
+      child();
+    }
+    output.write(lane, value);
+  };
+  auto stream = device.create_stream();
+  AsyncCounts counts{};
+  typename Scheduler::Config config;
+  config.thread_count = two_slots ? 32u : 16u;
+  config.execution_block_size = 32u;
+  config.child_frame_capacity = two_slots ? 9u : 5u;
+  // Let both stages run. The shared cache's one-slot limit must still apply.
+  config.max_async_in_flight_batches = (two_slots || split) ? 2u : 1u;
+  Scheduler scheduler{device, task, config};
+  scheduler.register_extension_handler(stream, [&](
+      WavefrontCoroExtensionPrepareContext &, const WavefrontCoroExtensionStage &stage)
+      -> luisa::unique_ptr<WavefrontCoroSchedulerExtensionHandler> {
+    if (!stage.extension || !stage.extension->schema().starts_with("test.async")) {
+      return nullptr;
+    }
+    const bool second_cache = independent && stage.extension->schema() == "test.async.odd";
+    return luisa::make_unique<TicketProbe>(counts, scenario, counts.caches[second_cache ? 1u : 0u]);
+  });
+
+  const uint count = two_slots ? 111u : 73u;
+  auto buffer = device.create_buffer<uint>(count);
+  std::vector<uint> values(count);
+  const bool prime = scenario == AsyncCase::stale;
+  if (prime) {
+    // A late completion may arrive in a subsequent dispatch on the same
+    // scheduler. Its first ticket must not alias the previous dispatch's.
+    stream << scheduler(buffer).dispatch(1u) << buffer.view(0u, 1u).copy_to(values.data())
+           << synchronize();
+    if (values.front() != 23u || counts.published != 1u) {
+      throw std::runtime_error{"Expected one completed batch before replaying its ticket"};
+    }
+    std::fill(values.begin(), values.end(), 0u);
+  }
+  stream << buffer.copy_from(values.data()) << synchronize();
+  stream << scheduler(buffer).dispatch(count) << buffer.copy_to(values.data()) << synchronize();
+  uint wrong = 0u;
+  for (uint i = 0u; i < count; ++i) {
+    wrong += values[i] != 2u * (i + 10u) + 3u;
+  }
+  std::cout << name << " spawn=" << spawn;
+  bool exercised = false;
+  if (split) {
+    std::cout << (independent ? " independent_domains" : " shared_domain")
+              << " even=" << counts.even_frames;
+    exercised = counts.even_frames == (count + 1u) / 2u;
+  } else if (two_slots) {
+    std::cout << " fifo";
+    exercised = counts.submitted >= 3u;
+  } else {
+    std::cout << (prime ? " stale" : " wrong_slot")
+              << " poll=" << counts.injected_poll << " wait=" << counts.injected_wait;
+    exercised = counts.injected_poll && counts.injected_wait;
+  }
+  std::cout << " peak=" << counts.peak << " collisions=" << counts.collisions
+            << " frames=" << counts.frames << " submitted=" << counts.submitted
+            << " published=" << counts.published << " invalid=" << counts.invalid
+            << " reused=" << counts.reused
+            << " premature=" << counts.premature << " mismatched=" << counts.mismatched
+            << " wrong=" << wrong << '/' << count << '\n';
+  const uint expected_frames = two_slots ? (count + 1u) / 2u : count + static_cast<uint>(prime);
+  const uint expected_peak = (two_slots || independent) ? 2u : 1u;
+  return exercised && counts.peak == expected_peak &&
+         counts.frames == expected_frames && counts.reused == 0u &&
+         counts.collisions == 0u && counts.submitted == counts.published &&
+         counts.invalid == 0u && counts.premature == 0u && counts.mismatched == 0u && wrong == 0u;
+}
+
+bool check_schedulers(Device &device, AsyncCase scenario) {
+  bool ok = true;
+  for (bool spawn : {false, true}) {
+    // With an ordinary wavefront, one queue consumes the entire frame pool.
+    // A smaller child pool allows the overlapping FIFO batches under test.
+    if (spawn || scenario != AsyncCase::fifo) {
+      ok &= check_tickets<WavefrontCoroScheduler<Buffer<uint>>>(
+          device, "wavefront", spawn, scenario);
+    }
+    ok &= check_tickets<FusedCoroScheduler<Buffer<uint>>>(device, "fused", spawn, scenario);
+  }
+  return ok;
+}
+
+} // namespace
+
+void test_coro_spawn_writeback(Device &device) {
+  bool ok = check_writeback(device, false, true);
+  ok &= check_writeback(device, true, false);
+  ok &= check_writeback(device, true, true);
+  if (!ok) {
+    throw std::runtime_error{"Coro must write back both references after a child joins"};
+  }
+}
+
+void test_coro_async_tickets(Device &device) {
+  bool ok = check_schedulers(device, AsyncCase::stale);
+  ok &= check_schedulers(device, AsyncCase::wrong_slot);
+  if (!ok) {
+    throw std::runtime_error{"Only a ready batch with matching slot and generation may publish"};
+  }
+}
+
+void test_coro_async_slots(Device &device) {
+  if (!check_schedulers(device, AsyncCase::fifo)) {
+    throw std::runtime_error{"Two overlapping async batches must never own the same slot"};
+  }
+}
+
+void test_coro_async_domain(Device &device) {
+  bool ok = check_schedulers(device, AsyncCase::shared_domain);
+  ok &= check_schedulers(device, AsyncCase::independent_domains);
+  if (!ok) {
+    throw std::runtime_error{"Async slot numbers and limits must be local to the backing cache"};
+  }
+}
+
+} // namespace psycles::test_support::custom_replay

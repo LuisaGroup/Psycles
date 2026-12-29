@@ -604,6 +604,15 @@ void check_compound_lens_rejection(b::Engine &engine, bool is_cpu) {
   auto c3de_cam = standard_cam;
   c3de_cam.model.kind = c::CameraModelKind::classic_3de;
   c3de_cam.model.classic_3de.distortion = 0.08f;
+  auto opencv_cam = standard_cam;
+  opencv_cam.model.kind = c::CameraModelKind::opencv_pinhole;
+  opencv_cam.model.opencv_pinhole = {
+      .width = 64u, .height = 48u, .fx = 50.0f, .fy = 50.0f, .cx = 32.0f, .cy = 24.0f,
+      .distortion = {-0.2f, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
+  auto eq_cam = standard_cam;
+  eq_cam.model.kind = c::CameraModelKind::equidistant;
+  eq_cam.model.equidistant = {
+      .width = 64u, .height = 48u, .fx = 30.0f, .fy = 30.0f, .cx = 32.0f, .cy = 24.0f};
   auto pano_cam = standard_cam;
   pano_cam.projection = c::CameraProjection::panorama;
   pano_cam.aperture_radius = 0.0f;
@@ -611,8 +620,12 @@ void check_compound_lens_rejection(b::Engine &engine, bool is_cpu) {
                           c::IntegratorConfig{.plugin_name = "restir_pt"},
                           c::IntegratorConfig{.plugin_name = "nrc", .nrc_mode = 0u}}) {
     const std::string c3de_tag = std::string{"classic_3de/"} + cfg.plugin_name;
+    const std::string opencv_tag = std::string{"opencv_pinhole/"} + cfg.plugin_name;
+    const std::string eq_tag = std::string{"equidistant/"} + cfg.plugin_name;
     const std::string pano_tag = std::string{"panorama/"} + cfg.plugin_name;
     expect_invalid_arg(c3de_cam, cfg, "projective sensor", c3de_tag.c_str());
+    expect_invalid_arg(opencv_cam, cfg, "projective sensor", opencv_tag.c_str());
+    expect_invalid_arg(eq_cam, cfg, "projective sensor", eq_tag.c_str());
     expect_invalid_arg(pano_cam, cfg, "panorama", pano_tag.c_str());
   }
 

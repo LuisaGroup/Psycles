@@ -87,8 +87,10 @@ inline void restir_compile_shift_kernels(
     out.spatial_shift_lambert_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::rays_only,
         "restir_pt_spatial_shift_lambert", block_sz,
-        [scene, light_meta, has_non_lambertian, allow_signed, surf_opts](PathCoroutineCutPolicy cuts) {
-          return [scene, light_meta, has_non_lambertian, allow_signed, surf_opts, cuts](
+        [scene, light_meta, has_non_lambertian, allow_signed, surf_opts](
+            PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+          return [scene, light_meta = light_meta.with_residency(residency),
+                  has_non_lambertian, allow_signed, surf_opts, cuts, residency](
               BufferFloat4 prim_ng_depth,
             BufferFloat4 prim_p_flags,
             BufferFloat4 prim_ns_scale,
@@ -201,7 +203,7 @@ inline void restir_compile_shift_kernels(
                       vis = restir_traverse_any_visible(
                           scene, ray, ip_dst.x, ip_dst.y,
                           as<luisa::uint>(sdi_g.rc_ng_inst.w), as<luisa::uint>(sdi_g.L_tail_prim.w),
-                          restir_lambert_reconnection_visibility(sdi_g.flags_pad.x));
+                          restir_lambert_reconnection_visibility(sdi_g.flags_pad.x), residency);
                     };
                     $if(vis) {
                       const Float3 F_sh = bidir::sanitize_radiance(A_val * sdi_g.L_tail_prim.xyz(), allow_signed);
@@ -249,7 +251,8 @@ inline void restir_compile_shift_kernels(
                         vis = restir_traverse_any_visible(
                             scene, ray, ip_dst.x, ip_dst.y,
                             as<luisa::uint>(sgi_g.rc_ng_inst.w), as<luisa::uint>(sgi_g.rc_wo_prim.w),
-                            restir_lambert_reconnection_visibility(as<luisa::uint>(sgi_g.bary_flags_seed.z)));
+                            restir_lambert_reconnection_visibility(as<luisa::uint>(sgi_g.bary_flags_seed.z)),
+                            residency);
                       };
                       $if(vis) {
                         const Bool is_lamb_x2 = (as<luisa::uint>(sgi_g.bary_flags_seed.z) & kRcFlagX2Lambert) != 0u;
@@ -300,8 +303,8 @@ inline void restir_compile_shift_kernels(
     out.trace_rc_vis_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::rays_only,
         "restir_pt_trace_rc_vis", block_sz,
-        [scene, allow_signed](PathCoroutineCutPolicy cuts) {
-          return [scene, allow_signed, cuts](
+        [scene, allow_signed](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+          return [scene, allow_signed, cuts, residency](
               BufferVar<RestirRcVisItemGpu> items,
               BufferUInt counters,
               UInt in_cnt_off,
@@ -341,7 +344,7 @@ inline void restir_compile_shift_kernels(
           vis = restir_traverse_any_visible(
               scene, ray, as<luisa::uint>(it.dir_skip_inst0.w),
               as<luisa::uint>(it.A_val_skip_prim0.w), skip_inst1, skip_prim1,
-              seg_vis);
+              seg_vis, residency);
         };
         $if(vis) {
           $if(is_di) {
@@ -375,8 +378,10 @@ inline void restir_compile_shift_kernels(
     out.eval_x2_svm_k.emplace().compile(
         scene, exec_cfg, bidir::ResidencyDomain::shading_only,
         "restir_pt_eval_x2_svm", block_sz,
-        [scene, proj, eval_surf_opts, allow_signed](PathCoroutineCutPolicy cuts) {
-          return [scene, proj, eval_surf_opts, allow_signed, cuts](
+        [scene, proj, eval_surf_opts, allow_signed](
+            PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+          return [scene, proj, eval_surf_opts = eval_surf_opts.with_residency(residency),
+                  allow_signed, cuts](
               BufferVar<RestirRcVisItemGpu> items,
               BufferUInt x2_queue,
               BufferUInt counters,

@@ -117,8 +117,12 @@ private:
     prog.compile(
         scene, exec_cfg, ResidencyDomain::rays_and_shading,
         "bidir_transparency_pass", block_sz,
-        [scene, projection, light_meta, surf_opts = _surf_opts](PathCoroutineCutPolicy cuts) {
-          return [scene, projection, light_meta, surf_opts, cuts](
+        [scene, projection, light_meta, surf_opts = _surf_opts](
+            PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+          const auto replay_surf_opts = surf_opts.with_residency(residency);
+          const auto replay_lights = light_meta.with_residency(residency);
+          return [scene, projection, light_meta = replay_lights, surf_opts = replay_surf_opts,
+                  cuts, residency](
               BufferFloat4 combined,
               BufferFloat filter_table,
               UInt has_filter,
@@ -188,7 +192,7 @@ private:
                       : Float{kInfDist};
               const auto ray = make_ray(ray_o, ray_d, 0.0f, ray_tmax);
               const auto hit = bidir_trace_closest(
-                  scene, ray, skip_inst, skip_prim, history.traversal_visibility());
+                  scene, ray, skip_inst, skip_prim, history.traversal_visibility(), residency);
               const Float tri_t = select(ray_tmax, hit->committed_ray_t, !hit->miss());
               $if(!ao_bounce & bidir_analytic_light_occludes_camera(
                       scene, light_meta, ray_o, ray_d, tri_t, history)) {

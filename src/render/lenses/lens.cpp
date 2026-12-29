@@ -9,6 +9,8 @@ LensRegistry::LensRegistry() {
     register_plugin(detail::make_standard_lens());
     register_plugin(detail::make_classic_lens());
     register_plugin(detail::make_compound_lens());
+    register_plugin(detail::make_opencv_pinhole_lens());
+    register_plugin(detail::make_equidistant_lens());
 }
 
 LensRegistry &LensRegistry::instance() {
@@ -26,6 +28,8 @@ std::shared_ptr<const LensPlugin> LensRegistry::resolve(const scene::CameraDesc 
             switch (camera.model.effective_kind()) {
                 case scene::CameraModelKind::classic_3de: name = "classic_3de"; break;
                 case scene::CameraModelKind::compound_lens: name = "compound_lens"; break;
+                case scene::CameraModelKind::opencv_pinhole: name = "opencv_pinhole"; break;
+                case scene::CameraModelKind::equidistant: name = "equidistant"; break;
                 case scene::CameraModelKind::standard: break;
             }
         }

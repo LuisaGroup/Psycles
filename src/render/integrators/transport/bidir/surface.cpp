@@ -1,5 +1,4 @@
 #include "surface.h"
-#include "residency.h"
 #include "../lighting/links.h"
 #include "../../../shaders/closures/prepare.h"
 #include "../manifold/walk.h"
@@ -32,9 +31,9 @@ namespace cc = shaders::closure;
 
 namespace {
 
-[[nodiscard]] std::optional<UInt> initial_vt_miss() noexcept {
-  const auto *res = current_coro_residency();
-  if (res != nullptr && res->stages.textures) {
+[[nodiscard]] std::optional<UInt> initial_vt_miss(
+    const BidirSurfaceContextOptions &options) noexcept {
+  if (options.residency.textures) {
     return UInt{vt_invalid_page};
   }
   return std::nullopt;
@@ -65,8 +64,7 @@ namespace {
     const BidirSurfaceContextOptions &options) noexcept {
   BidirAmbientOcclusionState st{};
   if (bidir_uses_raytrace_nodes(scene, options)) {
-    const auto *res = current_coro_residency();
-    if (res != nullptr && res->stages.geometry &&
+    if (options.residency.geometry &&
         scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries()) {
       st.ooc_miss_geometry.emplace(ooc_invalid_geometry);
     }
@@ -235,7 +233,7 @@ BidirSurfaceContext::BidirSurfaceContext(
     const Var<RenderKernelParameters> &parameters,
     CameraProjection projection,
     BidirSurfaceContextOptions options) noexcept
-    : active_vt_miss{initial_vt_miss()},
+    : active_vt_miss{initial_vt_miss(options)},
       active_partition_hit{initial_partition_hit(scene)},
       active_ao{initial_ao_state(scene, options)},
       ao_traversal{initial_ao_traversal(scene, options)},
@@ -533,12 +531,10 @@ void visit_surface(
       callback(sd, closures, setup.transforms, vertices, normals, backfacing);
     };
   };
-  if (auto *res = current_coro_residency();
-      res != nullptr &&
-      ((res->stages.textures && ctx.active_vt_miss.has_value()) ||
-       (res->stages.geometry && ctx.active_ao.ooc_miss_geometry.has_value()))) {
-    const bool check_vt = res->stages.textures && ctx.active_vt_miss.has_value();
-    const bool check_ooc = res->stages.geometry && ctx.active_ao.ooc_miss_geometry.has_value();
+  const bool check_vt = ctx.options.residency.textures && ctx.active_vt_miss.has_value();
+  const bool check_ooc =
+      ctx.options.residency.geometry && ctx.active_ao.ooc_miss_geometry.has_value();
+  if (check_vt || check_ooc) {
     $loop {
       if (check_vt) { *ctx.active_vt_miss = vt_invalid_page; }
       if (check_ooc) { *ctx.active_ao.ooc_miss_geometry = ooc_invalid_geometry; }
@@ -1199,7 +1195,7 @@ Float3 bidir_camera_segment_transmittance(
         const auto ray = make_ray(cam_pos + wi_from_cam * kRayEps, wi_from_cam, 0.0f, t_seg);
         const Bool ok = segment_visible(
             scene, ray, UInt{kInvalidId}, UInt{kInvalidId},
-            target_inst, target_prim, cam_vis);
+            target_inst, target_prim, cam_vis, ctx.options.residency);
         throughput = select(make_float3(0.0f), make_float3(1.0f), ok);
       };
     } else {
@@ -1211,7 +1207,8 @@ Float3 bidir_camera_segment_transmittance(
       Bool active = (rem_t > 0.0f) & !is_black(throughput);
       $while(active) {
         const auto step_ray = make_ray(cur_o, wi_from_cam, 0.0f, rem_t);
-        const auto hit = bidir_trace_closest(scene, step_ray, skip_inst, skip_prim, cam_vis);
+        const auto hit = bidir_trace_closest(
+            scene, step_ray, skip_inst, skip_prim, cam_vis, ctx.options.residency);
         $if(hit->miss() | ((hit.inst == target_inst) & (hit.prim == target_prim))) {
           active = false;
         }

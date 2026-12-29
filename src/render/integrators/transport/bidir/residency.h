@@ -71,35 +71,6 @@ intersect_domain_replay_stages(const scheduler::ReplayStages &current,
                         : (current.partitions && bound.partitions)};
 }
 
-struct BidirCoroResidencyState {
-  scheduler::ReplayStages stages{};
-};
-
-[[nodiscard]] inline BidirCoroResidencyState *&coro_residency_slot() noexcept {
-  thread_local BidirCoroResidencyState *tls_coro_residency{nullptr};
-  return tls_coro_residency;
-}
-
-[[nodiscard]] inline BidirCoroResidencyState *current_coro_residency() noexcept {
-  return coro_residency_slot();
-}
-
-class BidirCoroResidencyScope {
-  BidirCoroResidencyState _state;
-  BidirCoroResidencyState *_prev{nullptr};
-
-public:
-  explicit BidirCoroResidencyScope(scheduler::ReplayStages stages) noexcept
-      : _state{.stages = stages}, _prev{coro_residency_slot()} {
-    coro_residency_slot() = stages.active() ? &_state : nullptr;
-  }
-  ~BidirCoroResidencyScope() noexcept {
-    coro_residency_slot() = _prev;
-  }
-  BidirCoroResidencyScope(const BidirCoroResidencyScope &) = delete;
-  BidirCoroResidencyScope &operator=(const BidirCoroResidencyScope &) = delete;
-};
-
 template<typename Program, typename Recorder>
 void compile_staged_subpath(
     Program &program,
@@ -114,9 +85,16 @@ void compile_staged_subpath(
   if (scheduler::uses_staged_subpath(execution.scheduler)) {
     exec.shader_option.name = "";
   }
-  const BidirCoroResidencyScope scope{replay};
-  program.compile(scene->device, std::forward<Recorder>(recorder), label, exec,
-                  refill, frames);
+  auto adapt = [&](PathCoroutineCutPolicy cuts) {
+    if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy, scheduler::ReplayStages>) {
+      return recorder(cuts, replay);
+    } else if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy>) {
+      return recorder(cuts);
+    } else {
+      return recorder;
+    }
+  };
+  program.compile(scene->device, adapt, label, exec, refill, frames);
   if (replay.active()) {
     program.bind_residency(replay, *scene);
   }
@@ -164,7 +142,11 @@ public:
     const auto scene_stages = scene_replay_stages(scene, execution.scheduler);
     const auto stages = domain_replay_stages(scene_stages, domain);
     const auto make_fn = [&](PathCoroutineCutPolicy cuts) {
-      if constexpr (std::is_invocable_v<Recorder, PathCoroutineCutPolicy>) {
+      if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy, scheduler::ReplayStages>) {
+        return recorder(cuts, stages);
+      } else if constexpr (std::is_invocable_v<Recorder &, scheduler::ReplayStages>) {
+        return recorder(stages);
+      } else if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy>) {
         return recorder(cuts);
       } else {
         return recorder;
@@ -189,7 +171,6 @@ public:
         std::min(std::max(1u, execution.wavefront_frame_capacity), max_frames);
     exec.tuning.wavefront_refill_threshold.reset();
     _staged = std::make_unique<Staged>();
-    const BidirCoroResidencyScope scope{stages};
     _staged->compile(
         scene->device,
         [&](PathCoroutineCutPolicy cuts) {

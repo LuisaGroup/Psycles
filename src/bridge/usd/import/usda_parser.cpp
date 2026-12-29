@@ -1,5 +1,6 @@
 #include <psycles/bridge/usd/import/usda_parser.h>
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cstdlib>
@@ -535,7 +536,8 @@ private:
     }
 
     void parse_metadata_block(
-        std::map<std::string, UsdaScalarValue, std::less<>> &meta) {
+        std::map<std::string, UsdaScalarValue, std::less<>> &meta,
+        std::vector<std::string> *api_schemas = nullptr) {
         if (!match(Token::Kind::lparen)) return;
         while (cur().kind != Token::Kind::rparen &&
                cur().kind != Token::Kind::eof) {
@@ -545,8 +547,16 @@ private:
                 match(Token::Kind::comma);
                 continue;
             }
-            // Handle `customData = { ... }` or `key = val`
+            // Handle `customData = { ... }`, list-op metadata such as
+            // `prepend apiSchemas = [...]`, or `key = val`.
             std::string key = parse_namespaced_ident();
+            bool is_delete_op = false;
+            if ((key == "prepend" || key == "append" || key == "add" ||
+                 key == "delete" || key == "reorder") &&
+                cur().kind == Token::Kind::ident) {
+                is_delete_op = (key == "delete");
+                key = parse_namespaced_ident();
+            }
             if (key == "customData" && match(Token::Kind::equals) &&
                 match(Token::Kind::lbrace)) {
                 int depth = 1;
@@ -566,8 +576,24 @@ private:
                 }
             } else if (match(Token::Kind::equals)) {
                 if (cur().kind == Token::Kind::lbracket) {
-                    // Skip array metadata
-                    static_cast<void>(parse_array_value("string"));
+                    auto arr = parse_array_value("string");
+                    if (api_schemas != nullptr && key == "apiSchemas" && arr) {
+                        if (const auto *strs =
+                                std::get_if<std::vector<std::string>>(&*arr)) {
+                            for (const auto &s : *strs) {
+                                if (is_delete_op) {
+                                    api_schemas->erase(
+                                        std::remove(api_schemas->begin(),
+                                                    api_schemas->end(), s),
+                                        api_schemas->end());
+                                } else if (std::find(api_schemas->begin(),
+                                                     api_schemas->end(), s) ==
+                                           api_schemas->end()) {
+                                    api_schemas->push_back(s);
+                                }
+                            }
+                        }
+                    }
                 } else {
                     auto v = parse_scalar_value();
                     if (v) meta.insert_or_assign(key, *v);
@@ -721,7 +747,7 @@ private:
         }
         prim.name = consume().text;
         prim.path = std::string{parent_path} + "/" + prim.name;
-        parse_metadata_block(prim.metadata);
+        parse_metadata_block(prim.metadata, &prim.api_schemas);
         parse_prim_body(prim, prim.path);
         return prim;
     }

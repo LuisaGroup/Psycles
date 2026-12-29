@@ -448,7 +448,9 @@ inline void mf_walk(
               $else {
                 dir = normalize(d_adj);
                 const auto ray = make_ray(ray_o, dir, 0.0f, kInfDist);
-                const auto hit = bidir_trace_closest(scene, ray, prev_proj.inst_id, prev_proj.prim_id);
+                const auto hit = bidir_trace_closest(
+                    scene, ray, prev_proj.inst_id, prev_proj.prim_id, 0xffu,
+                    surf_ctx.options.residency);
                 $if(!!hit->miss() | (hit.inst != orig_inst[uj - 1u])) {
                   proj_ok = false;
                 }

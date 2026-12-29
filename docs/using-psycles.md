@@ -58,7 +58,7 @@ The renderer includes direct lighting, debug integrators and manifold caustics (
 
 ## Camera models
 
-Psycles selects the projection when it builds the ray-generation kernel. The USD renderer uses the standard camera by default. It supports thin-lens depth of field and can opt into an authored Classic 3DE distortion model or a compound lens. The PBRT-v4 frontend reads realistic camera prescriptions through the same lens loader.
+Psycles selects the projection when it builds the ray-generation kernel. The USD renderer uses the standard camera by default. It supports thin-lens depth of field and can opt into an authored Classic 3DE distortion model, an OpenCV pinhole or fisheye distortion model (`OmniLensDistortionOpenCvPinholeAPI` / `OmniLensDistortionOpenCvFisheyeAPI`), or a compound lens. The PBRT-v4 frontend reads realistic camera prescriptions through the same lens loader.
 
 For a USD perspective camera, select `--camera-model authored --enable-depth-of-field`. Save the following as `scene.usda` to test a singlet, a circular stop and a triangle at the focus distance. The stage uses `metersPerUnit = 1`. USD film apertures are tenths of a stage unit, so 0.24 × 0.16 gives a 24 × 16 mm sensor.
 

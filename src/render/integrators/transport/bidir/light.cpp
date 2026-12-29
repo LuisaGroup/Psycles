@@ -1181,7 +1181,7 @@ Float3 bidir_eval_env_radiance(
   Float3 radiance = make_float3(0.0f);
   $if(world_visible) {
     radiance = evaluate_domain_with_vt_retry(
-        scene, PathShaderDomain::background, [&](UInt *vt_miss) {
+        scene, PathShaderDomain::background, meta.residency, [&](UInt *vt_miss) {
           return evaluate_environment_emission(
               scene, params, origin, dir, ray_dD, kBidirDefaultRayTime, state,
               eval_lcg, evaluation, vt_miss);

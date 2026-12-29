@@ -21,8 +21,11 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
                           BidirSurfaceContextOptions surf_opts = {}) {
   bidir::compile_staged_subpath(
       program, scene, execution, "bdpt_subpaths",
-      [scene, proj, light_meta, record_primary_direct, surf_opts](PathCoroutineCutPolicy cuts) {
-        return [scene, proj, light_meta, record_primary_direct, surf_opts, cuts](
+      [scene, proj, light_meta, record_primary_direct, surf_opts](
+          PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+        return [scene, proj, light_meta = light_meta.with_residency(residency),
+                record_primary_direct, surf_opts = surf_opts.with_residency(residency),
+                cuts, residency](
                BufferVar<BidirVertexGpu> vertices, BufferUInt counts,
                BufferFloat cam_transparency, BufferFloat cam_rgb, BufferVar<BdptWalkStateGpu> walk_states,
                Var<RenderKernelParameters> params, Var<BidirCameraParams> cam,
@@ -53,7 +56,7 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
                 t_max = bidir::bidir_ao_ray_tmax(scene, params, ao_b, ws.mis_origin_obj);
               };
             }
-            return intersect_closest_task(scene, walk_ray(ws, ws.history, t_max));
+            return intersect_closest_task(scene, walk_ray(ws, ws.history, t_max), residency);
           },
           [&](UInt depth, const Var<WfTraceHitGpu> &hit,
               const auto &emit, const auto &emit_same) noexcept {

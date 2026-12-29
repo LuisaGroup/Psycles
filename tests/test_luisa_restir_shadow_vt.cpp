@@ -1,0 +1,213 @@
+#include "coro_replay_checks.h"
+#include "custom_integrator_replay_fixture.h"
+
+#include "../src/render/schedule/memory/render_memory.h"
+#include "../src/render/schedule/memory/vt/cache.h"
+#include "../src/render/world/compiled_scene.h"
+#include "../src/render/world/scene_data.h"
+
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/schedule/renderer.h>
+
+#include <luisa/runtime/device.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace psycles::test_support::custom_replay {
+namespace {
+
+namespace b = psycles::render;
+using luisa::compute::Device;
+using Tint = std::array<std::uint8_t, 4>;
+
+c::ImageDesc make_filter_image(std::string name, const Tint &tint) {
+  constexpr std::uint32_t size = 512u;
+  std::vector<std::uint8_t> rgba(size * size * 4u);
+  for (auto p = rgba.begin(); p != rgba.end(); p += 4) {
+    std::copy(tint.begin(), tint.end(), p);
+  }
+  return {.name = std::move(name),
+          .source_format = "png",
+          .color_space = c::ImageColorSpace::data,
+          .alpha_type = c::ImageAlphaType::straight,
+          .width = size,
+          .height = size,
+          .encoded_data = vt_fix::encode_png_rgba8(size, size, rgba)};
+}
+
+void add_filter(c::SceneSnapshot &scene, bool textured, std::uint32_t id,
+                const char *name, float z, float extent, const Tint &tint) {
+  c::ShaderGraph graph;
+  const auto filter = graph.add_node(nc::transparent_bsdf, "Filter");
+  if (textured) {
+    const c::ImageId image{id - 1u};
+    scene.images.emplace(image, make_filter_image(std::string{name} + ".png", tint));
+    const auto tex = vt_fix::add_uv_image_node(graph, image);
+    require(graph.connect({tex, "Color"}, filter, "Color"), "connect shadow texture");
+  } else {
+    require(graph.set_input(filter, "Color", c::SocketValue::color(
+                {tint[0] / 255.0f, tint[1] / 255.0f, tint[2] / 255.0f})),
+            "set constant shadow tint");
+  }
+  graph.set_root(c::ShaderDomain::surface, c::OutputRef{filter, "Closure"});
+  scene.materials.emplace(
+      c::MaterialId{id},
+      c::MaterialDesc{.name = name,
+                      .shader = std::move(graph),
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = id}});
+  scene.geometries.emplace(
+      c::GeometryId{id},
+      make_uv_grid_mesh(0.0f, 0.0f, z, extent, extent, 2u, 2u, c::MaterialId{id}));
+  scene.instances.emplace(
+      c::InstanceId{id},
+      c::InstanceDesc{.geometry = c::GeometryId{id},
+                      .visibility_mask = c::visibility_bit(c::RayVisibility::shadow),
+                      .source_metadata = c::InstanceSourceMetadata{.object_index = id - 1u}});
+}
+
+c::SceneSnapshot make_shadow_scene(bool textured) {
+  auto scene = make_simple_resident_scene(true, false);
+  scene.materials.at(c::MaterialId{10u}).shader =
+      make_solid_background_shader({0.0f, 0.0f, 0.0f}, 0.0f);
+  scene.world_sampling = c::WorldSampling::none;
+
+  // Only shadow rays see the filters. A connection from the floor to the
+  // light at z=3 uses the red/green map. A diffuse bounce off the ceiling
+  // uses a distinct blue map, so the first stage cannot hide a later miss.
+  add_filter(scene, textured, 2u, "direct", 1.0f, 3.0f, {32u, 200u, 0u, 255u});
+  add_filter(scene, textured, 3u, "deep", 5.0f, 8.0f, {0u, 0u, 180u, 255u});
+  scene.geometries.emplace(
+      c::GeometryId{4u},
+      make_uv_grid_mesh(0.0f, 0.0f, 6.0f, 8.0f, 8.0f, 2u, 2u, c::MaterialId{1u}, 0.0f, true));
+  scene.instances.emplace(
+      c::InstanceId{4u},
+      c::InstanceDesc{.geometry = c::GeometryId{4u},
+                      .visibility_mask = c::visibility_bit(c::RayVisibility::diffuse),
+                      .source_metadata = c::InstanceSourceMetadata{.object_index = 3u}});
+  c::LightDesc point;
+  point.name = "Point";
+  point.type = c::LightType::point;
+  point.transform.elements[14] = 3.0f;
+  point.color = {1.0f, 1.0f, 1.0f};
+  point.power = 100.0f;
+  point.size = 0.0f;
+  point.use_mis = true;
+  c::ensure_source_metadata(point).shader_index = 4u;
+  c::ensure_source_metadata(point).object_index = 4u;
+  scene.lights.emplace(c::LightId{1u}, point);
+  return scene;
+}
+
+struct ShadowResult {
+  RenderedPixels pixels;
+  bool replay_ok{true};
+};
+
+ShadowResult render_shadow(Device &device, const c::SceneSnapshot &scene,
+                           std::uint64_t budget, std::string_view label) {
+  constexpr std::uint32_t spp = 4u;
+  auto settings = make_render_settings("restir_pt", 2u, false, false);
+  settings.integrator.integrator_config.restir_temporal_reuse = false;
+  settings.integrator.integrator_config.restir_spatial_rounds = 0u;
+  b::EngineConfig opts{.next_event_estimation = true,
+                       .scheduler = b::PathScheduler::wavefront_staged,
+                       .wavefront_frame_capacity = 1024u,
+                       .virtual_texture_cache = {.enabled = budget != 0u,
+                                                 .gpu_cache_budget_bytes = budget,
+                                                 .physical_tile_size = 64u,
+                                                 .enable_preflight = false}};
+  b::Engine engine{Device{device.impl_shared()}, opts};
+  const auto compiled = engine.compile_scene(scene, settings);
+  require(compiled.ok(), "compile shadow scene");
+  auto session = engine.create_session(*compiled.scene, settings);
+  require(session != nullptr, "create shadow session");
+  psycles::io::MemoryOutputSink sink;
+  require(session->render_samples({.first = 0u, .count = spp, .offset = 0u, .total = spp}, sink),
+          "render shadow samples");
+  ShadowResult result{audit_sink_and_extract(sink, spp, label)};
+  const auto *world = dynamic_cast<const b::detail::DeviceScene *>(compiled.scene.get());
+  require(world && world->data()->has_transparent_shadow_materials,
+          "fixture must trace transparent shadows");
+  if (budget != 0u) {
+    const auto &cache = world->data()->virtual_texture_cache;
+    require(cache && cache->has_virtual_images(), "shadow image must be virtual");
+    const auto stats = cache->stats();
+    std::cout << label << " eager=" << cache->eager_fallback_active()
+              << " pages=" << stats.unique_pages_loaded << " faults=" << stats.fault_frames_total
+              << '\n';
+    if (!psycles::platform::execution_policy(device).is_scalar_cpu()) {
+      result.replay_ok = !cache->eager_fallback_active() && stats.unique_pages_loaded > 0u &&
+                         stats.fault_frames_total > 0u;
+    }
+  }
+  return result;
+}
+
+bool matches(const RenderedPixels &reference, const ShadowResult &result, std::string_view label) {
+  const auto diff = compare_rendered_pixels(reference, result.pixels, label);
+  std::cout << label << " max RGB error=" << diff.max_rgb_abs_diff << " at (" << diff.max_rgb_x
+            << ", " << diff.max_rgb_y << ") expected=" << diff.ref_val << " got=" << diff.test_val
+            << " max alpha error=" << diff.max_alpha_abs_diff << '\n';
+  return result.replay_ok && diff.max_rgb_abs_diff <= 1.0e-6f && diff.max_alpha_abs_diff == 0.0f;
+}
+
+void check_shadow_plan(Device &device) {
+  constexpr std::uint32_t capacity = 1024u;
+  constexpr std::uint64_t frame_bytes = 1024u;
+  const c::IntegratorConfig config{.plugin_name = "restir_pt", .restir_temporal_reuse = false};
+  const b::RenderMemoryRequest memory{
+      device, config, capacity, b::PathScheduler::wavefront_staged, 4u, 2u, false};
+  auto planned = [&](bool transparent, bool geometry) {
+    return b::detail::planned_auxiliary_coro_frame_bytes({
+        .memory = memory,
+        .primary_frame_capacity = capacity,
+        .frame_bytes = frame_bytes,
+        .replay = {.textures = true, .geometry = geometry},
+        .has_non_lambertian = false,
+        .has_transparent_surfaces = transparent});
+  };
+  // Direct and deep visibility each need a frame pool for a transparent
+  // texture lookup. Geometry replay already owns both pools when enabled.
+  const auto pool = psycles::platform::execution_policy(device).is_scalar_cpu()
+                        ? 0ull : capacity * frame_bytes;
+  const auto opaque = planned(false, false);
+  const auto filter = planned(true, false);
+  std::cout << "VT auxiliary bytes opaque=" << opaque << " transparent=" << filter << '\n';
+  require(opaque == pool && filter == 3u * pool,
+          "VT-only planning must include both transparent shadow pools only when needed");
+  require(planned(false, true) == 6u * pool && planned(true, true) == 6u * pool,
+          "geometry and VT must not double count shadow pools");
+}
+
+} // namespace
+
+void test_restir_shadow_vt(Device &device) {
+  // Comparing two cache budgets alone would accept the same missing-page color twice.
+  const auto reference = render_shadow(device, make_shadow_scene(false), 0u, "constant");
+  require(reference.pixels.opaque_alpha_pixels == 32u * 32u, "shadow sheet changed camera alpha");
+  const auto &rgba = reference.pixels.rgba;
+  std::size_t indirect_pixels = 0u;
+  for (std::size_t i = 0; i < rgba.size(); i += 4u) {
+    require(rgba[i + 1u] > rgba[i] && rgba[i] > 0.0f, "direct shadow tint missing");
+    indirect_pixels += rgba[i + 2u] > 1.0e-6f;
+  }
+  std::cout << "Pixels with a deep shadow contribution=" << indirect_pixels << '\n';
+  require(indirect_pixels > reference.pixels.counts.size() / 2u,
+          "expected blue light from the diffuse bounce");
+  const auto scene = make_shadow_scene(true);
+  const auto eager = render_shadow(device, scene, 0u, "eager");
+  bool ok = matches(reference.pixels, eager, "eager");
+  ok &= matches(eager.pixels, render_shadow(device, scene, 64u << 20u, "64 MiB"), "64 MiB");
+  ok &= matches(eager.pixels, render_shadow(device, scene, 256u << 10u, "256 KiB"), "256 KiB");
+  check_shadow_plan(device);
+  require(ok, "ReSTIR shadow VT must load and replay the filter and match eager transmission");
+}
+
+} // namespace psycles::test_support::custom_replay

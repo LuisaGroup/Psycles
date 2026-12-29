@@ -4,6 +4,7 @@
 #include "history.h"
 #include "light_linking.h"
 #include "../lighting/tree.h"
+#include "../../../schedule/coro/residency.h"
 #include "../../../shaders/context/environment.h"
 #include <psycles/render/shaders/context/shader.h>
 
@@ -33,6 +34,14 @@ struct BidirLightMeta {
   bool use_light_tree{false};
   std::optional<LightTreeCallables> light_tree{};
   std::shared_ptr<const BackgroundSamplingDistribution> background_sampling{};
+  scheduler::ReplayStages residency{};
+
+  [[nodiscard]] BidirLightMeta with_residency(
+      scheduler::ReplayStages stages) const noexcept {
+    auto copy = *this;
+    copy.residency = stages;
+    return copy;
+  }
 };
 
 struct BidirLightLeSample {

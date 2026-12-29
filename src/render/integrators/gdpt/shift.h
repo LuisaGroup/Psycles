@@ -745,7 +745,8 @@ inline void step_shift(
 inline void resolve_shift_shadow(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<GdptGradShadowItemGpu> &it,
-    const BufferFloat &accum_gx, const BufferFloat &accum_gy) noexcept {
+    const BufferFloat &accum_gx, const BufferFloat &accum_gy,
+    scheduler::ReplayStages residency = {}) noexcept {
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   Float3 tr = make_float3(1.0f);
   Bool missed = false;
@@ -753,18 +754,18 @@ inline void resolve_shift_shadow(
     $if(it.vis_mask == kGdptShadowVisibility) {
       tr = bidir::connection_transmittance(
           scene, params, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
-          bidir::SurfaceHistory{it.history});
+          bidir::SurfaceHistory{it.history}, residency);
       missed = !bidir::is_black(tr);
     }
     $else {
       missed = bidir::segment_visible(
           scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
-          it.vis_mask);
+          it.vis_mask, residency);
     };
   } else {
     missed = bidir::segment_visible(
         scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
-        it.vis_mask);
+        it.vis_mask, residency);
   }
   const Float3 delta = select(
       -it.C_base,
@@ -778,11 +779,13 @@ inline void check_reconnection(
     const std::shared_ptr<SceneData> &scene, const Var<GdptRcVisItemGpu> &it,
     const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
     const BufferFloat &rc_base_C_deeper, const BufferFloat &accum_gx,
-    const BufferFloat &accum_gy, Visible visible) noexcept {
+    const BufferFloat &accum_gy, Visible visible,
+    scheduler::ReplayStages residency = {}) noexcept {
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   const Bool missed = bidir::segment_visible(
       scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
-      select(it.vis_mask, UInt{kGdptRoughScatterVisibility}, it.vis_mask == 0u));
+      select(it.vis_mask, UInt{kGdptRoughScatterVisibility}, it.vis_mask == 0u),
+      residency);
   $if(missed) {
     visible();
   }

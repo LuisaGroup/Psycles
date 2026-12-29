@@ -256,7 +256,8 @@ struct RadianceWalk {
               : Float{kInfDist};
       const auto ray = make_ray(ray_o, ray_d, 0.0f, ray_tmax);
       const auto hit = bidir_trace_closest(
-          scene, ray, prev_inst, prev_prim, history.traversal_visibility());
+          scene, ray, prev_inst, prev_prim, history.traversal_visibility(),
+          surface.options.residency);
       const auto fwd_rcvr = bidir::make_forward_receiver_context(
           has_mis_origin, mis_origin_p, mis_origin_ns, mis_origin_has_trans,
           mis_origin_obj, history.traversal_visibility(), is_primary_cam)
@@ -463,7 +464,7 @@ struct RadianceWalk {
           const Float3 tr = bidir::connection_transmittance(
               scene, params, hit_p, hit_ng, hit.inst, hit.prim,
               pending.li.light_p, pending.li.shadow_inst, pending.li.shadow_prim,
-              pending.li.is_infinite, eval_hist);
+              pending.li.is_infinite, eval_hist, surface.options.residency);
           $if(!bidir::is_black(tr)) {
             const Float mis_w = select(
                 nrc_mis_weight(pending.li.pdf_solid, pending.pdf_w),
@@ -521,7 +522,8 @@ struct RadianceWalk {
                       $if(!bidir::is_zero_radiance(ev.f_cos, allow_signed) & (ev.pdf_w > 0.0f)) {
                         const Float3 tr = bidir::connection_transmittance(
                             scene, params, exit.p, exit.ng, exit.inst, exit.prim,
-                            li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite, exit_hist);
+                            li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite, exit_hist,
+                            surface.options.residency);
                         $if(!bidir::is_black(tr)) {
                           const Float mis_w = select(
                               nrc_mis_weight(li.pdf_solid, ev.pdf_w),

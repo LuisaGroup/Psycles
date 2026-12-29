@@ -5,6 +5,7 @@
 #include "light.h"
 #include "traversal.h"
 #include "../surface/mixture.h"
+#include "../../../schedule/coro/residency.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
 
@@ -100,6 +101,14 @@ struct BidirSurfaceContextOptions {
   std::uint32_t surface_reflection_limit{0u};
   bool ambient_occlusion_bounce_approximation{false};
   bool enable_raytrace_nodes{true};
+  scheduler::ReplayStages residency{};
+
+  [[nodiscard]] BidirSurfaceContextOptions with_residency(
+      scheduler::ReplayStages stages) const noexcept {
+    auto copy = *this;
+    copy.residency = stages;
+    return copy;
+  }
 
   [[nodiscard]] BidirSurfaceContextOptions without_lod_telemetry() const noexcept {
     return {.project_secondary_footprint = project_secondary_footprint,
@@ -110,7 +119,8 @@ struct BidirSurfaceContextOptions {
             .has_filter_glossy = has_filter_glossy,
             .surface_reflection_limit = surface_reflection_limit,
             .ambient_occlusion_bounce_approximation = ambient_occlusion_bounce_approximation,
-            .enable_raytrace_nodes = enable_raytrace_nodes};
+            .enable_raytrace_nodes = enable_raytrace_nodes,
+            .residency = residency};
   }
 };
 

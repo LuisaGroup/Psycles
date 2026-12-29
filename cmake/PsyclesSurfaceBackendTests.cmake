@@ -501,6 +501,20 @@ if(TEST psycles.luisa_cycles_camera_ray_vk)
 endif()
 
 psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_opencv_lens_tests
+    SOURCE tests/test_luisa_opencv_lens.cpp
+    TEST_STEM luisa_opencv_lens
+    LIBRARIES Psycles::engine Psycles::host_sensors)
+if(TARGET Psycles::bridge_usd_import)
+    target_link_libraries(psycles_luisa_opencv_lens_tests PRIVATE Psycles::bridge_usd_import)
+    target_compile_definitions(psycles_luisa_opencv_lens_tests PRIVATE PSYCLES_HAS_USD_IMPORT=1)
+endif()
+if(TEST psycles.luisa_opencv_lens_vk)
+    set_tests_properties(psycles.luisa_opencv_lens_vk PROPERTIES ENVIRONMENT
+        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()
+
+psycles_add_luisa_backend_test(
     TARGET psycles_luisa_cycles_surface_queue_tests
     SOURCE tests/test_luisa_cycles_surface_queue.cpp
     TEST_STEM luisa_cycles_surface_queue
@@ -1461,7 +1475,10 @@ endif()
 
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_custom_integrators_residency_replay_tests
-    SOURCE tests/test_luisa_custom_integrators_residency_replay.cpp
+    SOURCE
+        tests/test_luisa_custom_integrators_residency_replay.cpp
+        tests/test_luisa_coro_spawn.cpp
+        tests/test_luisa_restir_shadow_vt.cpp
     TEST_STEM luisa_custom_integrators_residency_replay
     TIMEOUT 1200
     LIBRARIES Psycles::engine)
@@ -1480,13 +1497,27 @@ foreach(_backend IN LISTS _psycles_backends)
     if(TEST "${_replay_case}" AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
         set_tests_properties("${_replay_case}" PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
     endif()
-endforeach()
-if(TEST psycles.luisa_custom_integrators_residency_replay_vk)
-    set_tests_properties(
-        psycles.luisa_custom_integrators_residency_replay_vk
-        PROPERTIES ENVIRONMENT
+    # Independent checks share the replay binary, not the full integrator sweep.
+    set(_replay_tests "${_replay_case}")
+    foreach(_check IN ITEMS
+            coro_spawn_writeback coro_async_tickets coro_async_slots coro_async_domain restir_shadow_vt)
+        set(_fast_case "${_replay_case}_${_check}")
+        add_test(NAME "${_fast_case}"
+            COMMAND psycles_luisa_custom_integrators_residency_replay_tests
+                    "${_backend}" "${_check}")
+        set_tests_properties("${_fast_case}" PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+        if(_check MATCHES "^coro_async_")
+            # These fixtures select the exact number of slots in the scheduler config.
+            set_property(TEST "${_fast_case}" APPEND PROPERTY ENVIRONMENT_MODIFICATION
+                "LUISA_CORO_ASYNC_MAX_SLOTS=unset:")
+        endif()
+        list(APPEND _replay_tests "${_fast_case}")
+    endforeach()
+    if(_backend STREQUAL "vk")
+        set_tests_properties(${_replay_tests} PROPERTIES ENVIRONMENT
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
-endif()
+    endif()
+endforeach()
 
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_custom_integrators_environment_tests
@@ -1684,4 +1715,16 @@ if(TARGET psycles_bridge_blender_import)
             PROPERTIES ENVIRONMENT
                 "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
     endif()
+endif()
+
+psycles_add_luisa_backend_test(
+    TARGET psycles_scheduler_factory_tests
+    SOURCE tests/test_scheduler_factory.cpp
+    TEST_STEM scheduler_factory
+    LIBRARIES Psycles::engine)
+if(TEST psycles.scheduler_factory_vk)
+    set_tests_properties(
+        psycles.scheduler_factory_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()

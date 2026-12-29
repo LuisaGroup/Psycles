@@ -1,5 +1,4 @@
 #include "traversal.h"
-#include "residency.h"
 #include "surface.h"
 #include "../lighting/links.h"
 #include "../shift/visibility.h"
@@ -89,7 +88,8 @@ Bool segment_visible(
     UInt skip_prim0,
     UInt skip_inst1,
     UInt skip_prim1,
-    UInt visibility) noexcept {
+    UInt visibility,
+    scheduler::ReplayStages residency) noexcept {
   const bool check_shadow_links = scene->has_shadow_links;
   UInt light_obj = kInvalidId;
   if (check_shadow_links) {
@@ -99,7 +99,6 @@ Bool segment_visible(
         (skip_prim1 != kInvalidId) & ((skip_prim1 & kAnalyticLightTag) == 0u);
     light_obj = select(UInt{kInvalidId}, skip_prim1, valid_light_obj);
   }
-  auto *res = current_coro_residency();
   Bool part_occluded = false;
   if (scene->ooc_instance_partition_cache != nullptr) {
     const auto src = bidir_endpoint_object_prim(scene, skip_inst0, skip_prim0);
@@ -107,7 +106,7 @@ Bool segment_visible(
     const UInt dst_obj = check_shadow_links ? select(dst.x, light_obj, light_obj != kInvalidId) : dst.x;
     const UInt dst_prim = check_shadow_links ? select(dst.y, UInt{kInvalidId}, light_obj != kInvalidId) : dst.y;
     std::function<void(Expr<luisa::uint>)> part_wait;
-    if (res != nullptr && res->stages.partitions) {
+    if (residency.partitions) {
       part_wait = [cache = scene->ooc_instance_partition_cache](Expr<luisa::uint> cell) noexcept {
         scheduler::wait_partition(*cache, cell);
       };
@@ -121,7 +120,7 @@ Bool segment_visible(
     const bool has_curves = !scene->curve_geometries.empty();
     const bool has_indexed = scene->indexed_quads != nullptr;
     const auto ribbon = has_curves ? make_curve_ribbon_component() : nullptr;
-    const bool page_ooc = res != nullptr && res->stages.geometry &&
+    const bool page_ooc = residency.geometry &&
                           scene->ooc_accel_cache &&
                           scene->ooc_accel_cache->has_ooc_geometries();
     const auto surface_allowed = [&](const Expr<luisa::uint> &inst_id) noexcept {
@@ -290,12 +289,12 @@ Var<CommittedHit> bidir_trace_closest(
     const Var<luisa::compute::Ray> &ray,
     UInt skip_inst,
     UInt skip_prim,
-    UInt visibility) noexcept {
-  auto *res = current_coro_residency();
+    UInt visibility,
+    scheduler::ReplayStages residency) noexcept {
   const bool has_curves = !scene->curve_geometries.empty();
   const bool has_indexed = scene->indexed_quads != nullptr;
   const auto ribbon = has_curves ? make_curve_ribbon_component() : nullptr;
-  const bool page_ooc = res != nullptr && res->stages.geometry &&
+  const bool page_ooc = residency.geometry &&
                         scene->ooc_accel_cache &&
                         scene->ooc_accel_cache->has_ooc_geometries();
 
@@ -465,7 +464,7 @@ Var<CommittedHit> bidir_trace_closest(
     Float4 r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f);
     Float4 r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f);
     std::function<void(Expr<luisa::uint>)> part_wait;
-    if (res != nullptr && res->stages.partitions) {
+    if (residency.partitions) {
       part_wait = [cache = scene->ooc_instance_partition_cache](Expr<luisa::uint> cell) noexcept {
         scheduler::wait_partition(*cache, cell);
       };
@@ -510,11 +509,12 @@ Bool bidir_test_visibility(
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 p1, Float3 ng1, UInt inst1, UInt prim1,
     Bool is_infinite_p1,
-    UInt visibility) noexcept {
+    UInt visibility,
+    scheduler::ReplayStages residency) noexcept {
   (void)ng1;
   Bool vis = false;
   shift::trace_connection(p0, ng0, p1, is_infinite_p1, [&](const auto &ray) {
-    vis = segment_visible(scene, ray, inst0, prim0, inst1, prim1, visibility);
+    vis = segment_visible(scene, ray, inst0, prim0, inst1, prim1, visibility, residency);
   });
   return vis;
 }
