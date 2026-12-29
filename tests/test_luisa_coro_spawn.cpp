@@ -1,8 +1,6 @@
 #include "coro_replay_checks.h"
 
-#if __has_include(<luisa/coro/schedulers/fused.h>)
 #include <luisa/coro/schedulers/fused.h>
-#endif
 #include <luisa/coro/schedulers/persistent_threads.h>
 #include <luisa/coro/schedulers/state_machine.h>
 #include <luisa/coro/schedulers/wavefront.h>
@@ -78,15 +76,14 @@ bool check_writeback(Device &device, bool spawn, bool suspend_inside) {
   ok &= check("state_machine", StateMachineCoroScheduler{device, task});
   ok &= check("persistent", PersistentThreadsCoroScheduler{
       device, task, PersistentThreadsCoroSchedulerConfig{.thread_count = 32u, .block_size = 32u}});
-#if __has_include(<luisa/coro/schedulers/fused.h>)
   ok &= check("fused", FusedCoroScheduler{device, task, FusedCoroSchedulerConfig{
       .thread_count = 16u, .child_frame_capacity = 7u, .execution_block_size = 32u}});
-#endif
   return ok;
 }
 
 using Ticket = WavefrontCoroAsyncBatchTicket;
-enum class AsyncCase { stale, wrong_slot, fifo, shared_domain };
+enum class AsyncCase { stale, wrong_slot, fifo, shared_domain, independent_domains };
+using SlotOwners = std::array<uint, 2>;
 
 struct AsyncCounts {
   uint submitted{};
@@ -99,7 +96,7 @@ struct AsyncCounts {
   uint collisions{};
   uint premature{};
   uint mismatched{};
-  std::array<uint, 2> owners{};
+  std::array<SlotOwners, 2> caches{};
   bool injected_poll{};
   bool injected_wait{};
 };
@@ -110,6 +107,7 @@ struct AsyncCounts {
 class TicketProbe final : public WavefrontCoroSchedulerExtensionHandler {
   AsyncCounts &_counts;
   AsyncCase _case;
+  SlotOwners &_owners;
   std::vector<Ticket> _pending;
   Ticket _previous{};
   bool _ready{};
@@ -127,8 +125,8 @@ class TicketProbe final : public WavefrontCoroSchedulerExtensionHandler {
   }
 
 public:
-  TicketProbe(AsyncCounts &counts, AsyncCase scenario) noexcept
-      : _counts{counts}, _case{scenario} {}
+  TicketProbe(AsyncCounts &counts, AsyncCase scenario, SlotOwners &owners) noexcept
+      : _counts{counts}, _case{scenario}, _owners{owners} {}
 
   luisa::string_view name() const noexcept override { return "ticket-probe"; }
   WavefrontCoroExtensionExecution execution() const noexcept override {
@@ -156,7 +154,7 @@ public:
       ++_counts.reused;
     }
     // The backing cache owns the slots, including when two handlers share it.
-    if (ticket.slot_index < _counts.owners.size() && _counts.owners[ticket.slot_index]++ != 0u) {
+    if (ticket.slot_index < _owners.size() && _owners[ticket.slot_index]++ != 0u) {
       ++_counts.collisions;
     }
     _pending.push_back(ticket);
@@ -198,8 +196,8 @@ public:
     }
     if (!_pending.empty()) {
       const auto slot = _pending.front().slot_index;
-      if (slot < _counts.owners.size()) {
-        --_counts.owners[slot];
+      if (slot < _owners.size()) {
+        --_owners[slot];
       }
       _pending.erase(_pending.begin());
     }
@@ -211,7 +209,8 @@ public:
 template<typename Scheduler>
 bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase scenario) {
   const bool two_slots = scenario == AsyncCase::fifo;
-  const bool shared = scenario == AsyncCase::shared_domain;
+  const bool independent = scenario == AsyncCase::independent_domains;
+  const bool split = independent || scenario == AsyncCase::shared_domain;
   Coroutine<void(Buffer<uint>)> task = [=](BufferUInt output) {
     UInt lane = dispatch_id().x;
     UInt value = lane + 10u;
@@ -220,14 +219,14 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
       auto cut = [&] {
         $suspend("async_cut", coro_stage("test.async").read("payload", payload).blocking_async());
       };
-      if (shared) {
-        // Two distinct suspension sites compete for the same one-slot cache.
+      if (split) {
+        // Both sites need slot zero. Only separate caches can use it concurrently.
         $if ((lane & 1u) == 0u) {
-          $suspend("even", coro_stage("test.async.even").read("payload", payload)
-                               .blocking_async().async_domain("test.shared_cache"));
+          $suspend("even", coro_stage("test.async.even").read("payload", payload).blocking_async()
+                               .async_domain(independent ? "test.even_cache" : "test.shared_cache"));
         } $else {
-          $suspend("odd", coro_stage("test.async.odd").read("payload", payload)
-                              .blocking_async().async_domain("test.shared_cache"));
+          $suspend("odd", coro_stage("test.async.odd").read("payload", payload).blocking_async()
+                              .async_domain(independent ? "test.odd_cache" : "test.shared_cache"));
         };
       } else if (two_slots) {
         // Odd lanes free frames for the next batch before any completion.
@@ -250,9 +249,8 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
   config.thread_count = two_slots ? 32u : 16u;
   config.execution_block_size = 32u;
   config.child_frame_capacity = two_slots ? 9u : 5u;
-  if constexpr (requires { config.max_async_in_flight_batches; }) {
-    config.max_async_in_flight_batches = two_slots ? 2u : 1u;
-  }
+  // Let both stages run. The shared cache's one-slot limit must still apply.
+  config.max_async_in_flight_batches = (two_slots || split) ? 2u : 1u;
   Scheduler scheduler{device, task, config};
   scheduler.register_extension_handler(stream, [&](
       WavefrontCoroExtensionPrepareContext &, const WavefrontCoroExtensionStage &stage)
@@ -260,7 +258,8 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
     if (!stage.extension || !stage.extension->schema().starts_with("test.async")) {
       return nullptr;
     }
-    return luisa::make_unique<TicketProbe>(counts, scenario);
+    const bool second_cache = independent && stage.extension->schema() == "test.async.odd";
+    return luisa::make_unique<TicketProbe>(counts, scenario, counts.caches[second_cache ? 1u : 0u]);
   });
 
   const uint count = two_slots ? 111u : 73u;
@@ -285,8 +284,9 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
   }
   std::cout << name << " spawn=" << spawn;
   bool exercised = false;
-  if (shared) {
-    std::cout << " shared_domain even=" << counts.even_frames;
+  if (split) {
+    std::cout << (independent ? " independent_domains" : " shared_domain")
+              << " even=" << counts.even_frames;
     exercised = counts.even_frames == (count + 1u) / 2u;
   } else if (two_slots) {
     std::cout << " fifo";
@@ -303,7 +303,8 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
             << " premature=" << counts.premature << " mismatched=" << counts.mismatched
             << " wrong=" << wrong << '/' << count << '\n';
   const uint expected_frames = two_slots ? (count + 1u) / 2u : count + static_cast<uint>(prime);
-  return exercised && counts.peak == (two_slots ? 2u : 1u) &&
+  const uint expected_peak = (two_slots || independent) ? 2u : 1u;
+  return exercised && counts.peak == expected_peak &&
          counts.frames == expected_frames && counts.reused == 0u &&
          counts.collisions == 0u && counts.submitted == counts.published &&
          counts.invalid == 0u && counts.premature == 0u && counts.mismatched == 0u && wrong == 0u;
@@ -318,9 +319,7 @@ bool check_schedulers(Device &device, AsyncCase scenario) {
       ok &= check_tickets<WavefrontCoroScheduler<Buffer<uint>>>(
           device, "wavefront", spawn, scenario);
     }
-#if __has_include(<luisa/coro/schedulers/fused.h>)
     ok &= check_tickets<FusedCoroScheduler<Buffer<uint>>>(device, "fused", spawn, scenario);
-#endif
   }
   return ok;
 }
@@ -351,8 +350,10 @@ void test_coro_async_slots(Device &device) {
 }
 
 void test_coro_async_domain(Device &device) {
-  if (!check_schedulers(device, AsyncCase::shared_domain)) {
-    throw std::runtime_error{"Stages sharing an async domain must share its in-flight limit and slots"};
+  bool ok = check_schedulers(device, AsyncCase::shared_domain);
+  ok &= check_schedulers(device, AsyncCase::independent_domains);
+  if (!ok) {
+    throw std::runtime_error{"Async slot numbers and limits must be local to the backing cache"};
   }
 }
 

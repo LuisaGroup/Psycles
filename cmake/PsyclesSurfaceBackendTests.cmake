@@ -1506,6 +1506,11 @@ foreach(_backend IN LISTS _psycles_backends)
             COMMAND psycles_luisa_custom_integrators_residency_replay_tests
                     "${_backend}" "${_check}")
         set_tests_properties("${_fast_case}" PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+        if(_check MATCHES "^coro_async_")
+            # These fixtures select the exact number of slots in the scheduler config.
+            set_property(TEST "${_fast_case}" APPEND PROPERTY ENVIRONMENT_MODIFICATION
+                "LUISA_CORO_ASYNC_MAX_SLOTS=unset:")
+        endif()
         list(APPEND _replay_tests "${_fast_case}")
     endforeach()
     if(_backend STREQUAL "vk")

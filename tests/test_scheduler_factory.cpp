@@ -16,10 +16,11 @@ namespace sched = psycles::render::detail::scheduler;
 
 struct FactoryExtHandler final : luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler {
   Shader1D<ByteBuffer, Buffer<uint>, uint, uint> shader;
-  uint visits{0u};
+  uint &visits;
 
   FactoryExtHandler(luisa::compute::coro::WavefrontCoroExtensionPrepareContext &ctx,
-                    const luisa::compute::coro::WavefrontCoroExtensionStage &stage) {
+                    const luisa::compute::coro::WavefrontCoroExtensionStage &stage,
+                    uint &frames) : visits{frames} {
     auto *desc = &ctx.frame_desc;
     auto *val = &stage.binding("val");
     auto fields = stage.dataflow->reconstruct_slots;
@@ -54,6 +55,32 @@ struct FactoryExtHandler final : luisa::compute::coro::WavefrontCoroSchedulerExt
                         .dispatch(ctx.frame_count);
     }
   }
+};
+
+// Keep the cache I/O out of this check. Each cache can claim only its own
+// synthetic read/write stage, through the same binder used for replay.
+struct CacheProbe {
+  luisa::string_view schema;
+  uint registrations{};
+  uint visits{};
+
+  auto make_wavefront_extension_handler() {
+    ++registrations;
+    return [this](coro::WavefrontCoroExtensionPrepareContext &ctx,
+                  const coro::WavefrontCoroExtensionStage &stage)
+               -> luisa::unique_ptr<coro::WavefrontCoroSchedulerExtensionHandler> {
+      if (stage.extension && stage.extension->schema() == schema) {
+        return luisa::make_unique<FactoryExtHandler>(ctx, stage, visits);
+      }
+      return nullptr;
+    };
+  }
+};
+
+struct ProbeScene {
+  CacheProbe *virtual_texture_cache;
+  CacheProbe *ooc_accel_cache;
+  CacheProbe *ooc_instance_partition_cache;
 };
 } // namespace
 
@@ -120,51 +147,80 @@ int main(int argc, char **argv) {
     }
   }
 
-  // 2. Cut-capable schedulers (fused & wavefront) with an extension stage.
-  Coroutine<void(Buffer<uint>)> ext_coro = [](BufferUInt out) noexcept {
-    UInt tid = dispatch_id().x;
-    UInt v = tid + 1u;
-    $if((tid & 3u) == 0u) {
-      $suspend("ext_cut", coro_stage("psycles.test.factory_add").read_write("val", v));
+  // 2. Different lane counts make misrouted or dropped bindings visible.
+  using Stages = sched::ReplayStages;
+  auto check_bindings = [&](sched::SchedulerKind kind, Stages enabled) {
+    Coroutine<void(Buffer<uint>)> ext_coro = [enabled](BufferUInt out) noexcept {
+      UInt tid = dispatch_id().x;
+      UInt v = tid + 1u;
+      if (enabled.textures) {
+        $if((tid & 3u) == 0u) {
+          $suspend("ext_cut", coro_stage("psycles.test.factory_add").read_write("val", v));
+        };
+      }
+      if (enabled.geometry) {
+        $if((tid & 7u) == 1u) {
+          $suspend("geometry_cut", coro_stage("psycles.test.geometry").read_write("val", v));
+        };
+      }
+      if (enabled.partitions) {
+        $if((tid & 15u) == 2u) {
+          $suspend("partition_cut", coro_stage("psycles.test.partition").read_write("val", v));
+        };
+      }
+      out.write(tid, v);
     };
-    out.write(tid, v);
-  };
-  for (const auto kind : {sched::SchedulerKind::fused, sched::SchedulerKind::wavefront}) {
     sched::SchedulerFactoryConfig cfg{};
     cfg.kind = kind;
     cfg.frame_capacity = 32u;
     cfg.block_size = 64u;
+    CacheProbe vt{"psycles.test.factory_add"};
+    CacheProbe geometry{"psycles.test.geometry"};
+    CacheProbe partitions{"psycles.test.partition"};
+    ProbeScene scene{&vt, &geometry, &partitions};
     auto scheduler = sched::make_coro_scheduler(device, ext_coro, cfg);
-    auto register_fn = [&](auto &typed) {
-      typed.register_extension_handler(
-          stream,
-          [](luisa::compute::coro::WavefrontCoroExtensionPrepareContext &ctx,
-             const luisa::compute::coro::WavefrontCoroExtensionStage &stage)
-              -> luisa::unique_ptr<luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler> {
-            if (stage.extension != nullptr &&
-                stage.extension->schema() == "psycles.test.factory_add") {
-              return luisa::make_unique<FactoryExtHandler>(ctx, stage);
-            }
-            return nullptr;
-          });
-    };
-    if (kind == sched::SchedulerKind::fused) {
-      register_fn(static_cast<luisa::compute::coro::FusedCoroScheduler<Buffer<uint>> &>(*scheduler));
-    } else {
-      register_fn(static_cast<luisa::compute::coro::WavefrontCoroScheduler<Buffer<uint>> &>(*scheduler));
+    sched::bind_scheduler_residency(*scheduler, kind, stream, {}, scene);
+    sched::bind_scheduler_residency(*scheduler, kind, stream, enabled, scene);
+    if (vt.registrations != enabled.textures || geometry.registrations != enabled.geometry ||
+        partitions.registrations != enabled.partitions) {
+      std::cerr << "Unexpected cache registration counts " << vt.registrations << ", "
+                << geometry.registrations << ", " << partitions.registrations << '\n';
+      return false;
     }
     std::vector<uint> got(kLanes, 0u);
     stream << out_buf.copy_from(got.data()) << synchronize();
     stream << (*scheduler)(out_buf).dispatch(kLanes)
            << out_buf.copy_to(got.data()) << synchronize();
     for (std::uint32_t t = 0u; t < kLanes; ++t) {
-      const uint expected = (t + 1u) + ((t & 3u) == 0u ? 50u : 0u);
+      const bool hit = (enabled.textures && (t & 3u) == 0u) ||
+                       (enabled.geometry && (t & 7u) == 1u) ||
+                       (enabled.partitions && (t & 15u) == 2u);
+      const uint expected = (t + 1u) + (hit ? 50u : 0u);
       if (got[t] != expected) {
         std::cerr << "Cut scheduler '" << sched::scheduler_kind_name(kind) << "' mismatch at " << t
                   << ": got=" << got[t] << " expected=" << expected << '\n';
+        return false;
+      }
+    }
+    if (vt.visits != (enabled.textures ? kLanes / 4u : 0u) ||
+        geometry.visits != (enabled.geometry ? kLanes / 8u : 0u) ||
+        partitions.visits != (enabled.partitions ? kLanes / 16u : 0u)) {
+      std::cerr << sched::scheduler_kind_name(kind) << " replay frame counts "
+                << vt.visits << ", " << geometry.visits << ", " << partitions.visits << '\n';
+      return false;
+    }
+    return true;
+  };
+  for (const auto kind : {sched::SchedulerKind::fused, sched::SchedulerKind::wavefront}) {
+    for (uint mask = 1u; mask < 8u; ++mask) {
+      const Stages enabled{.textures = (mask & 1u) != 0u, .geometry = (mask & 2u) != 0u,
+                           .partitions = (mask & 4u) != 0u};
+      if (!check_bindings(kind, enabled)) {
+        std::cerr << sched::scheduler_kind_name(kind) << " replay mask " << mask << " failed\n";
         return 1;
       }
     }
+    std::cout << sched::scheduler_kind_name(kind) << " replay masks 1..7 passed\n";
   }
 
   std::cout << "[PASS] scheduler_factory 4-scheduler parity + fused zero-cut/ext checks\n";
