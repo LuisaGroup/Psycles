@@ -1,6 +1,8 @@
 #include "coro_replay_checks.h"
 #include "custom_integrator_replay_fixture.h"
 
+#include "../src/render/integrators/transport/bidir/residency.h"
+#include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include "../src/render/schedule/memory/vt/cache.h"
 #include "../src/render/world/compiled_scene.h"
@@ -9,6 +11,7 @@
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/renderer.h>
 
+#include <luisa/dsl/sugar.h>
 #include <luisa/runtime/device.h>
 
 #include <algorithm>
@@ -110,20 +113,28 @@ struct ShadowResult {
   bool replay_ok{true};
 };
 
-ShadowResult render_shadow(Device &device, const c::SceneSnapshot &scene,
-                           std::uint64_t budget, std::string_view label) {
-  constexpr std::uint32_t spp = 4u;
+c::RenderSettings shadow_settings() {
   auto settings = make_render_settings("restir_pt", 2u, false, false);
   settings.integrator.integrator_config.restir_temporal_reuse = false;
   settings.integrator.integrator_config.restir_spatial_rounds = 0u;
-  b::EngineConfig opts{.next_event_estimation = true,
-                       .scheduler = b::PathScheduler::wavefront_staged,
-                       .wavefront_frame_capacity = 1024u,
-                       .virtual_texture_cache = {.enabled = budget != 0u,
-                                                 .gpu_cache_budget_bytes = budget,
-                                                 .physical_tile_size = 64u,
-                                                 .enable_preflight = false}};
-  b::Engine engine{Device{device.impl_shared()}, opts};
+  return settings;
+}
+
+b::EngineConfig shadow_options(std::uint64_t budget) {
+  return {.next_event_estimation = true,
+          .scheduler = b::PathScheduler::wavefront_staged,
+          .wavefront_frame_capacity = 1024u,
+          .virtual_texture_cache = {.enabled = budget != 0u,
+                                    .gpu_cache_budget_bytes = budget,
+                                    .physical_tile_size = 64u,
+                                    .enable_preflight = false}};
+}
+
+ShadowResult render_shadow(Device &device, const c::SceneSnapshot &scene,
+                           std::uint64_t budget, std::string_view label) {
+  constexpr std::uint32_t spp = 4u;
+  auto settings = shadow_settings();
+  b::Engine engine{Device{device.impl_shared()}, shadow_options(budget)};
   const auto compiled = engine.compile_scene(scene, settings);
   require(compiled.ok(), "compile shadow scene");
   auto session = engine.create_session(*compiled.scene, settings);
@@ -148,6 +159,71 @@ ShadowResult render_shadow(Device &device, const c::SceneSnapshot &scene,
     }
   }
   return result;
+}
+
+// Use a separate cache so this probe cannot warm the image comparison above.
+// All even lanes fault on the same filter page, with one lane in the last block.
+void check_shadow_page_replay(Device &device, const c::SceneSnapshot &scene) {
+  using namespace luisa::compute;
+  namespace bd = psycles::render::detail;
+  const auto options = shadow_options(64u << 20u);
+  b::Engine engine{Device{device.impl_shared()}, options};
+  const auto compiled = engine.compile_scene(scene, shadow_settings());
+  require(compiled.ok(), "compile cold filter page");
+  const auto *world = dynamic_cast<const bd::DeviceScene *>(compiled.scene.get());
+  require(world != nullptr, "missing shadow world");
+  const auto cache = world->data()->virtual_texture_cache;
+  require(cache && cache->has_virtual_images(), "missing virtual filter image");
+  constexpr luisa::uint lanes = 65u;
+  const bd::PathKernelExecutorConfig execution{
+      .scheduler = options.scheduler, .render_pixel_count = lanes,
+      .wavefront_frame_capacity = options.wavefront_frame_capacity};
+  bd::bidir::ResidencyProgram1D<Buffer<luisa::uint>, luisa::uint> program;
+  program.compile(world->data(), execution, bd::bidir::ResidencyDomain::shading_only,
+                  "shadow_page_replay", 64u, [cache](bd::scheduler::ReplayStages replay) {
+    return [cache, replay](BufferUInt dst, UInt page) noexcept {
+      const UInt lane = dispatch_x();
+      UInt value = 9u + lane * 7u;
+      if (replay.textures) {
+        $if ((lane & 1u) == 0u) {
+          $if (!cache->is_resident(page)) { bd::scheduler::wait_texture(page); };
+          $if (!cache->is_resident(page)) { value = 0u; };
+        };
+      }
+      dst.write(lane, value);
+    };
+  }, options.wavefront_frame_capacity);
+  const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
+  const auto usage = program.device_memory_usage();
+  require(program.uses_cut_runtime() == !scalar &&
+              (scalar ? usage.peak_bytes() == 0u
+                      : usage.frame_bytes > 0u && usage.other_resident_bytes > 0u),
+          "wrong residency program memory for filter page");
+  auto stream = device.create_stream();
+  auto output = device.create_buffer<luisa::uint>(lanes);
+  for (bool warm : {false, true}) {
+    std::array<luisa::uint, lanes> values{};
+    stream << output.copy_from(values.data()) << synchronize();
+    program.dispatch(stream, lanes, output, 0u);
+    stream << output.copy_to(values.data()) << synchronize();
+    for (luisa::uint lane = 0u; lane < lanes; ++lane) {
+      require(values[lane] == 9u + lane * 7u, "missing page or lost payload on resume");
+    }
+    require(usage == program.device_memory_usage(), "VT loads changed scheduler memory");
+    if (!scalar) {
+      const auto stats = program.last_dispatch_stats();
+      const auto vt = cache->stats();
+      constexpr auto misses = (lanes + 1u) / 2u;
+      const auto expected = warm ? 0u : misses;
+      std::cout << "shadow page warm=" << warm << " spills=" << stats.cut_spills
+                << " resumes=" << stats.resumed_count << " pages=" << vt.unique_pages_loaded
+                << " faults=" << vt.fault_frames_total << '\n';
+      require(stats.entry_dispatched == lanes && stats.cut_spills == expected &&
+                  stats.extension_count == expected && stats.resumed_count == expected &&
+                  vt.unique_pages_loaded == 1u && vt.fault_frames_total == misses,
+              "only cold filter lanes should spill and resume once");
+    }
+  }
 }
 
 bool matches(const RenderedPixels &reference, const ShadowResult &result, std::string_view label) {
@@ -208,6 +284,7 @@ void test_restir_shadow_vt(Device &device) {
   ok &= matches(eager.pixels, render_shadow(device, scene, 256u << 10u, "256 KiB"), "256 KiB");
   check_shadow_plan(device);
   require(ok, "ReSTIR shadow VT must load and replay the filter and match eager transmission");
+  check_shadow_page_replay(device, scene);
 }
 
 } // namespace psycles::test_support::custom_replay

@@ -82,6 +82,27 @@ struct ProbeScene {
   CacheProbe *ooc_accel_cache;
   CacheProbe *ooc_instance_partition_cache;
 };
+
+// Inspect the factory's base type. These programs have no async batches,
+// and the caller-owned output buffer must never enter the scheduler's total.
+bool check_memory(const coro::CoroScheduler<Buffer<uint>> &scheduler,
+                  sched::SchedulerKind kind, bool has_extensions,
+                  const coro::CoroSchedulerDeviceMemoryUsage &before) {
+  const auto usage = scheduler.device_memory_usage();
+  const bool empty = kind == sched::SchedulerKind::state_machine ||
+                     (kind == sched::SchedulerKind::fused && !has_extensions);
+  std::cout << sched::scheduler_kind_name(kind) << " frames=" << usage.frame_bytes
+            << " other=" << usage.other_resident_bytes << " peak=" << usage.peak_bytes() << '\n';
+  if (usage != before || usage.dispatch_transient_peak_bytes != 0u ||
+      usage.peak_bytes() != usage.resident_bytes() ||
+      usage.resident_bytes() != usage.frame_bytes + usage.other_resident_bytes) {
+    return false;
+  }
+  if (empty) {
+    return usage.resident_bytes() == 0u;
+  }
+  return usage.frame_bytes != 0u && usage.other_resident_bytes != 0u;
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -91,6 +112,18 @@ int main(int argc, char **argv) {
 
   constexpr std::uint32_t kLanes = 128u;
   auto out_buf = device.create_buffer<uint>(kLanes);
+
+  // Every selected lane reaches exactly one cut and must resume once. With
+  // all three stages enabled, 56 spills must pass through just 32 slots.
+  auto check_frames = [](const coro::FusedCoroScheduler<Buffer<uint>> &scheduler, uint expected) {
+    const auto &stats = scheduler.last_dispatch_stats();
+    std::cout << "fused expected=" << expected << " entries=" << stats.entry_dispatched
+              << " spills=" << stats.cut_spills << " extensions=" << stats.extension_count
+              << " resumes=" << stats.resumed_count << '\n';
+    return stats.collected && stats.used_zero_cut_kernel == (expected == 0u) &&
+           stats.entry_dispatched == kLanes && stats.cut_spills == expected &&
+           stats.extension_count == expected && stats.resumed_count == expected;
+  };
 
   // 1. All 4 scheduler kinds via polymorphic make_coro_scheduler on a $spawn coroutine.
   Coroutine<void(Buffer<uint>)> spawn_coro = [](BufferUInt out) noexcept {
@@ -124,18 +157,35 @@ int main(int argc, char **argv) {
     cfg.frame_capacity = 32u;
     cfg.child_frame_capacity = 16u;
     cfg.block_size = 64u;
+    cfg.report_stats = kind == sched::SchedulerKind::fused;
+    CacheProbe vt{"psycles.test.factory_add"};
+    ProbeScene scene{&vt, nullptr, nullptr};
     auto scheduler = sched::make_coro_scheduler(device, spawn_coro, cfg);
     if (kind == sched::SchedulerKind::fused) {
+      // The scene has virtual textures, but this particular program has no
+      // extension sites. Binding before its first dispatch must be a no-op.
+      sched::bind_scheduler_residency(*scheduler, kind, stream, {.textures = true}, scene);
       auto &fused = static_cast<luisa::compute::coro::FusedCoroScheduler<Buffer<uint>> &>(*scheduler);
       if (fused.uses_cut_runtime() || fused.compiled_shader_count() != 1u) {
         std::cerr << "FusedCoroScheduler zero-cut 1-shader invariant violated.\n";
         return 1;
       }
     }
+    scheduler->finalize();
+    const auto memory = scheduler->device_memory_usage();
     std::vector<uint> got(kLanes, 0u);
     stream << out_buf.copy_from(got.data()) << synchronize();
     stream << (*scheduler)(out_buf).dispatch(kLanes)
            << out_buf.copy_to(got.data()) << synchronize();
+    if (!check_memory(*scheduler, kind, false, memory)) {
+      std::cerr << "Unexpected scheduler memory for the spawn program\n";
+      return 1;
+    }
+    if (kind == sched::SchedulerKind::fused &&
+        !check_frames(static_cast<const coro::FusedCoroScheduler<Buffer<uint>> &>(*scheduler), 0u)) {
+      std::cerr << "Zero-cut Fused dispatch recorded unexpected frame activity\n";
+      return 1;
+    }
     for (std::uint32_t t = 0u; t < kLanes; ++t) {
       const uint s = t * 5u + 3u;
       const uint expected = (s + 11u) + (s * 2u + 7u);
@@ -174,6 +224,7 @@ int main(int argc, char **argv) {
     cfg.kind = kind;
     cfg.frame_capacity = 32u;
     cfg.block_size = 64u;
+    cfg.report_stats = kind == sched::SchedulerKind::fused;
     CacheProbe vt{"psycles.test.factory_add"};
     CacheProbe geometry{"psycles.test.geometry"};
     CacheProbe partitions{"psycles.test.partition"};
@@ -187,10 +238,16 @@ int main(int argc, char **argv) {
                 << geometry.registrations << ", " << partitions.registrations << '\n';
       return false;
     }
+    scheduler->finalize();
+    const auto memory = scheduler->device_memory_usage();
     std::vector<uint> got(kLanes, 0u);
     stream << out_buf.copy_from(got.data()) << synchronize();
     stream << (*scheduler)(out_buf).dispatch(kLanes)
            << out_buf.copy_to(got.data()) << synchronize();
+    if (!check_memory(*scheduler, kind, true, memory)) {
+      std::cerr << "Unexpected scheduler memory for the replay program\n";
+      return false;
+    }
     for (std::uint32_t t = 0u; t < kLanes; ++t) {
       const bool hit = (enabled.textures && (t & 3u) == 0u) ||
                        (enabled.geometry && (t & 7u) == 1u) ||
@@ -209,7 +266,9 @@ int main(int argc, char **argv) {
                 << vt.visits << ", " << geometry.visits << ", " << partitions.visits << '\n';
       return false;
     }
-    return true;
+    return kind != sched::SchedulerKind::fused ||
+           check_frames(static_cast<const coro::FusedCoroScheduler<Buffer<uint>> &>(*scheduler),
+                        vt.visits + geometry.visits + partitions.visits);
   };
   for (const auto kind : {sched::SchedulerKind::fused, sched::SchedulerKind::wavefront}) {
     for (uint mask = 1u; mask < 8u; ++mask) {

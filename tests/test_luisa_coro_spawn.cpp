@@ -10,9 +10,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace psycles::test_support::custom_replay {
@@ -82,10 +84,16 @@ bool check_writeback(Device &device, bool spawn, bool suspend_inside) {
 }
 
 using Ticket = WavefrontCoroAsyncBatchTicket;
-enum class AsyncCase { stale, wrong_slot, fifo, shared_domain, independent_domains };
+enum class AsyncCase { stale, wrong_slot, fifo, shared_domain, independent_domains, limited_domains };
 using SlotOwners = std::array<uint, 2>;
 
 struct AsyncCounts {
+  uint scheduler_slots{};
+  uint invalid_snapshots{};
+  uint reported_slots{};
+  std::uint64_t live_indices{};
+  std::uint64_t peak_indices{};
+  uint frame_capacity{};
   uint submitted{};
   uint frames{};
   uint even_frames{};
@@ -141,8 +149,19 @@ public:
   }
 
   bool submit_async(const WavefrontCoroExtensionDispatchContext &ctx) noexcept override {
+    if (_counts.scheduler_slots != 0u) {
+      const auto &snapshot = ctx.scheduler_snapshot;
+      if (!snapshot.valid || snapshot.max_async_batch_slots != _counts.scheduler_slots ||
+          snapshot.in_flight_async_batches > snapshot.max_async_batch_slots) {
+        ++_counts.invalid_snapshots;
+        _counts.reported_slots = snapshot.max_async_batch_slots;
+      }
+    }
     ++_counts.submitted;
     _counts.frames += ctx.frame_count;
+    _counts.live_indices += ctx.frame_count;
+    _counts.peak_indices = std::max(_counts.peak_indices, _counts.live_indices);
+    _counts.frame_capacity = std::max(_counts.frame_capacity, ctx.frame_capacity);
     if (ctx.stage.extension->schema() == "test.async.even") {
       _counts.even_frames += ctx.frame_count;
     }
@@ -188,6 +207,7 @@ public:
 
   void publish_async(const WavefrontCoroAsyncPublishContext &ctx) noexcept override {
     ++_counts.published;
+    _counts.live_indices -= ctx.frame_count;
     if (_pending.empty() || !_ready) {
       ++_counts.premature;
     }
@@ -209,7 +229,8 @@ public:
 template<typename Scheduler>
 bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase scenario) {
   const bool two_slots = scenario == AsyncCase::fifo;
-  const bool independent = scenario == AsyncCase::independent_domains;
+  const bool limited = scenario == AsyncCase::limited_domains;
+  const bool independent = limited || scenario == AsyncCase::independent_domains;
   const bool split = independent || scenario == AsyncCase::shared_domain;
   Coroutine<void(Buffer<uint>)> task = [=](BufferUInt output) {
     UInt lane = dispatch_id().x;
@@ -249,8 +270,12 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
   config.thread_count = two_slots ? 32u : 16u;
   config.execution_block_size = 32u;
   config.child_frame_capacity = two_slots ? 9u : 5u;
-  // Let both stages run. The shared cache's one-slot limit must still apply.
-  config.max_async_in_flight_batches = (two_slots || split) ? 2u : 1u;
+  // The scheduler's total budget and each cache's slot pool are independent.
+  // With only one total slot the two caches must take turns, even in a child.
+  config.max_async_in_flight_batches = (two_slots || (split && !limited)) ? 2u : 1u;
+  if (independent) {
+    counts.scheduler_slots = config.max_async_in_flight_batches;
+  }
   Scheduler scheduler{device, task, config};
   scheduler.register_extension_handler(stream, [&](
       WavefrontCoroExtensionPrepareContext &, const WavefrontCoroExtensionStage &stage)
@@ -261,6 +286,9 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
     const bool second_cache = independent && stage.extension->schema() == "test.async.odd";
     return luisa::make_unique<TicketProbe>(counts, scenario, counts.caches[second_cache ? 1u : 0u]);
   });
+  CoroScheduler<Buffer<uint>> &base = scheduler;
+  base.finalize();
+  const auto usage = base.device_memory_usage();
 
   const uint count = two_slots ? 111u : 73u;
   auto buffer = device.create_buffer<uint>(count);
@@ -285,8 +313,13 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
   std::cout << name << " spawn=" << spawn;
   bool exercised = false;
   if (split) {
-    std::cout << (independent ? " independent_domains" : " shared_domain")
-              << " even=" << counts.even_frames;
+    const char *label = limited ? "limited_domains" : (independent ? "independent_domains" : "shared_domain");
+    std::cout << ' ' << label << " even=" << counts.even_frames
+              << " limit=" << config.max_async_in_flight_batches;
+    if (counts.invalid_snapshots != 0u) {
+      std::cout << " invalid_snapshots=" << counts.invalid_snapshots
+                << " reported_slots=" << counts.reported_slots;
+    }
     exercised = counts.even_frames == (count + 1u) / 2u;
   } else if (two_slots) {
     std::cout << " fifo";
@@ -296,15 +329,28 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
               << " poll=" << counts.injected_poll << " wait=" << counts.injected_wait;
     exercised = counts.injected_poll && counts.injected_wait;
   }
+  // Both stages use the same physical frame pool. Batch index buffers must
+  // cover all pending frames, but two tickets cannot double that pool.
+  // Wavefront's root reuses indices it already owns.
+  const bool batch_indices = spawn || std::is_same_v<Scheduler, FusedCoroScheduler<Buffer<uint>>>;
+  const auto transient = usage.dispatch_transient_peak_bytes;
+  const bool indices_ok = batch_indices
+      ? transient >= counts.peak_indices * sizeof(uint) &&
+            transient <= counts.frame_capacity * sizeof(uint)
+      : transient == 0u;
+  const bool memory_ok = indices_ok && counts.live_indices == 0u &&
+                         usage == base.device_memory_usage() &&
+                         usage.peak_bytes() == usage.resident_bytes() + transient;
   std::cout << " peak=" << counts.peak << " collisions=" << counts.collisions
             << " frames=" << counts.frames << " submitted=" << counts.submitted
             << " published=" << counts.published << " invalid=" << counts.invalid
             << " reused=" << counts.reused
             << " premature=" << counts.premature << " mismatched=" << counts.mismatched
+            << " peak_indices=" << counts.peak_indices << " transient_bytes=" << transient
             << " wrong=" << wrong << '/' << count << '\n';
   const uint expected_frames = two_slots ? (count + 1u) / 2u : count + static_cast<uint>(prime);
-  const uint expected_peak = (two_slots || independent) ? 2u : 1u;
-  return exercised && counts.peak == expected_peak &&
+  const uint expected_peak = (two_slots || scenario == AsyncCase::independent_domains) ? 2u : 1u;
+  return exercised && memory_ok && counts.peak == expected_peak && counts.invalid_snapshots == 0u &&
          counts.frames == expected_frames && counts.reused == 0u &&
          counts.collisions == 0u && counts.submitted == counts.published &&
          counts.invalid == 0u && counts.premature == 0u && counts.mismatched == 0u && wrong == 0u;
@@ -352,8 +398,9 @@ void test_coro_async_slots(Device &device) {
 void test_coro_async_domain(Device &device) {
   bool ok = check_schedulers(device, AsyncCase::shared_domain);
   ok &= check_schedulers(device, AsyncCase::independent_domains);
+  ok &= check_schedulers(device, AsyncCase::limited_domains);
   if (!ok) {
-    throw std::runtime_error{"Async slot numbers and limits must be local to the backing cache"};
+    throw std::runtime_error{"Async cache slots, total in-flight limit or scheduler snapshot mismatch"};
   }
 }
 
