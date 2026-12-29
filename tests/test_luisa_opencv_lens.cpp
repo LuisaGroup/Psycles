@@ -566,6 +566,40 @@ using namespace psycles::render::detail;
                    "outer folded sample for k1=-2, k2=1.2 must not jump to disconnected root")) {
             return false;
         }
+        // Same fold with tiny tangential distortion active must still reject outer root.
+        desc.model.opencv_pinhole.distortion[3] = 1.0e-6f;
+        const auto outer_tan = probe(desc, 640u, 480u, 620.5f, 240.5f);
+        if (!check(outer_tan.origin_tmax.w == 0.0f && outer_tan.dir_weight.w == 0.0f,
+                   "outer folded sample with tiny tangential must still be rejected")) {
+            return false;
+        }
+    }
+
+    // 3c. Tangential distortion extending the full-warp principal branch beyond
+    //     the radial-only fold (k1 = -0.35, p2 = 0.05 -> valid root at (1, 0)).
+    {
+        scene::CameraDesc desc{};
+        desc.name = "tangential_extended_pinhole";
+        desc.near_clip = 0.1f;
+        desc.far_clip = 100.0f;
+        desc.model.kind = scene::CameraModelKind::opencv_pinhole;
+        desc.model.opencv_pinhole = {
+            .width = 641u, .height = 481u,
+            .fx = 300.0f, .fy = 300.0f, .cx = 320.0f, .cy = 240.0f,
+            .distortion = {-0.35f, 0.0f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f}};
+        const auto out = probe(desc, 641u, 481u, 560.5f, 240.5f);
+        if (!check(out.origin_tmax.w > 0.0f && out.dir_weight.w == 1.0f,
+                   "valid tangential-extended principal root at (1, 0) must not be rejected")) {
+            return false;
+        }
+        const double x_norm = static_cast<double>(out.dir_weight.x) / (-static_cast<double>(out.dir_weight.z));
+        const double y_norm = -static_cast<double>(out.dir_weight.y) / (-static_cast<double>(out.dir_weight.z));
+        const auto [up, vp] = forward_opencv_pinhole(desc.model.opencv_pinhole, 1.0, 1.0, x_norm, y_norm);
+        if (!check(std::abs(x_norm - 1.0) < 1.0e-4 && std::abs(y_norm) < 1.0e-4 &&
+                       std::hypot(up - 560.5, vp - 240.5) < 1.0e-3,
+                   "tangential-extended root mismatch")) {
+            return false;
+        }
     }
 
     // 4. Out-of-domain Kannala-Brandt fisheye corner sample must be rejected.
@@ -585,10 +619,29 @@ using namespace psycles::render::detail;
                    "out-of-domain KB fisheye corner must be rejected")) {
             return false;
         }
+        // Narrow derivative fold k = [-1, 0.4499998, 0, 0] (dpoly < 0 only on ~5e-4 rad)
+        // ends at theta_max ~= 0.816225, theta_d_max ~= 0.435465.
+        desc.model.equidistant = {
+            .width = 320u, .height = 240u,
+            .fx = 200.0f, .fy = 200.0f, .cx = 160.0f, .cy = 120.0f,
+            .distortion = {-1.0f, 0.4499998f, 0.0f, 0.0f}};
+        // Inside principal branch: theta_d = 60 / 200 = 0.30 < 0.435465 -> valid.
+        const auto narrow_in = probe(desc, 320u, 240u, 220.5f, 120.5f);
+        if (!check(narrow_in.origin_tmax.w > 0.0f && narrow_in.dir_weight.w == 1.0f,
+                   "narrow-fold KB inner sample must succeed")) {
+            return false;
+        }
+        // Outside principal branch: theta_d = 100 / 200 = 0.50 > 0.435465 -> rejected.
+        const auto narrow_out = probe(desc, 320u, 240u, 260.5f, 120.5f);
+        if (!check(narrow_out.origin_tmax.w == 0.0f && narrow_out.dir_weight.w == 0.0f,
+                   "narrow-fold KB sample past critical point must be rejected")) {
+            return false;
+        }
         // Pure equidistant beyond theta_d > pi must also be rejected.
-        desc.model.equidistant.fx = 40.0f;
-        desc.model.equidistant.fy = 40.0f;
-        desc.model.equidistant.distortion = {0.0f, 0.0f, 0.0f, 0.0f};
+        desc.model.equidistant = {
+            .width = 320u, .height = 240u,
+            .fx = 40.0f, .fy = 40.0f, .cx = 160.0f, .cy = 120.0f,
+            .distortion = {0.0f, 0.0f, 0.0f, 0.0f}};
         const auto beyond_pi = probe(desc, 320u, 240u, 319.5f, 239.5f);
         if (!check(beyond_pi.origin_tmax.w == 0.0f && beyond_pi.dir_weight.w == 0.0f,
                    "pure equidistant sample with theta_d > pi must be rejected")) {

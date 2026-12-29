@@ -118,8 +118,9 @@ public:
         const Float k6 = table.read(base + 13u);
         const Float r_max = table.read(base + 14u);
         const Float r2_max = r_max * r_max;
-        const Float step_cap = luisa::compute::min(0.75f, 0.5f * r_max);
         const Bool has_tangential = (p1 != 0.0f) | (p2 != 0.0f);
+        const Float base_step_cap = select(0.75f, 0.35f, has_tangential);
+        const Float step_cap = luisa::compute::min(base_step_cap, 0.5f * r_max);
         const Bool has_dist = (k1 != 0.0f) | (k2 != 0.0f) | has_tangential |
                               (k3 != 0.0f) | (k4 != 0.0f) | (k5 != 0.0f) | (k6 != 0.0f);
 
@@ -158,7 +159,7 @@ public:
                 Float j10 = fwd.j10;
                 Float j11 = fwd.j11;
 
-                $for(iter, 16u) {
+                $for(iter, 20u) {
                     (void)iter;
                     $if((err2 < 1.0e-13f) | (abs(cur_det) <= 1.0e-7f)) { $break; };
                     Float sx = -(j11 * rx - j01 * ry) / cur_det;
@@ -178,16 +179,22 @@ public:
                         const Float nr2 = nx * nx + ny * ny;
                         const auto nf = eval_pinhole_forward(
                             nx, ny, k1, k2, p1, p2, k3, k4, k5, k6);
-                        const auto mf = eval_pinhole_forward(
-                            0.5f * (x + nx), 0.5f * (y + ny),
-                            k1, k2, p1, p2, k3, k4, k5, k6);
                         const Float nrx = nf.xd - a;
                         const Float nry = nf.yd - b;
                         const Float nerr2 = nrx * nrx + nry * nry;
-                        $if((nr2 <= r2_max) &
-                            (nf.den > 1.0e-4f) & (nf.det > 1.0e-4f) &
-                            (mf.den > 1.0e-4f) & (mf.det > 1.0e-4f) &
-                            (nerr2 < err2)) {
+                        Bool step_ok = (nr2 <= r2_max) &
+                                       (nf.den > 1.0e-4f) & (nf.det > 1.0e-4f) &
+                                       (nerr2 < err2);
+                        $if(step_ok) {
+                            $for(sub, 3u) {
+                                const Float frac = 0.25f * cast<float>(sub + 1u);
+                                const auto mf = eval_pinhole_forward(
+                                    x + frac * (nx - x), y + frac * (ny - y),
+                                    k1, k2, p1, p2, k3, k4, k5, k6);
+                                step_ok = step_ok & (mf.den > 1.0e-4f) & (mf.det > 1.0e-4f);
+                            };
+                        };
+                        $if(step_ok) {
                             x = nx;
                             y = ny;
                             rx = nrx;
@@ -216,8 +223,8 @@ public:
                 $if(valid & has_tangential) {
                     // Verify the radial segment from the optical axis stays in the
                     // orientation-preserving principal component under tangential warp.
-                    $for(seg, 3u) {
-                        const Float frac = 0.25f * cast<float>(seg + 1u);
+                    $for(seg, 15u) {
+                        const Float frac = (1.0f / 16.0f) * cast<float>(seg + 1u);
                         const auto sf = eval_pinhole_forward(
                             frac * x, frac * y, k1, k2, p1, p2, k3, k4, k5, k6);
                         valid = valid & (sf.den > 1.0e-4f) & (sf.det > 1.0e-4f);
