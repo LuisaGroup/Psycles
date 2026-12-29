@@ -12,7 +12,7 @@ using Bins = luisa::compute::Buffer<luisa::float2>;
 
 using Conv = luisa::compute::Shader2D<Quads, Words, Words, Quads, Pixels,
                                       luisa::uint4, luisa::uint2, float>;
-enum class Operation { spatial, expand, project, predict };
+enum class Operation { spatial, predict };
 [[nodiscard]] Conv compile_conv(luisa::compute::Device &device, Operation operation,
                                 const luisa::compute::ShaderOption &options = {});
 
@@ -25,7 +25,12 @@ struct Kernels {
     luisa::compute::Shader2D<Pixels, Pixels, luisa::uint2, luisa::float2> resolve;
     luisa::compute::Shader2D<Pixels, Pixels> average;
     luisa::compute::Shader2D<Pixels, Words, Pixels, Pixels, luisa::uint2, unsigned> reconstruct;
-    Conv spatial, expand, project, predict;
+    Conv spatial, predict;
+    using Pointwise = luisa::compute::Shader2D<Quads, Words, Quads, Pixels,
+                                               luisa::uint4, luisa::uint4, float>;
+    Pointwise residual, final_head;
     Kernels(luisa::compute::Device &device, bool enable_cache);
 };
+[[nodiscard]] Kernels::Pointwise compile_pointwise(
+    luisa::compute::Device &device, bool head, const luisa::compute::ShaderOption &options);
 } // namespace psycles::render::detail::oidn3

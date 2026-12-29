@@ -26,6 +26,13 @@ Int signed_dot(const UInt &a, const UInt &b, Int sum, bool packed_dot) {
     }
     return sum;
 }
+
+void accumulate_dot(Int4 &sum, const UInt &v, const UInt4 &w, bool packed_dot) {
+    sum = make_int4(signed_dot(v, w.x, sum.x, packed_dot),
+                    signed_dot(v, w.y, sum.y, packed_dot),
+                    signed_dot(v, w.z, sum.z, packed_dot),
+                    signed_dot(v, w.w, sum.w, packed_dot));
+}
 } // namespace
 
 Conv compile_conv(Device &device, Operation operation, const ShaderOption &options) {
@@ -72,10 +79,7 @@ Conv compile_conv(Device &device, Operation operation, const ShaderOption &optio
                         const auto w = weights.read(base + j * out_words);
                         for (unsigned i = 0; i < 4; ++i) {
                             const auto v = values[i][j];
-                            sums[i] = make_int4(signed_dot(v, w.x, sums[i].x, packed_dot),
-                                                signed_dot(v, w.y, sums[i].y, packed_dot),
-                                                signed_dot(v, w.z, sums[i].z, packed_dot),
-                                                signed_dot(v, w.w, sums[i].w, packed_dot));
+                            accumulate_dot(sums[i], v, w, packed_dot);
                         }
                     }
                 };
@@ -91,12 +95,83 @@ Conv compile_conv(Device &device, Operation operation, const ShaderOption &optio
                 $if (p + i < count) {
                     const auto index = (p + i) * out_words + channel;
                     auto z = cast<luisa::float4>(sums[i]) * scale + bias;
-                    if (operation == Operation::project) {
-                        z += cast<luisa::float4>(unpack(skip.read(index))) * ratio;
-                    }
                     dst.write(index, operation == Operation::predict ? encode(z) : quantize(z));
                 };
             }
+        };
+    return device.compile(kernel, options);
+}
+
+// One group produces a tile of 16 pixels. Keep the expanded UINT8
+// activation in shared memory, including its original rounding and clamp.
+// The last block feeds its prediction head directly, without a residual.
+Kernels::Pointwise compile_pointwise(Device &device, bool head, const ShaderOption &options) {
+    const bool packed_dot = platform::execution_policy(device).is_gpu();
+    Kernel2D<Quads, Words, Quads, Pixels, luisa::uint4, luisa::uint4, float> kernel =
+        [=](BufferUInt4 src, BufferUInt dst, BufferUInt4 weights, BufferFloat4 params,
+            UInt4 shape, UInt4 offsets, Float ratio) noexcept {
+            set_block_size(32u, 4u);
+            Shared<unsigned> expanded{16u * 64u};
+            const auto lane = thread_x();
+            const auto p = dispatch_y() * 4u;
+            const auto base = thread_y() * 4u * 64u;
+            const auto half_words = shape.y / 2u;
+            $if (lane < half_words) {
+                const auto param = offsets.y + lane * 3u;
+                Int4 sums[2][4];
+                for (unsigned m = 0; m < 2; ++m) {
+                    const auto bias = cast<luisa::int4>(params.read(param + m * half_words * 3u + 2u));
+                    for (auto &v : sums[m]) v = bias;
+                }
+                $for (q, shape.x) {
+                    UInt4 values[4];
+                    for (unsigned i = 0; i < 4; ++i) {
+                        values[i] = src.read(min(p + i, shape.w - 1u) * shape.x + q) ^ 0x80808080u;
+                    }
+                    for (unsigned j = 0; j < 4; ++j) {
+                        const auto k = offsets.x + (q * 4u + j) * shape.y + lane;
+                        for (unsigned m = 0; m < 2; ++m) {
+                            const auto w = weights.read(k + m * half_words);
+                            for (unsigned i = 0; i < 4; ++i)
+                                accumulate_dot(sums[m][i], values[i][j], w, packed_dot);
+                        }
+                    }
+                };
+                for (unsigned m = 0; m < 2; ++m) {
+                    const auto a = param + m * half_words * 3u;
+                    const auto scale = params.read(a);
+                    const auto bias = params.read(a + 1u);
+                    for (unsigned i = 0; i < 4; ++i) {
+                        const auto z = cast<luisa::float4>(sums[m][i]) * scale + bias;
+                        expanded[base + i * 64u + lane + m * half_words] = quantize(z) ^ 0x80808080u;
+                    }
+                }
+            };
+            sync_block();
+            $if (lane < shape.z) {
+                const auto param = offsets.w + 3u * lane;
+                const auto correction = cast<luisa::int4>(params.read(param + 2u));
+                Int4 sums[4];
+                for (auto &v : sums) v = correction;
+                $for (j, shape.y) {
+                    const auto w = weights.read(offsets.z + j * shape.z + lane);
+                    for (unsigned i = 0; i < 4; ++i)
+                        accumulate_dot(sums[i], expanded[base + i * 64u + j], w, packed_dot);
+                };
+                const auto scale = params.read(param);
+                const auto bias = params.read(param + 1u);
+                for (unsigned i = 0; i < 4; ++i) {
+                    $if (p + i < shape.w) {
+                        const auto index = (p + i) * shape.z + lane;
+                        auto z = cast<luisa::float4>(sums[i]) * scale + bias;
+                        if (!head) {
+                            const auto skip = src.read(index / 4u)[index % 4u];
+                            z += cast<luisa::float4>(unpack(skip)) * ratio;
+                        }
+                        dst.write(index, head ? encode(z) : quantize(z));
+                    };
+                }
+            };
         };
     return device.compile(kernel, options);
 }

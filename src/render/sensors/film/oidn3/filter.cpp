@@ -43,17 +43,17 @@ struct Plan {
             return region;
         };
         a = reserve(words, pixels * 8);
-        b = reserve(words, pixels * 16);
-        auto input = b.offset;
+        b = reserve(words, pixels * 120 / 16);
+        auto input = b.offset + b.words;
         auto output = a.offset;
         for (unsigned level = 0; level < 5; ++level) {
             const auto n = pixels >> (2u * level);
             if (level < 4) skip[level] = reserve(words, n * blocks[level].input / 16);
-            head[level] = reserve(words, n * blocks[9 - level].head / 16);
-            color[level] = reserve(input, n * 4);
-            filtered[level] = reserve(output, n * 4);
+            head[level] = level == 0 ? b : reserve(words, n * blocks[9 - level].head / 16);
+            color[level] = reserve(output, n * 4);
+            filtered[level] = reserve(input, n * 4);
         }
-        if (input > b.offset + b.words || output > a.offset + a.words ||
+        if (input > skip[0].offset + skip[0].words || output > a.offset + a.words ||
             head[0].words < pixels * 6)
             throw std::logic_error{"Invalid OIDN 3 workspace layout"};
     }
@@ -87,7 +87,7 @@ struct Filter::Impl {
     void network(CommandList &commands) const {
         const auto a = plan.a.view(arena);
         const auto b = plan.b.view(arena);
-        const auto projection = plan.head[0].view(arena);
+        const auto projection = b;
         auto input = plan.skip[0].view(arena);
         for (unsigned i = 0; i < layers.size(); ++i) {
             const unsigned level = i < 5 ? i : 9 - i;
@@ -112,19 +112,21 @@ struct Filter::Impl {
             conv(kernels.spatial, block.spatial, input, spatial);
             input = spatial;
             if (block.expansion.output) {
-                conv(kernels.expand, block.expansion, a, b);
+                const auto &first = block.expansion;
+                const auto &last = block.projection.output ? block.projection : block.head;
+                const auto shape = luisa::make_uint4(first.input / 16, first.output / 4, last.output / 4, pixels);
+                const auto offsets = luisa::make_uint4(first.weights, first.params, last.weights, last.params);
+                const auto &shader = block.projection.output ? kernels.residual : kernels.final_head;
+                commands << shader(a.as<luisa::uint4>(), b, weights, params, shape, offsets, last.residual)
+                                .dispatch(32u, ((pixels + 15u) / 16u) * 4u);
                 input = b;
-                if (block.projection.output) {
-                    conv(kernels.project, block.projection, b, projection);
-                    input = projection;
-                }
             }
-            if (block.head.output) {
+            if (block.head.output && i != 9) {
                 conv(kernels.predict, block.head, input, plan.head[level].view(arena));
             }
             if (i < 4) {
                 // The last encoder pool fits B, whose expansion has been projected.
-                const auto pooled = i == 3 ? b : plan.skip[i + 1].view(arena);
+                const auto pooled = i == 3 ? a : plan.skip[i + 1].view(arena);
                 commands << kernels.pool(input, pooled, size >> 1u)
                                 .dispatch(blocks[i].output / 4, std::min(pixels / 4, 65535u * 16u));
                 input = pooled;

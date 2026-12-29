@@ -190,8 +190,8 @@ Kernels::Kernels(Device &device, bool enable_cache) {
     average = device.compile(Kernel2D{average_pool}, options);
     reconstruct = device.compile(Kernel2D{reconstruct_level}, options);
     spatial = compile_conv(device, Operation::spatial, options);
-    expand = compile_conv(device, Operation::expand, options);
-    project = compile_conv(device, Operation::project, options);
+    residual = compile_pointwise(device, false, options);
+    final_head = compile_pointwise(device, true, options);
     predict = compile_conv(device, Operation::predict, options);
 }
 
