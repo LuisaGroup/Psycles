@@ -1,3 +1,4 @@
+#include "coro_replay_checks.h"
 #include "custom_integrator_replay_fixture.h"
 
 #include "../src/render/integrators/transport/bidir/residency.h"
@@ -1850,6 +1851,24 @@ int main(int argc, char **argv) try {
   const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
   Context context{argv[0]};
   auto device = context.create_device(backend);
+  if (argc > 2) {
+    const std::string_view check{argv[2]};
+    std::cout << std::unitbuf << "Running " << check << " on " << backend << '\n';
+    if (check == "coro_spawn_writeback") {
+      test_coro_spawn_writeback(device);
+    } else if (check == "coro_async_tickets") {
+      test_coro_async_tickets(device);
+    } else if (check == "coro_async_slots") {
+      test_coro_async_slots(device);
+    } else if (check == "coro_async_domain") {
+      test_coro_async_domain(device);
+    } else if (check == "restir_shadow_vt") {
+      test_restir_shadow_vt(device);
+    } else {
+      throw std::invalid_argument{"Unknown replay check " + std::string{check}};
+    }
+    return EXIT_SUCCESS;
+  }
   const bool is_cpu = psycles::platform::execution_policy(device).is_scalar_cpu();
 
   std::cout << std::unitbuf << "Running test_luisa_custom_integrators_residency_replay on "

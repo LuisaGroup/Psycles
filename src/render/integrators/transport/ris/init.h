@@ -168,9 +168,13 @@ inline void restir_compile_init_aux_kernels(
     out.init_cam_k = scene->device.compile(k, opt);
   }
 
+  const auto vis_domain = scene->has_transparent_shadow_materials
+                              ? bidir::ResidencyDomain::rays_and_shading
+                              : bidir::ResidencyDomain::rays_only;
+
   if (!out.init_di_vis_k) {
     out.init_di_vis_k.emplace().compile(
-        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        scene, exec_cfg, vis_domain,
         "restir_pt_init_di_vis", block_sz,
         [scene, allow_signed](PathCoroutineCutPolicy cuts) {
           return [scene, allow_signed, cuts](
@@ -212,7 +216,7 @@ inline void restir_compile_init_aux_kernels(
 
   if (!out.init_deep_vis_k) {
     out.init_deep_vis_k.emplace().compile(
-        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        scene, exec_cfg, vis_domain,
         "restir_pt_init_deep_vis", block_sz,
         [scene, allow_signed](PathCoroutineCutPolicy cuts) {
           return [scene, allow_signed, cuts](
