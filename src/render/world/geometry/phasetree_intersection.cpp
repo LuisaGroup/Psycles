@@ -643,6 +643,330 @@ struct Top2Phases {
     return prim_fn(code, q, p0, p1, p2, aux);
 }
 
+[[nodiscard]] Float2 pt_read_poly2d_v6(
+    const BufferVar<PhaseTreeOpGpu> &buf,
+    Expr<luisa::uint> base_op,
+    Expr<luisa::uint> idx) noexcept {
+    const UInt op_idx = base_op + (idx / 6u);
+    const UInt lane = idx - (idx / 6u) * 6u;
+    const Var<PhaseTreeOpGpu> op = buf.read(op_idx);
+    const Float4 vec = select(select(op.p0, op.p1, lane >= 2u), op.p2, lane >= 4u);
+    return select(vec.xy(), vec.zw(), (lane & 1u) != 0u);
+}
+
+[[nodiscard]] Float4 pt_read_poly4d_v3(
+    const BufferVar<PhaseTreeOpGpu> &buf,
+    Expr<luisa::uint> base_op,
+    Expr<luisa::uint> idx) noexcept {
+    const UInt op_idx = base_op + (idx / 3u);
+    const UInt lane = idx - (idx / 3u) * 3u;
+    const Var<PhaseTreeOpGpu> op = buf.read(op_idx);
+    return select(select(op.p0, op.p1, lane == 1u), op.p2, lane == 2u);
+}
+
+[[nodiscard]] Float pt_sd_poly2d_v6(
+    Expr<luisa::float2> q,
+    const BufferVar<PhaseTreeOpGpu> &buf,
+    Expr<luisa::uint> base_op,
+    Expr<luisa::uint> n_verts) noexcept {
+    Float d2_min = 1.0e12f;
+    Float sgn = 1.0f;
+    Float2 v_prev = pt_read_poly2d_v6(buf, base_op, n_verts - 1u);
+    $for(i, n_verts) {
+        const Float2 v_cur = pt_read_poly2d_v6(buf, base_op, i);
+        const Float2 e = v_cur - v_prev;
+        const Float2 a = q - v_prev;
+        const Float t = clamp(dot(a, e) / max(dot(e, e), 1.0e-12f), 0.0f, 1.0f);
+        const Float2 b = a - e * t;
+        d2_min = min(d2_min, dot(b, b));
+        const Bool c1 = q.y >= v_prev.y;
+        const Bool c2 = q.y < v_cur.y;
+        const Bool c3 = (e.x * a.y) > (e.y * a.x);
+        $if((c1 & c2 & c3) | ((!c1) & (!c2) & (!c3))) {
+            sgn = -sgn;
+        };
+        v_prev = v_cur;
+    };
+    return sgn * sqrt(d2_min);
+}
+
+[[nodiscard]] Float3 pt_sd_poly4d_v3(
+    Expr<luisa::float2> q,
+    const BufferVar<PhaseTreeOpGpu> &buf,
+    Expr<luisa::uint> base_op,
+    Expr<luisa::uint> n_verts) noexcept {
+    Float d2_min = 1.0e12f;
+    Float best_a = 0.0f;
+    Float best_b = 0.0f;
+    Float sgn = 1.0f;
+    Float4 v_prev = pt_read_poly4d_v3(buf, base_op, n_verts - 1u);
+    $for(i, n_verts) {
+        const Float4 v_cur = pt_read_poly4d_v3(buf, base_op, i);
+        const Float2 e = v_cur.xy() - v_prev.xy();
+        const Float2 a = q - v_prev.xy();
+        const Float t = clamp(dot(a, e) / max(dot(e, e), 1.0e-12f), 0.0f, 1.0f);
+        const Float2 b = a - e * t;
+        const Float d2 = dot(b, b);
+        $if(d2 < d2_min) {
+            d2_min = d2;
+            best_a = lerp(v_prev.z, v_cur.z, t);
+            best_b = lerp(v_prev.w, v_cur.w, t);
+        };
+        const Bool c1 = q.y >= v_prev.y;
+        const Bool c2 = q.y < v_cur.y;
+        const Bool c3 = (e.x * a.y) > (e.y * a.x);
+        $if((c1 & c2 & c3) | ((!c1) & (!c2) & (!c3))) {
+            sgn = -sgn;
+        };
+        v_prev = v_cur;
+    };
+    return make_float3(sgn * sqrt(d2_min), best_a, best_b);
+}
+
+[[nodiscard]] Float pt_sidewall_profile_sdf(
+    Expr<float> d2d,
+    Expr<float> depth_y,
+    Expr<float> glaze_t,
+    Expr<float> a_bot,
+    Expr<float> b_knee,
+    Expr<float> z_knee,
+    Expr<float> chamfer_c) noexcept {
+    const Float gt = max(glaze_t, 1.0e-4f);
+    const Float y_cl = clamp(depth_y, 0.0f, gt);
+    const Float y1 = clamp(z_knee, 0.05f, 0.95f) * gt;
+    const Float y_rem = max(gt - y1, 1.0e-5f);
+    const Float xw = select(
+        b_knee + (a_bot - b_knee) * ((y_cl - y1) / y_rem),
+        b_knee * (y_cl / y1),
+        y_cl <= y1);
+    const Float sgn = select(-1.0f, 1.0f, d2d >= xw);
+    const auto seg_d2 = [&](Expr<float> x0, Expr<float> y0, Expr<float> x1, Expr<float> y1_) noexcept -> Float {
+        const Float2 e = make_float2(x1 - x0, y1_ - y0);
+        const Float2 a = make_float2(d2d - x0, y_cl - y0);
+        const Float t = clamp(dot(a, e) / max(dot(e, e), 1.0e-12f), 0.0f, 1.0f);
+        const Float2 r = a - e * t;
+        return dot(r, r);
+    };
+    Float d_wall = sgn * sqrt(min(seg_d2(0.0f, 0.0f, b_knee, y1),
+                                  seg_d2(b_knee, y1, a_bot, gt)));
+    $if(chamfer_c > 1.0e-6f) {
+        const Float d_ch = (d2d + depth_y - chamfer_c) * 0.70710678f;
+        d_wall = min(d_wall, d_ch);
+    };
+    return d_wall;
+}
+
+// Evaluates `(alpha, d_new)` for Experiment 04 SCULPT_GLAZE_FRACTURE in one shared Callable.
+// Returns `Float2(alpha, d_new)` where `alpha == 0` outside W + blend_w (bit-exact Op 9)
+// and `alpha == 1` strictly inside W (pure fracture polygon + sidewall profile).
+[[nodiscard]] Float2 eval_glaze_fracture_patch(
+    Expr<luisa::float3> p_work,
+    Expr<float> d_bisque,
+    Expr<float> glaze_t,
+    const BufferVar<PhaseTreeOpGpu> &op_buf,
+    Expr<luisa::uint> hdr_idx) noexcept {
+    const auto patch_fn = core::device::record_once([]() noexcept {
+        Callable fn{[](Float3 pw, Float d_bis, Float gt,
+                       BufferVar<PhaseTreeOpGpu> buf, UInt h_idx) noexcept -> Float2 {
+            const Var<PhaseTreeOpGpu> hdr = buf.read(h_idx);
+            const Float y_gate = hdr.p1.w;
+            Float alpha = 0.0f;
+            Float d_new = 1.0e4f;
+            $if(pw.y >= y_gate) {
+                const Float u = pw.x * hdr.p0.x + pw.z * hdr.p0.y;
+                const Float v = pw.x * hdr.p0.z + pw.z * hdr.p0.w;
+                $if((u >= hdr.p2.x) & (u <= hdr.p2.y) & (v >= hdr.p2.z) & (v <= hdr.p2.w)) {
+                    const UInt meta_v = hdr.meta.z;
+                    const UInt meta_ops = hdr.meta.w;
+                    const UInt n_win_v = (meta_v >> 4u) & 0xFFu;
+                    const UInt n_poly_v = (meta_v >> 12u) & 0xFFu;
+                    const UInt n_isl_v = (meta_v >> 20u) & 0xFFu;
+                    const UInt n_win_ops = meta_ops & 0xFFu;
+                    const UInt n_poly_ops = (meta_ops >> 8u) & 0xFFu;
+                    const Float blend_w = max(hdr.p1.x, 1.0e-4f);
+                    const Float z_knee = hdr.p1.y;
+                    const Float chamfer_c = hdr.p1.z;
+
+                    const UInt win_base = h_idx + 2u;
+                    const Float2 q = make_float2(u, v);
+                    const Float dw = pt_sd_poly2d_v6(q, buf, win_base, n_win_v);
+                    $if(dw < blend_w) {
+                        alpha = select(1.0f - smoothstep(0.0f, blend_w, dw), 1.0f, dw <= 0.0f);
+                        const Float gt_safe = max(gt, 0.003f);
+                        const Float depth_y = gt_safe - d_bis;
+                        const UInt poly_base = win_base + n_win_ops;
+                        const Float3 mp = pt_sd_poly4d_v3(q, buf, poly_base, n_poly_v);
+                        Float d_wall = pt_sidewall_profile_sdf(
+                            mp.x, depth_y, gt_safe, mp.y, mp.z, z_knee, chamfer_c);
+
+                        // Optional B3 local conchoidal shoulder micro-spall wedge (exact 1-Lipschitz 3-plane cut)
+                        const Var<PhaseTreeOpGpu> scfg = buf.read(h_idx + 1u);
+                        $if(scfg.p2.w > 0.5f) {
+                            const Float2 sp0 = scfg.p0.xy();
+                            const Float2 sp1 = scfg.p0.zw();
+                            const Float2 sn = scfg.p1.xy();
+                            const Float sdx = scfg.p1.z;
+                            const Float szw = scfg.p1.w;
+                            const Float sbw = scfg.p2.z;
+                            const Float2 sv = sp1 - sp0;
+                            const Float slen = max(length(sv), 1.0e-5f);
+                            const Float2 sdir = sv / slen;
+                            const Float2 rel = q - sp0;
+                            const Float s_along = dot(rel, sdir);
+                            const Float x_perp = dot(rel, sn);
+                            const Float yw = szw * gt_safe;
+                            const Float nx_w = yw;
+                            const Float ny_w = sdx - sbw;
+                            const Float nl_w = max(sqrt(nx_w * nx_w + ny_w * ny_w), 1.0e-6f);
+                            const Float d_wp = ((x_perp - sdx) * nx_w + depth_y * ny_w) / nl_w;
+                            const Float d_e0 = (-s_along) * 0.85f + (depth_y - yw) * 0.52f;
+                            const Float d_e1 = (s_along - slen) * 0.85f + (depth_y - yw) * 0.52f;
+                            const Float d_spall = max(d_wp, max(d_e0, d_e1));
+                            d_wall = min(d_wall, d_spall);
+                        };
+
+                        // Optional A3 bisque-supported residual glaze island (independent 1-Lipschitz union!)
+                        $if(n_isl_v >= 3u) {
+                            const UInt isl_base = poly_base + n_poly_ops;
+                            const Float d_isl_2d = -pt_sd_poly2d_v6(q, buf, isl_base, n_isl_v);
+                            const Float d_isl_wall = pt_sidewall_profile_sdf(
+                                d_isl_2d, depth_y, gt_safe, scfg.p2.x, scfg.p2.y, z_knee, chamfer_c);
+                            d_wall = max(d_wall, d_isl_wall);
+                        };
+                        d_new = d_wall;
+                    };
+                };
+            };
+            return make_float2(alpha, d_new);
+        }};
+        fn.set_name("phasetree_eval_glaze_fracture");
+        return fn;
+    });
+    return patch_fn(p_work, d_bisque, glaze_t, op_buf, hdr_idx);
+}
+
+// Experiment 05 E2: True 3D swept thin-sheet paint repair film with localized overhanging curl flaps.
+// Evaluated over the exact underlying substrate distance `d_sub = pt8_min_phase(cur)` so adhered film
+// conforms smoothly across glaze/clay fracture steps while curled corners bend past 90 deg with real
+// air cavity, visible backface, and zero light leak at the adhered hinge.
+[[nodiscard]] Float eval_paint_patch_sdf(
+    Expr<luisa::float3> p_work,
+    Expr<float> d_sub,
+    const BufferVar<PhaseTreeOpGpu> &op_buf,
+    Expr<luisa::uint> hdr_idx) noexcept {
+    const auto paint_fn = core::device::record_once([]() noexcept {
+        Callable fn{[](Float3 pw, Float d_sub_in,
+                       BufferVar<PhaseTreeOpGpu> buf, UInt h_idx) noexcept -> Float {
+            const Var<PhaseTreeOpGpu> hdr = buf.read(h_idx);
+            const Float az0 = hdr.p0.x;
+            const Float y0 = hdr.p0.y;
+            const Float r_ref = max(hdr.p0.z, 0.05f);
+            const Float t_paint = max(hdr.p0.w, 4.0e-4f);
+
+            const Float r_xz = length(pw.xz());
+            const Float az = atan2(pw.x, pw.z);
+            const Float u = r_ref * pt_wrap_angle(az - az0);
+            const Float v = (pw.y - y0) + max(0.155f - r_xz, 0.0f) * smoothstep(0.34f, 0.39f, pw.y);
+
+            const Float du_bb = max(hdr.p2.x - u, u - hdr.p2.y);
+            const Float dv_bb = max(hdr.p2.z - v, v - hdr.p2.w);
+            const Float d_uv_bb = max(du_bb, dv_bb);
+            const Float d_h_bb = max(-d_sub_in - 0.012f, d_sub_in - 0.032f);
+            const Float d_bb = max(d_uv_bb, d_h_bb);
+            Float out_d = max(d_bb + 0.004f, 0.008f);
+
+            $if((d_bb < 0.026f) & (r_xz > 0.045f)) {
+                const UInt meta_w = hdr.meta.w;
+                const UInt n_poly_v = (meta_w >> 8u) & 0xFFu;
+                const UInt n_flaps = (meta_w >> 16u) & 0x0Fu;
+                const UInt poly_base = h_idx + 1u + n_flaps;
+                const Float2 q = make_float2(u, v);
+
+                const Float d_poly = pt_sd_poly2d_v6(q, buf, poly_base, n_poly_v);
+                // Optional subtle localized debonding blister inside the adhered body
+                Float h_blister = 0.0f;
+                $if((hdr.p1.z > 1.0e-4f) & (hdr.p1.w > 1.0e-5f)) {
+                    const Float rb = length(q - hdr.p1.xy()) / hdr.p1.z;
+                    const Float s_b = max(1.0f - rb * rb, 0.0f);
+                    h_blister = hdr.p1.w * s_b * s_b;
+                };
+
+                // Slight edge taper on adhered brush borders, tucked -0.35 mm into substrate to prevent light leak
+                const Float edge_t = t_paint * (0.55f + 0.45f * smoothstep(0.0f, 0.003f, -d_poly));
+                const Float h_bot = select(-0.00035f, h_blister, h_blister > 1.0e-5f);
+                const Float h_top = edge_t + h_blister;
+                const Float d_h = max(h_bot - d_sub_in, d_sub_in - h_top);
+                const Float bevel = min(t_paint * 0.22f, 0.00025f);
+                const Float2 qb = max(make_float2(d_poly + bevel, d_h + bevel), make_float2(0.0f));
+                Float d_adhered = length(qb) + min(max(d_poly + bevel, d_h + bevel), 0.0f) - bevel;
+
+                Float d_flaps_min = kPtInf;
+                $for(fi, n_flaps) {
+                    const Var<PhaseTreeOpGpu> fl = buf.read(h_idx + 1u + fi);
+                    const Float2 h_pt = fl.p0.xy();
+                    const Float2 n_out = fl.p0.zw();
+                    const Float2 t_dir = make_float2(-n_out.y, n_out.x);
+                    const Float l_flap = max(fl.p1.x, 0.002f);
+                    const Float s_min = fl.p1.y;
+                    const Float s_max = fl.p1.z;
+                    const Float theta_max = fl.p1.w;
+                    const Float curl_pow = max(fl.p2.x, 1.0f);
+                    const Float asym_mode = fl.p2.y;
+                    const Float l_var = fl.p2.z;
+                    const Float t_flap = max(t_paint * max(fl.p2.w, 0.4f), 3.5e-4f);
+
+                    const Float2 rel = q - h_pt;
+                    const Float xi = dot(rel, n_out);
+                    const Float s = dot(rel, t_dir);
+
+                    // Trim adhered flat patch cleanly inside the peeling strip (xi > 0, s in [s_min, s_max])
+                    const Float d_cut = max(-xi, max(s_min - s, s - s_max));
+                    d_adhered = max(d_adhered, -d_cut);
+
+                    const Float d_s = max(s_min - s, s - s_max);
+                    $if((d_s < 0.022f) & (xi > -0.020f) & (xi < l_flap + 0.022f)) {
+                        const Float u_s = clamp((s - s_min) / max(s_max - s_min, 1.0e-4f), 0.0f, 1.0f);
+                        const Float w_asym = u_s * u_s * (3.0f - 2.0f * u_s);
+                        const Float w_sym = 16.0f * u_s * u_s * (1.0f - u_s) * (1.0f - u_s);
+                        const Float w_s = select(w_sym, w_asym, asym_mode > 0.5f);
+                        const Float theta_loc = theta_max * w_s;
+                        const Float l_eff = max(
+                            l_flap * (1.0f + l_var * (sin(u_s * 3.1415926f) - 0.5f)),
+                            0.002f);
+                        const Float du = l_eff * (1.0f / 6.0f);
+                        const Float h0 = 0.5f * t_flap;
+                        const Float2 q2 = make_float2(xi, d_sub_in);
+
+                        // 6-segment inextensible Euler-spiral swept centerline (supports curl > 90 deg!)
+                        Float2 prev = make_float2(0.0f, h0);
+                        Float min_d2 = 1.0e12f;
+                        $for(seg, 6u) {
+                            const Float fm = (cast<float>(seg) + 0.5f) * (1.0f / 6.0f);
+                            const Float ang = theta_loc * pow(fm, curl_pow);
+                            const Float2 nxt = prev + make_float2(cos(ang), sin(ang)) * du;
+                            const Float2 e = nxt - prev;
+                            const Float2 a = q2 - prev;
+                            const Float tt = clamp(dot(a, e) / max(dot(e, e), 1.0e-12f), 0.0f, 1.0f);
+                            const Float2 rr = a - e * tt;
+                            min_d2 = min(min_d2, dot(rr, rr));
+                            prev = nxt;
+                        };
+                        const Float d_cross = sqrt(min_d2) - h0;
+                        const Float2 qf = max(make_float2(d_cross, d_s), make_float2(0.0f));
+                        const Float d_flap_3d = (length(qf) + min(max(d_cross, d_s), 0.0f)) * 0.72f;
+                        d_flaps_min = min(d_flaps_min, d_flap_3d);
+                    };
+                };
+                out_d = min(d_adhered * 0.85f, d_flaps_min);
+            };
+            return out_d;
+        }};
+        fn.set_name("phasetree_eval_paint_patch");
+        return fn;
+    });
+    return paint_fn(p_work, d_sub, op_buf, hdr_idx);
+}
+
 struct PhaseTreeEval {
     Phase8 phases;
     Float sculpt_depth;
@@ -831,6 +1155,9 @@ struct PhaseTreeEval {
             UInt groove_first_op = 0u;
             UInt groove_op_count = 0u;
             UInt groove_total_knots = 0u;
+            Bool fracture_active = false;
+            UInt fracture_hdr_op = 0u;
+            UInt fracture_bisque_phase = 3u;
 
             UInt i = 0u;
             $while(i < count) {
@@ -974,6 +1301,25 @@ struct PhaseTreeEval {
                     };
                     groove_op_count += 1u;
                 }
+                $elif(code == static_cast<std::uint32_t>(Op::sculpt_glaze_fracture)) {
+                    $if((op.meta.w & (1u << 31u)) != 0u) {
+                        fracture_active = true;
+                        fracture_hdr_op = i;
+                        fracture_bisque_phase = op.meta.z & 7u;
+                        i += op.meta.y + 1u;
+                        $continue;
+                    };
+                }
+                $elif(code == static_cast<std::uint32_t>(Op::sculpt_paint_patch)) {
+                    $if((op.meta.w & (1u << 31u)) != 0u) {
+                        const UInt paint_ph = op.meta.w & 7u;
+                        const Float d_sub = pt8_min_phase(cur);
+                        const Float d_paint = eval_paint_patch_sdf(p_work, d_sub, op_buf, offset + i);
+                        cur = pt8_over_single(cur, d_paint, paint_ph);
+                        i += op.meta.y + 1u;
+                        $continue;
+                    };
+                }
                 $elif(code == static_cast<std::uint32_t>(Op::sculpt_press)) {
                     const Float3 r = p - op.p0.xyz();
                     const Float3 n = op.p1.xyz();
@@ -1061,50 +1407,66 @@ struct PhaseTreeEval {
                         d_reg = max(d_reg, d_yb);
                     };
                     const Bool is_change = ((vmode >= 0.5f) & (vmode < 1.5f)) | (vmode >= 2.5f);
+                    Float frac_alpha = 0.0f;
+                    Float frac_d = 1.0e4f;
+                    $if(fracture_active) {
+                        const Float d_bis = pt8_get(cur, fracture_bisque_phase);
+                        const Float2 fr = eval_glaze_fracture_patch(
+                            p_work, d_bis, glaze_thickness, op_buf, offset + fracture_hdr_op);
+                        frac_alpha = fr.x;
+                        frac_d = fr.y;
+                    };
                     const Float cur_da = pt8_get(cur, ph_a);
-                    Bool need_noise = (d_reg < 0.0f) | (cur_da < -d_reg);
+                    Bool need_noise = ((d_reg < 0.0f) | (cur_da < -d_reg)) & (frac_alpha < 0.9999f);
                     $if(is_change) {
                         need_noise = need_noise | (d_reg < pt8_get(cur, ph_b));
                     };
-                    $if(need_noise) {
-                        const Float v_scale = max(op.p1.x, 0.5f);
-                        const Float thresh = max(op.p1.y, 0.02f);
-                        const Float seed = op.p1.z;
-                        const Float warp_amp = max(op.p2.x, 0.0f);
-                        const Float warp_freq = select(2.3f, op.p2.y, op.p2.y > 0.05f);
-                        Float3 vp = qp * v_scale + make_float3(seed * 1.37f, seed * 0.73f, -seed * 1.11f);
-                        $if(warp_amp > 1.0e-4f) {
-                            const Float3 wp_in = vp * warp_freq;
-                            const Float3 wv = make_float3(
-                                pt_fbm2(wp_in + make_float3(1.7f, 9.2f, 3.4f)) - 0.5f,
-                                pt_fbm2(wp_in + make_float3(8.3f, 2.8f, 6.1f)) - 0.5f,
-                                pt_fbm2(wp_in + make_float3(4.5f, 7.1f, 2.2f)) - 0.5f);
-                            vp += wv * (warp_amp * 2.0f);
-                        };
-                        $if(vmode >= 1.5f) {
-                            const Float n_fl = pt_fbm3(vp);
-                            const Float lip_div = v_scale * (1.75f + warp_amp * warp_freq * 1.55f);
-                            const Float d_flake = ((n_fl - thresh) / lip_div) * sc_v;
-                            const Float d_mask = max(d_flake, d_reg);
-                            $if(vmode >= 2.5f) {
-                                cur = pt8_change(cur, d_mask, ph_a, ph_b);
+                    $if(need_noise | (frac_alpha > 0.0f)) {
+                        Float d_mask = d_reg;
+                        $if(need_noise) {
+                            const Float v_scale = max(op.p1.x, 0.5f);
+                            const Float thresh = max(op.p1.y, 0.02f);
+                            const Float seed = op.p1.z;
+                            const Float warp_amp = max(op.p2.x, 0.0f);
+                            const Float warp_freq = select(2.3f, op.p2.y, op.p2.y > 0.05f);
+                            Float3 vp = qp * v_scale + make_float3(seed * 1.37f, seed * 0.73f, -seed * 1.11f);
+                            $if(warp_amp > 1.0e-4f) {
+                                const Float3 wp_in = vp * warp_freq;
+                                const Float3 wv = make_float3(
+                                    pt_fbm2(wp_in + make_float3(1.7f, 9.2f, 3.4f)) - 0.5f,
+                                    pt_fbm2(wp_in + make_float3(8.3f, 2.8f, 6.1f)) - 0.5f,
+                                    pt_fbm2(wp_in + make_float3(4.5f, 7.1f, 2.2f)) - 0.5f);
+                                vp += wv * (warp_amp * 2.0f);
+                            };
+                            $if(vmode >= 1.5f) {
+                                const Float n_fl = pt_fbm3(vp);
+                                const Float lip_div = v_scale * (1.75f + warp_amp * warp_freq * 1.55f);
+                                const Float d_flake = ((n_fl - thresh) / lip_div) * sc_v;
+                                d_mask = max(d_flake, d_reg);
+                            }
+                            $elif(vmode >= 0.5f) {
+                                const Float3 v = pt_voronoi3_edge(vp);
+                                const Float d_vein = ((v.y - thresh) / (v_scale * (1.0f + warp_amp * warp_freq))) * sc_v;
+                                d_mask = max(d_vein, d_reg);
                             }
                             $else {
-                                cur = pt8_phase_difference(cur, d_mask, ph_a);
+                                const Float3 v = pt_voronoi3_edge(vp);
+                                const Float edge_d = (v.y * 0.5f) / (v_scale * (1.0f + warp_amp * warp_freq));
+                                const Float d_cell = select(edge_d, -edge_d, v.z < thresh) * sc_v;
+                                d_mask = max(d_cell, d_reg);
                             };
-                        }
-                        $elif(vmode >= 0.5f) {
-                            const Float3 v = pt_voronoi3_edge(vp);
-                            const Float d_vein = ((v.y - thresh) / (v_scale * (1.0f + warp_amp * warp_freq))) * sc_v;
-                            cur = pt8_change(cur, max(d_vein, d_reg), ph_a, ph_b);
+                        };
+                        $if(frac_alpha > 0.0f) {
+                            d_mask = select(lerp(d_mask, frac_d, frac_alpha), frac_d, frac_alpha >= 0.9999f);
+                        };
+                        $if((vmode >= 2.5f) | ((vmode >= 0.5f) & (vmode < 1.5f))) {
+                            cur = pt8_change(cur, d_mask, ph_a, ph_b);
                         }
                         $else {
-                            const Float3 v = pt_voronoi3_edge(vp);
-                            const Float edge_d = (v.y * 0.5f) / (v_scale * (1.0f + warp_amp * warp_freq));
-                            const Float d_cell = select(edge_d, -edge_d, v.z < thresh) * sc_v;
-                            cur = pt8_phase_difference(cur, max(d_cell, d_reg), ph_a);
+                            cur = pt8_phase_difference(cur, d_mask, ph_a);
                         };
                     };
+                    fracture_active = false;
                 }
                 $elif(code == static_cast<std::uint32_t>(Op::pt_drip_mask)) {
                     const UInt ph_a = op.meta.w & 7u;
@@ -1261,7 +1623,7 @@ PhaseTreeIntersection intersect_phasetree(
     const UInt op_count = header.op_range_steps.y;
     const UInt max_steps = header.op_range_steps.z;
     const UInt refine_steps = header.op_range_steps.w;
-    const Float relax = clamp(header.step_params.x, 0.25f, 1.0f);
+    const Float relax = clamp(header.step_params.x, 0.05f, 1.0f);
 
     const Float3 origin = object_ray->origin();
     const Float3 dir = object_ray->direction();

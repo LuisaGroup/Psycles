@@ -57,11 +57,56 @@ struct CeramicMaterialParams {
     Vec3f groove_pool_tau_rgb{0.0f, 0.0f, 0.0f};
     bool groove_pool_neutral_match_y{false};
     bool groove_pool_force_eval{false};
+
+    // Experiment 04C/04D: Compiled 2D craft field maps (projected from hf:object_p onto crown frame)
+    std::uint64_t crack_map_image_id{0u};
+    std::uint64_t fracture_attr_map_image_id{0u};
+    Vec3f crown_map_eu{0.9612617f, 0.0f, 0.2756374f};
+    Vec3f crown_map_ev{-0.2756374f, 0.0f, 0.9612617f};
+    float crown_map_extent_m{0.185f};
+    float crown_map_y_min{0.32f};
+    float crack_map_darken{0.42f};
+    float crack_map_bump_strength{0.52f};
+    float crack_map_coat_bump_strength{0.28f};
+
+    // Experiment 04D: Temporal fracture-history controls (geometry-driven, zero global edge_patina)
+    float fracture_age{0.0f};
+    float fracture_exposure{0.0f};
+    float fracture_abrasion{0.0f};
+    float fracture_deposition{0.0f};
+    float fracture_sidewall_rough_delta{0.0f};
+    float fracture_sidewall_coat_scale{1.0f};
+    float fracture_sidewall_tint{0.0f};
+    float fracture_clay_boundary_grit{0.0f};
+    float fracture_residual_thin_glaze{0.0f};
+    float fracture_crack_deposit{0.0f};
+
+    // Experiment 05: Full-hat continuous 3D Weathering & Usage History (pole-free meridian disk atlas)
+    //   weather_env_map:  R=exposure, G=runoff_center, B=runoff_rim, A=fresh_damage
+    //   weather_wear_map: R=grip_polish, G=grip_rub_through, B=crevice_deposit, A=glaze_mottle
+    std::uint64_t weather_env_map_image_id{0u};
+    std::uint64_t weather_wear_map_image_id{0u};
+    float weather_map_r_max_m{0.60f};
+    float weather_exposure_strength{0.0f};
+    float weather_runoff_strength{0.0f};
+    float weather_grip_strength{0.0f};
+    float weather_deposit_strength{0.0f};
+    float weather_mottle_strength{0.0f};
+    float weather_pinhole_strength{0.0f};
+    // E2 Repair Paint craft knobs (for MAT_REPAIR_PAINT)
+    Vec3f paint_underside_color{0.74f, 0.56f, 0.24f};
+    float paint_brush_strength{0.28f};
+    float paint_scratch_strength{0.35f};
+    float paint_edge_wear{0.40f};
 };
 
 // Build museum-grade procedural Cycles SVM shaders for HF Scene IR ceramic archetypes.
 [[nodiscard]] scene::ShaderGraph build_ceramic_material_graph(
     const CeramicMaterialParams &params);
+
+// Diagnostic emission graph visualizing (body_roughness, coat_roughness, coat_weight) or weathering fields.
+[[nodiscard]] scene::ShaderGraph build_weathering_debug_graph(
+    const CeramicMaterialParams &params, const std::string &debug_mode);
 
 // Neutral matte sculptor's grey clay override (no procedural bump) for Week 1 geometry inspection.
 [[nodiscard]] scene::ShaderGraph build_grey_clay_graph(

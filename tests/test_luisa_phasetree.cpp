@@ -1106,6 +1106,258 @@ void test_case9_groove_ring_field(render::Engine &engine) {
     require(top_sd == 0.0f, "case9 groove ring must not touch hf:sculpt_depth");
 }
 
+// Case 10: Layered Glaze Brittle Fracture + Sidewall Profile + Island + Dense-Step Oracle (Exp 04)
+void test_case10_glaze_fracture(render::Engine &engine) {
+    constexpr std::uint32_t W = 64u, H = 64u;
+    constexpr float kGlazeT = 0.006f;
+
+    auto make_fracture_slab_pt = [](bool with_fracture, float a_bot, float b_knee,
+                                    bool with_spall, float chamfer_c, bool with_island,
+                                    float step_relax, std::uint32_t max_steps, std::uint32_t refine_steps) {
+        PhaseTreeGeometryDesc pt;
+        pt.name = "fracture_slab";
+        pt.bounds_min = {-0.14f, -0.02f, -0.14f};
+        pt.bounds_max = {0.14f, 0.04f, 0.14f};
+        pt.surface_epsilon = 4.0e-5f;
+        pt.normal_epsilon = 2.0e-4f;
+        pt.max_steps = max_steps;
+        pt.refine_steps = refine_steps;
+        pt.step_relaxation = step_relax;
+
+        // Bisque slab: y in [-0.01, +0.01] (top surface at y = +0.010, glaze top at y = +0.016)
+        PhaseTreeOpDesc slab{};
+        slab.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::rounded_box);
+        slab.combine_op = static_cast<std::uint32_t>(PhaseTreeCombineOp::pt_over);
+        slab.p0 = {0.0f, 0.0f, 0.0f, 0.0f};
+        slab.p1 = {0.10f, 0.010f, 0.10f, 0.001f};
+        slab.aux = 3u;
+        pt.ops.push_back(slab);
+
+        PhaseTreeOpDesc coat{};
+        coat.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::pt_layered);
+        coat.p0 = {0.0f, 0.0f, 0.0f, kGlazeT};
+        coat.aux = 2u;
+        pt.ops.push_back(coat);
+
+        if (with_fracture) {
+            // Replacement window W: square [-0.055, +0.055]^2
+            // Opening polygon P_clay: angular pentagon centered near (0, 0), radius ~0.032m
+            // Optional residual island: small diamond at (0.0, 0.0) of half-width 0.008m
+            const std::uint32_t n_win_v = 4u, n_poly_v = 5u, n_isl_v = with_island ? 4u : 0u;
+            const std::uint32_t n_win_ops = 1u, n_poly_ops = 2u, n_isl_ops = with_island ? 1u : 0u;
+            const std::uint32_t total_data = 1u + n_win_ops + n_poly_ops + n_isl_ops;
+
+            PhaseTreeOpDesc hdr{};
+            hdr.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+            hdr.combine_op = total_data;
+            hdr.mat_id = 3u | (n_win_v << 4u) | (n_poly_v << 12u) | (n_isl_v << 20u);
+            hdr.aux = n_win_ops | (n_poly_ops << 8u) | (n_isl_ops << 16u) | (1u << 31u);
+            hdr.p0 = {1.0f, 0.0f, 0.0f, 1.0f}; // u = x, v = z
+            hdr.p1 = {0.008f, 0.4f, chamfer_c, -0.02f};
+            hdr.p2 = {-0.068f, 0.068f, -0.068f, 0.068f};
+            pt.ops.push_back(hdr);
+
+            PhaseTreeOpDesc scfg{};
+            scfg.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+            scfg.p2[0] = a_bot * 0.8f;
+            scfg.p2[1] = b_knee * 0.8f;
+            if (with_spall) {
+                // Spall wedge on the back horizontal edge (-0.025, -0.028) -> (+0.025, -0.028), normal (0, -1) into glaze
+                scfg.p0 = {-0.012f, -0.028f, 0.012f, -0.028f};
+                scfg.p1 = {0.0f, -1.0f, 0.0016f, 0.40f};
+                scfg.p2[2] = b_knee;
+                scfg.p2[3] = 1.0f;
+            }
+            pt.ops.push_back(scfg);
+
+            // Window 4 verts packed in 1 op
+            PhaseTreeOpDesc wop{};
+            wop.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+            wop.p0 = {-0.055f, -0.055f, 0.055f, -0.055f};
+            wop.p1 = {0.055f, 0.055f, -0.055f, 0.055f};
+            pt.ops.push_back(wop);
+
+            // Main opening polygon (5 verts in 2 ops; negative inside = chipped clay!)
+            PhaseTreeOpDesc pop0{};
+            pop0.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+            pop0.p0 = {-0.032f, -0.028f, a_bot, b_knee};
+            pop0.p1 = {0.032f, -0.028f, a_bot, b_knee};
+            pop0.p2 = {0.036f, 0.012f, a_bot, b_knee};
+            pt.ops.push_back(pop0);
+
+            PhaseTreeOpDesc pop1{};
+            pop1.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+            pop1.p0 = {0.004f, 0.034f, a_bot, b_knee};
+            pop1.p1 = {-0.034f, 0.018f, a_bot, b_knee};
+            pt.ops.push_back(pop1);
+
+            if (with_island) {
+                PhaseTreeOpDesc iop{};
+                iop.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+                iop.p0 = {-0.009f, -0.002f, 0.001f, -0.009f};
+                iop.p1 = {0.010f, 0.002f, -0.001f, 0.009f};
+                pt.ops.push_back(iop);
+            }
+        }
+
+        // Underlying PT_VORONOI_CHIP (inactive far outside slab unless fracture overrides inside W)
+        PhaseTreeOpDesc chip{};
+        chip.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::pt_voronoi_chip);
+        chip.p0 = {0.0f, 0.015f, 0.0f, 0.005f}; // tiny sphere when no fracture
+        chip.p1 = {8.0f, 0.02f, 1.0f, 2.0f};    // flake mode, thresh=0.02 -> n_fl > 0.02 -> unchipped outside W!
+        chip.aux = 2u;
+        pt.ops.push_back(chip);
+        return pt;
+    };
+
+    Mat4f y2z{};
+    for (auto &e : y2z.elements) { e = 0.0f; }
+    y2z.elements[0u] = 1.0f;
+    y2z.elements[6u] = 1.0f;
+    y2z.elements[9u] = -1.0f;
+    y2z.elements[15u] = 1.0f;
+
+    auto run_probe = [&](PhaseTreeGeometryDesc pt, const Mat4f &cam_xf, float fov_deg) {
+        SceneSnapshot scene;
+        scene.revision = 1u;
+        const MaterialId m_probe{1u}, m_bg{2u};
+        scene.materials.emplace(m_probe, MaterialDesc{.name = "phase_probe", .shader = make_phase_probe_shader()});
+        scene.materials.emplace(m_bg, MaterialDesc{.name = "bg", .shader = make_emission_shader({-1.0f, -1.0f, -1.0f}, 1.0f)});
+        scene.world_shader = m_bg;
+        pt.material_slots = {m_probe, m_probe, m_probe, m_probe, m_probe, m_probe, m_probe, m_probe};
+        scene.phasetree_geometries.emplace(GeometryId{100u}, std::move(pt));
+        scene.instances.emplace(InstanceId{101u}, InstanceDesc{.name = "frac_inst", .geometry = GeometryId{100u}, .transform = y2z});
+        scene.cameras.emplace(CameraId{102u}, CameraDesc{
+            .name = "frac_cam",
+            .projection = CameraProjection::perspective,
+            .transform = cam_xf,
+            .field_of_view = fov_deg * (kPi / 180.0f),
+            .horizontal_field_of_view = fov_deg * (kPi / 180.0f),
+            .sensor_fit = CameraSensorFit::vertical,
+            .near_clip = 0.001f,
+            .far_clip = 100.0f});
+        scene.active_camera = CameraId{102u};
+        return render_snapshot(engine, scene, W, H, 1u, 0u, {
+            {PassKind::combined, "combined", "", 4u},
+            {PassKind::depth, "depth", "", 1u},
+            {PassKind::geometric_normal, "gn", "", 3u},
+        });
+    };
+
+    // 1. Orthogonal top-down check: intact exterior (y=0.016, ph=2), exposed bisque (y=0.010, ph=3), island (y=0.016, ph=2)
+    const Mat4f ortho_cam = make_translation(0.0f, 0.0f, 0.416f);
+    const auto sink_base = run_probe(make_fracture_slab_pt(false, 0.0f, 0.0f, false, 0.0f, false, 0.62f, 384u, 8u), ortho_cam, 22.0f);
+    const auto sink_b3 = run_probe(make_fracture_slab_pt(true, -0.0015f, -0.0012f, true, 0.00025f, true, 0.62f, 384u, 8u), ortho_cam, 22.0f);
+    const auto *d_base = sink_base.find(PassKind::depth);
+    const auto *d_b3 = sink_b3.find(PassKind::depth);
+    const auto *c_b3 = sink_b3.find(PassKind::combined);
+    require(d_base && d_b3 && c_b3, "case10 missing ortho passes");
+
+    // Corner pixel (4, 4) is outside W -> must match unfractured baseline bit-closely!
+    const float ext_diff_mm = std::fabs(d_b3->pixels[4u * W + 4u] - d_base->pixels[4u * W + 4u]) * 1000.0f;
+    // Center pixel (32, 32) hits residual island -> glaze phase 2 at top height (d ~ 0.400m)!
+    const std::size_t idx_isl = 32u * W + 32u;
+    const float isl_phase = c_b3->pixels[idx_isl * 4u + 0u];
+    const float isl_step_mm = (d_b3->pixels[idx_isl] - d_base->pixels[idx_isl]) * 1000.0f;
+    // Exposed bisque pixel (42, 32) (~17mm off center, inside opening outside island) -> bisque phase 3, step == +6.0mm!
+    const std::size_t idx_clay = 32u * W + 42u;
+    const float clay_phase = c_b3->pixels[idx_clay * 4u + 0u];
+    const float clay_step_mm = (d_b3->pixels[idx_clay] - d_base->pixels[idx_clay]) * 1000.0f;
+
+    // 2. Grazing 15-deg elevation check: Standard sphere-tracing vs Dense-Step Oracle (relax=0.10, max=2048, refine=12)
+    // Camera in front (+Z HF => -Y Psycles) at low elevation looking directly at back sloped/spalled wall + island!
+    const Mat4f graze_cam = make_look_at({0.0f, -0.18f, 0.058f}, {0.0f, 0.025f, 0.013f}, {0.0f, 0.0f, 1.0f});
+    const auto sink_std = run_probe(make_fracture_slab_pt(true, -0.0015f, -0.0012f, true, 0.00025f, true, 0.62f, 384u, 8u), graze_cam, 24.0f);
+    const auto sink_ora = run_probe(make_fracture_slab_pt(true, -0.0015f, -0.0012f, true, 0.00025f, true, 0.10f, 2048u, 12u), graze_cam, 24.0f);
+    const auto *ds = sink_std.find(PassKind::depth);
+    const auto *d_o = sink_ora.find(PassKind::depth);
+    const auto *cs = sink_std.find(PassKind::combined);
+    const auto *co = sink_ora.find(PassKind::combined);
+    require(ds && d_o && cs && co, "case10 missing grazing passes");
+
+    int missed_hits = 0, wrong_phase = 0;
+    float max_hit_err_mm = 0.0f;
+    for (std::size_t i = 0u; i < W * H; ++i) {
+        const float ph_s = cs->pixels[i * 4u + 0u];
+        const float ph_o = co->pixels[i * 4u + 0u];
+        if ((ph_o >= 0.0f) != (ph_s >= 0.0f)) {
+            ++missed_hits;
+        } else if (ph_o >= 0.0f) {
+            if (std::fabs(ph_s - ph_o) > 0.25f) { ++wrong_phase; }
+            max_hit_err_mm = std::max(max_hit_err_mm, std::fabs(ds->pixels[i] - d_o->pixels[i]) * 1000.0f);
+        }
+    }
+
+    // 3. Interior-start ray inside glaze shooting toward the sloped/spalled back fracture wall
+    // Inside glaze at HF (0, 0.013, -0.042) -> Psycles (0, +0.042, 0.013), looking toward +Z HF (-Y Psycles)
+    const Mat4f inside_cam = make_look_at({0.0f, 0.042f, 0.013f}, {0.0f, 0.0f, 0.013f}, {0.0f, 0.0f, 1.0f});
+    const auto sink_in_std = run_probe(make_fracture_slab_pt(true, -0.0015f, -0.0012f, true, 0.00025f, true, 0.62f, 384u, 8u), inside_cam, 20.0f);
+    const auto sink_in_ora = run_probe(make_fracture_slab_pt(true, -0.0015f, -0.0012f, true, 0.00025f, true, 0.10f, 2048u, 12u), inside_cam, 20.0f);
+    const auto *dis = sink_in_std.find(PassKind::depth);
+    const auto *dio = sink_in_ora.find(PassKind::depth);
+    const std::size_t mid = 32u * W + 32u;
+    const float inside_err_mm = std::fabs(dis->pixels[mid] - dio->pixels[mid]) * 1000.0f;
+
+    // 4. Shadow & 1-bounce lighting sanity (area light from grazing side across fractured wall onto exposed bisque)
+    SceneSnapshot lit_scene;
+    lit_scene.revision = 1u;
+    const MaterialId m_clay{1u}, m_bg_lit{2u};
+    lit_scene.materials.emplace(m_clay, MaterialDesc{.name = "clay", .shader = make_diffuse_shader({0.65f, 0.65f, 0.65f})});
+    lit_scene.materials.emplace(m_bg_lit, MaterialDesc{.name = "bg", .shader = make_emission_shader({0.05f, 0.05f, 0.05f}, 1.0f)});
+    lit_scene.world_shader = m_bg_lit;
+    auto pt_lit = make_fracture_slab_pt(true, -0.0015f, -0.0012f, true, 0.00025f, true, 0.62f, 384u, 8u);
+    pt_lit.material_slots = {m_clay, m_clay, m_clay, m_clay, m_clay, m_clay, m_clay, m_clay};
+    lit_scene.phasetree_geometries.emplace(GeometryId{110u}, std::move(pt_lit));
+    lit_scene.instances.emplace(InstanceId{111u}, InstanceDesc{.name = "lit_frac", .geometry = GeometryId{110u}, .transform = y2z});
+    LightDesc sun{};
+    sun.name = "raking_light";
+    sun.type = LightType::point;
+    sun.transform = make_translation(0.0f, -0.35f, 0.14f);
+    sun.size = 0.02f;
+    sun.is_sphere = true;
+    sun.color = {1.0f, 1.0f, 1.0f};
+    sun.power = 6.0f;
+    sun.cast_shadow = true;
+    lit_scene.lights.emplace(LightId{112u}, sun);
+    lit_scene.cameras.emplace(CameraId{113u}, CameraDesc{
+        .name = "lit_cam",
+        .projection = CameraProjection::perspective,
+        .transform = graze_cam,
+        .field_of_view = 24.0f * (kPi / 180.0f),
+        .horizontal_field_of_view = 24.0f * (kPi / 180.0f),
+        .sensor_fit = CameraSensorFit::vertical,
+        .near_clip = 0.001f,
+        .far_clip = 100.0f});
+    lit_scene.active_camera = CameraId{113u};
+    const auto sink_lit = render_snapshot(engine, lit_scene, W, H, 16u, 2u, {{PassKind::combined, "combined", "", 4u}});
+    const auto *clit = sink_lit.find(PassKind::combined);
+    int nan_or_black_spikes = 0;
+    for (std::size_t i = 0u; i < W * H; ++i) {
+        const float r = clit->pixels[i * 4u + 0u];
+        const float g = clit->pixels[i * 4u + 1u];
+        const float b = clit->pixels[i * 4u + 2u];
+        if (!std::isfinite(r + g + b) || r < 0.0f || g < 0.0f || b < 0.0f) { ++nan_or_black_spikes; }
+    }
+
+    std::cout << "[Case 10 Glaze Fracture] ext_diff=" << ext_diff_mm << "mm"
+              << " clay_step=" << clay_step_mm << "mm (ph=" << clay_phase << ")"
+              << " isl_step=" << isl_step_mm << "mm (ph=" << isl_phase << ")"
+              << " graze_missed=" << missed_hits << " graze_wrong_ph=" << wrong_phase
+              << " graze_max_err=" << max_hit_err_mm << "mm"
+              << " inside_err=" << inside_err_mm << "mm"
+              << " lit_bad=" << nan_or_black_spikes << "\n";
+
+    require(ext_diff_mm < 1.0e-4f, "case10 exterior outside window W drifted from baseline");
+    require(std::fabs(clay_phase - 3.0f) < 0.01f, "case10 exposed clay must be bisque phase 3");
+    require(std::fabs(clay_step_mm - 6.0f) < 0.15f, "case10 exposed bisque depth must preserve exact 6mm glaze step");
+    require(std::fabs(isl_phase - 2.0f) < 0.01f && std::fabs(isl_step_mm) < 0.10f, "case10 residual island must stay intact glaze");
+    require(missed_hits == 0, "case10 grazing oracle detected missed hits");
+    require(wrong_phase == 0, "case10 grazing oracle detected wrong phase");
+    require(max_hit_err_mm < 0.10f, "case10 grazing oracle hit error too large");
+    require(inside_err_mm < 0.10f, "case10 interior-start ray error too large");
+    require(nan_or_black_spikes == 0, "case10 shadow/bounce render produced NaN or negative spikes");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1116,7 +1368,7 @@ int main(int argc, char **argv) {
         render::EngineConfig cfg{};
         render::Engine engine{device, cfg};
 
-        std::cout << "=== Psycles x PhaseTree 9-Case GPU Regression (" << backend << ") ===\n";
+        std::cout << "=== Psycles x PhaseTree 10-Case GPU Regression (" << backend << ") ===\n";
         test_case1_analytic_sphere(engine);
         test_case2_thin_shell(engine);
         test_case3_grazing_rays(engine);
@@ -1126,7 +1378,8 @@ int main(int argc, char **argv) {
         test_case7_sculpt_press_variable_coat(engine);
         test_case8_brim_gesture_bend_and_equal_coat(engine);
         test_case9_groove_ring_field(engine);
-        std::cout << "=== ALL 9 PHASETREE REGRESSION CASES PASSED (" << backend << ") ===\n";
+        test_case10_glaze_fracture(engine);
+        std::cout << "=== ALL 10 PHASETREE REGRESSION CASES PASSED (" << backend << ") ===\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << "PHASETREE TEST FAILED: " << e.what() << "\n";

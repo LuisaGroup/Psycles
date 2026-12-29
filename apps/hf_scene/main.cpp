@@ -54,10 +54,14 @@ struct CliOptions {
     std::optional<std::array<float, 2u>> pixel_shift_px;  // subpixel sensor shift dx,dy
     std::vector<float> turntable_angles_deg;              // optional batch turntable angles
     std::optional<std::uint32_t> spp;
+    std::optional<std::uint32_t> chunk_spp;
     std::optional<std::uint32_t> seed;
     std::optional<std::uint32_t> max_bounces;
     bool skip_phase_pass{false};
     bool minimal_passes{false};
+    std::optional<float> step_relax;
+    std::optional<std::uint32_t> max_steps;
+    std::optional<std::uint32_t> refine_steps;
 };
 
 template<typename T>
@@ -165,8 +169,12 @@ CliOptions parse_cli(int argc, char **argv) {
         }
         else if (key == "--minimal-passes") { o.minimal_passes = true; }
         else if (key == "--spp") { o.spp = parse_num<std::uint32_t>(arg()); }
+        else if (key == "--chunk-spp") { o.chunk_spp = parse_num<std::uint32_t>(arg()); }
         else if (key == "--seed") { o.seed = parse_num<std::uint32_t>(arg()); }
         else if (key == "--max-bounces") { o.max_bounces = parse_num<std::uint32_t>(arg()); }
+        else if (key == "--step-relax") { o.step_relax = std::stof(std::string{arg()}); }
+        else if (key == "--max-steps") { o.max_steps = parse_num<std::uint32_t>(arg()); }
+        else if (key == "--refine-steps") { o.refine_steps = parse_num<std::uint32_t>(arg()); }
         else if (key == "--skip-phase-pass") { o.skip_phase_pass = true; }
         else { throw std::runtime_error{"unknown option: " + std::string{key}}; }
     }
@@ -175,8 +183,9 @@ CliOptions parse_cli(int argc, char **argv) {
     if (o.scene_path.empty()) {
         throw std::runtime_error{"--scene FILE.hf_scene.json is required"};
     }
-    if (o.mode != "beauty" && o.mode != "clay") {
-        throw std::runtime_error{"--mode must be 'beauty' or 'clay'"};
+    if (o.mode != "beauty" && o.mode != "clay" &&
+        o.mode != "roughness" && o.mode != "fields_env" && o.mode != "fields_wear") {
+        throw std::runtime_error{"--mode must be beauty|clay|roughness|fields_env|fields_wear"};
     }
     return o;
 }
@@ -405,6 +414,8 @@ void read_vec3_into(yyjson_val *arr, float dst[3], float d0 = 0.0f, float d1 = 0
     if (s == "SCULPT_PRESS" || s == "PRESS") return static_cast<std::uint32_t>(Op::sculpt_press);
     if (s == "SCULPT_BRIM_GESTURE" || s == "BRIM_GESTURE") return static_cast<std::uint32_t>(Op::sculpt_brim_gesture);
     if (s == "SCULPT_GROOVE_RING" || s == "GROOVE_RING") return static_cast<std::uint32_t>(Op::sculpt_groove_ring);
+    if (s == "SCULPT_GLAZE_FRACTURE" || s == "GLAZE_FRACTURE") return static_cast<std::uint32_t>(Op::sculpt_glaze_fracture);
+    if (s == "SCULPT_PAINT_PATCH" || s == "PAINT_PATCH") return static_cast<std::uint32_t>(Op::sculpt_paint_patch);
     if (s == "PT_LAYERED" || s == "LAYERED") return static_cast<std::uint32_t>(Op::pt_layered);
     if (s == "PT_SMOOTH_LAYERED" || s == "SMOOTH_LAYERED") return static_cast<std::uint32_t>(Op::pt_smooth_layered);
     if (s == "PT_SHRINK" || s == "SHRINK") return static_cast<std::uint32_t>(Op::pt_shrink);
@@ -519,6 +530,12 @@ void read_vec3_into(yyjson_val *arr, float dst[3], float d0 = 0.0f, float d1 = 0
             read_vec3_into(yyjson_obj_get(od, "pos"), op.p0.data());
             op.p0[3] = opt_float(od, "major_r", opt_float(od, "R", 0.15f));
             op.p1[0] = opt_float(od, "minor_r", opt_float(od, "r", 0.015f));
+            break;
+        case Op::hex_prism:
+            read_vec3_into(yyjson_obj_get(od, "pos"), op.p0.data());
+            op.p0[3] = opt_float(od, "r", opt_float(od, "radius", 0.02f));
+            op.p1[0] = opt_float(od, "h", opt_float(od, "half_height", 0.02f));
+            op.p1[3] = opt_float(od, "round", 0.001f);
             break;
         case Op::cylinder:
             read_vec3_into(yyjson_obj_get(od, "a") ? yyjson_obj_get(od, "a") : yyjson_obj_get(od, "pos"), op.p0.data());
@@ -754,7 +771,45 @@ struct LoadedHfScene {
     yyjson_val *mats_obj = req_obj(root, "materials", "root");
     std::map<std::string, CeramicMaterialParams> mat_params;
     std::map<std::string, MaterialId> mat_ids;
+    std::map<std::string, ImageId> craft_image_cache;
     std::uint64_t next_id = 1u;
+
+    auto register_craft_png = [&](const std::string &raw_path) -> std::uint64_t {
+        if (raw_path.empty()) { return 0u; }
+        fs::path img_path{raw_path};
+        if (img_path.is_relative()) {
+            img_path = path.parent_path() / img_path;
+        }
+        const std::string key = fs::weakly_canonical(img_path).string();
+        if (const auto it = craft_image_cache.find(key); it != craft_image_cache.end()) {
+            return it->second.value;
+        }
+        std::ifstream img_ifs{img_path, std::ios::binary | std::ios::ate};
+        if (!img_ifs) {
+            throw std::runtime_error{"Failed to open craft map PNG: " + img_path.string()};
+        }
+        const auto sz = img_ifs.tellg();
+        if (sz <= 0) {
+            throw std::runtime_error{"Craft map PNG is empty: " + img_path.string()};
+        }
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(sz));
+        img_ifs.seekg(0);
+        if (!img_ifs.read(reinterpret_cast<char *>(bytes.data()), sz)) {
+            throw std::runtime_error{"Failed reading craft map PNG: " + img_path.string()};
+        }
+        const ImageId iid{next_id++};
+        ImageDesc desc{};
+        desc.name = img_path.filename().string();
+        desc.source_format = "png";
+        desc.color_space = ImageColorSpace::data;
+        desc.alpha_type = ImageAlphaType::channel_packed;
+        desc.source_path = img_path.string();
+        desc.encoded_data = std::move(bytes);
+        desc.first_row_at_v_zero = true;
+        out.beauty_scene.images.emplace(iid, std::move(desc));
+        craft_image_cache.emplace(key, iid);
+        return iid.value;
+    };
 
     yyjson_obj_iter mat_it = yyjson_obj_iter_with(mats_obj);
     while (yyjson_val *k = yyjson_obj_iter_next(&mat_it)) {
@@ -802,6 +857,38 @@ struct LoadedHfScene {
             if (p.groove_pool_ref_m > 1.0e-6f) {
                 out.groove_ref_m = p.groove_pool_ref_m;
             }
+            p.crack_map_image_id = register_craft_png(opt_str(craft, "crack_map_path", ""));
+            p.fracture_attr_map_image_id = register_craft_png(opt_str(craft, "fracture_attr_map_path", ""));
+            p.crown_map_eu = opt_vec3(craft, "crown_map_eu", p.crown_map_eu);
+            p.crown_map_ev = opt_vec3(craft, "crown_map_ev", p.crown_map_ev);
+            p.crown_map_extent_m = opt_float(craft, "crown_map_extent_m", p.crown_map_extent_m);
+            p.crown_map_y_min = opt_float(craft, "crown_map_y_min", p.crown_map_y_min);
+            p.crack_map_darken = opt_float(craft, "crack_map_darken", p.crack_map_darken);
+            p.crack_map_bump_strength = opt_float(craft, "crack_map_bump_strength", p.crack_map_bump_strength);
+            p.crack_map_coat_bump_strength = opt_float(craft, "crack_map_coat_bump_strength", p.crack_map_coat_bump_strength);
+            p.fracture_age = opt_float(craft, "fracture_age", p.fracture_age);
+            p.fracture_exposure = opt_float(craft, "fracture_exposure", p.fracture_exposure);
+            p.fracture_abrasion = opt_float(craft, "fracture_abrasion", p.fracture_abrasion);
+            p.fracture_deposition = opt_float(craft, "fracture_deposition", p.fracture_deposition);
+            p.fracture_sidewall_rough_delta = opt_float(craft, "fracture_sidewall_rough_delta", p.fracture_sidewall_rough_delta);
+            p.fracture_sidewall_coat_scale = opt_float(craft, "fracture_sidewall_coat_scale", p.fracture_sidewall_coat_scale);
+            p.fracture_sidewall_tint = opt_float(craft, "fracture_sidewall_tint", p.fracture_sidewall_tint);
+            p.fracture_clay_boundary_grit = opt_float(craft, "fracture_clay_boundary_grit", p.fracture_clay_boundary_grit);
+            p.fracture_residual_thin_glaze = opt_float(craft, "fracture_residual_thin_glaze", p.fracture_residual_thin_glaze);
+            p.fracture_crack_deposit = opt_float(craft, "fracture_crack_deposit", p.fracture_crack_deposit);
+            p.weather_env_map_image_id = register_craft_png(opt_str(craft, "weather_env_map_path", ""));
+            p.weather_wear_map_image_id = register_craft_png(opt_str(craft, "weather_wear_map_path", ""));
+            p.weather_map_r_max_m = opt_float(craft, "weather_map_r_max_m", p.weather_map_r_max_m);
+            p.weather_exposure_strength = opt_float(craft, "weather_exposure_strength", p.weather_exposure_strength);
+            p.weather_runoff_strength = opt_float(craft, "weather_runoff_strength", p.weather_runoff_strength);
+            p.weather_grip_strength = opt_float(craft, "weather_grip_strength", p.weather_grip_strength);
+            p.weather_deposit_strength = opt_float(craft, "weather_deposit_strength", p.weather_deposit_strength);
+            p.weather_mottle_strength = opt_float(craft, "weather_mottle_strength", p.weather_mottle_strength);
+            p.weather_pinhole_strength = opt_float(craft, "weather_pinhole_strength", p.weather_pinhole_strength);
+            p.paint_underside_color = opt_vec3(craft, "paint_underside_color_linear", p.paint_underside_color);
+            p.paint_brush_strength = opt_float(craft, "paint_brush_strength", p.paint_brush_strength);
+            p.paint_scratch_strength = opt_float(craft, "paint_scratch_strength", p.paint_scratch_strength);
+            p.paint_edge_wear = opt_float(craft, "paint_edge_wear", p.paint_edge_wear);
         }
         const MaterialId mid{next_id++};
         mat_params.emplace(p.name, p);
@@ -811,15 +898,19 @@ struct LoadedHfScene {
     // Lazily emit Cycles shader graphs ONLY for materials actually referenced
     // by the floor or active PhaseTree phases (slashes PTX size & JIT time 4x!).
     std::map<std::string, bool> mat_emitted;
+    const bool is_weather_debug = (mode == "roughness" || mode == "fields_env" || mode == "fields_wear");
     auto ensure_material = [&](const std::string &mname) -> MaterialId {
         const auto mit = mat_ids.find(mname);
         if (mit == mat_ids.end()) {
             throw std::runtime_error{"Scene IR references unknown material: " + mname};
         }
         if (!mat_emitted[mname]) {
+            ShaderGraph sg = is_weather_debug
+                ? build_weathering_debug_graph(mat_params.at(mname), mode)
+                : build_ceramic_material_graph(mat_params.at(mname));
             out.beauty_scene.materials.emplace(
                 mit->second,
-                MaterialDesc{.name = mname, .shader = build_ceramic_material_graph(mat_params.at(mname))});
+                MaterialDesc{.name = mname, .shader = std::move(sg)});
             mat_emitted[mname] = true;
         }
         return mit->second;
@@ -995,12 +1086,223 @@ struct LoadedHfScene {
                 }
                 continue;
             }
+            if (op_name == "SCULPT_GLAZE_FRACTURE" || op_name == "GLAZE_FRACTURE") {
+                yyjson_val *win_arr = req_arr(od, "window", "SCULPT_GLAZE_FRACTURE");
+                yyjson_val *poly_arr = req_arr(od, "polygon", "SCULPT_GLAZE_FRACTURE");
+                yyjson_val *isl_arr = yyjson_obj_get(od, "island");
+                const std::size_t n_win_v = yyjson_arr_size(win_arr);
+                const std::size_t n_poly_v = yyjson_arr_size(poly_arr);
+                const std::size_t n_isl_v = (isl_arr && yyjson_is_arr(isl_arr)) ? yyjson_arr_size(isl_arr) : 0u;
+                if (n_win_v < 3u || n_win_v > 255u || n_poly_v < 3u || n_poly_v > 255u || n_isl_v > 255u) {
+                    throw std::runtime_error{"SCULPT_GLAZE_FRACTURE vertex count out of range"};
+                }
+                const std::size_t n_win_ops = (n_win_v + 5u) / 6u;
+                const std::size_t n_poly_ops = (n_poly_v + 2u) / 3u;
+                const std::size_t n_isl_ops = (n_isl_v + 5u) / 6u;
+                const std::size_t total_data_ops = 1u + n_win_ops + n_poly_ops + n_isl_ops;
+                const auto bisque_ph = static_cast<std::uint32_t>(std::clamp(opt_int(od, "bisque_phase", 3), 0, 7));
+
+                const float blend_w = opt_float(od, "blend_w", 0.010f);
+                const float z_knee = opt_float(od, "z_knee", 0.4f);
+                const float chamfer_c = opt_float(od, "chamfer_c", 0.0f);
+                const float y_min_gate = opt_float(od, "y_min_gate", 0.30f);
+
+                float eu[3]{1.0f, 0.0f, 0.0f};
+                float ev[3]{0.0f, 0.0f, 1.0f};
+                read_vec3_into(yyjson_obj_get(od, "e_u"), eu, 1.0f, 0.0f, 0.0f);
+                read_vec3_into(yyjson_obj_get(od, "e_v"), ev, 0.0f, 0.0f, 1.0f);
+
+                float umin = 1.0e9f, umax = -1.0e9f, vmin = 1.0e9f, vmax = -1.0e9f;
+                for (std::size_t k = 0u; k < n_win_v; ++k) {
+                    yyjson_val *ptv = yyjson_arr_get(win_arr, k);
+                    const float u = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 0u)));
+                    const float v = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 1u)));
+                    umin = std::min(umin, u); umax = std::max(umax, u);
+                    vmin = std::min(vmin, v); vmax = std::max(vmax, v);
+                }
+                const float pad_bb = blend_w + 0.002f;
+
+                PhaseTreeOpDesc hdr{};
+                hdr.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+                hdr.combine_op = static_cast<std::uint32_t>(total_data_ops);
+                hdr.mat_id = bisque_ph |
+                             (static_cast<std::uint32_t>(n_win_v) << 4u) |
+                             (static_cast<std::uint32_t>(n_poly_v) << 12u) |
+                             (static_cast<std::uint32_t>(n_isl_v) << 20u);
+                hdr.aux = static_cast<std::uint32_t>(n_win_ops) |
+                          (static_cast<std::uint32_t>(n_poly_ops) << 8u) |
+                          (static_cast<std::uint32_t>(n_isl_ops) << 16u) |
+                          (1u << 31u);
+                hdr.p0 = {eu[0], eu[2], ev[0], ev[2]};
+                hdr.p1 = {blend_w, z_knee, chamfer_c, y_min_gate};
+                hdr.p2 = {umin - pad_bb, umax + pad_bb, vmin - pad_bb, vmax + pad_bb};
+                pt.ops.push_back(hdr);
+
+                PhaseTreeOpDesc scfg{};
+                scfg.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+                yyjson_val *isl_prof = yyjson_obj_get(od, "island_profile");
+                if (isl_prof && yyjson_is_arr(isl_prof) && yyjson_arr_size(isl_prof) >= 2u) {
+                    scfg.p2[0] = static_cast<float>(yyjson_get_num(yyjson_arr_get(isl_prof, 0u)));
+                    scfg.p2[1] = static_cast<float>(yyjson_get_num(yyjson_arr_get(isl_prof, 1u)));
+                }
+                yyjson_val *spall = yyjson_obj_get(od, "spall");
+                if (spall && yyjson_is_obj(spall) && opt_bool(spall, "enabled", true)) {
+                    yyjson_val *sp0 = req_arr(spall, "p0", "spall");
+                    yyjson_val *sp1 = req_arr(spall, "p1", "spall");
+                    yyjson_val *sn = req_arr(spall, "normal", "spall");
+                    scfg.p0 = {
+                        static_cast<float>(yyjson_get_num(yyjson_arr_get(sp0, 0u))),
+                        static_cast<float>(yyjson_get_num(yyjson_arr_get(sp0, 1u))),
+                        static_cast<float>(yyjson_get_num(yyjson_arr_get(sp1, 0u))),
+                        static_cast<float>(yyjson_get_num(yyjson_arr_get(sp1, 1u)))};
+                    scfg.p1 = {
+                        static_cast<float>(yyjson_get_num(yyjson_arr_get(sn, 0u))),
+                        static_cast<float>(yyjson_get_num(yyjson_arr_get(sn, 1u))),
+                        opt_float(spall, "dx", 0.0014f),
+                        opt_float(spall, "depth_z", 0.40f)};
+                    scfg.p2[2] = opt_float(spall, "bw_at_zw", -0.0012f);
+                    scfg.p2[3] = 1.0f;
+                }
+                pt.ops.push_back(scfg);
+
+                auto emit_v6 = [&](yyjson_val *arr, std::size_t n_v, std::size_t n_ops) {
+                    for (std::size_t c = 0u; c < n_ops; ++c) {
+                        PhaseTreeOpDesc dop{};
+                        dop.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+                        for (std::size_t l = 0u; l < 6u; ++l) {
+                            const std::size_t vi = c * 6u + l;
+                            if (vi >= n_v) { break; }
+                            yyjson_val *ptv = yyjson_arr_get(arr, vi);
+                            const float u = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 0u)));
+                            const float v = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 1u)));
+                            auto &dst = (l < 2u) ? dop.p0 : ((l < 4u) ? dop.p1 : dop.p2);
+                            const std::size_t off = (l & 1u) * 2u;
+                            dst[off] = u;
+                            dst[off + 1u] = v;
+                        }
+                        pt.ops.push_back(dop);
+                    }
+                };
+                emit_v6(win_arr, n_win_v, n_win_ops);
+                for (std::size_t c = 0u; c < n_poly_ops; ++c) {
+                    PhaseTreeOpDesc dop{};
+                    dop.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_glaze_fracture);
+                    for (std::size_t l = 0u; l < 3u; ++l) {
+                        const std::size_t vi = c * 3u + l;
+                        if (vi >= n_poly_v) { break; }
+                        yyjson_val *ptv = yyjson_arr_get(poly_arr, vi);
+                        auto &dst = (l == 0u) ? dop.p0 : ((l == 1u) ? dop.p1 : dop.p2);
+                        dst[0] = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 0u)));
+                        dst[1] = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 1u)));
+                        dst[2] = (yyjson_arr_size(ptv) >= 3u)
+                                     ? static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 2u)))
+                                     : 0.0f;
+                        dst[3] = (yyjson_arr_size(ptv) >= 4u)
+                                     ? static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 3u)))
+                                     : 0.0f;
+                    }
+                    pt.ops.push_back(dop);
+                }
+                if (n_isl_v >= 3u) {
+                    emit_v6(isl_arr, n_isl_v, n_isl_ops);
+                }
+                continue;
+            }
+            if (op_name == "SCULPT_PAINT_PATCH" || op_name == "PAINT_PATCH") {
+                yyjson_val *poly_arr = req_arr(od, "polygon", "SCULPT_PAINT_PATCH");
+                yyjson_val *flaps_arr = yyjson_obj_get(od, "flaps");
+                const std::size_t n_poly_v = yyjson_arr_size(poly_arr);
+                const std::size_t n_flaps = (flaps_arr && yyjson_is_arr(flaps_arr)) ? yyjson_arr_size(flaps_arr) : 0u;
+                if (n_poly_v < 3u || n_poly_v > 255u || n_flaps > 8u) {
+                    throw std::runtime_error{"SCULPT_PAINT_PATCH polygon/flap count out of range"};
+                }
+                const auto paint_ph = static_cast<std::uint32_t>(std::clamp(opt_int(od, "phase", 1), 0, 7));
+                used_phases[paint_ph] = true;
+                const std::size_t n_poly_ops = (n_poly_v + 5u) / 6u;
+                const std::size_t total_data_ops = n_flaps + n_poly_ops;
+
+                float umin = 1.0e9f, umax = -1.0e9f, vmin = 1.0e9f, vmax = -1.0e9f;
+                for (std::size_t k = 0u; k < n_poly_v; ++k) {
+                    yyjson_val *ptv = yyjson_arr_get(poly_arr, k);
+                    const float u = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 0u)));
+                    const float v = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 1u)));
+                    umin = std::min(umin, u); umax = std::max(umax, u);
+                    vmin = std::min(vmin, v); vmax = std::max(vmax, v);
+                }
+
+                PhaseTreeOpDesc hdr{};
+                hdr.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_paint_patch);
+                hdr.combine_op = static_cast<std::uint32_t>(total_data_ops);
+                hdr.aux = (1u << 31u) | paint_ph |
+                          (static_cast<std::uint32_t>(n_poly_v) << 8u) |
+                          (static_cast<std::uint32_t>(n_flaps) << 16u);
+                hdr.p0 = {
+                    opt_float(od, "az0_deg", 0.0f) * kDeg2Rad,
+                    opt_float(od, "y0_m", 0.25f),
+                    opt_float(od, "r_ref_m", 0.148f),
+                    opt_float(od, "thickness_m", 0.0012f)};
+                yyjson_val *bl = yyjson_obj_get(od, "blister");
+                if (bl && yyjson_is_obj(bl)) {
+                    hdr.p1 = {
+                        opt_float(bl, "u", 0.0f),
+                        opt_float(bl, "v", 0.0f),
+                        opt_float(bl, "radius_m", 0.0f),
+                        opt_float(bl, "height_m", 0.0f)};
+                }
+                hdr.p2 = {umin, umax, vmin, vmax};
+                pt.ops.push_back(hdr);
+
+                for (std::size_t fi = 0u; fi < n_flaps; ++fi) {
+                    yyjson_val *fv = yyjson_arr_get(flaps_arr, fi);
+                    PhaseTreeOpDesc fop{};
+                    fop.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_paint_patch);
+                    yyjson_val *hp = req_arr(fv, "hinge", "flap");
+                    yyjson_val *no = req_arr(fv, "normal", "flap");
+                    const float nx = static_cast<float>(yyjson_get_num(yyjson_arr_get(no, 0u)));
+                    const float ny = static_cast<float>(yyjson_get_num(yyjson_arr_get(no, 1u)));
+                    const float nl = std::max(std::sqrt(nx * nx + ny * ny), 1.0e-6f);
+                    fop.p0 = {
+                        static_cast<float>(yyjson_get_num(yyjson_arr_get(hp, 0u))),
+                        static_cast<float>(yyjson_get_num(yyjson_arr_get(hp, 1u))),
+                        nx / nl, ny / nl};
+                    fop.p1 = {
+                        opt_float(fv, "length_m", 0.013f),
+                        opt_float(fv, "s_min_m", -0.014f),
+                        opt_float(fv, "s_max_m", 0.014f),
+                        opt_float(fv, "curl_deg", 115.0f) * kDeg2Rad};
+                    fop.p2 = {
+                        opt_float(fv, "curl_power", 1.55f),
+                        opt_bool(fv, "asymmetric", true) ? 1.0f : 0.0f,
+                        opt_float(fv, "length_var", 0.18f),
+                        opt_float(fv, "thickness_scale", 1.0f)};
+                    pt.ops.push_back(fop);
+                }
+
+                for (std::size_t c = 0u; c < n_poly_ops; ++c) {
+                    PhaseTreeOpDesc dop{};
+                    dop.op_code = static_cast<std::uint32_t>(PhaseTreeOpCode::sculpt_paint_patch);
+                    for (std::size_t l = 0u; l < 6u; ++l) {
+                        const std::size_t vi = c * 6u + l;
+                        if (vi >= n_poly_v) { break; }
+                        yyjson_val *ptv = yyjson_arr_get(poly_arr, vi);
+                        const float u = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 0u)));
+                        const float v = static_cast<float>(yyjson_get_num(yyjson_arr_get(ptv, 1u)));
+                        auto &dst = (l < 2u) ? dop.p0 : ((l < 4u) ? dop.p1 : dop.p2);
+                        const std::size_t off = (l & 1u) * 2u;
+                        dst[off] = u;
+                        dst[off + 1u] = v;
+                    }
+                    pt.ops.push_back(dop);
+                }
+                continue;
+            }
             const PhaseTreeOpDesc parsed_op = parse_phasetree_op(od);
             pt.ops.push_back(parsed_op);
             using Op = PhaseTreeOpCode;
             const auto code = static_cast<Op>(parsed_op.op_code);
             if (code != Op::local_xform && code != Op::asym_warp && code != Op::clay_round &&
                 code != Op::sculpt_press && code != Op::sculpt_brim_gesture && code != Op::sculpt_groove_ring &&
+                code != Op::sculpt_glaze_fracture && code != Op::sculpt_paint_patch &&
                 code != Op::symmetry_mirror && code != Op::polar_repeat &&
                 code != Op::pt_push && code != Op::pt_pop_over && code != Op::pt_pop_under &&
                 code != Op::pt_shrink && code != Op::pt_remove && code != Op::pt_bound_skip) {
@@ -1180,6 +1482,21 @@ int main(int argc, char **argv) try {
     const std::uint32_t seed = o.seed.value_or(loaded.default_seed);
     const std::uint32_t max_bounces = o.max_bounces.value_or(loaded.default_max_bounces);
 
+    // Apply optional raymarching overrides (e.g. dense-step oracle audit) identically to all scenes
+    if (o.step_relax || o.max_steps || o.refine_steps) {
+        auto apply_march = [&](SceneSnapshot &sn) {
+            for (auto &[_, pt] : sn.phasetree_geometries) {
+                if (o.step_relax) { pt.step_relaxation = *o.step_relax; }
+                if (o.max_steps) { pt.max_steps = *o.max_steps; }
+                if (o.refine_steps) { pt.refine_steps = *o.refine_steps; }
+            }
+        };
+        apply_march(loaded.beauty_scene);
+        apply_march(loaded.phase_diag_scene);
+        apply_march(loaded.sculpt_diag_scene);
+        apply_march(loaded.groove_diag_scene);
+    }
+
     // Apply optional exact optical sensor shift (in pixels) identically to all passes
     if (o.pixel_shift_px) {
         const float denom = static_cast<float>(height);
@@ -1201,7 +1518,7 @@ int main(int argc, char **argv) try {
     auto device = o.devices.create_device(argv[0]);
 
     EngineConfig cfg{};
-    const std::uint32_t chunk_spp = std::min(spp, 8u);
+    const std::uint32_t chunk_spp = std::max(1u, std::min(spp, o.chunk_spp.value_or(8u)));
     cfg.batch_film.samples = chunk_spp;
     Engine engine{device, cfg};
 
