@@ -65,6 +65,15 @@ bool detail::valid_transport_settings(
         return false;
     }
     for (const auto &pass : settings.passes) {
+        if (pass.kind == scene::PassKind::denoised && !plugin->support().denoising_guides) {
+            LUISA_WARNING("Integrator '{}' does not produce spatial denoising guides.", plugin->name());
+            return false;
+        }
+        if (pass.kind == scene::PassKind::denoised &&
+            (pass.channels != 4u || !pass.light_group.empty() || scene.film_grid.tiled())) {
+            LUISA_WARNING("Spatial denoising requires a complete RGBA window without film tiling or light groups.");
+            return false;
+        }
         if ((pass.kind == scene::PassKind::sppm_caustic ||
              pass.kind == scene::PassKind::sppm_volume_caustic) && !selection.photons) {
             LUISA_WARNING("Photon passes require a photon integrator.");

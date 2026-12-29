@@ -272,7 +272,7 @@ make_direct_lighting_integrator_plugin() noexcept {
   class DirectLightingPlugin final : public BuiltinPlugin<DirectLightingIntegratorInstance> {
   public:
     [[nodiscard]] IntegratorSupport support() const noexcept override {
-      return {.spectral = true};
+      return {.spectral = true, .denoising_guides = true};
     }
   };
   return std::make_shared<DirectLightingPlugin>();

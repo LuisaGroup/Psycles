@@ -185,6 +185,7 @@ int psycles::apps::blender::Command::run() {
                "  --spectrum <name> --sampler <name> --integrator <name> (default path)\n"
                "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
                "  --combined-only           Omit default auxiliary passes\n"
+               "  --oidn3-weights FILE      Spatial denoising for preview and separate Denoised pass\n"
                "  --depth-pass              Include camera Z in the linear EXR\n"
                "  --vram-trace              Record device memory beside the output (.vram.csv)\n"
                "  --require-free-vram-mib N  Require N MiB of device budget before scene upload\n"
@@ -357,6 +358,7 @@ int psycles::apps::blender::Command::run() {
     backend_options.build_light_tree = imported.integrator.use_light_tree;
     psycles::render::apply_psycles_env_overrides(backend_options);
     const auto scheduler = backend_options.scheduler;
+    const bool denoise = !backend_options.oidn3_weights.empty();
     psycles::render::Engine renderer{
         luisa::compute::Device{device.impl_shared()}, std::move(backend_options)};
     psycles::scene::RenderSettings settings{
@@ -436,6 +438,10 @@ int psycles::apps::blender::Command::run() {
              .channels = 3u}}};
   if (combined_only) {
     settings.passes.resize(1u);
+  }
+  if (denoise) {
+    settings.passes.push_back({.kind = psycles::scene::PassKind::denoised,
+                               .name = "Denoised", .channels = 4u});
   }
   if (depth_pass) {
     settings.passes.push_back({.kind = psycles::scene::PassKind::depth,
@@ -763,13 +769,17 @@ int psycles::apps::blender::Command::run() {
     if (!output.parent_path().empty()) {
         std::filesystem::create_directories(output.parent_path());
     }
-  if (!psycles::io::write_ppm(*combined, output,
+  const auto *preview = denoise ? sink.find(psycles::scene::PassKind::denoised) : combined;
+  if (!preview || !psycles::io::write_ppm(*preview, output,
             {.exposure_stops = -2.0f,
              .apply_aces_tonemap = true,
              .apply_srgb_transfer = true})) {
         return EXIT_FAILURE;
     }
     const auto stem = output.parent_path() / output.stem();
+    if (denoise && !psycles::io::write_pfm(*preview, stem.string() + "-denoised.pfm")) {
+        return EXIT_FAILURE;
+    }
     const auto combined_path =
         std::filesystem::path{stem.string() + "-combined.pfm"};
   const auto normal_path = std::filesystem::path{stem.string() + "-normal.pfm"};

@@ -66,6 +66,7 @@ struct EngineImpl {
     std::unique_ptr<luisa::compute::Context> context;
     std::unique_ptr<psycles::render::Engine> renderer;
     std::string backend_name;
+    bool denoise_viewport{};
 };
 
 struct SceneImpl {

@@ -117,6 +117,12 @@ Command::Parse Command::parse_render_option(int &index, int argc, char **argv) {
         return Parse::handled;
     };
 
+    if (name == "--oidn3-weights") {
+        const auto file = value();
+        if (file.empty() || file == "-") return invalid("an OIDN 3 spatial TZA file");
+        backend_options.oidn3_weights = std::filesystem::path{file};
+        return Parse::handled;
+    }
     if (name == "--crop") {
         crop = parse_crop(value());
         return crop ? Parse::handled : invalid("x,y,width,height with a positive extent");

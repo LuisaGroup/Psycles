@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 
 #include <psycles/scene/render.h>
@@ -107,6 +108,8 @@ struct EngineConfig {
     std::uint32_t samples{};
     scene::ImageExtent tile_limit{};
   } batch_film{};
+  // Loaded only by sessions requesting PassKind::denoised.
+  std::filesystem::path oidn3_weights;
 };
 
 // DCC and C API adapters expose only the recording controls historically

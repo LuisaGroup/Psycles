@@ -20,6 +20,7 @@
 #include "compiled_scene.h"
 #include "../sensors/film/light_pass.h"
 #include "../sensors/film/layout.h"
+#include "../sensors/film/oidn3/filter.h"
 #include "../schedule/memory/render_memory.h"
 #include <psycles/render/integrators/integrator.h>
 #include "../integrators/transport/integrator_limits.h"
@@ -42,6 +43,7 @@
 
 #include <cstdlib>
 #include <set>
+#include <stdexcept>
 
 namespace psycles::render {
 using namespace detail;
@@ -121,6 +123,24 @@ CompiledSceneDataResult compile_scene_data(
     if (!device) {
         diagnose(result.diagnostics, "Luisa device is invalid.");
         return result;
+    }
+    const bool denoise = oidn3::requested(initial_render);
+    std::uint64_t denoise_bytes = 0;
+    if (denoise) {
+        const auto limit = options.batch_film.tile_limit;
+        if (limit.width || limit.height) {
+            diagnose(result.diagnostics, "OIDN 3 requires a single film window. Disable film tiling.");
+            return result;
+        }
+        const auto window = effective_window(initial_render);
+        if (window.width && window.height) {
+            try {
+                denoise_bytes = oidn3::Filter::storage_bytes(window.width, window.height);
+            } catch (const std::invalid_argument &e) {
+                diagnose(result.diagnostics, e.what());
+                return result;
+            }
+        }
     }
     if (!check_measured_tables(snapshot)) {
         diagnose(result.diagnostics, "Invalid optical, diffusion or measured BRDF table or shader offset.");
@@ -415,7 +435,7 @@ CompiledSceneDataResult compile_scene_data(
             options.tuning.recording.optional_light_passes && options.scheduler == PathScheduler::wavefront_staged,
             volume_enabled,
             light_pass_buffer_count);
-        return film.bytes() + (initial_render.sample_limit
+        return film.bytes() + denoise_bytes + (initial_render.sample_limit
             ? film.pixels * sizeof(luisa::float4) * initial_render.sample_limit->scratch_planes()
             : 0ull);
     };
@@ -425,7 +445,7 @@ CompiledSceneDataResult compile_scene_data(
         const auto &plugin = selection.plugin;
         const auto cap = batch.tile_limit;
         const bool forced = cap.width || cap.height;
-        const bool eligible = batch.samples && window.width && window.height &&
+        const bool eligible = !denoise && batch.samples && window.width && window.height &&
             window.width <= initial_render.full_extent.width &&
             window.height <= initial_render.full_extent.height &&
             window.x <= initial_render.full_extent.width - window.width &&

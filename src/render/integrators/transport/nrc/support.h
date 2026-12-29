@@ -30,7 +30,7 @@ namespace psycles::render::detail::nrc {
   for (const auto &pass : settings.passes) {
     using enum scene::PassKind;
     switch (pass.kind) {
-      case combined: case normal: case albedo: case sample_count:
+      case combined: case denoised: case normal: case albedo: case sample_count:
       case denoising_normal: case denoising_albedo: case geometric_normal:
       case depth: case position: case object_id: break;
       default: return "A single NRC prediction cannot be split into light passes.";

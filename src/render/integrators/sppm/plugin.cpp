@@ -39,7 +39,7 @@ public:
 class SppmPlugin final : public BuiltinPlugin<SppmInstance>, public PhotonProvider {
 public:
   [[nodiscard]] IntegratorSupport support() const noexcept override {
-    return {.spectral = true};
+    return {.spectral = true, .denoising_guides = true};
   }
 
   [[nodiscard]] std::shared_ptr<PhotonMap> create_map(

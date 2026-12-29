@@ -466,6 +466,10 @@ class NrcIntegratorPlugin final : public RunnerPlugin<NrcRunner>,
                                   public RenderMemoryProvider,
                                   public AuxiliaryWavefrontProvider {
 public:
+  [[nodiscard]] IntegratorSupport support() const noexcept override {
+    return {.denoising_guides = true};
+  }
+
   [[nodiscard]] bool uses_wavefront_frames(
       const RenderMemoryRequest &request) const noexcept override {
     return scheduler::select_subpath_mode(request.device, request.scheduler) ==

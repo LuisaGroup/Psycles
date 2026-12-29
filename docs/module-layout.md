@@ -69,6 +69,7 @@ directory shared by both trees unless the public column says otherwise.
 | `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
 | `spectra`, `samplers` | Host plugin contracts | Sampled values, LUTs, wavelength sampling and conversion, or random sequences and addressing |
 | `sensors/film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
+| `sensors/film/oidn3` | Optional OIDN 3 spatial pass | Pinned TZA reader, quantized Luisa kernels, workspace plan and linear RGBA reconstruction. The session owns the filter. |
 
 ## Building a shader graph
 

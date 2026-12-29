@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <luisa/luisa-compute.h>
+
+namespace psycles::render::detail::oidn3 {
+
+using Pixels = luisa::compute::Buffer<luisa::float4>;
+using Words = luisa::compute::Buffer<unsigned>;
+using Quads = luisa::compute::Buffer<luisa::uint4>;
+using Bins = luisa::compute::Buffer<luisa::float2>;
+
+using Conv = luisa::compute::Shader2D<Quads, Words, Words, Quads, Pixels,
+                                      luisa::uint4, luisa::uint2, float>;
+enum class Operation { spatial, expand, project, predict };
+[[nodiscard]] Conv compile_conv(luisa::compute::Device &device, Operation operation,
+                                const luisa::compute::ShaderOption &options = {});
+
+struct Kernels {
+    luisa::compute::Shader2D<Pixels, Bins, luisa::uint2, float> luminance;
+    luisa::compute::Shader1D<Bins, unsigned> exposure;
+    luisa::compute::Shader2D<Pixels, Pixels, Pixels, Pixels, Bins, Words,
+                             luisa::uint4, luisa::float2> embed;
+    luisa::compute::Shader2D<Words, Words, luisa::uint2> pool, add;
+    luisa::compute::Shader2D<Pixels, Pixels, luisa::uint2, luisa::float2> resolve;
+    luisa::compute::Shader2D<Pixels, Pixels> average;
+    luisa::compute::Shader2D<Pixels, Words, Pixels, Pixels, luisa::uint2, unsigned> reconstruct;
+    Conv spatial, expand, project, predict;
+    Kernels(luisa::compute::Device &device, bool enable_cache);
+};
+} // namespace psycles::render::detail::oidn3

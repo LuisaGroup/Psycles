@@ -3,6 +3,7 @@
 #include "executor.h"
 #include "kernel_signature.h"
 #include "../sensors/film/pass_accessor.h"
+#include "../sensors/film/oidn3/filter.h"
 #include "../integrators/transport/volume/guiding_filter.h"
 #include "../world/scene_data.h"
 
@@ -59,6 +60,7 @@ private:
         luisa::uint, float, luisa::float3, luisa::float3, luisa::float3>> _sample_response;
     Buffer<luisa::float4> _normal;
     Buffer<luisa::float4> _albedo;
+    std::unique_ptr<oidn3::Filter> _spatial_denoiser;
     Buffer<luisa::float4> _light_passes;
     Buffer<luisa::uint> _sample_count;
     Buffer<luisa::float4> _volume_guiding_raw;

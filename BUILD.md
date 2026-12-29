@@ -271,7 +271,7 @@ The two paths select an exported Blender scene (`scene.json` and `geometry.bin`)
 and the output stem. The renderer writes a preview, linear per-pass PFMs and,
 with OpenImageIO, a multilayer EXR. All remaining arguments are named.
 
-- `--backend` selects `hip`, `dx`, `vk`, `metal`, `metal4`, `fallback` (default) or `simd`.
+- `--backend` selects `cuda`, `hip`, `dx`, `vk`, `metal`, `metal4`, `fallback` (default) or `simd`.
 - `--width`, `--height` and `--spp` override scene values. The total `--spp`
   fixes the sample sequence even when `--sample-first` and `--sample-count`
   request only part of it. `--progressive-chunk` limits samples per host submission.
@@ -291,6 +291,51 @@ with OpenImageIO, a multilayer EXR. All remaining arguments are named.
 - **Caustics:** `--caustics=none|mnee|sms`, `--sms-unbiased` / `--sms-biased`, `--sms-max-trials=<n>`
 
 Note that `psycles_render_blender_scene` aggregates `integration_seconds`, `pass_output_seconds`, and `render_call_seconds` across progressive chunks when `--progressive-chunk` is positive. When running `vk`, `psycles_render_blender_scene` enforces `LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1` unless already set in the environment. On multi-GPU AMD systems (APU iGPU + discrete Radeon GPU), set `HIP_VISIBLE_DEVICES=1` before running `hip`.
+
+### OIDN 3 spatial denoising
+
+This opt-in pass runs the OIDN 3.0.0-alpha viewport spatial model in LuisaCompute.
+It needs the [pinned spatial weights](https://github.com/RenderKit/oidn-weights/blob/8dbb37d77409ddc85afe581898600b2d6e175358/rtvsd_col_alb_nrm_i8.tza)
+once per session. The weights stay outside the source tree. There is no OIDN
+runtime dependency. Download the binary Git LFS object and check its SHA-256.
+
+```bash
+model="$HOME/rtvsd_col_alb_nrm_i8.tza"
+curl --fail --location --output "$model" \
+    https://media.githubusercontent.com/media/RenderKit/oidn-weights/8dbb37d77409ddc85afe581898600b2d6e175358/rtvsd_col_alb_nrm_i8.tza
+echo "a0dc560f45f87058b53ec29e93d1a2ea6a36c150a1402788f332817a80ce0e4e  $model" | sha256sum --check
+./build/bin/psycles_render_blender_scene /path/to/export-package output.ppm \
+    --backend cuda --width 1920 --height 1080 --spp 4 --oidn3-weights "$model"
+```
+
+The preview uses the filtered image. The renderer writes `output-denoised.pfm`
+and, with OpenImageIO, `ViewLayer.Denoised.RGBA` alongside the original passes.
+Blender users can set `PSYCLES_VIEWPORT_OIDN3_WEIGHTS` to the absolute model
+path before starting Blender. This affects the interactive viewport only.
+Final-frame denoising settings are unchanged.
+
+For C++ callers, set `EngineConfig::oidn3_weights` and request the four-channel
+`PassKind::denoised` when compiling the scene and creating the session. The
+filter uses linear Combined, albedo and signed normals, preserving Combined
+alpha. It runs once per output update without temporal history. Path, direct
+lighting, SPPM and NRC provide guides. Each crop is filtered independently.
+Use one film window with no light group on the denoised pass. Each dimension
+is limited to 65,535 pixels and the padded window to 16,776,960 pixels
+(multiples of 32, minimum width 64).
+
+To include the model regression, configure with
+`-DPSYCLES_OIDN3_TEST_WEIGHTS="$model"`, build `psycles_luisa_oidn3_tests`
+and run `ctest --test-dir build -j1 -R luisa_oidn3 --output-on-failure`.
+The convolution test also runs without weights. For an isolated benchmark,
+use three consecutive row-major float32 planes of four components each,
+in the order Combined RGBA, albedo RGB0 and normal XYZ0. Choose a new output
+file for the resulting float32 RGBA. Timings include stream synchronization
+and exclude transfers, setup and three warm-up iterations.
+
+```bash
+./build/bin/psycles_luisa_oidn3_tests cuda "$model" 1920 1080 input.f32 cuda.f32 51
+./build/bin/psycles_luisa_oidn3_tests vk "$model" 1920 1080 input.f32 vk.f32 51
+```
 
 ### Shader Cache Behavior
 

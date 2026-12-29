@@ -22,6 +22,7 @@
 #include "session.h"
 #include "../sensors/film/light_pass.h"
 #include "../sensors/film/layout.h"
+#include "../sensors/film/oidn3/filter.h"
 #include "../sensors/film/optional_light_passes.h"
 #include "memory/vt/clear_dispatch.h"
 #include "../world/volume_majorant.h"
@@ -205,6 +206,15 @@ void DeviceSession::prepare_film_buffers(
     const RenderSettings &settings,
     bool clear_now) {
     [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.film.allocate");
+    if (oidn3::requested(settings)) {
+        if (!_spatial_denoiser) {
+            _spatial_denoiser = std::make_unique<oidn3::Filter>(
+                _scene->device, _stream, _options.oidn3_weights, !_options.tuning.disable_shader_cache);
+        }
+        _spatial_denoiser->resize(_window.width, _window.height);
+    } else {
+        _spatial_denoiser.reset();
+    }
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
     const bool optional_staged = _options.tuning.recording.optional_light_passes &&
         _options.scheduler == PathScheduler::wavefront_staged;

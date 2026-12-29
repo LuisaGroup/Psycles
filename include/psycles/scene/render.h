@@ -45,7 +45,9 @@ enum class PassKind : std::uint16_t {
     object_id,
     // Additive radiance from refractive photon gathering, before display.
     sppm_caustic,
-    sppm_volume_caustic
+    sppm_volume_caustic,
+    // Scene-linear RGBA after spatial filtering. Combined stays unfiltered.
+    denoised
 };
 
 struct PassRequest {

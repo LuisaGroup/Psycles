@@ -591,6 +591,10 @@ PsyclesEngine *psycles_engine_create(
         auto device = engine->context->create_device(backend);
         psycles::render::EngineConfig options;
         psycles::render::apply_recording_env_overrides(options.tuning.recording);
+        if (const auto *path = std::getenv("PSYCLES_VIEWPORT_OIDN3_WEIGHTS"); path && *path) {
+            options.oidn3_weights = utf8_path(path);
+            engine->denoise_viewport = true;
+        }
         options.next_event_estimation = true;
         options.scheduler = resolve_scheduler(
             cfg != nullptr ? cfg->scheduler : PSYCLES_SCHEDULER_AUTO,

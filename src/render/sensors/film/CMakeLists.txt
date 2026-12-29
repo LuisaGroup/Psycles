@@ -2,5 +2,9 @@ psycles_engine_component(film
     film.cpp
     routing.cpp
     layout.cpp
+    oidn3/model.cpp
+    oidn3/convolution.cpp
+    oidn3/kernels.cpp
+    oidn3/filter.cpp
     pass_accessor.cpp
     shadow.cpp)

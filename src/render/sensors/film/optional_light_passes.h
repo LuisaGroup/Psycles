@@ -74,7 +74,8 @@ struct FilmStoragePlan {
   const bool omit_light = optional_staged && !passes.empty() &&
       std::all_of(passes.begin(), passes.end(), [](const auto &p) {
         using scene::PassKind;
-        return p.kind == PassKind::combined || p.kind == PassKind::normal ||
+        return p.kind == PassKind::combined || p.kind == PassKind::denoised ||
+               p.kind == PassKind::normal ||
                p.kind == PassKind::geometric_normal || p.kind == PassKind::albedo ||
                p.kind == PassKind::object_id || p.kind == PassKind::depth ||
                p.kind == PassKind::position ||

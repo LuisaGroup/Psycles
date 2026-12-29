@@ -1,0 +1,12 @@
+This spatial filter adapts the model, color encoding, quantization,
+reconstruction and archive format of Intel Open Image Denoise.
+https://github.com/RenderKit/oidn/tree/b5a6e467afdffc92e51150243b482e4d6ae2704e/training
+
+Copyright 2018 Intel Corporation
+Copyright 2024 Intel Corporation
+Copyright 2025 Intel Corporation
+
+Psycles implements these operations in LuisaCompute DSL with packed
+integer convolutions, a shared workspace and direct access to film buffers.
+See LICENSE.txt for the Apache License, Version 2.0. Trained weights are
+obtained separately from the Open Image Denoise weights repository.

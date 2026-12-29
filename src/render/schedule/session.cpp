@@ -2,6 +2,7 @@
 #include "../integrators/transport/photon/map.h"
 #include "session.h"
 #include "../sensors/film/layout.h"
+#include "../sensors/film/oidn3/filter.h"
 #include "../sensors/film/optional_light_passes.h"
 #include "host_profiler_hook.h"
 #include "../world/geometry/curve_ribbon_component.h"
@@ -472,6 +473,24 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
   const auto &combined = _settings.sample_limit &&
                          _settings.sample_limit->mode == FilmMode::consistent
                              ? _sample_combined : _combined;
+  if (_spatial_denoiser) {
+    [[maybe_unused]] auto zone = host_profile_zone("psycles.film.oidn3");
+    const auto rgba = _spatial_denoiser->execute(
+        _stream, combined, _albedo, _normal, _rendered_samples, exposure);
+    _resolved_pass_host.resize(count * 4u);
+    const auto result = rgba.as<float>();
+    for (std::size_t first = 0; first < result.size(); first += film_chunk_floats) {
+      const auto n = std::min(film_chunk_floats, result.size() - first);
+      _stream << result.subview(first, n).copy_to(_resolved_pass_host.data() + first)
+              << synchronize();
+    }
+    for (const auto &pass : _settings.passes) {
+      if (pass.kind == PassKind::denoised) {
+        write_tile(PassTile{.pass = pass, .window = _window, .full_extent = _settings.full_extent,
+                            .pixels = std::span<const float>{_resolved_pass_host}});
+      }
+    }
+  }
   const bool want_dstorage_download =
       (_options.tuning.film_download_dstorage == platform::DStoragePathMode::Auto ||
        _scene->tuning.film_download_dstorage == platform::DStoragePathMode::Auto) &&
@@ -486,7 +505,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
     std::vector<const PassRequest *> supported_passes;
     supported_passes.reserve(_settings.passes.size());
     for (const auto &pass : _settings.passes) {
-      if (supported_pass(pass.kind)) {
+      if (pass.kind != PassKind::denoised && supported_pass(pass.kind)) {
         supported_passes.emplace_back(&pass);
       }
     }
@@ -732,7 +751,7 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
     return true;
   }
   for (const auto &pass : _settings.passes) {
-    if (!supported_pass(pass.kind)) {
+    if (pass.kind == PassKind::denoised || !supported_pass(pass.kind)) {
       continue;
     }
     const auto channels = pass_channels(pass);

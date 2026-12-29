@@ -106,6 +106,8 @@ struct IntegratorSupport {
   bool tiled_film{false};
   bool surface_cache{false};
   bool spectral{false};
+  // Writes both primary albedo and shading normal for spatial filtering.
+  bool denoising_guides{false};
 };
 
 class IntegratorPlugin {

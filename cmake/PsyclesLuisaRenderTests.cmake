@@ -4,6 +4,20 @@
 include(cmake/PsyclesSurfaceBackendTests.cmake)
 
 psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_oidn3_tests
+    SOURCE tests/test_luisa_oidn3.cpp
+    TEST_STEM luisa_oidn3
+    LIBRARIES Psycles::engine)
+
+set(PSYCLES_OIDN3_TEST_WEIGHTS "" CACHE FILEPATH "Optional OIDN 3 spatial TZA for the full inference test")
+if(PSYCLES_OIDN3_TEST_WEIGHTS)
+    foreach(backend IN LISTS _psycles_backends)
+        add_test(NAME psycles.luisa_oidn3_model_${backend}
+            COMMAND psycles_luisa_oidn3_tests ${backend} "${PSYCLES_OIDN3_TEST_WEIGHTS}")
+    endforeach()
+endif()
+
+psycles_add_luisa_backend_test(
     TARGET
         psycles_luisa_pointiness_scene_tests
     SOURCE

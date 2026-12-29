@@ -115,6 +115,13 @@ struct ViewportTaskImpl {
     }
 };
 
+std::vector<psycles::scene::PassRequest> viewport_passes(const EngineImpl &engine) {
+    using psycles::scene::PassKind;
+    return {{.kind = engine.denoise_viewport ? PassKind::denoised : PassKind::combined,
+             .name = engine.denoise_viewport ? "Denoised" : "Combined",
+             .light_group = {}, .channels = 4u}};
+}
+
 void run_session_render_loop(
     const std::shared_ptr<ViewportTaskImpl> &task,
     std::shared_ptr<SessionImpl> session,
@@ -164,12 +171,7 @@ void run_session_render_loop(
             }
 
             session->cancelled.store(false, std::memory_order_release);
-            const auto passes = std::vector<psycles::scene::PassRequest>{
-                psycles::scene::PassRequest{
-                    .kind = psycles::scene::PassKind::combined,
-                    .name = "Combined",
-                    .light_group = {},
-                    .channels = 4u}};
+            const auto passes = viewport_passes(*task->engine_impl);
             session->passes = passes;
             const auto settings = make_render_settings(
                 session->scene->imported,
@@ -334,12 +336,7 @@ void viewport_worker_entry(std::shared_ptr<ViewportTaskImpl> task) noexcept {
                 params_desc = task->pending_params;
                 has_params = task->has_pending_params;
             }
-            const std::vector<psycles::scene::PassRequest> passes{
-                psycles::scene::PassRequest{
-                    .kind = psycles::scene::PassKind::combined,
-                    .name = "Combined",
-                    .light_group = {},
-                    .channels = 4u}};
+            const auto passes = viewport_passes(*task->engine_impl);
             std::string error;
             session = create_session_impl(
                 scene, has_params ? &params_desc : nullptr, passes, error);
