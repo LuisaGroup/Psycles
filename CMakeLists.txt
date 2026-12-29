@@ -557,6 +557,18 @@ if(TARGET luisa::compute)
     endif()
 
     if(PSYCLES_BUILD_BLENDER_PLUGIN)
+        # Blender's libusd_ms can export its own incompatible spv::Builder.
+        # Keep the Vulkan module's bundled compiler archives local to that
+        # module so the host cannot interpose a different object layout.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET luisa-compute-backend-vk)
+            foreach(archive IN ITEMS glslang glslang-default-resource-limits
+                                     SPIRV-Tools-opt SPIRV-Tools-static luisa-compute-spirv)
+                if(TARGET ${archive})
+                    target_link_options(luisa-compute-backend-vk PRIVATE
+                        "LINKER:--exclude-libs,$<TARGET_FILE_NAME:${archive}>")
+                endif()
+            endforeach()
+        endif()
         add_library(psycles_blender SHARED
             src/bridge/blender/plugin/api.cpp
             src/bridge/blender/plugin/viewport.cpp)

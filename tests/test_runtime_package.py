@@ -53,6 +53,15 @@ def exercise(args):
                 for name in args.runtime:
                     if "bin/" + name not in names:
                         raise ValueError(f"Missing packaged entry point: {name}")
+                vulkan = "bin/libluisa-backend-vk.so"
+                if sys.platform.startswith("linux") and vulkan in names:
+                    # A public Builder constructor lets Blender's USD copy
+                    # replace glslang's constructor during shader compilation.
+                    module = archive.extract(vulkan, work)
+                    exports = subprocess.check_output(
+                        ["nm", "-D", "--defined-only", "--demangle", module], text=True)
+                    if "spv::Builder::Builder(" in exports:
+                        raise ValueError("Vulkan backend exposes glslang to Blender's symbol scope")
             return
 
         command = [args.cmake, "--install", args.build, "--prefix", work,
