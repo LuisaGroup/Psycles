@@ -4,6 +4,7 @@
 
 #include "evaluation.h"
 #include "curve.h"
+#include "phasetree.h"
 #include "kernel_globals.h"
 #include "../../schedule/memory/vt/cache.h"
 #include "shader_data.h"
@@ -100,12 +101,36 @@ ShadowShaderData setup_ray_shader_data(
   const auto curve_setup = [&] {
     setup_curve_shader_data(scene, kg, transforms, instance, primitive_id, ray, sd);
   };
-  if (scene->curve_geometries.empty()) {
+  const auto phasetree_setup = [&] {
+    setup_phasetree_shader_data(scene, transforms, instance_id, ray, sd);
+  };
+  const bool has_tris = !scene->geometries.empty();
+  const bool has_curves = !scene->curve_geometries.empty();
+  const bool has_pt = !scene->phasetree_geometries.empty();
+  if (!has_curves && !has_pt) {
     triangle_setup();
-  } else if (scene->geometries.empty()) {
+  } else if (!has_tris && !has_pt) {
     curve_setup();
-  } else {
+  } else if (!has_tris && !has_curves) {
+    phasetree_setup();
+  } else if (has_pt && !has_curves) {
+    $if(sd.type == static_cast<unsigned>(abi::PRIMITIVE_PHASETREE)) {
+      phasetree_setup();
+    }
+    $else { triangle_setup(); };
+  } else if (has_curves && !has_pt) {
     $if((sd.type & unsigned(abi::PRIMITIVE_CURVE)) != 0u) { curve_setup(); }
+    $else { triangle_setup(); };
+  } else if (has_pt && has_curves && !has_tris) {
+    $if(sd.type == static_cast<unsigned>(abi::PRIMITIVE_PHASETREE)) {
+      phasetree_setup();
+    }
+    $else { curve_setup(); };
+  } else {
+    $if(sd.type == static_cast<unsigned>(abi::PRIMITIVE_PHASETREE)) {
+      phasetree_setup();
+    }
+    $elif((sd.type & unsigned(abi::PRIMITIVE_CURVE)) != 0u) { curve_setup(); }
     $else { triangle_setup(); };
   }
   sd.flag = (*scene->shader_runtime->kernel_shader_buffer)
@@ -161,8 +186,11 @@ EvaluateShadowSurfaceCallable make_shadow_surface_callable(
       auto &sd = setup.shader_data;
       surface.object = sd.object;
       surface.primitive = sd.prim;
-      surface.kind = select(geometry_kind_triangle, geometry_kind_curve,
-                            (sd.type & unsigned(abi::PRIMITIVE_CURVE)) != 0u);
+      surface.kind = select(
+          select(geometry_kind_triangle, geometry_kind_curve,
+                 (sd.type & unsigned(abi::PRIMITIVE_CURVE)) != 0u),
+          geometry_kind_phasetree,
+          sd.type == static_cast<unsigned>(abi::PRIMITIVE_PHASETREE));
       const auto volume_only =
           (sd.flag & static_cast<unsigned>(abi::SD_HAS_ONLY_VOLUME)) != 0u;
       surface.volume_boundary = volume_only.cast<unsigned>();

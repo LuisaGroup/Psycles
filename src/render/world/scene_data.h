@@ -131,7 +131,8 @@ struct SceneData {
         return (smask != 0ull) && ((smask & ~diff_bit) == 0ull);
     }
     [[nodiscard]] bool has_pure_diffuse_surfaces_only() const noexcept {
-        return has_pure_diffuse_surfaces_only(!curve_geometries.empty());
+        return has_pure_diffuse_surfaces_only(
+            !curve_geometries.empty() || !phasetree_geometries.empty());
     }
     bool has_caustics_casters{false};
     bool has_caustics_receivers{false};
@@ -151,6 +152,11 @@ struct SceneData {
     std::shared_ptr<struct IndexedQuads> indexed_quads;
     std::vector<GeometryResource> geometries;
     std::vector<CurveGeometryResource> curve_geometries;
+    std::vector<PhaseTreeGeometryResource> phasetree_geometries;
+    std::optional<Buffer<PhaseTreeHeaderGpu>> phasetree_header_buffer;
+    std::optional<Buffer<PhaseTreeOpGpu>> phasetree_op_buffer;
+    std::optional<Buffer<luisa::uint>> phasetree_phase_shader_buffer;
+    std::optional<Buffer<luisa::uint2>> phasetree_instance_map_buffer;
     std::optional<std::uint32_t> uniform_curve_tag;
     std::uint32_t curve_models{};
     std::vector<Image<float>> images;

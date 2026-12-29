@@ -296,12 +296,14 @@ make_path_kernel_scene_stage_plan(
     std::size_t curve_geometry_count,
     std::optional<std::uint32_t> intersectable_analytic_light_count =
         std::nullopt,
-    bool ooc_accel_cache = false) noexcept {
+    bool ooc_accel_cache = false,
+    std::size_t phasetree_geometry_count = 0u) noexcept {
   const auto endpoint_light_count =
       intersectable_analytic_light_count.value_or(analytic_light_count);
   return {.analytic_light_endpoints = endpoint_light_count != 0u,
           .traversal = make_scene_traversal_stage_plan(
-              triangle_geometry_count, curve_geometry_count, ooc_accel_cache),
+              triangle_geometry_count, curve_geometry_count, ooc_accel_cache,
+              phasetree_geometry_count),
           .direct_lighting = make_direct_lighting_stage_plan(
               next_event_estimation, environment_in_distribution,
               emissive_triangle_count, analytic_light_count)};
@@ -315,7 +317,8 @@ make_path_kernel_scene_stage_plan(
       next_event_estimation, scene.environment_in_light_distribution,
       scene.emissive_triangle_count, scene.light_count,
       scene.geometries.size(), scene.curve_geometries.size(),
-      scene.intersectable_light_count, ooc_accel_cache);
+      scene.intersectable_light_count, ooc_accel_cache,
+      scene.phasetree_geometries.size());
 }
 
 // Exact host-stage reachability predicate for the surface -> shadow side

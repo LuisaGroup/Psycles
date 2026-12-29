@@ -29,6 +29,25 @@ struct GeometryGpu {
 
 inline constexpr std::uint32_t geometry_kind_triangle = 0u;
 inline constexpr std::uint32_t geometry_kind_curve = 1u;
+inline constexpr std::uint32_t geometry_kind_phasetree = 2u;
+
+struct PhaseTreeOpGpu {
+    luisa::float4 p0{};
+    luisa::float4 p1{};
+    luisa::float4 p2{};
+    luisa::uint4 meta{}; // x=op_code, y=combine_op, z=mat_id, w=aux
+};
+static_assert(sizeof(PhaseTreeOpGpu) == 64u);
+
+struct PhaseTreeHeaderGpu {
+    luisa::float4 bounds_min_eps{};  // xyz=bounds_min, w=surface_epsilon
+    luisa::float4 bounds_max_neps{}; // xyz=bounds_max, w=normal_epsilon
+    luisa::uint4 op_range_steps{};   // x=op_offset, y=op_count, z=max_steps, w=refine_steps
+    luisa::uint4 phase_flags_lo{};   // phases 0..3 behavior flags
+    luisa::uint4 phase_flags_hi{};   // phases 4..7 behavior flags
+    luisa::float4 step_params{};     // x=step_relaxation, yzw=reserved
+};
+static_assert(sizeof(PhaseTreeHeaderGpu) == 96u);
 
 inline constexpr std::uint32_t curve_segment_curve_index_mask = 0x3fffffffu;
 inline constexpr std::uint32_t curve_segment_clamp_before_flag = 1u << 30u;
@@ -113,9 +132,9 @@ struct SceneTraversalInstanceGpu {
 };
 
 inline constexpr std::uint32_t
-scene_traversal_primitive_kind_mask = 1u;
+scene_traversal_primitive_kind_mask = 3u;
 inline constexpr std::uint32_t
-scene_traversal_curve_subdivision_shift = 1u;
+scene_traversal_curve_subdivision_shift = 2u;
 inline constexpr std::uint32_t
 scene_traversal_curve_subdivision_maximum =
     std::numeric_limits<std::uint32_t>::max() >>
@@ -644,6 +663,17 @@ LUISA_STRUCT(
     curve_shape,
     curve_subdivision_level,
     generated_transform) {};
+LUISA_STRUCT(
+    psycles::render::detail::PhaseTreeOpGpu,
+    p0, p1, p2, meta) {};
+LUISA_STRUCT(
+    psycles::render::detail::PhaseTreeHeaderGpu,
+    bounds_min_eps,
+    bounds_max_neps,
+    op_range_steps,
+    phase_flags_lo,
+    phase_flags_hi,
+    step_params) {};
 LUISA_STRUCT(
     psycles::render::detail::CurveSegmentGpu,
     key_begin,

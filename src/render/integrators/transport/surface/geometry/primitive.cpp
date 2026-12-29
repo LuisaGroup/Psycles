@@ -49,6 +49,8 @@ public:
     const auto &sd = setup.shader_data;
     const auto &transforms = setup.transforms;
     const auto is_curve = (sd.type & unsigned(abi::PRIMITIVE_CURVE)) != 0u;
+    const auto is_phasetree =
+        sd.type == static_cast<unsigned>(abi::PRIMITIVE_PHASETREE);
     const auto applied =
         (sd.object_flag & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) != 0u;
     const auto smooth = (sd.shader & shaders::shader_smooth_normal) != 0u;
@@ -87,7 +89,7 @@ public:
       triangle_emission_sampling = select(
           UInt{static_cast<std::uint32_t>(scene::EmissionSampling::none)},
           emission_sampling,
-          may_emit & light_visible & (!is_curve) & (front | back));
+          may_emit & light_visible & (!is_curve) & (!is_phasetree) & (front | back));
     }
     if (has_scene_volumes) {
       has_volume = (sd.flag & static_cast<unsigned>(abi::SD_HAS_VOLUME)) != 0u;
@@ -105,12 +107,21 @@ public:
           material_slot = primitive_material_slot(
               scene, geometry, curve_segment_curve_index(segment));
         };
-        if (scene->curve_geometries.empty()) {
+        const auto phasetree_geometry = [&] {
+          material_slot = sd.phasetree_phase_id;
+        };
+        if (scene->curve_geometries.empty() &&
+            scene->phasetree_geometries.empty()) {
           triangle_geometry();
-        } else if (scene->geometries.empty()) {
+        } else if (scene->geometries.empty() &&
+                   scene->phasetree_geometries.empty()) {
           curve_geometry();
+        } else if (scene->geometries.empty() &&
+                   scene->curve_geometries.empty()) {
+          phasetree_geometry();
         } else {
-          $if(is_curve) { curve_geometry(); }
+          $if(is_phasetree) { phasetree_geometry(); }
+          $elif(is_curve) { curve_geometry(); }
           $else { triangle_geometry(); };
         }
         auto material = bind_primitive(scene, hit->inst, instance, geometry,
@@ -168,6 +179,13 @@ public:
     point.back_facing = (sd.flag & unsigned(abi::SD_BACKFACING)) != 0u;
     point.use_bump_map_correction =
         (sd.flag & unsigned(abi::SD_USE_BUMP_MAP_CORRECTION)) != 0u;
+    point.phasetree_phase_id = sd.phasetree_phase_id;
+    point.phasetree_inner_phase_id = sd.phasetree_inner_phase_id;
+    point.phasetree_phase_proximity = sd.phasetree_phase_proximity;
+    point.phasetree_object_p = sd.phasetree_object_p;
+    point.phasetree_sculpt_depth = sd.phasetree_sculpt_depth;
+    point.phasetree_glaze_thickness = sd.phasetree_glaze_thickness;
+    point.phasetree_groove_depth = sd.phasetree_groove_depth;
 
     return {
         .hit_position = sd.P,

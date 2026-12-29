@@ -430,7 +430,8 @@ struct VtPreflightCacheEntry {
     const luisa::compute::ShaderOption &shader_option) {
   using namespace luisa::compute;
   const auto traversal_plan = make_scene_traversal_stage_plan(
-      scene->geometries.size(), scene->curve_geometries.size());
+      scene->geometries.size(), scene->curve_geometries.size(), false,
+      scene->phasetree_geometries.size());
   const auto traversal = make_scene_traversal_component(traversal_plan);
   const std::uint32_t node_feature_mask =
       shaders::kernel_feature_node_mask_surface &
@@ -502,7 +503,8 @@ struct VtPreflightCacheEntry {
     ScenePrimitiveIdentity prev_src = ScenePrimitiveIdentity::invalid();
 
     const bool has_geom =
-        !scene->geometries.empty() || !scene->curve_geometries.empty();
+        !scene->geometries.empty() || !scene->curve_geometries.empty() ||
+        !scene->phasetree_geometries.empty();
     const auto &translator =
         compiler::svm_translator_for(compiler::SvmBackendStrategy::bytecode_vm);
     const auto identity = make_float4x4(1.0f);

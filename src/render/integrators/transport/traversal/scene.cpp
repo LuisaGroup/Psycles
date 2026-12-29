@@ -83,7 +83,9 @@ private:
 
     const bool has_ooc_proxies =
         _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
-    const bool has_procedural = _plan.primitives.curves || has_ooc_proxies || scene->indexed_quads;
+    const bool has_procedural =
+        _plan.primitives.curves || _plan.primitives.phasetree ||
+        has_ooc_proxies || scene->indexed_quads;
     const auto handle_proxy = [&](auto &candidate) {
       const auto geom = scene->instance_buffer->read(candidate.hit()->inst).geometry_index;
       if (paging) {
@@ -134,12 +136,12 @@ private:
               };
             }
             $else {
-              if (has_ooc_proxies) {
-                handle_proxy(candidate);
-              }
+              dispatch_phasetree_or_proxy(scene, candidate, &metadata,
+                  _plan.primitives.phasetree, has_ooc_proxies, handle_proxy);
             };
-          } else if (has_ooc_proxies) {
-            handle_proxy(candidate);
+          } else {
+            dispatch_phasetree_or_proxy(scene, candidate, nullptr,
+                _plan.primitives.phasetree, has_ooc_proxies, handle_proxy);
           }
         };
 
@@ -462,7 +464,9 @@ private:
         };
     const bool has_ooc_proxies =
         !interval && _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
-    const bool has_procedural = _plan.primitives.curves || has_ooc_proxies || scene->indexed_quads;
+    const bool has_procedural =
+        _plan.primitives.curves || _plan.primitives.phasetree ||
+        has_ooc_proxies || scene->indexed_quads;
     std::optional<UInt> ooc_miss_geom;
     if (has_ooc_proxies) {
       ooc_miss_geom.emplace(ooc_invalid_geometry);
@@ -529,10 +533,14 @@ private:
           };
         }
         $else {
-          record_ooc_shadow_proxy(candidate, hit->inst);
+          dispatch_phasetree_shadow_or_proxy(scene, candidate, &metadata,
+              _plan.primitives.phasetree, reducer, transparent_maximum,
+              [&](auto &c) { record_ooc_shadow_proxy(c, c.hit()->inst); });
         };
       } else {
-        record_ooc_shadow_proxy(candidate, hit->inst);
+        dispatch_phasetree_shadow_or_proxy(scene, candidate, nullptr,
+            _plan.primitives.phasetree, reducer, transparent_maximum,
+            [&](auto &c) { record_ooc_shadow_proxy(c, c.hit()->inst); });
       }
     };
 
@@ -644,14 +652,17 @@ private:
 
   [[nodiscard]] bool can_use_fast_triangle_shadow(
       const std::shared_ptr<SceneData> &scene) const noexcept {
-    return !scene->indexed_quads && !scene->has_shadow_links && _plan.primitives.triangles && !_plan.primitives.curves &&
+    return !scene->indexed_quads && !scene->has_shadow_links &&
+           _plan.primitives.triangles && !_plan.primitives.curves &&
+           !_plan.primitives.phasetree &&
            scene->traversal_object_instance_buffer.has_value() &&
            scene->traversal_shadow_opacity_buffer.has_value();
   }
 
   [[nodiscard]] bool can_use_fast_shadow_collect(
       const std::shared_ptr<SceneData> &scene) const noexcept {
-    return !scene->indexed_quads && !scene->has_shadow_links && _plan.primitives.triangles &&
+    return !scene->indexed_quads && !scene->has_shadow_links &&
+           _plan.primitives.triangles && !_plan.primitives.phasetree &&
            (!_plan.primitives.curves || is_cpu_scene(scene)) &&
            scene->traversal_object_instance_buffer.has_value() &&
            scene->traversal_shadow_opacity_buffer.has_value();
@@ -1057,7 +1068,8 @@ private:
     const bool check_ooc_global_ao =
         _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr &&
         ooc_miss_geometry != nullptr;
-    if (!scene->indexed_quads && _plan.primitives.triangles && !_plan.primitives.curves &&
+    if (!scene->indexed_quads && _plan.primitives.triangles &&
+        !_plan.primitives.curves && !_plan.primitives.phasetree &&
         scene->traversal_object_instance_buffer.has_value()) {
       Bool occluded = false;
       const auto src = resolve_excluded_triangle_identity(scene, source);
@@ -1221,32 +1233,38 @@ private:
               };
             }
             $else {
-              if (check_ooc_global_ao) {
-                $if(!only_local) {
-                  const auto geom_idx =
-                      scene->instance_buffer->read(hit->inst).geometry_index;
-                  const auto slab = emit_ooc_proxy_aabb_test(
-                      scene, candidate.object_ray(), geom_idx);
-                  $if(slab.hit) {
-                    *local_ooc_miss = select(
-                        *local_ooc_miss, geom_idx,
-                        *local_ooc_miss == ooc_invalid_geometry);
+              dispatch_phasetree_ao_or_proxy(scene, candidate, &curve.primitive,
+                  _plan.primitives.phasetree, check_ooc_global_ao, only_local, occluded,
+                  [&](auto &c) {
+                    $if(!only_local) {
+                      const auto geom_idx =
+                          scene->instance_buffer->read(c.hit()->inst).geometry_index;
+                      const auto slab = emit_ooc_proxy_aabb_test(
+                          scene, c.object_ray(), geom_idx);
+                      $if(slab.hit) {
+                        *local_ooc_miss = select(
+                            *local_ooc_miss, geom_idx,
+                            *local_ooc_miss == ooc_invalid_geometry);
+                      };
+                    };
+                  });
+            };
+          } else {
+            dispatch_phasetree_ao_or_proxy(scene, candidate, nullptr,
+                _plan.primitives.phasetree, check_ooc_global_ao, only_local, occluded,
+                [&](auto &c) {
+                  $if(!only_local) {
+                    const auto geom_idx =
+                        scene->instance_buffer->read(c.hit()->inst).geometry_index;
+                    const auto slab = emit_ooc_proxy_aabb_test(
+                        scene, c.object_ray(), geom_idx);
+                    $if(slab.hit) {
+                      *local_ooc_miss = select(
+                          *local_ooc_miss, geom_idx,
+                          *local_ooc_miss == ooc_invalid_geometry);
+                    };
                   };
-                };
-              }
-            };
-          } else if (check_ooc_global_ao) {
-            $if(!only_local) {
-              const auto geom_idx =
-                  scene->instance_buffer->read(hit->inst).geometry_index;
-              const auto slab = emit_ooc_proxy_aabb_test(
-                  scene, candidate.object_ray(), geom_idx);
-              $if(slab.hit) {
-                *local_ooc_miss = select(
-                    *local_ooc_miss, geom_idx,
-                    *local_ooc_miss == ooc_invalid_geometry);
-              };
-            };
+                });
           }
         };
 
@@ -1294,7 +1312,8 @@ private:
     }
     $else {
       const bool has_procedural_global =
-          _plan.primitives.curves || check_ooc_global_ao || scene->indexed_quads;
+          _plan.primitives.curves || _plan.primitives.phasetree ||
+          check_ooc_global_ao || scene->indexed_quads;
       if (_plan.primitives.triangles && has_procedural_global) {
         if (is_cpu_scene(scene)) {
           const auto ignored =

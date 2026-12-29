@@ -315,7 +315,14 @@ void node_ambient_occlusion(Cursor &cursor, Stack &stack,
       const auto dir = core::sampling::sample_cosine_hemisphere(
                            normal, make_float2(randu, v))
                            .direction;
-      const auto ray = make_ray(shader_data.P, dir, 0.0f, max_dist);
+      const auto pt_off =
+          select(-shader_data.Ng, shader_data.Ng,
+                 dot(shader_data.Ng, dir) >= 0.0f) *
+          6.0e-4f;
+      const auto ray_origin =
+          select(shader_data.P, shader_data.P + pt_off,
+                 shader_data.type == primitive_phasetree);
+      const auto ray = make_ray(ray_origin, dir, 0.0f, max_dist);
       $if(!services.ambient_occluded(shader_data, ray, only_local)) {
         unoccluded += 1u;
       };

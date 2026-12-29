@@ -41,6 +41,7 @@ using namespace compiler::svm;
 enum class OrderedGeometryKind : std::uint8_t {
   mesh,
   curve,
+  phasetree,
   light,
   background,
 };
@@ -1258,7 +1259,9 @@ GeometrySceneImage build_geometry_scene_image(
         static_cast<std::uint32_t>(
             snapshot.geometries.contains(instance.geometry)) +
         static_cast<std::uint32_t>(
-            snapshot.curve_geometries.contains(instance.geometry));
+            snapshot.curve_geometries.contains(instance.geometry)) +
+        static_cast<std::uint32_t>(
+            snapshot.phasetree_geometries.contains(instance.geometry));
     if (geometry_kind_count != 1u) {
       return reject("Cycles geometry image requires each instance to resolve "
                     "exactly one geometry kind");
@@ -1316,7 +1319,7 @@ GeometrySceneImage build_geometry_scene_image(
 
   std::vector<OrderedGeometry> order;
   order.reserve(snapshot.geometries.size() + snapshot.curve_geometries.size() +
-                snapshot.lights.size() +
+                snapshot.phasetree_geometries.size() + snapshot.lights.size() +
                 (object_identities.background_index ? 1u : 0u));
   auto unowned_order =
       static_cast<std::uint64_t>(object_identities.object_count);
@@ -1335,6 +1338,10 @@ GeometrySceneImage build_geometry_scene_image(
   for (const auto &[id, geometry] : snapshot.curve_geometries) {
     static_cast<void>(geometry);
     append_geometry(id, OrderedGeometryKind::curve);
+  }
+  for (const auto &[id, geometry] : snapshot.phasetree_geometries) {
+    static_cast<void>(geometry);
+    append_geometry(id, OrderedGeometryKind::phasetree);
   }
   for (const auto &[id, light] : snapshot.lights) {
     static_cast<void>(light);
@@ -1450,6 +1457,18 @@ GeometrySceneImage build_geometry_scene_image(
           lookup_users(id), snapshot.curve_geometries.at(id), primitive->second,
           named_ids, material_shader_indices, compilation,
           diagnostic);
+      break;
+    }
+    case OrderedGeometryKind::phasetree: {
+      const scene::GeometryId id{item.id};
+      const auto &pt = snapshot.phasetree_geometries.at(id);
+      input.name = pt.name;
+      input.kind = GeometryAttributeKind::light;
+      if (!collect_geometry_requests(lookup_users(id), pt,
+                                     material_shader_indices, compilation,
+                                     input.requested_attributes, diagnostic)) {
+        return;
+      }
       break;
     }
     case OrderedGeometryKind::light: {

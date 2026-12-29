@@ -491,6 +491,12 @@ if(TARGET luisa::compute)
         target_compile_features(
             psycles_luisa_sample_dispatch_film_tests
             PRIVATE cxx_std_20)
+
+        psycles_add_luisa_backend_test(
+            TARGET psycles_luisa_phasetree_tests
+            SOURCE tests/test_luisa_phasetree.cpp
+            TEST_STEM luisa_phasetree
+            LIBRARIES Psycles::engine)
         set_target_properties(
             psycles_luisa_sample_dispatch_film_tests
             PROPERTIES

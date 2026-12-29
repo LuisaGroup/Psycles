@@ -132,6 +132,7 @@ using scene::abi::primitive_curve_thick;
 using scene::abi::primitive_curve_ribbon;
 using scene::abi::primitive_curve;
 using scene::abi::primitive_point;
+using scene::abi::primitive_phasetree;
 
 inline constexpr std::uint32_t primitive_num_bits =
     static_cast<std::uint32_t>(compiler::svm::PRIMITIVE_NUM_BITS);
@@ -807,6 +808,14 @@ struct ShaderData {
   luisa::compute::Float lod_tap_sum{0.0f};
   luisa::compute::Float lod_abs_diff_max{0.0f};
   luisa::compute::UInt lod_mismatch_count{0u};
+
+  luisa::compute::UInt phasetree_phase_id{255u};
+  luisa::compute::UInt phasetree_inner_phase_id{255u};
+  luisa::compute::Float phasetree_phase_proximity{1.0f};
+  luisa::compute::Float3 phasetree_object_p{luisa::make_float3(0.0f)};
+  luisa::compute::Float phasetree_sculpt_depth{0.0f};
+  luisa::compute::Float phasetree_glaze_thickness{0.0f};
+  luisa::compute::Float phasetree_groove_depth{0.0f};
 
   [[nodiscard]] bool spectral_active() const noexcept {
     return spectrum != nullptr && spectrum->is_spectral() &&

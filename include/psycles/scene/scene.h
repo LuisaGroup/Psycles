@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <psycles/scene/camera.h>
+#include <psycles/scene/phasetree.h>
 #include <psycles/scene/quad_refinement.h>
 #include <psycles/scene/shader_graph.h>
 #include <psycles/core/id.h>
@@ -802,6 +803,7 @@ struct SceneSnapshot {
     std::map<ImageId, ImageDesc> images;
     std::map<GeometryId, TriangleMeshDesc> geometries;
     std::map<GeometryId, CurveGeometryDesc> curve_geometries;
+    std::map<GeometryId, PhaseTreeGeometryDesc> phasetree_geometries;
     std::map<InstanceId, InstanceDesc> instances;
     std::map<CameraId, CameraDesc> cameras;
     std::map<LightId, LightDesc> lights;
@@ -1007,6 +1009,13 @@ struct UpsertCurveGeometry {
 struct RemoveCurveGeometry {
     GeometryId id;
 };
+struct UpsertPhaseTreeGeometry {
+    GeometryId id;
+    PhaseTreeGeometryDesc value;
+};
+struct RemovePhaseTreeGeometry {
+    GeometryId id;
+};
 struct UpsertInstance {
     InstanceId id;
     InstanceDesc value;
@@ -1058,6 +1067,8 @@ using SceneCommand = std::variant<
     RemoveGeometry,
     UpsertCurveGeometry,
     RemoveCurveGeometry,
+    UpsertPhaseTreeGeometry,
+    RemovePhaseTreeGeometry,
     UpsertInstance,
     RemoveInstance,
     UpsertCamera,

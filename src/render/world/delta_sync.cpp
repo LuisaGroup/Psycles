@@ -270,6 +270,11 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
         _data->ooc_instance_partition_cache.reset();
         _data->geometries.clear();
         _data->curve_geometries.clear();
+        _data->phasetree_geometries.clear();
+        _data->phasetree_header_buffer.reset();
+        _data->phasetree_op_buffer.reset();
+        _data->phasetree_phase_shader_buffer.reset();
+        _data->phasetree_instance_map_buffer.reset();
 
         *_data = std::move(*compiled.data);
         if (_data->has_shadow_links && _data->ooc_instance_partition_cache) {

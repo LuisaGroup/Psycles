@@ -123,6 +123,18 @@ collect_curve_material_slot_image(
     return result;
 }
 
+[[nodiscard]] std::vector<std::uint32_t>
+collect_phasetree_material_slot_image(
+    const scene::PhaseTreeGeometryDesc &geometry) {
+    static_cast<void>(geometry);
+    std::vector<std::uint32_t> result;
+    result.reserve(scene::phasetree_max_phases);
+    for (std::uint32_t phase = 0u; phase < scene::phasetree_max_phases; ++phase) {
+        result.emplace_back(phase);
+    }
+    return result;
+}
+
 void include_geometry_material_slot_image(
     std::map<
         scene::GeometryId,
@@ -179,6 +191,8 @@ SceneMaterialReachability build_scene_material_reachability(
         triangle_slot_images;
     std::map<scene::GeometryId, std::vector<std::uint32_t>>
         curve_slot_images;
+    std::map<scene::GeometryId, std::vector<std::uint32_t>>
+        phasetree_slot_images;
     for (const auto &[instance_id, instance] : scene.instances) {
         static_cast<void>(instance_id);
         // Scene upload gives curve geometry precedence when an invalid scene
@@ -197,6 +211,20 @@ SceneMaterialReachability build_scene_material_reachability(
                 result.surface_by_geometry, instance.geometry,
                 slots->second,
                 curve->second.material_slots,
+                instance.material_overrides);
+        } else if (const auto pt =
+                       scene.phasetree_geometries.find(instance.geometry);
+                   pt != scene.phasetree_geometries.end()) {
+            auto [slots, inserted] =
+                phasetree_slot_images.try_emplace(instance.geometry);
+            if (inserted) {
+                slots->second =
+                    collect_phasetree_material_slot_image(pt->second);
+            }
+            include_geometry_material_slot_image(
+                result.surface_by_geometry, instance.geometry,
+                slots->second,
+                pt->second.material_slots,
                 instance.material_overrides);
         } else if (const auto mesh =
                        scene.geometries.find(instance.geometry);
@@ -252,6 +280,11 @@ std::set<scene::MaterialId> collect_shader_materials(
         result.insert(
             geometry.material_slots.begin(), geometry.material_slots.end());
     }
+    for (const auto &[geometry_id, geometry] : scene.phasetree_geometries) {
+        static_cast<void>(geometry_id);
+        result.insert(
+            geometry.material_slots.begin(), geometry.material_slots.end());
+    }
     for (const auto &[instance_id, instance] : scene.instances) {
         static_cast<void>(instance_id);
         result.insert(instance.material_overrides.begin(),
@@ -283,7 +316,8 @@ collect_triangle_instances_with_surface_materials(
         // reuse a geometry id in both maps. Such an instance cannot enter the
         // triangle-only Cycles local-intersection domain.
         const auto is_curve =
-            scene.curve_geometries.contains(instance.geometry);
+            scene.curve_geometries.contains(instance.geometry) ||
+            scene.phasetree_geometries.contains(instance.geometry);
         const auto geometry = scene.geometries.find(instance.geometry);
         if (!instance.hidden_in_primary_tlas &&
             !is_curve && geometry != scene.geometries.end()) {

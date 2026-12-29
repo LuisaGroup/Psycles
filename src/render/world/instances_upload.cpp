@@ -65,7 +65,8 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             if (geom_it == state.geometry_indices.end()) {
                 continue;
             }
-            if (!state.curve_upload.resource_indices.contains(inst.geometry)) {
+            if (!state.curve_upload.resource_indices.contains(inst.geometry) &&
+                !state.phasetree_upload.resource_indices.contains(inst.geometry)) {
                 const bool is_sub =
                     state.subsurface_scene_plan.contains(pre_instance_index);
                 const bool is_vol =
@@ -135,6 +136,13 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         map_shading_instances(*data, snapshot.instances.size());
     state.instances.reserve(snapshot.instances.size());
     state.delta_state->instances.reserve(snapshot.instances.size());
+    luisa::vector<luisa::uint2> pt_instance_map;
+    luisa::vector<luisa::uint> pt_phase_shaders;
+    if (!state.phasetree_upload.resource_indices.empty()) {
+        pt_instance_map.assign(
+            snapshot.instances.size(),
+            luisa::make_uint2(~luisa::uint{0u}, ~luisa::uint{0u}));
+    }
     std::size_t source_instance_index = 0u;
     for (const auto &[instance_id, instance] : snapshot.instances) {
         const auto &intersection_plan =
@@ -199,6 +207,67 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             const auto accel_index = data->accel.size();
             data->accel.emplace_back(
                 data->curve_geometries[curve_resource->second].primitive,
+                core::device::pack(instance.transform),
+                static_cast<std::uint8_t>(normalized_visibility),
+                instance_index);
+            state.delta_state->instances.emplace_back(
+                instance_id,
+                InstanceDeltaRecord{
+                    .geometry_id = instance.geometry,
+                    .transform = instance.transform,
+                    .material_overrides = instance.material_overrides,
+                    .visibility_mask = instance.visibility_mask,
+                    .is_shadow_catcher = instance.is_shadow_catcher,
+                    .is_caustics_caster = instance.is_caustics_caster,
+                    .is_caustics_receiver = instance.is_caustics_receiver,
+                    .ambient_occlusion_distance =
+                        instance.ambient_occlusion_distance,
+                    .random = instance.random,
+                    .particle_index = instance.particle_index,
+                    .transform_applied = false,
+                    .has_emissive = false,
+                    .in_subsurface = false,
+                    .in_ao_local = false,
+                    .in_volume = false,
+                    .accel_index = static_cast<std::uint32_t>(accel_index),
+                    .instance_index = instance_index,
+                    .source_object_index = source_object_index});
+            continue;
+        }
+
+        if (const auto pt_resource =
+                state.phasetree_upload.resource_indices.find(instance.geometry);
+            pt_resource != state.phasetree_upload.resource_indices.end()) {
+            const auto &pt_desc = snapshot.phasetree_geometries.at(instance.geometry);
+            const auto header_index =
+                state.phasetree_upload.header_indices.at(instance.geometry);
+            const auto pt_slot = static_cast<std::uint32_t>(
+                pt_phase_shaders.size() / scene::phasetree_max_phases);
+            if (instance_index < pt_instance_map.size()) {
+                pt_instance_map[instance_index] =
+                    luisa::make_uint2(header_index, pt_slot);
+            }
+            for (std::uint32_t phase = 0u; phase < scene::phasetree_max_phases; ++phase) {
+                std::optional<scene::MaterialId> mat_id;
+                if (phase < instance.material_overrides.size()) {
+                    mat_id = instance.material_overrides[phase];
+                } else if (!pt_desc.material_slots.empty()) {
+                    mat_id = pt_desc.material_slots[std::min<std::size_t>(
+                        phase, pt_desc.material_slots.size() - 1u)];
+                }
+                std::uint32_t shader_idx = 0u;
+                if (mat_id) {
+                    if (const auto sit = data->shader_runtime->material_shader_indices.find(*mat_id);
+                        sit != data->shader_runtime->material_shader_indices.end()) {
+                        shader_idx = sit->second;
+                    }
+                }
+                pt_phase_shaders.emplace_back(
+                    shaders::identity::surface(shader_idx, true));
+            }
+            const auto accel_index = data->accel.size();
+            data->accel.emplace_back(
+                data->phasetree_geometries[pt_resource->second].primitive,
                 core::device::pack(instance.transform),
                 static_cast<std::uint8_t>(normalized_visibility),
                 instance_index);
@@ -554,6 +623,18 @@ bool upload_scene_instances(SceneUploadBuildState &state,
     }
     if (!state.diagnostics.empty()) {
         return false;
+    }
+
+    if (!pt_phase_shaders.empty()) {
+        if (pt_instance_map.empty()) {
+            pt_instance_map.emplace_back(luisa::make_uint2(~luisa::uint{0u}, ~luisa::uint{0u}));
+        }
+        data->phasetree_instance_map_buffer.emplace(
+            data->device.create_buffer<luisa::uint2>(pt_instance_map.size()));
+        data->phasetree_phase_shader_buffer.emplace(
+            data->device.create_buffer<luisa::uint>(pt_phase_shaders.size()));
+        *state.stream << data->phasetree_instance_map_buffer->copy_from(pt_instance_map.data())
+                      << data->phasetree_phase_shader_buffer->copy_from(pt_phase_shaders.data());
     }
 
     // Geometry upload has completed and all inverse transforms have been

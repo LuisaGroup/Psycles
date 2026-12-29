@@ -56,6 +56,7 @@ make_direct_light_task_queue(luisa::compute::Device &device,
   const bool fast_triangle_shadow_domain =
       !config.scene->geometries.empty() &&
       config.scene->curve_geometries.empty() &&
+      config.scene->phasetree_geometries.empty() &&
       config.scene->traversal_object_instance_buffer.has_value() &&
       config.scene->traversal_shadow_opacity_buffer.has_value();
   const bool fast_opaque_triangle_shadow =

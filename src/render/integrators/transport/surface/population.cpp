@@ -587,6 +587,18 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
               static_cast<std::uint32_t>(abi::SD_BSDF |
                                          abi::SD_BSSRDF)) == 0u);
       _shader_data->ray_P = context.ray_origin;
+      _shader_data->phasetree_phase_id = context.point.phasetree_phase_id;
+      _shader_data->phasetree_inner_phase_id =
+          context.point.phasetree_inner_phase_id;
+      _shader_data->phasetree_phase_proximity =
+          context.point.phasetree_phase_proximity;
+      _shader_data->phasetree_object_p = context.point.phasetree_object_p;
+      _shader_data->phasetree_sculpt_depth =
+          context.point.phasetree_sculpt_depth;
+      _shader_data->phasetree_glaze_thickness =
+          context.point.phasetree_glaze_thickness;
+      _shader_data->phasetree_groove_depth =
+          context.point.phasetree_groove_depth;
       _shader_data->spectrum = context.spectrum;
       _shader_data->wavelengths = context.wavelengths;
       if (_spectral) {

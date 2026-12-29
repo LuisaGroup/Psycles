@@ -87,5 +87,6 @@ psycles_engine_component(shader_services
     context/environment.cpp
     context/image_services.cpp
     context/kernel_globals.cpp
+    context/phasetree.cpp
     context/shader_data.cpp
     context/shadow.cpp)

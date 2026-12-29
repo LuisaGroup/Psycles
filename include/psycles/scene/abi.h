@@ -50,5 +50,6 @@ inline constexpr std::uint32_t primitive_curve_ribbon = 1u << 2u;
 inline constexpr std::uint32_t primitive_curve =
     primitive_curve_thick | primitive_curve_ribbon;
 inline constexpr std::uint32_t primitive_point = 1u << 3u;
+inline constexpr std::uint32_t primitive_phasetree = 1u << 7u;
 
 }// namespace psycles::scene::abi

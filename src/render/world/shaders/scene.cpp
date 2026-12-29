@@ -149,6 +149,10 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
                  snapshot.curve_geometries.find(instance.geometry);
              curves != snapshot.curve_geometries.end()) {
     materials = &curves->second.material_slots;
+  } else if (const auto pt =
+                 snapshot.phasetree_geometries.find(instance.geometry);
+             pt != snapshot.phasetree_geometries.end()) {
+    materials = &pt->second.material_slots;
   } else {
     diagnostic = "Cycles particle demand references unavailable geometry " +
                  std::to_string(instance.geometry.value);

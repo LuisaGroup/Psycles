@@ -416,6 +416,14 @@ ObjectSceneImage build_object_scene_image(
     }
     geometry_volumes.emplace(id, has_volume);
   }
+  for (const auto &[id, geometry] : snapshot.phasetree_geometries) {
+    bool has_volume = false;
+    if (!geometry_has_volume(snapshot, geometry, lookup_override_materials(id),
+                             has_volume, diagnostic)) {
+      return reject(std::move(diagnostic));
+    }
+    geometry_volumes.emplace(id, has_volume);
+  }
 
   const auto bounds_begin = std::chrono::steady_clock::now();
   const auto precomputed_count = local_bounds.size();
@@ -444,6 +452,11 @@ ObjectSceneImage build_object_scene_image(
         } else if (const auto curve = snapshot.curve_geometries.find(id);
                    curve != snapshot.curve_geometries.end()) {
           entry.bounds = curve_bounds(curve->second);
+        } else if (const auto pt = snapshot.phasetree_geometries.find(id);
+                   pt != snapshot.phasetree_geometries.end()) {
+          entry.bounds = {.valid = true,
+                          .minimum = pt->second.bounds_min,
+                          .maximum = pt->second.bounds_max};
         }
         // Missing resources are diagnosed in original instance order below.
       });
@@ -571,6 +584,34 @@ ObjectSceneImage build_object_scene_image(
                           false, false, geometry_volumes.at(instance.geometry));
       bounds = instance_bounds(instance, curve->second.keys.size(),
                                [&] { return curve_bounds(curve->second); });
+    } else if (const auto pt =
+                   snapshot.phasetree_geometries.find(instance.geometry);
+               pt != snapshot.phasetree_geometries.end()) {
+      if (plan.transform_applied) {
+        return reject("Cycles object image received a statically transformed "
+                      "PhaseTree geometry");
+      }
+      const auto image_index =
+          geometry_image.attribute_geometry_indices.find(instance.geometry);
+      if (image_index == geometry_image.attribute_geometry_indices.end()) {
+        return reject("Cycles object image cannot resolve finalized PhaseTree "
+                      "geometry " +
+                      std::to_string(instance.geometry.value));
+      }
+      const auto attributes =
+          finalized_attributes(geometry_image, image_index->second);
+      if (!attributes) {
+        return reject("Cycles PhaseTree attribute geometry index is out of range");
+      }
+      geometry =
+          geometry_record(*attributes, 0u, 1u,
+                          PRIMITIVE_PHASETREE,
+                          false, false, geometry_volumes.at(instance.geometry));
+      bounds = instance_bounds(instance, pt->second.ops.size(), [&] {
+        return ObjectBounds{.valid = true,
+                            .minimum = pt->second.bounds_min,
+                            .maximum = pt->second.bounds_max};
+      });
     } else {
       return reject("Cycles object image cannot resolve instance geometry " +
                     std::to_string(instance.geometry.value));

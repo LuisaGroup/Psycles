@@ -299,6 +299,135 @@ using core::vector_math::average;
   return result;
 }
 
+[[nodiscard]] bool is_const_phasetree_attr(std::int32_t attr) noexcept {
+  return attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_PHASE_ID) ||
+         attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_INNER_PHASE_ID) ||
+         attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_PROXIMITY) ||
+         attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_OBJECT_P) ||
+         attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_SCULPT_DEPTH) ||
+         attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_GLAZE_THICKNESS) ||
+         attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_GROOVE_DEPTH);
+}
+
+[[nodiscard]] Float3 eval_phasetree_surface_attr(
+    const KernelGlobals &kernel_globals, const ShaderData &shader_data,
+    const AttributeNode &node) noexcept {
+  const auto ca = core::device::try_const_int(node.attr);
+  const Bool is_pt = shader_data.type == primitive_phasetree;
+  if (ca) {
+    if (*ca == static_cast<std::int32_t>(ATTR_STD_PHASETREE_PHASE_ID)) {
+      const Bool valid = is_pt & (shader_data.phasetree_phase_id < 255u);
+      return convert_surface_float(
+          node.output_type,
+          select(-1.0f, shader_data.phasetree_phase_id.cast<float>(), valid));
+    }
+    if (*ca == static_cast<std::int32_t>(ATTR_STD_PHASETREE_INNER_PHASE_ID)) {
+      const Bool valid = is_pt & (shader_data.phasetree_inner_phase_id < 255u);
+      return convert_surface_float(
+          node.output_type,
+          select(-1.0f, shader_data.phasetree_inner_phase_id.cast<float>(), valid));
+    }
+    if (*ca == static_cast<std::int32_t>(ATTR_STD_PHASETREE_PROXIMITY)) {
+      return convert_surface_float(
+          node.output_type,
+          select(1.0f, shader_data.phasetree_phase_proximity, is_pt));
+    }
+    if (*ca == static_cast<std::int32_t>(ATTR_STD_PHASETREE_SCULPT_DEPTH)) {
+      return convert_surface_float(
+          node.output_type,
+          select(0.0f, shader_data.phasetree_sculpt_depth, is_pt));
+    }
+    if (*ca == static_cast<std::int32_t>(ATTR_STD_PHASETREE_GLAZE_THICKNESS)) {
+      return convert_surface_float(
+          node.output_type,
+          select(0.0f, shader_data.phasetree_glaze_thickness, is_pt));
+    }
+    if (*ca == static_cast<std::int32_t>(ATTR_STD_PHASETREE_GROOVE_DEPTH)) {
+      return convert_surface_float(
+          node.output_type,
+          select(0.0f, shader_data.phasetree_groove_depth, is_pt));
+    }
+    const auto obj_p = select(
+        kernel_globals.object_inverse_position_transform_if_object(
+            shader_data, shader_data.P),
+        shader_data.phasetree_object_p, is_pt);
+    return convert_surface_float3(node.output_type, obj_p);
+  }
+  Float3 result = make_float3(0.0f);
+  $if(node.attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_PHASE_ID)) {
+    const Bool valid = is_pt & (shader_data.phasetree_phase_id < 255u);
+    result = convert_surface_float(
+        node.output_type,
+        select(-1.0f, shader_data.phasetree_phase_id.cast<float>(), valid));
+  }
+  $elif(node.attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_INNER_PHASE_ID)) {
+    const Bool valid = is_pt & (shader_data.phasetree_inner_phase_id < 255u);
+    result = convert_surface_float(
+        node.output_type,
+        select(-1.0f, shader_data.phasetree_inner_phase_id.cast<float>(), valid));
+  }
+  $elif(node.attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_PROXIMITY)) {
+    result = convert_surface_float(
+        node.output_type,
+        select(1.0f, shader_data.phasetree_phase_proximity, is_pt));
+  }
+  $elif(node.attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_SCULPT_DEPTH)) {
+    result = convert_surface_float(
+        node.output_type,
+        select(0.0f, shader_data.phasetree_sculpt_depth, is_pt));
+  }
+  $elif(node.attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_GLAZE_THICKNESS)) {
+    result = convert_surface_float(
+        node.output_type,
+        select(0.0f, shader_data.phasetree_glaze_thickness, is_pt));
+  }
+  $elif(node.attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_GROOVE_DEPTH)) {
+    result = convert_surface_float(
+        node.output_type,
+        select(0.0f, shader_data.phasetree_groove_depth, is_pt));
+  }
+  $else {
+    const auto obj_p = select(
+        kernel_globals.object_inverse_position_transform_if_object(
+            shader_data, shader_data.P),
+        shader_data.phasetree_object_p, is_pt);
+    result = convert_surface_float3(node.output_type, obj_p);
+  };
+  return result;
+}
+
+[[nodiscard]] Dual3 eval_phasetree_derivative_attr(
+    const KernelGlobals &kernel_globals, const ShaderData &shader_data,
+    const AttributeNode &node) noexcept {
+  const auto ca = core::device::try_const_int(node.attr);
+  const Bool is_pt = shader_data.type == primitive_phasetree;
+  if (ca) {
+    if (*ca == static_cast<std::int32_t>(ATTR_STD_PHASETREE_OBJECT_P)) {
+      auto obj_dual =
+          kernel_globals.object_inverse_position_transform_if_object_derivative(
+              shader_data, shading_position(shader_data));
+      obj_dual.val = select(obj_dual.val, shader_data.phasetree_object_p, is_pt);
+      return convert_dual_float3(node.output_type, obj_dual);
+    }
+    const auto val = eval_phasetree_surface_attr(kernel_globals, shader_data, node);
+    return {.val = val, .dx = make_float3(0.0f), .dy = make_float3(0.0f)};
+  }
+  Dual3 result{.val = make_float3(0.0f),
+               .dx = make_float3(0.0f),
+               .dy = make_float3(0.0f)};
+  $if(node.attr == static_cast<std::int32_t>(ATTR_STD_PHASETREE_OBJECT_P)) {
+    auto obj_dual =
+        kernel_globals.object_inverse_position_transform_if_object_derivative(
+            shader_data, shading_position(shader_data));
+    obj_dual.val = select(obj_dual.val, shader_data.phasetree_object_p, is_pt);
+    result = convert_dual_float3(node.output_type, obj_dual);
+  }
+  $else {
+    result.val = eval_phasetree_surface_attr(kernel_globals, shader_data, node);
+  };
+  return result;
+}
+
 [[nodiscard]] Float3 node_attr_surface_eval(
     const KernelGlobals &kernel_globals, const ShaderData &shader_data,
     const AttributeNode &node,
@@ -720,6 +849,12 @@ void node_attr_surface(Cursor &cursor, Stack &stack,
       return;
     }
   }
+  if (ca && is_const_phasetree_attr(*ca)) {
+    const auto data =
+        eval_phasetree_surface_attr(kernel_globals, shader_data, node);
+    node_attr_store(node.output_type, stack, node.out_offset, data);
+    return;
+  }
   if (ca && *ca >= 0) {
     const auto scoped_summary = kernel_globals.attribute_summary_for_id(
         static_cast<std::uint64_t>(*ca));
@@ -737,9 +872,17 @@ void node_attr_surface(Cursor &cursor, Stack &stack,
     node_attr_store(node.output_type, stack, node.out_offset, data);
     return;
   }
-  const auto descriptor = node_attr_init(kernel_globals, shader_data, node);
-  const auto data =
-      node_attr_surface_eval(kernel_globals, shader_data, node, descriptor);
+  const Bool is_pt_attr =
+      (node.attr >= static_cast<std::int32_t>(ATTR_STD_PHASETREE_PHASE_ID)) &
+      (node.attr <= static_cast<std::int32_t>(ATTR_STD_PHASETREE_GLAZE_THICKNESS));
+  Float3 data = make_float3(0.0f);
+  $if(is_pt_attr) {
+    data = eval_phasetree_surface_attr(kernel_globals, shader_data, node);
+  }
+  $else {
+    const auto descriptor = node_attr_init(kernel_globals, shader_data, node);
+    data = node_attr_surface_eval(kernel_globals, shader_data, node, descriptor);
+  };
   node_attr_store(node.output_type, stack, node.out_offset, data);
 }
 
@@ -857,6 +1000,12 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
       cot.has_value();
   if (cbo && *cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_CENTER) &&
       csd && *csd == 0u) {
+    if (ca && is_const_phasetree_attr(*ca)) {
+      const auto data =
+          eval_phasetree_surface_attr(kernel_globals, shader_data, node);
+      node_attr_store(node.output_type, stack, node.out_offset, data);
+      return;
+    }
     if (cacheable) {
       if (auto cached = lookup_cached_surface_attr(
               shader_data, static_cast<std::uint64_t>(*ca), *cot)) {
@@ -881,9 +1030,17 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
       node_attr_store(node.output_type, stack, node.out_offset, data);
       return;
     }
-    const auto descriptor = node_attr_init(kernel_globals, shader_data, node);
-    const auto data =
-        node_attr_surface_eval(kernel_globals, shader_data, node, descriptor);
+    const Bool is_pt_attr =
+        (node.attr >= static_cast<std::int32_t>(ATTR_STD_PHASETREE_PHASE_ID)) &
+        (node.attr <= static_cast<std::int32_t>(ATTR_STD_PHASETREE_GLAZE_THICKNESS));
+    Float3 data = make_float3(0.0f);
+    $if(is_pt_attr) {
+      data = eval_phasetree_surface_attr(kernel_globals, shader_data, node);
+    }
+    $else {
+      const auto descriptor = node_attr_init(kernel_globals, shader_data, node);
+      data = node_attr_surface_eval(kernel_globals, shader_data, node, descriptor);
+    };
     node_attr_store(node.output_type, stack, node.out_offset, data);
     return;
   }
@@ -904,6 +1061,9 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
                    : partial();
   } else {
     data = [&]() noexcept {
+      if (ca && is_const_phasetree_attr(*ca)) {
+        return eval_phasetree_derivative_attr(kernel_globals, shader_data, node);
+      }
       if (cacheable) {
         if (auto cached = lookup_cached_deriv_attr(
                 shader_data, static_cast<std::uint64_t>(*ca), *cot)) {
@@ -923,7 +1083,20 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
         }
         return evaluated;
       }
-      return eval_with_kg(kernel_globals, false);
+      const Bool is_pt_attr =
+          (node.attr >= static_cast<std::int32_t>(ATTR_STD_PHASETREE_PHASE_ID)) &
+          (node.attr <= static_cast<std::int32_t>(ATTR_STD_PHASETREE_GLAZE_THICKNESS));
+      Dual3 evaluated{.val = make_float3(0.f),
+                      .dx = make_float3(0.f),
+                      .dy = make_float3(0.f)};
+      $if(is_pt_attr) {
+        evaluated = eval_phasetree_derivative_attr(
+            kernel_globals, shader_data, node);
+      }
+      $else {
+        evaluated = eval_with_kg(kernel_globals, false);
+      };
+      return evaluated;
     }();
     if (cbo) {
       if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {

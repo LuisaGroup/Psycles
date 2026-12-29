@@ -258,9 +258,12 @@ void SurfaceGeometryContext::set_evaluated_shadow_shading_normal(
       shadow_shading_normal = evaluated_normal;
     };
   };
+  const Bool is_phasetree =
+      shader_primitive_type ==
+      static_cast<std::uint32_t>(compiler::svm::PRIMITIVE_PHASETREE);
   if (primitive_plan.triangles) {
-    if (primitive_plan.curves) {
-      $if(!is_curve) {
+    if (primitive_plan.curves || primitive_plan.phasetree) {
+      $if((!is_curve) & (!is_phasetree)) {
         record_shadow_terminator();
       };
     } else {
@@ -286,7 +289,22 @@ Float3 SurfaceGeometryContext::make_ray_origin(Float3 direction) const noexcept 
         hit_position, geometric_normal, object_origin, object_direction,
         v0, v1, v2);
   };
-  if (primitive_plan.triangles) {
+  const auto resolve_phasetree_origin = [&] {
+    const Float off = max(4.0e-4f, 2.5e-4f * max(1.0f, point.ray_length));
+    const Float sgn = select(-1.0f, 1.0f, dot(geometric_normal, direction) >= 0.0f);
+    origin = hit_position + geometric_normal * (sgn * off);
+  };
+  const Bool is_phasetree =
+      shader_primitive_type ==
+      static_cast<std::uint32_t>(compiler::svm::PRIMITIVE_PHASETREE);
+  if (primitive_plan.triangles && primitive_plan.phasetree) {
+    $if(is_phasetree) {
+      resolve_phasetree_origin();
+    }
+    $elif(!is_curve) {
+      resolve_triangle_origin();
+    };
+  } else if (primitive_plan.triangles) {
     if (primitive_plan.curves) {
       $if(!is_curve) {
         resolve_triangle_origin();
@@ -294,6 +312,10 @@ Float3 SurfaceGeometryContext::make_ray_origin(Float3 direction) const noexcept 
     } else {
       resolve_triangle_origin();
     }
+  } else if (primitive_plan.phasetree) {
+    $if(is_phasetree) {
+      resolve_phasetree_origin();
+    };
   }
   return origin;
 }
@@ -379,9 +401,12 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
       };
     };
   };
+  const Bool is_phasetree =
+      shader_primitive_type ==
+      static_cast<std::uint32_t>(compiler::svm::PRIMITIVE_PHASETREE);
   if (primitive_plan.triangles) {
-    if (primitive_plan.curves) {
-      $if(!is_curve) { resolve_triangle_origin(); };
+    if (primitive_plan.curves || primitive_plan.phasetree) {
+      $if((!is_curve) & (!is_phasetree)) { resolve_triangle_origin(); };
     } else {
       resolve_triangle_origin();
     }
@@ -409,12 +434,31 @@ Float3 SurfaceGeometryContext::apply_shadow_certificate(
           v0, v1, v2);
     };
   };
-  if (primitive_plan.triangles) {
+  const auto resolve_phasetree_certificate = [&] {
+    const Float off = max(4.0e-4f, 2.5e-4f * max(1.0f, point.ray_length));
+    const Float sgn = select(-1.0f, 1.0f, dot(geometric_normal, direction) >= 0.0f);
+    result = position + geometric_normal * (sgn * off);
+  };
+  const Bool is_phasetree =
+      shader_primitive_type ==
+      static_cast<std::uint32_t>(compiler::svm::PRIMITIVE_PHASETREE);
+  if (primitive_plan.triangles && primitive_plan.phasetree) {
+    $if(is_phasetree) {
+      resolve_phasetree_certificate();
+    }
+    $elif(!is_curve) {
+      resolve_triangle_certificate();
+    };
+  } else if (primitive_plan.triangles) {
     if (primitive_plan.curves) {
       $if(!is_curve) { resolve_triangle_certificate(); };
     } else {
       resolve_triangle_certificate();
     }
+  } else if (primitive_plan.phasetree) {
+    $if(is_phasetree) {
+      resolve_phasetree_certificate();
+    };
   }
   return result;
 }

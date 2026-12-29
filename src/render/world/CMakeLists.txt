@@ -1,6 +1,7 @@
 psycles_device_component(geometry
     geometry/curve_intersection.cpp
     geometry/curve_ribbon_component.cpp
+    geometry/phasetree_intersection.cpp
     geometry/triangle_surface_component.cpp)
 
 psycles_engine_component(world_shaders
@@ -33,6 +34,7 @@ psycles_engine_component(world
     lights/sampling.cpp
     lights/tree_upload.cpp
     lights/upload.cpp
+    phasetree.cpp
     scene.cpp
     subsurface.cpp
     tangent_space.cpp

@@ -831,6 +831,22 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     reset_upload_stream();
     trace_vram(data->device, "curves_uploaded", nullptr);
 
+    state.phasetree_upload = PhaseTreeSceneUploadComponent{}.upload(
+        data,
+        snapshot,
+        *state.stream,
+        state.geometry_indices,
+        state.geometry_gpu,
+        state.geometry_materials);
+    if (!state.phasetree_upload.ok()) {
+        diagnose(state.diagnostics, state.phasetree_upload.diagnostic);
+        return false;
+    }
+    if (!data->phasetree_geometries.empty()) {
+        reset_upload_stream();
+        trace_vram(data->device, "phasetree_uploaded", nullptr);
+    }
+
     if (!defer_ooc_mesh_buffers) {
         const auto displacement = MeshDisplacementSceneComponent{}.build(
             data,
@@ -847,7 +863,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         }
         run_ooc_build_and_archive();
     }
-    if (!data->geometries.empty() || !data->curve_geometries.empty()) {
+    if (!data->geometries.empty() || !data->curve_geometries.empty() ||
+        !data->phasetree_geometries.empty()) {
         // Sync BLAS builds before TLAS emplace so backends compact in place and
         // release build scratch buffers prior to TLAS allocation.
         *state.stream << synchronize();

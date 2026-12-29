@@ -504,7 +504,7 @@ struct OocInstancePartitionCache::Impl {
     }
     if (const char *trace = std::getenv("PSYCLES_OOC_PART_TELEMETRY");
         trace && std::string_view{trace} == "1") {
-      telemetry.emplace();
+      telemetry = DispatchMetrics{};
       instance_update_stride = platform::execution_policy(device).instance_update_stride();
       if (const char *mode = std::getenv("PSYCLES_OOC_SPP_MILESTONES");
           mode && std::string_view{mode} == "1") {

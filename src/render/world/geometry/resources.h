@@ -54,6 +54,11 @@ struct CurveGeometryResource {
     ProceduralPrimitive primitive;
 };
 
+struct PhaseTreeGeometryResource {
+    Buffer<luisa::compute::AABB> bounds;
+    ProceduralPrimitive primitive;
+};
+
 struct AttributeUpload {
     std::uint64_t id{};
     std::uint32_t domain{};

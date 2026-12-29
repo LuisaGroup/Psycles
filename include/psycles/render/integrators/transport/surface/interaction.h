@@ -63,6 +63,13 @@ struct SurfacePoint {
     Float time;
     Bool use_bump_map_correction;
     Bool back_facing;
+    UInt phasetree_phase_id{255u};
+    UInt phasetree_inner_phase_id{255u};
+    Float phasetree_phase_proximity{1.0f};
+    Float3 phasetree_object_p{make_float3(0.0f)};
+    Float phasetree_sculpt_depth{0.0f};
+    Float phasetree_glaze_thickness{0.0f};
+    Float phasetree_groove_depth{0.0f};
 };
 
 struct SurfaceQuery {

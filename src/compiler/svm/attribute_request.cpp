@@ -74,6 +74,20 @@ std::string_view attribute_standard_name(AttributeStandard standard) noexcept {
     return "random_per_island";
   case ATTR_STD_SHADOW_TRANSPARENCY:
     return "shadow_transparency";
+  case ATTR_STD_PHASETREE_PHASE_ID:
+    return "hf:phase_id";
+  case ATTR_STD_PHASETREE_INNER_PHASE_ID:
+    return "hf:inner_phase_id";
+  case ATTR_STD_PHASETREE_PROXIMITY:
+    return "hf:phase_proximity";
+  case ATTR_STD_PHASETREE_OBJECT_P:
+    return "hf:object_p";
+  case ATTR_STD_PHASETREE_SCULPT_DEPTH:
+    return "hf:sculpt_depth";
+  case ATTR_STD_PHASETREE_GLAZE_THICKNESS:
+    return "hf:glaze_thickness";
+  case ATTR_STD_PHASETREE_GROOVE_DEPTH:
+    return "hf:groove_depth";
   case ATTR_STD_NOT_FOUND:
   case ATTR_STD_NONE:
   case ATTR_STD_NUM:

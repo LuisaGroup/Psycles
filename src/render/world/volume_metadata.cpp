@@ -91,6 +91,14 @@ void grow(
     return local;
 }
 
+[[nodiscard]] WorldBounds local_phasetree_bounds(
+    const scene::PhaseTreeGeometryDesc &geometry) noexcept {
+    WorldBounds local;
+    grow(local, geometry.bounds_min);
+    grow(local, geometry.bounds_max);
+    return local;
+}
+
 [[nodiscard]] WorldBounds transform_world_bounds(
     const WorldBounds &local,
     const Mat4f &transform) noexcept {
@@ -328,6 +336,12 @@ VolumeSceneMetadataComponent::analyze(
             }
             grow_scene(
                 transform_world_bounds(it->second, instance.transform));
+        } else if (const auto pt =
+                       snapshot.phasetree_geometries.find(
+                           instance.geometry);
+                   pt != snapshot.phasetree_geometries.end()) {
+            grow_scene(transform_world_bounds(
+                local_phasetree_bounds(pt->second), instance.transform));
         }
     }
     if (snapshot.partitioned_instances) {

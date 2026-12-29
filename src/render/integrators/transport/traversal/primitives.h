@@ -6,6 +6,7 @@
 
 #include "../../../world/geometry/curve_access.h"
 #include "../../../world/geometry/curve_intersection.h"
+#include "../../../world/geometry/phasetree_intersection.h"
 #include "../../../world/geometry/indexed_quad_traversal.h"
 #include "../../../world/geometry/triangle_self_map.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
@@ -189,5 +190,142 @@ struct ClosestPagingCursor {
   UInt first_geometry{0u};
   UInt missing_geometry{ooc_invalid_geometry};
 };
+
+template<typename Candidate>
+inline void trace_phasetree_candidate(
+    const std::shared_ptr<SceneData> &scene,
+    Candidate &candidate,
+    const TraversalPrimitiveMetadata &metadata) noexcept {
+  // PhaseTree SDFs are concave implicit surfaces (e.g. brim -> crown bounces),
+  // so do not exclude (source_object, source_primitive); ray-origin normal
+  // offsets handle self-intersection cleanly for exterior and interior rays.
+  const auto exact = intersect_phasetree(
+      *scene->phasetree_header_buffer,
+      *scene->phasetree_op_buffer,
+      metadata.instance.bindless_base,
+      candidate.object_ray());
+  $if(exact.valid) {
+    candidate.commit(exact.distance);
+  };
+}
+
+template<typename Candidate, typename Reducer>
+inline void reduce_phasetree_shadow_candidate(
+    const std::shared_ptr<SceneData> &scene,
+    Candidate &candidate,
+    const TraversalPrimitiveMetadata &metadata,
+    Reducer &reducer,
+    Expr<std::uint32_t> transparent_maximum) noexcept {
+  const auto hit = candidate.hit();
+  const auto exact = intersect_phasetree(
+      *scene->phasetree_header_buffer,
+      *scene->phasetree_op_buffer,
+      metadata.instance.bindless_base,
+      candidate.object_ray());
+  $if(exact.valid) {
+    Bool has_transparent = false;
+    if (scene->has_transparent_shadow_materials &&
+        scene->traversal_shadow_opacity_buffer.has_value()) {
+      has_transparent =
+          (*scene->traversal_shadow_opacity_buffer)->read(hit->inst) != 0u;
+    }
+    Var<ShadowIntersectionCall> intersection;
+    intersection->instance = hit->inst;
+    intersection->primitive = hit->prim;
+    intersection->hit_type =
+        static_cast<std::uint32_t>(luisa::compute::HitType::Procedural);
+    intersection->distance = exact.distance;
+    intersection->barycentric = make_float2(0.0f);
+    reducer.reduce(candidate, intersection, has_transparent, transparent_maximum);
+  };
+}
+
+template<typename Candidate>
+inline void trace_phasetree_ao_candidate(
+    const std::shared_ptr<SceneData> &scene,
+    Candidate &candidate,
+    const TraversalPrimitiveMetadata &metadata,
+    Bool &occluded) noexcept {
+  const auto exact = intersect_phasetree(
+      *scene->phasetree_header_buffer,
+      *scene->phasetree_op_buffer,
+      metadata.instance.bindless_base,
+      candidate.object_ray());
+  $if(exact.valid) {
+    occluded = true;
+    candidate.terminate();
+  };
+}
+
+template<typename Candidate, typename ProxyFn>
+inline void dispatch_phasetree_or_proxy(
+    const std::shared_ptr<SceneData> &scene,
+    Candidate &candidate,
+    const TraversalPrimitiveMetadata *existing_metadata,
+    bool has_phasetree,
+    bool has_proxy,
+    ProxyFn &&on_proxy) noexcept {
+  if (has_phasetree) {
+    const auto metadata = existing_metadata != nullptr
+                              ? *existing_metadata
+                              : emit_primitive_metadata(scene, candidate.hit()->inst);
+    $if(metadata.primitive_kind == geometry_kind_phasetree) {
+      trace_phasetree_candidate(scene, candidate, metadata);
+    }
+    $else {
+      if (has_proxy) { on_proxy(candidate); }
+    };
+  } else if (has_proxy) {
+    on_proxy(candidate);
+  }
+}
+
+template<typename Candidate, typename Reducer, typename ProxyFn>
+inline void dispatch_phasetree_shadow_or_proxy(
+    const std::shared_ptr<SceneData> &scene,
+    Candidate &candidate,
+    const TraversalPrimitiveMetadata *existing_metadata,
+    bool has_phasetree,
+    Reducer &reducer,
+    Expr<std::uint32_t> transparent_maximum,
+    ProxyFn &&on_proxy) noexcept {
+  if (has_phasetree) {
+    const auto metadata = existing_metadata != nullptr
+                              ? *existing_metadata
+                              : emit_primitive_metadata(scene, candidate.hit()->inst);
+    $if(metadata.primitive_kind == geometry_kind_phasetree) {
+      reduce_phasetree_shadow_candidate(
+          scene, candidate, metadata, reducer, transparent_maximum);
+    }
+    $else { on_proxy(candidate); };
+  } else {
+    on_proxy(candidate);
+  }
+}
+
+template<typename Candidate, typename ProxyFn>
+inline void dispatch_phasetree_ao_or_proxy(
+    const std::shared_ptr<SceneData> &scene,
+    Candidate &candidate,
+    const TraversalPrimitiveMetadata *existing_metadata,
+    bool has_phasetree,
+    bool has_proxy,
+    Expr<bool> only_local,
+    Bool &occluded,
+    ProxyFn &&on_proxy) noexcept {
+  if (has_phasetree) {
+    const auto metadata = existing_metadata != nullptr
+                              ? *existing_metadata
+                              : emit_primitive_metadata(scene, candidate.hit()->inst);
+    $if((!only_local) & (metadata.primitive_kind == geometry_kind_phasetree)) {
+      trace_phasetree_ao_candidate(scene, candidate, metadata, occluded);
+    }
+    $else {
+      if (has_proxy) { on_proxy(candidate); }
+    };
+  } else if (has_proxy) {
+    on_proxy(candidate);
+  }
+}
 
 } // namespace psycles::render::detail::traversal

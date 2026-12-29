@@ -3,6 +3,7 @@
 #include "ambient_occlusion.h"
 #include "../schedule/memory/attribute_residency.h"
 #include "curve.h"
+#include "phasetree.h"
 #include "shaders/scene.h"
 #include "scene_data.h"
 #include "geometry.h"
@@ -97,6 +98,7 @@ struct SceneUploadBuildState {
     std::map<scene::GeometryId, std::uint32_t> geometry_indices;
     std::map<scene::GeometryId, std::uint32_t> source_primitive_offsets;
     CurveSceneUploadResult curve_upload{};
+    PhaseTreeSceneUploadResult phasetree_upload{};
     luisa::vector<GeometryGpu> geometry_gpu;
     luisa::vector<MaterialBindingGpu> geometry_materials;
 

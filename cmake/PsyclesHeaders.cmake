@@ -121,6 +121,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/scene/optical_program.h
     include/psycles/scene/measured_brdf.h
     include/psycles/scene/optical_table.h
+    include/psycles/scene/phasetree.h
     include/psycles/scene/pointiness.h
     include/psycles/scene/quad_refinement.h
     include/psycles/scene/render.h

@@ -179,7 +179,8 @@ namespace {
 make_evaluate_shadow_surface_callable(
     const std::shared_ptr<SceneData> &scene,
     bool enable_vt = false) noexcept {
-  if (!scene->geometries.empty() || !scene->curve_geometries.empty()) {
+  if (!scene->geometries.empty() || !scene->curve_geometries.empty() ||
+      !scene->phasetree_geometries.empty()) {
     return make_shadow_surface_callable(scene, enable_vt);
   }
   return
@@ -206,7 +207,7 @@ make_shadow_intersection_component(
   const auto traversal =
       make_scene_traversal_component(make_scene_traversal_stage_plan(
           scene->geometries.size(), scene->curve_geometries.size(),
-          enable_ooc_accel_cache));
+          enable_ooc_accel_cache, scene->phasetree_geometries.size()));
   std::shared_ptr<const ShadowIntersectionComponent> intersection;
   if (storage) {
     auto captured_storage = storage;

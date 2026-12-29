@@ -77,6 +77,7 @@ struct SceneEdits {
     MapEdits<decltype(SceneSnapshot::images)> images{base.images};
     MapEdits<decltype(SceneSnapshot::geometries)> geometries{base.geometries};
     MapEdits<decltype(SceneSnapshot::curve_geometries)> curve_geometries{base.curve_geometries};
+    MapEdits<decltype(SceneSnapshot::phasetree_geometries)> phasetree_geometries{base.phasetree_geometries};
     MapEdits<decltype(SceneSnapshot::instances)> instances{base.instances};
     MapEdits<decltype(SceneSnapshot::cameras)> cameras{base.cameras};
     MapEdits<decltype(SceneSnapshot::lights)> lights{base.lights};
@@ -95,6 +96,7 @@ struct SceneEdits {
         images.commit();
         geometries.commit();
         curve_geometries.commit();
+        phasetree_geometries.commit();
         instances.commit();
         cameras.commit();
         lights.commit();
@@ -585,20 +587,57 @@ struct SceneEdits {
         }
     });
 
+    scene.phasetree_geometries.visit(
+        full || removed_material || scene.geometries.added_any() ||
+            scene.curve_geometries.added_any(),
+        [&](auto id, const auto &pt, bool edited) {
+            if (!valid_id(id)) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_id,
+                    "scene contains an invalid phasetree geometry identifier");
+            }
+            if (scene.geometries.contains(id) ||
+                scene.curve_geometries.contains(id)) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_id,
+                    "scene reuses one geometry identifier across geometry kinds");
+            }
+            if (!full && !edited) {
+                if (removed_material) validate_materials("phasetree geometry", pt);
+                return;
+            }
+            if (pt.ops.empty()) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_mesh,
+                    "phasetree geometry '" + pt.name + "' has no ops");
+                return;
+            }
+            if (!(pt.bounds_max.x > pt.bounds_min.x &&
+                  pt.bounds_max.y > pt.bounds_min.y &&
+                  pt.bounds_max.z > pt.bounds_min.z)) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_mesh,
+                    "phasetree geometry '" + pt.name + "' has invalid local bounds");
+            }
+            validate_materials("phasetree geometry", pt);
+        });
+
     const bool geometry_keys_changed =
         scene.geometries.removed_any() || scene.curve_geometries.removed_any() ||
-        scene.geometries.added_any() || scene.curve_geometries.added_any();
+        scene.phasetree_geometries.removed_any() ||
+        scene.geometries.added_any() || scene.curve_geometries.added_any() ||
+        scene.phasetree_geometries.added_any();
     scene.instances.visit(full || removed_material || geometry_keys_changed, [&](auto id, const auto &instance, bool) {
         if (!valid_id(id)) {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
                 "scene contains an invalid instance identifier");
         }
-        const auto is_mesh =
-            scene.geometries.contains(instance.geometry);
-        const auto is_curve =
-            scene.curve_geometries.contains(instance.geometry);
-        if (is_mesh == is_curve) {
+        const auto kind_count =
+            static_cast<std::uint32_t>(scene.geometries.contains(instance.geometry)) +
+            static_cast<std::uint32_t>(scene.curve_geometries.contains(instance.geometry)) +
+            static_cast<std::uint32_t>(scene.phasetree_geometries.contains(instance.geometry));
+        if (kind_count != 1u) {
             diagnose(
                 SceneDiagnosticCode::invalid_reference,
                 "instance '" + instance.name +
@@ -848,6 +887,15 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                 } else if constexpr (
                     std::is_same_v<T, RemoveCurveGeometry>) {
                     candidate.curve_geometries.erase(operation.id);
+                    changes |= change_bit(SceneChange::geometry);
+                } else if constexpr (
+                    std::is_same_v<T, UpsertPhaseTreeGeometry>) {
+                    candidate.phasetree_geometries.insert_or_assign(
+                        operation.id, operation.value);
+                    changes |= change_bit(SceneChange::geometry);
+                } else if constexpr (
+                    std::is_same_v<T, RemovePhaseTreeGeometry>) {
+                    candidate.phasetree_geometries.erase(operation.id);
                     changes |= change_bit(SceneChange::geometry);
                 } else if constexpr (std::is_same_v<T, UpsertInstance>) {
                     candidate.instances.insert_or_assign(

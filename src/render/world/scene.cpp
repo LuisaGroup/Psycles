@@ -496,7 +496,8 @@ CompiledSceneDataResult compile_scene_data(
         .caustics_caster_tri_count = caustics_caster_tri_count,
         .caustics_caster_obj_count = caustics_caster_obj_count,
         .bindless_slots =
-            (snapshot.geometries.size() + snapshot.curve_geometries.size()) *
+            (snapshot.geometries.size() + snapshot.curve_geometries.size() +
+             snapshot.phasetree_geometries.size()) *
             geometry_bindless_stride,
     };
     auto pass_memory = plan_integrator_memory({
@@ -510,7 +511,9 @@ CompiledSceneDataResult compile_scene_data(
     const auto compute_stage0_aux =
         [&](const scheduler::ReplayStages &replay) noexcept {
           const bool pure_diff =
-              data->has_pure_diffuse_surfaces_only(!snapshot.curve_geometries.empty());
+              data->has_pure_diffuse_surfaces_only(
+                  !snapshot.curve_geometries.empty() ||
+                  !snapshot.phasetree_geometries.empty());
           return planned_auxiliary_coro_frame_bytes(
               AuxiliaryCoroFrameRequest{
                   .memory = {data->device, initial_render.integrator.integrator_config,
@@ -675,7 +678,8 @@ CompiledSceneDataResult compile_scene_data(
                    r.default_tangent_triangles, r.random_per_island_triangles);
     }
     const auto fixed_geometry_slots =
-        (snapshot.geometries.size() + snapshot.curve_geometries.size()) *
+        (snapshot.geometries.size() + snapshot.curve_geometries.size() +
+         snapshot.phasetree_geometries.size()) *
         geometry_bindless_stride;
     auto bindless_slots = std::max<std::size_t>(fixed_geometry_slots, 1u);
     if (std::any_of(snapshot.geometries.begin(), snapshot.geometries.end(),

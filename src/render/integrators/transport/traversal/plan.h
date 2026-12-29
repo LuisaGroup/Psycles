@@ -11,13 +11,15 @@ namespace psycles::render::detail {
 struct ScenePrimitiveStagePlan {
     bool triangles{};
     bool curves{};
+    bool phasetree{};
 
     [[nodiscard]] constexpr bool empty() const noexcept {
-        return !triangles && !curves;
+        return !triangles && !curves && !phasetree;
     }
 
     [[nodiscard]] constexpr bool mixed() const noexcept {
-        return triangles && curves;
+        return (static_cast<int>(triangles) + static_cast<int>(curves) +
+                static_cast<int>(phasetree)) > 1;
     }
 };
 
@@ -29,20 +31,24 @@ struct SceneTraversalStagePlan {
 [[nodiscard]] constexpr ScenePrimitiveStagePlan
 make_scene_primitive_stage_plan(
     std::size_t triangle_geometry_count,
-    std::size_t curve_geometry_count) noexcept {
+    std::size_t curve_geometry_count,
+    std::size_t phasetree_geometry_count = 0u) noexcept {
     return {
         .triangles = triangle_geometry_count != 0u,
-        .curves = curve_geometry_count != 0u};
+        .curves = curve_geometry_count != 0u,
+        .phasetree = phasetree_geometry_count != 0u};
 }
 
 [[nodiscard]] constexpr SceneTraversalStagePlan
 make_scene_traversal_stage_plan(
     std::size_t triangle_geometry_count,
     std::size_t curve_geometry_count,
-    bool ooc_accel_cache = false) noexcept {
+    bool ooc_accel_cache = false,
+    std::size_t phasetree_geometry_count = 0u) noexcept {
     return {.primitives = make_scene_primitive_stage_plan(
                 triangle_geometry_count,
-                curve_geometry_count),
+                curve_geometry_count,
+                phasetree_geometry_count),
             .ooc_accel_cache = ooc_accel_cache};
 }
 
