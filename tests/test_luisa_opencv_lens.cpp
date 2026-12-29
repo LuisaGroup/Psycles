@@ -10,6 +10,10 @@
 #include <psycles/scene/camera.h>
 #include <psycles/scene/scene.h>
 
+#ifdef PSYCLES_HAS_USD_IMPORT
+#include <psycles/bridge/usd/import/scene_loader.h>
+#endif
+
 #include "../src/render/sensors/camera.h"
 #include "../src/render/world/types.h"
 
@@ -21,10 +25,13 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -33,7 +40,7 @@ using namespace luisa::compute;
 using namespace psycles;
 using namespace psycles::render::detail;
 
-[[nodiscard]] bool check(bool cond, const char *msg) {
+[[nodiscard]] bool check(bool cond, std::string_view msg) {
     if (!cond) {
         std::cerr << "[FAIL] " << msg << '\n';
         return false;
@@ -479,6 +486,441 @@ using namespace psycles::render::detail;
     return true;
 }
 
+#ifdef PSYCLES_HAS_USD_IMPORT
+bool has_diagnostic(
+    const std::vector<std::string> &diags,
+    std::string_view needle) {
+    for (const auto &d : diags) {
+        if (d.find(needle) != std::string::npos) { return true; }
+    }
+    return false;
+}
+
+bool render_usd_camera_luma(
+    Device &device,
+    const scene::SceneSnapshot &snapshot,
+    const char *label) {
+    render::EngineConfig cfg;
+    cfg.scheduler = render::PathScheduler::megakernel;
+    render::Engine engine{Device{device.impl_shared()}, cfg};
+    auto compiled = engine.compile_scene(snapshot);
+    if (!check(compiled.ok() && compiled.scene != nullptr,
+               std::string{label} + ": compile_scene failed")) {
+        return false;
+    }
+    scene::RenderSettings settings;
+    settings.full_extent = {32u, 24u};
+    settings.seed = 7u;
+    settings.pixel_filter = scene::PixelFilter::box;
+    settings.filter_width = 1.0f;
+    settings.passes = {scene::PassRequest{
+        .kind = scene::PassKind::combined,
+        .name = "Combined",
+        .channels = 4u}};
+    auto session = engine.create_session(*compiled.scene, settings);
+    if (!check(session != nullptr, std::string{label} + ": create_session failed")) {
+        return false;
+    }
+    io::MemoryOutputSink sink;
+    if (!check(session->render_samples(
+                   scene::SampleRange{.first = 0u, .count = 4u, .offset = 0u, .total = 4u},
+                   sink),
+               std::string{label} + ": render_samples failed")) {
+        return false;
+    }
+    const auto *combined = sink.find(scene::PassKind::combined);
+    if (!check(combined != nullptr && combined->pixels.size() == 32u * 24u * 4u,
+               std::string{label} + ": combined pass missing")) {
+        return false;
+    }
+    double sum = 0.0;
+    for (std::size_t i = 0u; i < 32u * 24u; ++i) {
+        const float r = combined->pixels[i * 4u + 0u];
+        const float g = combined->pixels[i * 4u + 1u];
+        const float b = combined->pixels[i * 4u + 2u];
+        if (!check(std::isfinite(r) && std::isfinite(g) && std::isfinite(b),
+                   std::string{label} + ": non-finite pixel")) {
+            return false;
+        }
+        sum += (static_cast<double>(r) + static_cast<double>(g) + static_cast<double>(b)) / 3.0;
+    }
+    return check(sum / static_cast<double>(32u * 24u) > 0.05,
+                 std::string{label} + ": rendered unexpectedly dark");
+}
+
+bool test_usda_opencv_lens_schemas(Device &device) {
+    using namespace psycles::adapter::usd;
+    constexpr const char *kOpenCvUsda = R"usd(#usda 1.0
+(
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+def Xform "World" {
+    def Mesh "Wall" {
+        float3 xformOp:translate = (0, 0, -2)
+        point3f[] points = [(-4, -4, 0), (4, -4, 0), (4, 4, 0), (-4, 4, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+    }
+    def DomeLight "Sky" {
+        color3f inputs:color = (0.8, 0.85, 0.9)
+        float inputs:intensity = 1.0
+    }
+    def Camera "PinholeCam" (
+        prepend apiSchemas = ["OmniLensDistortionOpenCvPinholeAPI"]
+    ) {
+        float3 xformOp:translate = (0, 0, 2)
+        uniform token omni:lensdistortion:model = "opencvPinhole"
+        int2 omni:lensdistortion:opencvPinhole:imageSize = (1280, 720)
+        float omni:lensdistortion:opencvPinhole:fx = 640
+        float omni:lensdistortion:opencvPinhole:fy = 640
+        float omni:lensdistortion:opencvPinhole:cx = 640
+        float omni:lensdistortion:opencvPinhole:cy = 360
+        float omni:lensdistortion:opencvPinhole:k1 = -0.18
+        float omni:lensdistortion:opencvPinhole:k2 = 0.05
+        float omni:lensdistortion:opencvPinhole:p1 = 0.001
+        float omni:lensdistortion:opencvPinhole:p2 = -0.001
+        float omni:lensdistortion:opencvPinhole:k3 = -0.01
+        float omni:lensdistortion:opencvPinhole:k4 = 0.02
+        float omni:lensdistortion:opencvPinhole:k5 = -0.004
+        float omni:lensdistortion:opencvPinhole:k6 = 0.001
+    }
+    def Camera "FisheyeCam" (
+        prepend apiSchemas = ["OmniLensDistortionOpenCvFisheyeAPI"]
+    ) {
+        float3 xformOp:translate = (0, 0, 2)
+        int2 omni:lensdistortion:opencvFisheye:imageSize = (640, 480)
+        float omni:lensdistortion:opencvFisheye:fx = 300
+        float omni:lensdistortion:opencvFisheye:fy = 300
+        float omni:lensdistortion:opencvFisheye:k1 = 0.05
+        float omni:lensdistortion:opencvFisheye:k2 = -0.01
+        float omni:lensdistortion:opencvFisheye:k3 = 0.002
+        float omni:lensdistortion:opencvFisheye:k4 = -0.0005
+    }
+}
+)usd";
+
+    // Default (opt-out) keeps standard cameras.
+    {
+        UsdSceneSession opt_out;
+        const auto res = opt_out.load_usda_string(kOpenCvUsda);
+        if (!check(res.ok, "standalone USDA opt-out load failed")) { return false; }
+        const auto pid = opt_out.find_camera("/World/PinholeCam").value();
+        const auto fid = opt_out.find_camera("/World/FisheyeCam").value();
+        if (!check(opt_out.snapshot().cameras.at(pid).model.kind == scene::CameraModelKind::standard &&
+                       opt_out.snapshot().cameras.at(fid).model.kind == scene::CameraModelKind::standard,
+                   "standalone USDA OpenCV lens models must be opt-in")) {
+            return false;
+        }
+    }
+
+    // Opt-in parses both schemas and renders end-to-end on GPU.
+    {
+        UsdSceneSession sess;
+        const auto res = sess.load_usda_string(kOpenCvUsda, {}, true);
+        if (!check(res.ok && res.diagnostics.empty(), "standalone USDA OpenCV load failed")) {
+            return false;
+        }
+        const auto pid = sess.find_camera("/World/PinholeCam").value();
+        const auto fid = sess.find_camera("/World/FisheyeCam").value();
+        const auto &pc = sess.snapshot().cameras.at(pid).model;
+        if (!check(pc.kind == scene::CameraModelKind::opencv_pinhole &&
+                       pc.opencv_pinhole.width == 1280u && pc.opencv_pinhole.height == 720u &&
+                       std::abs(pc.opencv_pinhole.fx - 640.f) < 1e-5f &&
+                       std::abs(pc.opencv_pinhole.distortion[0] - (-0.18f)) < 1e-6f &&
+                       std::abs(pc.opencv_pinhole.distortion[7] - 0.001f) < 1e-6f,
+                   "standalone USDA opencvPinhole coefficients mismatch")) {
+            return false;
+        }
+        const auto &fc = sess.snapshot().cameras.at(fid).model;
+        if (!check(fc.kind == scene::CameraModelKind::equidistant &&
+                       fc.equidistant.width == 640u && fc.equidistant.height == 480u &&
+                       std::abs(fc.equidistant.fx - 300.f) < 1e-5f &&
+                       std::abs(fc.equidistant.cx - 320.f) < 1e-5f &&
+                       std::abs(fc.equidistant.cy - 240.f) < 1e-5f &&
+                       std::abs(fc.equidistant.distortion[0] - 0.05f) < 1e-6f &&
+                       std::abs(fc.equidistant.distortion[3] - (-0.0005f)) < 1e-6f,
+                   "standalone USDA opencvFisheye coefficients or default cx/cy mismatch")) {
+            return false;
+        }
+        if (!render_usd_camera_luma(device, sess.snapshot(), "usda_opencv_pinhole")) {
+            return false;
+        }
+        auto snap_fe = sess.snapshot();
+        snap_fe.active_camera = fid;
+        if (!render_usd_camera_luma(device, snap_fe, "usda_opencv_fisheye")) {
+            return false;
+        }
+    }
+
+    // Invalid / unsupported fallback checks.
+    {
+        constexpr const char *kBadUsda = R"usd(#usda 1.0
+def Camera "ThinPrism" {
+    uniform token omni:lensdistortion:model = "opencvPinhole"
+    float omni:lensdistortion:opencvPinhole:fx = 500
+    float omni:lensdistortion:opencvPinhole:fy = 500
+    float omni:lensdistortion:opencvPinhole:s2 = -0.02
+}
+def Camera "BadSize" {
+    uniform token omni:lensdistortion:model = "opencvFisheye"
+    int2 omni:lensdistortion:opencvFisheye:imageSize = (640, 0)
+    float omni:lensdistortion:opencvFisheye:fx = 300
+    float omni:lensdistortion:opencvFisheye:fy = 300
+}
+def Camera "ConflictApis" (
+    prepend apiSchemas = ["OmniLensDistortionOpenCvPinholeAPI", "OmniLensDistortionOpenCvFisheyeAPI"]
+) {
+    float omni:lensdistortion:opencvPinhole:fx = 500
+    float omni:lensdistortion:opencvPinhole:fy = 500
+}
+def Camera "UnsupportedModel" {
+    uniform token omni:lensdistortion:model = "ftheta"
+}
+)usd";
+        UsdSceneSession bad;
+        const auto res = bad.load_usda_string(kBadUsda, {}, true);
+        if (!check(res.ok, "invalid USDA OpenCV camera should fall back to standard")) {
+            return false;
+        }
+        for (const char *cam_path : {"/ThinPrism", "/BadSize", "/ConflictApis", "/UnsupportedModel"}) {
+            const auto cid = bad.find_camera(cam_path).value();
+            if (!check(bad.snapshot().cameras.at(cid).model.kind == scene::CameraModelKind::standard,
+                       std::string{cam_path} + " must fall back to standard")) {
+                return false;
+            }
+        }
+        if (!check(has_diagnostic(res.diagnostics, "thin-prism") &&
+                       has_diagnostic(res.diagnostics, "imageSize") &&
+                       has_diagnostic(res.diagnostics, "conflicting OpenCV") &&
+                       has_diagnostic(res.diagnostics, "ftheta"),
+                   "missing expected standalone USDA OpenCV fallback diagnostics")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+#ifdef PSYCLES_HAS_OPENUSD
+bool test_openusd_opencv_lens_schemas(Device &device) {
+    using namespace psycles::adapter::usd;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "psycles_openusd_opencv_lens_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+
+    const fs::path valid_path = dir / "opencv_lenses.usda";
+    {
+        std::ofstream out(valid_path);
+        out << R"usd(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+    startTimeCode = 1
+    endTimeCode = 3
+)
+def Camera "PinholeCam" (
+    prepend apiSchemas = ["OmniLensDistortionOpenCvPinholeAPI"]
+) {
+    float3 xformOp:translate = (0, 0, 4)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    uniform token omni:lensdistortion:model = "opencvPinhole"
+    int2 omni:lensdistortion:opencvPinhole:imageSize = (1280, 720)
+    float omni:lensdistortion:opencvPinhole:fx.timeSamples = { 1: 600, 3: 800 }
+    float omni:lensdistortion:opencvPinhole:fy = 620
+    float omni:lensdistortion:opencvPinhole:cx = 645
+    float omni:lensdistortion:opencvPinhole:cy = 355
+    float omni:lensdistortion:opencvPinhole:k1.timeSamples = { 1: -0.10, 3: -0.30 }
+    float omni:lensdistortion:opencvPinhole:k2 = 0.04
+    float omni:lensdistortion:opencvPinhole:p1 = 0.001
+    float omni:lensdistortion:opencvPinhole:p2 = -0.002
+    float omni:lensdistortion:opencvPinhole:k3 = -0.005
+    float omni:lensdistortion:opencvPinhole:k4 = 0.02
+    float omni:lensdistortion:opencvPinhole:k5 = -0.01
+    float omni:lensdistortion:opencvPinhole:k6 = 0.003
+}
+def Camera "FisheyeCam" (
+    prepend apiSchemas = ["OmniLensDistortionOpenCvFisheyeAPI"]
+) {
+    float3 xformOp:translate = (0, 0, 4)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    int2 omni:lensdistortion:opencvFisheye:imageSize = (640, 480)
+    float omni:lensdistortion:opencvFisheye:fx = 310
+    float omni:lensdistortion:opencvFisheye:fy = 312
+    float omni:lensdistortion:opencvFisheye:k1 = 0.07
+    float omni:lensdistortion:opencvFisheye:k2 = -0.02
+    float omni:lensdistortion:opencvFisheye:k3 = 0.005
+    float omni:lensdistortion:opencvFisheye:k4 = -0.001
+}
+def DomeLight "Sky" {
+    color3f inputs:color = (0.8, 0.85, 0.9)
+    float inputs:intensity = 1.0
+}
+def Mesh "Card" {
+    uniform token subdivisionScheme = "none"
+    point3f[] points = [(-2,-2,0),(2,-2,0),(2,2,0),(-2,2,0)]
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0,1,2,3]
+}
+)usd";
+    }
+
+    // Opt-out check.
+    {
+        UsdLoadOptions opts;
+        opts.time_code = 1.0;
+        UsdSceneSession opt_out;
+        const auto res = opt_out.load_usd_file(valid_path, opts);
+        if (!check(res.ok, "OpenUSD opt-out load failed")) { return false; }
+        const auto pid = opt_out.find_camera("/PinholeCam").value();
+        const auto fid = opt_out.find_camera("/FisheyeCam").value();
+        if (!check(opt_out.snapshot().cameras.at(pid).model.effective_kind() == scene::CameraModelKind::standard &&
+                       opt_out.snapshot().cameras.at(fid).model.effective_kind() == scene::CameraModelKind::standard,
+                   "OpenUSD OpenCV distortion schemas must be opt-in")) {
+            return false;
+        }
+    }
+
+    // Opt-in load + timeSamples interpolation via advance_frame() + GPU render.
+    {
+        UsdLoadOptions opts;
+        opts.time_code = 1.0;
+        opts.use_authored_camera_model = true;
+        opts.retain_stage_for_animation = true;
+        UsdSceneSession sess;
+        const auto res = sess.load_usd_file(valid_path, opts);
+        if (!check(res.ok && res.diagnostics.empty(), "OpenUSD authored load failed")) {
+            return false;
+        }
+        const auto pid = sess.find_camera("/PinholeCam").value();
+        const auto fid = sess.find_camera("/FisheyeCam").value();
+        const auto &pc = sess.snapshot().cameras.at(pid).model;
+        if (!check(pc.kind == scene::CameraModelKind::opencv_pinhole &&
+                       pc.opencv_pinhole.width == 1280u && pc.opencv_pinhole.height == 720u &&
+                       std::abs(pc.opencv_pinhole.fx - 600.f) < 1e-5f &&
+                       std::abs(pc.opencv_pinhole.fy - 620.f) < 1e-5f &&
+                       std::abs(pc.opencv_pinhole.cx - 645.f) < 1e-5f &&
+                       std::abs(pc.opencv_pinhole.cy - 355.f) < 1e-5f &&
+                       std::abs(pc.opencv_pinhole.distortion[0] - (-0.10f)) < 1e-6f &&
+                       std::abs(pc.opencv_pinhole.distortion[7] - 0.003f) < 1e-6f,
+                   "OpenUSD opencvPinhole coefficients mismatch")) {
+            return false;
+        }
+        const auto &fc = sess.snapshot().cameras.at(fid).model;
+        if (!check(fc.kind == scene::CameraModelKind::equidistant &&
+                       fc.equidistant.width == 640u && fc.equidistant.height == 480u &&
+                       std::abs(fc.equidistant.fx - 310.f) < 1e-5f &&
+                       std::abs(fc.equidistant.fy - 312.f) < 1e-5f &&
+                       std::abs(fc.equidistant.cx - 320.f) < 1e-5f &&
+                       std::abs(fc.equidistant.cy - 240.f) < 1e-5f &&
+                       std::abs(fc.equidistant.distortion[0] - 0.07f) < 1e-6f &&
+                       std::abs(fc.equidistant.distortion[3] - (-0.001f)) < 1e-6f,
+                   "OpenUSD opencvFisheye coefficients or default cx/cy mismatch")) {
+            return false;
+        }
+
+        const auto rev1 = sess.snapshot().revision;
+        if (!check(sess.advance_frame(1.0).committed && sess.snapshot().revision == rev1,
+                   "OpenUSD unchanged OpenCV frame must not bump revision")) {
+            return false;
+        }
+        if (!check(sess.advance_frame(2.0).committed && sess.snapshot().revision > rev1,
+                   "OpenUSD animated OpenCV fx/k1 must update on advance_frame")) {
+            return false;
+        }
+        const auto &pc2 = sess.snapshot().cameras.at(pid).model.opencv_pinhole;
+        if (!check(std::abs(pc2.fx - 700.f) < 1e-4f &&
+                       std::abs(pc2.distortion[0] - (-0.20f)) < 1e-5f,
+                   "OpenUSD interpolated OpenCV pinhole timeSamples mismatch")) {
+            return false;
+        }
+        if (!render_usd_camera_luma(device, sess.snapshot(), "openusd_opencv_pinhole")) {
+            return false;
+        }
+        auto snap_fe = sess.snapshot();
+        snap_fe.active_camera = fid;
+        if (!render_usd_camera_luma(device, snap_fe, "openusd_opencv_fisheye")) {
+            return false;
+        }
+    }
+
+    // Invalid / unsupported fallback checks in OpenUSD.
+    const fs::path invalid_path = dir / "opencv_lenses_invalid.usda";
+    {
+        std::ofstream out(invalid_path);
+        out << R"usd(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+def Camera "ThinPrism" {
+    uniform token omni:lensdistortion:model = "opencvPinhole"
+    float omni:lensdistortion:opencvPinhole:fx = 500
+    float omni:lensdistortion:opencvPinhole:fy = 500
+    float omni:lensdistortion:opencvPinhole:s1 = 0.01
+}
+def Camera "BadFx" {
+    uniform token omni:lensdistortion:model = "opencvFisheye"
+    float omni:lensdistortion:opencvFisheye:fx = -10
+    float omni:lensdistortion:opencvFisheye:fy = 300
+}
+def Camera "OrthoOpenCv" {
+    token projection = "orthographic"
+    uniform token omni:lensdistortion:model = "opencvPinhole"
+    float omni:lensdistortion:opencvPinhole:fx = 500
+    float omni:lensdistortion:opencvPinhole:fy = 500
+}
+def Camera "ConflictApis" (
+    prepend apiSchemas = ["OmniLensDistortionOpenCvPinholeAPI", "OmniLensDistortionOpenCvFisheyeAPI"]
+) {
+    float omni:lensdistortion:opencvPinhole:fx = 500
+    float omni:lensdistortion:opencvPinhole:fy = 500
+}
+def Camera "Conflict3DE" {
+    custom bool al_distort_enabled = true
+    custom token al_distort_model = "AL_3DE_Classic_LD_Model"
+    uniform token omni:lensdistortion:model = "opencvPinhole"
+    float omni:lensdistortion:opencvPinhole:fx = 500
+    float omni:lensdistortion:opencvPinhole:fy = 500
+}
+def Camera "UnsupportedModel" {
+    uniform token omni:lensdistortion:model = "ftheta"
+}
+)usd";
+    }
+    {
+        UsdLoadOptions opts;
+        opts.use_authored_camera_model = true;
+        UsdSceneSession bad;
+        const auto res = bad.load_usd_file(invalid_path, opts);
+        if (!check(res.ok, "OpenUSD invalid OpenCV camera should fall back to standard")) {
+            return false;
+        }
+        for (const char *cam_path : {"/ThinPrism", "/BadFx", "/OrthoOpenCv",
+                                     "/ConflictApis", "/Conflict3DE", "/UnsupportedModel"}) {
+            const auto cid = bad.find_camera(cam_path).value();
+            if (!check(bad.snapshot().cameras.at(cid).model.effective_kind() == scene::CameraModelKind::standard,
+                       std::string{cam_path} + " must fall back to standard")) {
+                return false;
+            }
+        }
+        if (!check(has_diagnostic(res.diagnostics, "thin-prism") &&
+                       has_diagnostic(res.diagnostics, "OpenCV fisheye calibration") &&
+                       has_diagnostic(res.diagnostics, "perspective camera") &&
+                       has_diagnostic(res.diagnostics, "conflicting OpenCV") &&
+                       has_diagnostic(res.diagnostics, "multiple authored camera distortion") &&
+                       has_diagnostic(res.diagnostics, "ftheta"),
+                   "missing expected OpenUSD OpenCV fallback diagnostics")) {
+            return false;
+        }
+    }
+    fs::remove_all(dir, ec);
+    return true;
+}
+#endif
+#endif
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -490,6 +932,12 @@ int main(int argc, char **argv) {
     if (!test_opencv_pinhole_rays(device, stream)) { return EXIT_FAILURE; }
     if (!test_equidistant_rays(device, stream)) { return EXIT_FAILURE; }
     if (!test_end_to_end_engine_render(device)) { return EXIT_FAILURE; }
+#ifdef PSYCLES_HAS_USD_IMPORT
+    if (!test_usda_opencv_lens_schemas(device)) { return EXIT_FAILURE; }
+#ifdef PSYCLES_HAS_OPENUSD
+    if (!test_openusd_opencv_lens_schemas(device)) { return EXIT_FAILURE; }
+#endif
+#endif
     std::cout << "[PASS] opencv_pinhole & equidistant LensPlugin (" << backend << ")\n";
     return EXIT_SUCCESS;
 }

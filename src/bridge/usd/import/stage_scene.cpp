@@ -21,6 +21,23 @@ namespace psycles::adapter::usd::stage_detail {
     return true;
 }
 
+[[nodiscard]] bool has_applied_schema(
+    const pxr::UsdPrim &prim,
+    const pxr::TfToken &schema) {
+    const auto applied = prim.GetAppliedSchemas();
+    if (std::find(applied.begin(), applied.end(), schema) != applied.end()) {
+        return true;
+    }
+    static const pxr::TfToken kApiSchemasKey("apiSchemas");
+    pxr::SdfTokenListOp api_schemas_op;
+    if (prim.GetMetadata(kApiSchemasKey, &api_schemas_op)) {
+        std::vector<pxr::TfToken> composed;
+        api_schemas_op.ApplyOperations(&composed);
+        return std::find(composed.begin(), composed.end(), schema) != composed.end();
+    }
+    return false;
+}
+
 [[nodiscard]] scene::CameraModelDesc authored_camera_model(
     const UsdSample &sample, const pxr::UsdPrim &prim,
     scene::CameraProjection projection, float focal, float film_radius,
@@ -34,9 +51,159 @@ namespace psycles::adapter::usd::stage_detail {
         const auto attr = prim.GetAttribute(pxr::TfToken(name));
         return !attr || !attr.HasAuthoredValueOpinion() || sample.attribute(attr, &v);
     };
-    bool enabled = false;
-    if (!get("al_distort_enabled", enabled)) return unsupported("al_distort_enabled is invalid");
-    if (!enabled) return {};
+    const auto get_float = [&](const char *name, float &v, bool *present = nullptr) -> bool {
+        const auto attr = prim.GetAttribute(pxr::TfToken(name));
+        const bool has_value = attr && (attr.HasAuthoredValueOpinion() || attr.HasValue());
+        if (present) { *present = has_value; }
+        if (!has_value) { return true; }
+        if (sample.attribute(attr, &v)) { return true; }
+        double dv = 0.0;
+        if (sample.attribute(attr, &dv)) {
+            v = static_cast<float>(dv);
+            return true;
+        }
+        return false;
+    };
+    const auto get_image_size = [&](const char *name, std::uint32_t &w, std::uint32_t &h) -> bool {
+        const auto attr = prim.GetAttribute(pxr::TfToken(name));
+        if (!attr || (!attr.HasAuthoredValueOpinion() && !attr.HasValue())) { return true; }
+        pxr::GfVec2i sz(0, 0);
+        if (!sample.attribute(attr, &sz)) { return false; }
+        if (sz[0] < 0 || sz[1] < 0 || (sz[0] == 0) != (sz[1] == 0)) { return false; }
+        w = static_cast<std::uint32_t>(sz[0]);
+        h = static_cast<std::uint32_t>(sz[1]);
+        return true;
+    };
+
+    bool classic_enabled = false;
+    if (!get("al_distort_enabled", classic_enabled)) {
+        return unsupported("al_distort_enabled is invalid");
+    }
+
+    static const pxr::TfToken kOpenCvPinholeApi("OmniLensDistortionOpenCvPinholeAPI");
+    static const pxr::TfToken kOpenCvFisheyeApi("OmniLensDistortionOpenCvFisheyeAPI");
+    const bool has_pinhole_api = has_applied_schema(prim, kOpenCvPinholeApi);
+    const bool has_fisheye_api = has_applied_schema(prim, kOpenCvFisheyeApi);
+
+    std::string omni_model;
+    bool omni_model_authored = false;
+    if (const auto attr = prim.GetAttribute(pxr::TfToken("omni:lensdistortion:model"));
+        attr && attr.HasAuthoredValueOpinion()) {
+        omni_model_authored = true;
+        pxr::TfToken tok;
+        if (sample.attribute(attr, &tok)) {
+            omni_model = tok.GetString();
+        } else if (!sample.attribute(attr, &omni_model)) {
+            return unsupported("omni:lensdistortion:model is invalid");
+        }
+    }
+
+    scene::CameraModelKind omni_kind = scene::CameraModelKind::standard;
+    if (omni_model_authored && !omni_model.empty()) {
+        if (omni_model == "opencvPinhole") {
+            if (has_fisheye_api) {
+                return unsupported("conflicting OpenCV lens distortion API schemas are applied");
+            }
+            omni_kind = scene::CameraModelKind::opencv_pinhole;
+        } else if (omni_model == "opencvFisheye") {
+            if (has_pinhole_api) {
+                return unsupported("conflicting OpenCV lens distortion API schemas are applied");
+            }
+            omni_kind = scene::CameraModelKind::equidistant;
+        } else {
+            return unsupported("the authored lens distortion model is unsupported: " + omni_model);
+        }
+    } else if (has_pinhole_api && has_fisheye_api) {
+        return unsupported("conflicting OpenCV lens distortion API schemas are applied");
+    } else if (has_pinhole_api) {
+        omni_kind = scene::CameraModelKind::opencv_pinhole;
+    } else if (has_fisheye_api) {
+        omni_kind = scene::CameraModelKind::equidistant;
+    }
+
+    if (classic_enabled && omni_kind != scene::CameraModelKind::standard) {
+        return unsupported("multiple authored camera distortion models are enabled");
+    }
+
+    if (omni_kind == scene::CameraModelKind::opencv_pinhole) {
+        if (projection != scene::CameraProjection::perspective) {
+            return unsupported("OpenCV pinhole distortion requires a perspective camera");
+        }
+        scene::OpenCvPinholeCoefficients c{};
+        if (!get_image_size("omni:lensdistortion:opencvPinhole:imageSize", c.width, c.height)) {
+            return unsupported("OpenCV pinhole imageSize is invalid");
+        }
+        bool fx_present = false, fy_present = false;
+        bool cx_present = false, cy_present = false;
+        if (!get_float("omni:lensdistortion:opencvPinhole:fx", c.fx, &fx_present) ||
+            !get_float("omni:lensdistortion:opencvPinhole:fy", c.fy, &fy_present) ||
+            !get_float("omni:lensdistortion:opencvPinhole:cx", c.cx, &cx_present) ||
+            !get_float("omni:lensdistortion:opencvPinhole:cy", c.cy, &cy_present) ||
+            !fx_present || !fy_present) {
+            return unsupported("OpenCV pinhole calibration data is invalid");
+        }
+        if (!cx_present && c.width > 0u) { c.cx = 0.5f * static_cast<float>(c.width); }
+        if (!cy_present && c.height > 0u) { c.cy = 0.5f * static_cast<float>(c.height); }
+        float s1 = 0.f, s2 = 0.f, s3 = 0.f, s4 = 0.f;
+        if (!get_float("omni:lensdistortion:opencvPinhole:s1", s1) ||
+            !get_float("omni:lensdistortion:opencvPinhole:s2", s2) ||
+            !get_float("omni:lensdistortion:opencvPinhole:s3", s3) ||
+            !get_float("omni:lensdistortion:opencvPinhole:s4", s4) ||
+            !std::isfinite(s1) || !std::isfinite(s2) ||
+            !std::isfinite(s3) || !std::isfinite(s4) ||
+            s1 != 0.f || s2 != 0.f || s3 != 0.f || s4 != 0.f) {
+            return unsupported("OpenCV thin-prism distortion coefficients (s1-s4) are unsupported");
+        }
+        if (!get_float("omni:lensdistortion:opencvPinhole:k1", c.distortion[0]) ||
+            !get_float("omni:lensdistortion:opencvPinhole:k2", c.distortion[1]) ||
+            !get_float("omni:lensdistortion:opencvPinhole:p1", c.distortion[2]) ||
+            !get_float("omni:lensdistortion:opencvPinhole:p2", c.distortion[3]) ||
+            !get_float("omni:lensdistortion:opencvPinhole:k3", c.distortion[4]) ||
+            !get_float("omni:lensdistortion:opencvPinhole:k4", c.distortion[5]) ||
+            !get_float("omni:lensdistortion:opencvPinhole:k5", c.distortion[6]) ||
+            !get_float("omni:lensdistortion:opencvPinhole:k6", c.distortion[7]) ||
+            !c.valid()) {
+            return unsupported("OpenCV pinhole calibration data is invalid");
+        }
+        scene::CameraModelDesc out{};
+        out.kind = scene::CameraModelKind::opencv_pinhole;
+        out.opencv_pinhole = c;
+        return out;
+    }
+
+    if (omni_kind == scene::CameraModelKind::equidistant) {
+        if (projection != scene::CameraProjection::perspective) {
+            return unsupported("OpenCV fisheye distortion requires a perspective camera");
+        }
+        scene::EquidistantCoefficients c{};
+        if (!get_image_size("omni:lensdistortion:opencvFisheye:imageSize", c.width, c.height)) {
+            return unsupported("OpenCV fisheye imageSize is invalid");
+        }
+        bool fx_present = false, fy_present = false;
+        bool cx_present = false, cy_present = false;
+        if (!get_float("omni:lensdistortion:opencvFisheye:fx", c.fx, &fx_present) ||
+            !get_float("omni:lensdistortion:opencvFisheye:fy", c.fy, &fy_present) ||
+            !get_float("omni:lensdistortion:opencvFisheye:cx", c.cx, &cx_present) ||
+            !get_float("omni:lensdistortion:opencvFisheye:cy", c.cy, &cy_present) ||
+            !fx_present || !fy_present) {
+            return unsupported("OpenCV fisheye calibration data is invalid");
+        }
+        if (!cx_present && c.width > 0u) { c.cx = 0.5f * static_cast<float>(c.width); }
+        if (!cy_present && c.height > 0u) { c.cy = 0.5f * static_cast<float>(c.height); }
+        if (!get_float("omni:lensdistortion:opencvFisheye:k1", c.distortion[0]) ||
+            !get_float("omni:lensdistortion:opencvFisheye:k2", c.distortion[1]) ||
+            !get_float("omni:lensdistortion:opencvFisheye:k3", c.distortion[2]) ||
+            !get_float("omni:lensdistortion:opencvFisheye:k4", c.distortion[3]) ||
+            !c.valid()) {
+            return unsupported("OpenCV fisheye calibration data is invalid");
+        }
+        scene::CameraModelDesc out{};
+        out.kind = scene::CameraModelKind::equidistant;
+        out.equidistant = c;
+        return out;
+    }
+
+    if (!classic_enabled) return {};
     pxr::TfToken model;
     if (!get("al_distort_model", model) ||
         model != pxr::TfToken("AL_3DE_Classic_LD_Model")) {

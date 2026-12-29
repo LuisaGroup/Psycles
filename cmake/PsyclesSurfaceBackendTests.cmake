@@ -505,6 +505,10 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_opencv_lens.cpp
     TEST_STEM luisa_opencv_lens
     LIBRARIES Psycles::engine Psycles::host_sensors)
+if(TARGET Psycles::bridge_usd_import)
+    target_link_libraries(psycles_luisa_opencv_lens_tests PRIVATE Psycles::bridge_usd_import)
+    target_compile_definitions(psycles_luisa_opencv_lens_tests PRIVATE PSYCLES_HAS_USD_IMPORT=1)
+endif()
 if(TEST psycles.luisa_opencv_lens_vk)
     set_tests_properties(psycles.luisa_opencv_lens_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")

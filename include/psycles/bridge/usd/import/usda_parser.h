@@ -64,6 +64,7 @@ struct UsdaPrim {
     std::string specifier{"def"};
     std::map<std::string, UsdaProperty, std::less<>> properties;
     std::map<std::string, UsdaScalarValue, std::less<>> metadata;
+    std::vector<std::string> api_schemas;
     std::vector<UsdaPrim> children;
 
     [[nodiscard]] const UsdaProperty *find_property(
