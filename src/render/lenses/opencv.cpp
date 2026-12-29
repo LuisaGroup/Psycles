@@ -12,6 +12,8 @@
 
 namespace psycles::render::detail {
 using namespace luisa::compute;
+using luisa::compute::isinf;
+using luisa::compute::isnan;
 
 namespace {
 
