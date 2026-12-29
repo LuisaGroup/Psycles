@@ -1479,6 +1479,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_custom_integrators_residency_replay.cpp
         tests/test_luisa_coro_spawn.cpp
         tests/test_luisa_restir_shadow_vt.cpp
+        tests/test_luisa_runner_memory_quote.cpp
     TEST_STEM luisa_custom_integrators_residency_replay
     TIMEOUT 1200
     LIBRARIES Psycles::engine)
@@ -1501,12 +1502,16 @@ foreach(_backend IN LISTS _psycles_backends)
     set(_replay_tests "${_replay_case}")
     foreach(_check IN ITEMS
             coro_spawn_writeback coro_async_tickets coro_async_slots coro_async_domain
-            restir_shadow_vt restir_vt_only floor5tex)
+            restir_shadow_vt restir_vt_only floor5tex runner_memory_quote)
         set(_fast_case "${_replay_case}_${_check}")
         add_test(NAME "${_fast_case}"
             COMMAND psycles_luisa_custom_integrators_residency_replay_tests
                     "${_backend}" "${_check}")
-        set_tests_properties("${_fast_case}" PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+        set(_check_timeout 300)
+        if(_check STREQUAL "runner_memory_quote" AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
+            set(_check_timeout 900)
+        endif()
+        set_tests_properties("${_fast_case}" PROPERTIES TIMEOUT ${_check_timeout} RUN_SERIAL TRUE)
         if(_check MATCHES "^coro_async_")
             # These fixtures select the exact number of slots in the scheduler config.
             set_property(TEST "${_fast_case}" APPEND PROPERTY ENVIRONMENT_MODIFICATION

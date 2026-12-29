@@ -749,6 +749,33 @@ struct HysteresisTrimDecision {
   return d;
 }
 
+enum class RunnerMemoryAuditPhase : std::uint8_t {
+  none = 0u,
+  first_build,
+  rebuild,
+  reuse,
+};
+
+[[nodiscard]] constexpr const char *runner_memory_audit_phase_name(
+    RunnerMemoryAuditPhase phase) noexcept {
+  switch (phase) {
+    case RunnerMemoryAuditPhase::first_build: return "first_build";
+    case RunnerMemoryAuditPhase::rebuild: return "rebuild";
+    case RunnerMemoryAuditPhase::reuse: return "reuse";
+    case RunnerMemoryAuditPhase::none:
+    default: return "none";
+  }
+}
+
+struct RunnerMemoryAuditSnapshot {
+  std::uint32_t count{0u};
+  RunnerMemoryAuditPhase phase{RunnerMemoryAuditPhase::none};
+  std::uint64_t runner_current_bytes{0ull};
+  std::uint64_t runner_retained_bytes{0ull};
+  std::uint64_t upcoming_additional_bytes{0ull};
+  std::uint64_t trimmed_blas_bytes{0ull};
+};
+
 /// Complete scene-compile to Stage-3 runtime planner state stored on SceneData.
 struct VramResidencyPlanContext {
   bool initialized{false};
@@ -764,6 +791,7 @@ struct VramResidencyPlanContext {
   std::uint64_t last_trim_batch_index{0ull};
   std::uint64_t total_trimmed_bytes{0ull};
   std::uint32_t trim_events{0u};
+  RunnerMemoryAuditSnapshot last_runner_depth_audit{};
 
   [[nodiscard]] StageLifetimeLedger current_ledger(
       std::uint64_t stage_a_bytes,

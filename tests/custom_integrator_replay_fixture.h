@@ -25,7 +25,7 @@ namespace vt_fix = psycles::test_support::vt_cache;
 using vt_fix::require;
 
 [[nodiscard]] inline std::vector<std::uint8_t> make_procedural_png(
-    std::uint32_t width, std::uint32_t height, std::uint32_t variant) {
+    std::uint32_t width, std::uint32_t height, std::uint32_t variant, bool green_only = false) {
   std::vector<std::uint8_t> rgba(static_cast<std::size_t>(width) * height * 4u, 255u);
   for (std::uint32_t y = 0u; y < height; ++y) {
     for (std::uint32_t x = 0u; x < width; ++x) {
@@ -56,6 +56,7 @@ using vt_fix::require;
       rgba[idx + 1u] = static_cast<std::uint8_t>(std::clamp(g * 255.0f, 16.0f, 255.0f));
       rgba[idx + 2u] = static_cast<std::uint8_t>(std::clamp(bl * 255.0f, 16.0f, 255.0f));
       rgba[idx + 3u] = 255u;
+      if (green_only) { rgba[idx] = rgba[idx + 2u] = 0u; }
     }
   }
   return vt_fix::encode_png_rgba8(width, height, rgba);
@@ -547,6 +548,26 @@ struct PixelDiffMetrics {
   }
   m.mean_rgb_abs_diff = rgb_abs_sum / (32.0 * 32.0 * 3.0);
   return m;
+}
+
+// Matching two VT budgets cannot detect a fallback colour shared by both.
+// With no red or blue light in the RGB scene, neither channel can gain energy.
+template<typename Telemetry, typename Options, typename Run>
+inline void check_green_emitter(c::SceneSnapshot &scene, const Options &small, Run &run) {
+  auto &image = scene.images.at(c::ImageId{3u});
+  image.encoded_data = make_procedural_png(image.width, image.height, 2u, true);
+  scene.materials.at(c::MaterialId{100u}).shader =
+      make_solid_background_shader({0.f, 0.06f, 0.f}, 0.4f);
+  Telemetry tel{};
+  const auto pixels = run(small, make_render_settings("restir_pt", 3u, false, true, 0u, 0u),
+                          "restir_pt_green_emitter", true, false, false, tel);
+  float max_green = 0.f;
+  for (std::size_t i = 0u; i < pixels.rgba.size(); i += 4u) {
+    require(std::abs(pixels.rgba[i]) <= 1.e-6f && std::abs(pixels.rgba[i + 2u]) <= 1.e-6f,
+            "ReSTIR PT emitted red or blue under green-only lights");
+    max_green = std::max(max_green, pixels.rgba[i + 1u]);
+  }
+  require(max_green > 0.1f, "ReSTIR PT green emitter contributed no direct light");
 }
 
 } // namespace psycles::test_support::custom_replay

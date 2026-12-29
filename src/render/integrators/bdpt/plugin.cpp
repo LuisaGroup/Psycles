@@ -127,20 +127,8 @@ public:
       if (_connect_light_k) { acc.add_live(_connect_light_k->device_memory_usage()); }
       if (_connect_surf_k) { acc.add_live(_connect_surf_k->device_memory_usage()); }
     } else if (_execution == bdpt::Execution::staged) {
-      const auto scene_stages = scene_replay_stages(_scene, _exec_cfg.scheduler);
-      const auto cam_domain = _scene->may_have_transparent_surfaces()
-                                  ? ResidencyDomain::rays_and_shading
-                                  : ResidencyDomain::shading_only;
-      const std::uint64_t pool_bytes =
-          static_cast<std::uint64_t>(
-              std::min(std::max(1u, _exec_cfg.wavefront_frame_capacity), 65536u)) *
-          _scene->ooc_wavefront_frame_bytes;
-      const std::uint64_t pools =
-          (domain_replay_stages(scene_stages, cam_domain).active() ? 1ull : 0ull) +
-          (domain_replay_stages(scene_stages, ResidencyDomain::shading_only).active()
-               ? 2ull
-               : 0ull);
-      plan.request(0u, pools * pool_bytes);
+      const auto &quotes = quote_connect_memory();
+      for (const auto &q : quotes) { acc.add_cold(q); }
     }
     acc.finish();
     return plan;
@@ -470,6 +458,184 @@ private:
     }
   }
 
+  static auto make_enqueue_seg(bool allow_signed) noexcept {
+    return [allow_signed](const BufferVar<WfShadowItemGpu> &shadow_items,
+                          const BufferUInt &counters,
+                          UInt shadow_cap,
+                          const ConnectionSegment &edge,
+                          const Contribution &value,
+                          const UInt &target,
+                          bool splat) noexcept {
+      const auto &v = edge.source;
+      const UInt2 hist = select_history_bits(
+          v.incident_history, SurfaceHistory::camera().bits, edge.camera_segment);
+      wf_enqueue_shadow(shadow_items, counters, 2u, shadow_cap,
+                        v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
+                        edge.primitive, edge.infinite, target, Bool{splat}, value, hist,
+                        edge.camera_segment, edge.preverified, allow_signed);
+    };
+  }
+
+  auto make_connect_cam_recorder(const BidirSurfaceContextOptions &connect_surf_opts,
+                                 bool debug_mode,
+                                 bool allow_signed) const noexcept {
+    const auto scene = _scene;
+    const auto proj = _camera_projection;
+    const auto light_meta = _light_meta;
+    const auto enqueue_seg = make_enqueue_seg(allow_signed);
+    return [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts, allow_signed](
+               scheduler::ReplayStages residency) {
+      return [scene, proj, light_meta = light_meta.with_residency(residency),
+              debug_mode, enqueue_seg,
+              connect_surf_opts = connect_surf_opts.with_residency(residency),
+              allow_signed](
+                 BufferVar<BidirVertexGpu> cam_verts,
+                 BufferUInt cam_counts,
+                 BufferVar<BidirVertexGpu> light_verts,
+                 BufferUInt light_counts,
+                 BufferVar<WfShadowItemGpu> shadow_items,
+                 BufferUInt counters,
+                 UInt shadow_cap,
+                 Var<RenderKernelParameters> params,
+                 Var<BidirCameraParams> cam,
+                 UInt p_off,
+                 UInt p_cnt,
+                 UInt sample_first,
+                 UInt num_lanes,
+                 UInt s) noexcept {
+        const UInt lane = dispatch_x();
+        $if((lane < num_lanes) & (1u <= cam_counts.read(lane)) &
+            (s <= connection_limit(light_meta, light_counts.read(lane)))) {
+          const StridedVertices camera{cam_verts, lane, num_lanes};
+          const StridedVertices light{light_verts, lane, num_lanes};
+          BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
+          const ConnectionRecorder<StridedVertices, true> connect{
+              scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
+          const UInt pix = p_off + (lane % p_cnt);
+          const UInt sample_id = sample_first + (lane / p_cnt);
+          auto crng = bdpt::camera_connect_rng(
+              params.seed, sensors::full_raster_pixel(params, pix), sample_id, s);
+          connect.camera(s, crng,
+                         [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
+            $if(!is_zero_radiance(value.rgb, allow_signed)) {
+              const UInt target = cw.py * cam.window_w + cw.px;
+              enqueue_seg(shadow_items, counters, shadow_cap, edge, value, target, true);
+            };
+          });
+        };
+      };
+    };
+  }
+
+  auto make_connect_light_recorder(const BidirSurfaceContextOptions &connect_surf_opts,
+                                   bool debug_mode,
+                                   bool allow_signed) const noexcept {
+    const auto scene = _scene;
+    const auto proj = _camera_projection;
+    const auto light_meta = _light_meta;
+    const auto enqueue_seg = make_enqueue_seg(allow_signed);
+    return [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
+               scheduler::ReplayStages residency) {
+      return [scene, proj, light_meta = light_meta.with_residency(residency),
+              debug_mode, enqueue_seg,
+              connect_surf_opts = connect_surf_opts.with_residency(residency)](
+                 BufferVar<BidirVertexGpu> cam_verts,
+                 BufferUInt cam_counts,
+                 BufferVar<BidirVertexGpu> light_verts,
+                 BufferUInt light_counts,
+                 BufferVar<BdptWalkStateGpu> walk_states,
+                 BufferVar<WfShadowItemGpu> shadow_items,
+                 BufferUInt counters,
+                 UInt shadow_cap,
+                 Var<RenderKernelParameters> params,
+                 Var<BidirCameraParams> cam,
+                 UInt p_off,
+                 UInt p_cnt,
+                 UInt num_lanes,
+                 UInt t) noexcept {
+        const UInt lane = dispatch_x();
+        $if((lane < num_lanes) & (t <= cam_counts.read(lane)) &
+            (1u <= connection_limit(light_meta, light_counts.read(lane)))) {
+          const StridedVertices camera{cam_verts, lane, num_lanes};
+          const StridedVertices light{light_verts, lane, num_lanes};
+          const auto pt = camera[t - 1u];
+          $if((unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta)) {
+            auto ws = walk_states.read(lane);
+            samplers::pcg::Stream rng{};
+            rng.state = ws.rng_state;
+            rng.inc = ws.rng_inc;
+            BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
+            const ConnectionRecorder<StridedVertices, true> connect{
+                scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
+            const auto prior = camera[t - 2u];
+            const Float3 wi = safe_normalize(prior.p - pt.p);
+            const UInt pix = p_off + (lane % p_cnt);
+            connect.light(pt, prior, wi, t, rng,
+                          [&](const ConnectionSegment &edge, const Contribution &value, const auto &) {
+                            enqueue_seg(shadow_items, counters, shadow_cap, edge, value, pix, false);
+                          });
+            ws.rng_state = rng.state;
+            walk_states.write(lane, ws);
+          };
+        };
+      };
+    };
+  }
+
+  auto make_connect_surf_recorder(const BidirSurfaceContextOptions &connect_surf_opts,
+                                  bool debug_mode,
+                                  bool allow_signed) const noexcept {
+    const auto scene = _scene;
+    const auto proj = _camera_projection;
+    const auto light_meta = _light_meta;
+    const auto enqueue_seg = make_enqueue_seg(allow_signed);
+    return [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
+               scheduler::ReplayStages residency) {
+      return [scene, proj, light_meta = light_meta.with_residency(residency),
+              debug_mode, enqueue_seg,
+              connect_surf_opts = connect_surf_opts.with_residency(residency)](
+                 BufferVar<BidirVertexGpu> cam_verts,
+                 BufferUInt cam_counts,
+                 BufferVar<BidirVertexGpu> light_verts,
+                 BufferUInt light_counts,
+                 BufferVar<WfShadowItemGpu> shadow_items,
+                 BufferUInt counters,
+                 UInt shadow_cap,
+                 Var<RenderKernelParameters> params,
+                 Var<BidirCameraParams> cam,
+                 UInt p_off,
+                 UInt p_cnt,
+                 UInt num_lanes,
+                 UInt t,
+                 UInt s_beg,
+                 UInt s_end) noexcept {
+        const UInt lane = dispatch_x();
+        $if((lane < num_lanes) & (t <= cam_counts.read(lane))) {
+          const UInt s_lim = connection_limit(light_meta, light_counts.read(lane));
+          const UInt s_hi = min(s_end, s_lim);
+          $if(s_beg <= s_hi) {
+            const StridedVertices camera{cam_verts, lane, num_lanes};
+            const StridedVertices light{light_verts, lane, num_lanes};
+            const auto pt = camera[t - 1u];
+            $if((unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta)) {
+              BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
+              const ConnectionRecorder<StridedVertices, true> connect{
+                  scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
+              const auto prior = camera[t - 2u];
+              const Float3 wi = safe_normalize(prior.p - pt.p);
+              const UInt pix = p_off + (lane % p_cnt);
+              connect.surfaces_range(
+                  pt, prior, wi, s_beg, s_hi, t,
+                  [&](const ConnectionSegment &edge, const Contribution &value) {
+                    enqueue_seg(shadow_items, counters, shadow_cap, edge, value, pix, false);
+                  });
+            };
+          };
+        };
+      };
+    };
+  }
+
   void compile_kernels() {
     if (!_clear_u32_k) {
       Kernel1D k = [](BufferUInt buf, UInt count) noexcept {
@@ -483,7 +649,6 @@ private:
       _clear_u32_k = _scene->device.compile(k, ShaderOption{.enable_cache = _enable_cache});
     }
     const auto scene = _scene;
-    const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
     const std::uint32_t block_sz = 128u;
     const std::int32_t dbg_s = _int_cfg.bdpt_debug_s;
@@ -496,20 +661,6 @@ private:
     }
 
     const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
-    const auto enqueue_seg = [allow_signed](const BufferVar<WfShadowItemGpu> &shadow_items,
-                                const BufferUInt &counters,
-                                UInt shadow_cap,
-                                const ConnectionSegment &edge,
-                                const Contribution &value,
-                                const UInt &target,
-                                bool splat) noexcept {
-      const auto &v = edge.source;
-      const UInt2 hist = select_history_bits(v.incident_history, SurfaceHistory::camera().bits, edge.camera_segment);
-      wf_enqueue_shadow(shadow_items, counters, 2u, shadow_cap,
-                        v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
-                        edge.primitive, edge.infinite, target, Bool{splat}, value, hist,
-                        edge.camera_segment, edge.preverified, allow_signed);
-    };
 
     {
       Kernel1D k = [scene, light_meta, debug_mode, block_sz, allow_signed](
@@ -587,159 +738,21 @@ private:
     const auto cam_domain = _scene->may_have_transparent_surfaces()
                                 ? bidir::ResidencyDomain::rays_and_shading
                                 : bidir::ResidencyDomain::shading_only;
-    {
-      _connect_cam_k.emplace().compile(
-          _scene, _exec_cfg, cam_domain,
-          "bdpt_wf_connect_cam", block_sz,
-          [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts, allow_signed](
-              scheduler::ReplayStages residency) {
-            return [scene, proj, light_meta = light_meta.with_residency(residency),
-                    debug_mode, enqueue_seg,
-                    connect_surf_opts = connect_surf_opts.with_residency(residency),
-                    allow_signed](
-              BufferVar<BidirVertexGpu> cam_verts,
-              BufferUInt cam_counts,
-              BufferVar<BidirVertexGpu> light_verts,
-              BufferUInt light_counts,
-              BufferVar<WfShadowItemGpu> shadow_items,
-              BufferUInt counters,
-              UInt shadow_cap,
-              Var<RenderKernelParameters> params,
-              Var<BidirCameraParams> cam,
-              UInt p_off,
-              UInt p_cnt,
-              UInt sample_first,
-              UInt num_lanes,
-              UInt s) noexcept {
-            const UInt lane = dispatch_x();
-            $if((lane < num_lanes) & (1u <= cam_counts.read(lane)) &
-                (s <= connection_limit(light_meta, light_counts.read(lane)))) {
-              const StridedVertices camera{cam_verts, lane, num_lanes};
-              const StridedVertices light{light_verts, lane, num_lanes};
-              BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
-              const ConnectionRecorder<StridedVertices, true> connect{
-                  scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
-              const UInt pix = p_off + (lane % p_cnt);
-              const UInt sample_id = sample_first + (lane / p_cnt);
-              auto crng = bdpt::camera_connect_rng(
-                  params.seed, sensors::full_raster_pixel(params, pix), sample_id, s);
-              connect.camera(s, crng,
-                             [&](const ConnectionSegment &edge, const Contribution &value, const auto &cw) {
-                $if(!is_zero_radiance(value.rgb, allow_signed)) {
-                  const UInt target = cw.py * cam.window_w + cw.px;
-                  enqueue_seg(shadow_items, counters, shadow_cap, edge, value, target, true);
-                };
-              });
-            };
-          };
-          },
-          65536u, opt);
-    }
-
-    {
-      _connect_light_k.emplace().compile(
-          _scene, _exec_cfg, bidir::ResidencyDomain::shading_only,
-          "bdpt_wf_connect_light", block_sz,
-          [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
-              scheduler::ReplayStages residency) {
-            return [scene, proj, light_meta = light_meta.with_residency(residency),
-                    debug_mode, enqueue_seg,
-                    connect_surf_opts = connect_surf_opts.with_residency(residency)](
-              BufferVar<BidirVertexGpu> cam_verts,
-              BufferUInt cam_counts,
-              BufferVar<BidirVertexGpu> light_verts,
-              BufferUInt light_counts,
-              BufferVar<BdptWalkStateGpu> walk_states,
-              BufferVar<WfShadowItemGpu> shadow_items,
-              BufferUInt counters,
-              UInt shadow_cap,
-              Var<RenderKernelParameters> params,
-              Var<BidirCameraParams> cam,
-              UInt p_off,
-              UInt p_cnt,
-              UInt num_lanes,
-              UInt t) noexcept {
-            const UInt lane = dispatch_x();
-            $if((lane < num_lanes) & (t <= cam_counts.read(lane)) &
-                (1u <= connection_limit(light_meta, light_counts.read(lane)))) {
-              const StridedVertices camera{cam_verts, lane, num_lanes};
-              const StridedVertices light{light_verts, lane, num_lanes};
-              const auto pt = camera[t - 1u];
-              $if((unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta)) {
-                auto ws = walk_states.read(lane);
-                samplers::pcg::Stream rng{};
-                rng.state = ws.rng_state;
-                rng.inc = ws.rng_inc;
-                BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
-                const ConnectionRecorder<StridedVertices, true> connect{
-                    scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
-                const auto prior = camera[t - 2u];
-                const Float3 wi = safe_normalize(prior.p - pt.p);
-                const UInt pix = p_off + (lane % p_cnt);
-                connect.light(pt, prior, wi, t, rng,
-                              [&](const ConnectionSegment &edge, const Contribution &value, const auto &) {
-                                enqueue_seg(shadow_items, counters, shadow_cap, edge, value, pix, false);
-                              });
-                ws.rng_state = rng.state;
-                walk_states.write(lane, ws);
-              };
-            };
-          };
-          },
-          65536u, opt);
-    }
-
-    {
-      _connect_surf_k.emplace().compile(
-          _scene, _exec_cfg, bidir::ResidencyDomain::shading_only,
-          "bdpt_wf_connect_surf", block_sz,
-          [scene, proj, light_meta, debug_mode, enqueue_seg, connect_surf_opts](
-              scheduler::ReplayStages residency) {
-            return [scene, proj, light_meta = light_meta.with_residency(residency),
-                    debug_mode, enqueue_seg,
-                    connect_surf_opts = connect_surf_opts.with_residency(residency)](
-              BufferVar<BidirVertexGpu> cam_verts,
-              BufferUInt cam_counts,
-              BufferVar<BidirVertexGpu> light_verts,
-              BufferUInt light_counts,
-              BufferVar<WfShadowItemGpu> shadow_items,
-              BufferUInt counters,
-              UInt shadow_cap,
-              Var<RenderKernelParameters> params,
-              Var<BidirCameraParams> cam,
-              UInt p_off,
-              UInt p_cnt,
-              UInt num_lanes,
-              UInt t,
-              UInt s_beg,
-              UInt s_end) noexcept {
-            const UInt lane = dispatch_x();
-            $if((lane < num_lanes) & (t <= cam_counts.read(lane))) {
-              const UInt s_lim = connection_limit(light_meta, light_counts.read(lane));
-              const UInt s_hi = min(s_end, s_lim);
-              $if(s_beg <= s_hi) {
-                const StridedVertices camera{cam_verts, lane, num_lanes};
-                const StridedVertices light{light_verts, lane, num_lanes};
-                const auto pt = camera[t - 1u];
-                $if((unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta)) {
-                  BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
-                  const ConnectionRecorder<StridedVertices, true> connect{
-                      scene, surf_ctx, light_meta, params, cam, camera, light, !debug_mode};
-                  const auto prior = camera[t - 2u];
-                  const Float3 wi = safe_normalize(prior.p - pt.p);
-                  const UInt pix = p_off + (lane % p_cnt);
-                  connect.surfaces_range(
-                      pt, prior, wi, s_beg, s_hi, t,
-                      [&](const ConnectionSegment &edge, const Contribution &value) {
-                        enqueue_seg(shadow_items, counters, shadow_cap, edge, value, pix, false);
-                      });
-                };
-              };
-            };
-          };
-          },
-          65536u, opt);
-    }
+    _connect_cam_k.emplace().compile(
+        _scene, _exec_cfg, cam_domain,
+        "bdpt_wf_connect_cam", block_sz,
+        make_connect_cam_recorder(connect_surf_opts, debug_mode, allow_signed),
+        65536u, opt);
+    _connect_light_k.emplace().compile(
+        _scene, _exec_cfg, bidir::ResidencyDomain::shading_only,
+        "bdpt_wf_connect_light", block_sz,
+        make_connect_light_recorder(connect_surf_opts, debug_mode, allow_signed),
+        65536u, opt);
+    _connect_surf_k.emplace().compile(
+        _scene, _exec_cfg, bidir::ResidencyDomain::shading_only,
+        "bdpt_wf_connect_surf", block_sz,
+        make_connect_surf_recorder(connect_surf_opts, debug_mode, allow_signed),
+        65536u, opt);
 
     {
       Kernel1D k = [block_sz](BufferFloat cam_rgb,
@@ -992,26 +1005,56 @@ private:
   std::optional<Shader1D<
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<BidirVertexGpu>, Buffer<float>,
       RenderKernelParameters, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _connect_emit_k;
-  std::optional<bidir::ResidencyProgram1D<
+  using ConnectCamProg = bidir::ResidencyProgram1D<
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _connect_cam_k;
-  std::optional<bidir::ResidencyProgram1D<
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
+  using ConnectLightProg = bidir::ResidencyProgram1D<
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<BdptWalkStateGpu>,
       Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _connect_light_k;
-  std::optional<bidir::ResidencyProgram1D<
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
+  using ConnectSurfProg = bidir::ResidencyProgram1D<
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
-      std::uint32_t, std::uint32_t>> _connect_surf_k;
+      std::uint32_t, std::uint32_t>;
+
+  [[nodiscard]] const std::array<luisa::compute::coro::CoroSchedulerDeviceMemoryUsage, 3u> &
+  quote_connect_memory() const noexcept {
+    if (!_connect_quotes) {
+      const auto connect_surf_opts = _surf_opts.without_lod_telemetry();
+      const auto cam_domain = _scene->may_have_transparent_surfaces()
+                                  ? bidir::ResidencyDomain::rays_and_shading
+                                  : bidir::ResidencyDomain::shading_only;
+      const bool debug_mode = (_int_cfg.bdpt_debug_s >= 0 || _int_cfg.bdpt_debug_t >= 0);
+      const bool allow_signed = _scene && bidir_scene_may_have_ray_portal(*_scene);
+      const ShaderOption opt{.enable_cache = _enable_cache};
+      _connect_quotes.emplace(std::array{
+          ConnectCamProg::quote_memory(
+              _scene, _exec_cfg, cam_domain, 128u,
+              make_connect_cam_recorder(connect_surf_opts, debug_mode, allow_signed), 65536u, opt),
+          ConnectLightProg::quote_memory(
+              _scene, _exec_cfg, bidir::ResidencyDomain::shading_only, 128u,
+              make_connect_light_recorder(connect_surf_opts, debug_mode, allow_signed), 65536u, opt),
+          ConnectSurfProg::quote_memory(
+              _scene, _exec_cfg, bidir::ResidencyDomain::shading_only, 128u,
+              make_connect_surf_recorder(connect_surf_opts, debug_mode, allow_signed), 65536u, opt)});
+    }
+    return *_connect_quotes;
+  }
+
+  std::optional<ConnectCamProg> _connect_cam_k;
+  std::optional<ConnectLightProg> _connect_light_k;
+  std::optional<ConnectSurfProg> _connect_surf_k;
+  mutable std::optional<std::array<luisa::compute::coro::CoroSchedulerDeviceMemoryUsage, 3u>>
+      _connect_quotes;
   std::optional<Shader1D<
       Buffer<float>, Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t>> _combine_k;

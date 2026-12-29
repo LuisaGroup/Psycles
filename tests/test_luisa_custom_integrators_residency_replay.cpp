@@ -465,10 +465,7 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
     auto runner = inst->create_custom_runner(replay_kcfg, exec_cfg);
     const b::RenderMemoryRequest req{device, cfg, 1024u, b::PathScheduler::wavefront_staged, 4u, 3u};
     const auto cold_plan = bd::plan_integrator_memory(req);
-    std::optional<psycles::core::RenderMemoryPlan> bdpt_unprepared_plan;
-    if (key == "bdpt") {
-      bdpt_unprepared_plan = bd::plan_integrator_memory(req, runner.get());
-    }
+    const auto unprepared_plan = bd::plan_integrator_memory(req, runner.get());
     if (auto *depth = dynamic_cast<bd::DepthSpecializedKernels *>(runner.get())) {
       depth->prepare_depth(3u);
     }
@@ -480,10 +477,11 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
       require(live_plan.current > 0ull &&
                   live_plan.retained >= cold_plan.retained + live_plan.current,
               std::string{key} + ": live plan failed to charge coexisting Coro pools");
-      if (key == "bdpt") {
-        require(bdpt_unprepared_plan->additional > cold_plan.additional &&
-                    live_plan.current > bdpt_unprepared_plan->current,
-                "BDPT unprepared reserve and prepared connection Coro pools mismatch");
+      if (key == "bdpt" || key == "mmlt" || key == "veach_mlt") {
+        require(unprepared_plan.retained == live_plan.retained &&
+                    unprepared_plan.peak() == live_plan.peak() &&
+                    live_plan.current > unprepared_plan.current,
+                std::string{key} + ": multi-material pre-allocation quote diverged from prepared plan");
       }
       if (key == "veach_mlt") {
         auto d1_runner = inst->create_custom_runner(replay_kcfg, exec_cfg);
@@ -566,7 +564,7 @@ void test_small_budget_multi_integrator_replay(
       {"path_nrc_cache_online", "path", true, 2u, 1u, false},
   }};
 
-  const auto scene = make_multi_replay_scene(!is_cpu);
+  auto scene = make_multi_replay_scene(!is_cpu);
 
   const b::EngineConfig large_budget_opts{
       .next_event_estimation = true,
@@ -748,7 +746,10 @@ void test_small_budget_multi_integrator_replay(
       assert_deterministic_diff(d, tag);
     }
   }
-  if (only_restir_vt) { return; }
+  if (only_restir_vt) {
+    check_green_emitter<TelemetrySnapshot>(scene, vt_only_small_opts, run_cfg);
+    return;
+  }
 
   // Phase B: Triple-paged small budget vs large-budget reference across all custom runners + NRC.
   for (const auto &tc : cases) {
@@ -1975,6 +1976,7 @@ int main(int argc, char **argv) try {
     else if (check == "restir_shadow_vt") { test_restir_shadow_vt(device); }
     else if (check == "restir_vt_only") { test_small_budget_multi_integrator_replay(device, is_cpu, true); }
     else if (check == "floor5tex") { test_multi_texture_sampling_floor_no_livelock(device, is_cpu); }
+    else if (check == "runner_memory_quote") { test_runner_memory_quote(device); }
     else { throw std::invalid_argument{"Unknown replay check " + std::string{check}}; }
     return EXIT_SUCCESS;
   }

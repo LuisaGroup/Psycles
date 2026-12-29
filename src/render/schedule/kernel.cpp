@@ -863,8 +863,43 @@ void DeviceSession::initialize_executor(
     _render_executor = PathKernelExecutor{};
     _stream << synchronize();
     if (_integrator) {
+        const auto depth_phase = _executor_build_count == 0u
+                                     ? RunnerMemoryAuditPhase::first_build
+                                     : RunnerMemoryAuditPhase::rebuild;
         _custom_integrator_runner = _integrator->create_custom_runner(
             kernel_config, executor_config);
+        if (dynamic_cast<DepthSpecializedKernels *>(
+                _custom_integrator_runner.get()) != nullptr) {
+            std::uint64_t full_res_target = 0ull;
+            if (audit_runner_depth_memory(signature, count, depth_phase, &full_res_target)) {
+                // First build crossed the steady ceiling only after exact pre-allocation
+                // connection/indirect quotes were evaluated while OOC was still full-resident.
+                // Release the unprepared runner before disabling full residency so eager
+                // shaders recompile with geometry replay bound.
+                _custom_integrator_runner.reset();
+                _stream << synchronize();
+                if (_scene && _scene->ooc_accel_cache) {
+                    const auto trimmed = _scene->ooc_accel_cache->trim_to_target_bytes(
+                        full_res_target, _stream, /*allow_disable_full_residency=*/true);
+                    if (trimmed > 0ull) {
+                        const auto &after_stats = _scene->ooc_accel_cache->stats();
+                        if (after_stats.gpu_budget_bytes == 0ull ||
+                            after_stats.gpu_budget_bytes >=
+                                planner_synthetic_budget_threshold_bytes) {
+                            _scene->ooc_accel_cache->set_effective_gpu_budget_bytes(
+                                std::max<std::uint64_t>(
+                                    after_stats.resident_blas_bytes, 256ull << 20u));
+                        }
+                        _scene->vram_plan.batch_trim_hysteresis_active = true;
+                        ++_scene->vram_plan.trim_events;
+                        _scene->vram_plan.total_trimmed_bytes += trimmed;
+                    }
+                }
+                _custom_integrator_runner = _integrator->create_custom_runner(
+                    kernel_config, executor_config);
+                static_cast<void>(audit_runner_depth_memory(signature, count, depth_phase));
+            }
+        }
         prepare_runner_depth(_custom_integrator_runner.get(), _kernel_parameters.max_bounces);
     }
     if (!_custom_integrator_runner) {
@@ -909,6 +944,112 @@ void DeviceSession::initialize_executor(
             std::chrono::duration<double, std::milli>(pso_t1 - pso_t0).count();
         _scene->virtual_texture_cache->set_pso_compile_ms(pso_ms);
     }
+}
+
+bool DeviceSession::audit_runner_depth_memory(
+    const SessionKernelSignature &signature,
+    std::size_t count,
+    RunnerMemoryAuditPhase phase,
+    std::uint64_t *out_full_residency_target) {
+    if (!_scene || !_scene->ooc_accel_cache || !_custom_integrator_runner ||
+        platform::execution_policy(_scene->device).is_cpu()) {
+        return false;
+    }
+    const RenderMemoryRequest memory_request{
+        _scene->device, signature.integrator_config, static_cast<std::uint32_t>(count),
+        _options.scheduler, _options.batch_film.samples, _kernel_parameters.max_bounces,
+        _scene->subsurface_accel.has_value(), _scene->kernel_shader_count()};
+    // Query the live unprepared/reused runner BEFORE prepare_runner_depth() allocates.
+    // Already-live eager schedulers stay in `current` (already reflected in live_usage);
+    // only unallocated buffers, cold/replaced depth-specialized scheduler quotes, and
+    // dispatch transient headroom enter `additional`.
+    const auto runner_plan = plan_integrator_memory(
+        memory_request, _custom_integrator_runner.get());
+    const auto &ooc_stats = _scene->ooc_accel_cache->stats();
+    const auto telemetry = query_planner_budget_telemetry(
+        _scene->device, _scene->ooc_accel_cache->peak_os_budget_bytes(),
+        ooc_stats.gpu_budget_bytes > 0ull
+            ? std::optional{ooc_stats.gpu_budget_bytes}
+            : std::nullopt);
+    const auto steady = compute_steady_local_ceiling(telemetry);
+    const std::uint64_t live_usage = telemetry.local_usage_bytes.value_or(0ull);
+    const bool can_replay_geometry =
+        _options.ooc_accel_cache.enabled &&
+        (phase == RunnerMemoryAuditPhase::reuse
+             ? live_execution_replays_geometry(
+                   _custom_integrator_runner.get(), _render_executor)
+             : supports_upcoming_geometry_replay(
+                   _scene->device, _options.scheduler, _integrator.get()));
+    const auto trim = trim_hysteresis_decision(
+        live_usage, runner_plan.additional, steady,
+        _scene->vram_plan.batch_trim_hysteresis_active);
+    std::uint64_t trimmed_blas_bytes = 0ull;
+    if (trim.should_trim && can_replay_geometry && trim.target_reclaim_bytes > 0ull &&
+        ooc_stats.resident_blas_bytes > 0ull && ooc_stats.ooc_eligible_geometries > 0ull) {
+        const std::uint64_t target_resident =
+            saturating_sub_u64(ooc_stats.resident_blas_bytes, trim.target_reclaim_bytes);
+        if (ooc_stats.full_residency) {
+            if (phase == RunnerMemoryAuditPhase::first_build && !_photon_map &&
+                out_full_residency_target != nullptr) {
+                *out_full_residency_target = target_resident;
+                return true;
+            }
+        } else {
+            trimmed_blas_bytes = _scene->ooc_accel_cache->trim_to_target_bytes(
+                target_resident, _stream, /*allow_disable_full_residency=*/false);
+            if (trimmed_blas_bytes > 0ull) {
+                if (ooc_stats.gpu_budget_bytes == 0ull ||
+                    ooc_stats.gpu_budget_bytes >=
+                        planner_synthetic_budget_threshold_bytes) {
+                    _scene->ooc_accel_cache->set_effective_gpu_budget_bytes(
+                        std::max<std::uint64_t>(
+                            _scene->ooc_accel_cache->stats().resident_blas_bytes,
+                            256ull << 20u));
+                }
+                _scene->vram_plan.batch_trim_hysteresis_active = true;
+                ++_scene->vram_plan.trim_events;
+                _scene->vram_plan.total_trimmed_bytes += trimmed_blas_bytes;
+            }
+        }
+    } else if (!trim.should_trim && can_replay_geometry && !ooc_stats.full_residency &&
+               ooc_stats.total_charged_blas_bytes > 0ull &&
+               !_options.ooc_accel_cache.initial_resident_limit.has_value() &&
+               (ooc_stats.gpu_budget_bytes == 0ull ||
+                ooc_stats.gpu_budget_bytes >=
+                    planner_synthetic_budget_threshold_bytes) &&
+               steady.steady_local_ceiling_bytes !=
+                   (std::numeric_limits<std::uint64_t>::max)()) {
+        const std::uint64_t headroom = saturating_sub_u64(
+            steady.steady_local_ceiling_bytes,
+            saturating_add_u64(live_usage, runner_plan.additional));
+        const std::uint64_t refined_budget = std::clamp<std::uint64_t>(
+            saturating_add_u64(ooc_stats.resident_blas_bytes, headroom),
+            std::min<std::uint64_t>(256ull << 20u,
+                                    ooc_stats.total_charged_blas_bytes),
+            ooc_stats.total_charged_blas_bytes);
+        if (refined_budget != ooc_stats.gpu_budget_bytes) {
+            _scene->ooc_accel_cache->set_effective_gpu_budget_bytes(refined_budget);
+        }
+    }
+    auto &audit = _scene->vram_plan.last_runner_depth_audit;
+    ++audit.count;
+    audit.phase = phase;
+    audit.runner_current_bytes = runner_plan.current;
+    audit.runner_retained_bytes = runner_plan.retained;
+    audit.upcoming_additional_bytes = runner_plan.additional;
+    audit.trimmed_blas_bytes = trimmed_blas_bytes;
+    LUISA_INFO(
+        "[ResidencyPlanner] Stage-D pre-depth audit: phase={} live_usage={} "
+        "steady_ceiling={} health={} runner_current={} runner_retained={} "
+        "upcoming_additional={} should_trim={} target_reclaim={} trimmed_blas={} "
+        "ooc_budget={} full_residency={} geometry_replay={}",
+        runner_memory_audit_phase_name(phase), live_usage,
+        steady.steady_local_ceiling_bytes, budget_health_name(steady.health),
+        runner_plan.current, runner_plan.retained, runner_plan.additional,
+        trim.should_trim, trim.target_reclaim_bytes, trimmed_blas_bytes,
+        _scene->ooc_accel_cache->stats().gpu_budget_bytes,
+        _scene->ooc_accel_cache->stats().full_residency, can_replay_geometry);
+    return false;
 }
 
 void DeviceSession::refresh_environment_and_volume_runtime() {
@@ -1164,6 +1305,15 @@ void DeviceSession::initialize(const RenderSettings &settings,
                     refined_budget);
             }
         }
+        if (!will_rebuild && _custom_integrator_runner) {
+            auto &audit = _scene->vram_plan.last_runner_depth_audit;
+            ++audit.count;
+            audit.phase = RunnerMemoryAuditPhase::reuse;
+            audit.runner_current_bytes = pass_memory.current;
+            audit.runner_retained_bytes = pass_memory.retained;
+            audit.upcoming_additional_bytes = pass_memory.additional;
+            audit.trimmed_blas_bytes = trimmed_blas_bytes;
+        }
         LUISA_INFO(
             "[ResidencyPlanner] Stage-D pre-compile audit: live_usage={} live_budget={} "
             "steady_ceiling={} health={} upcoming_sppm={} wf_frames={} wf_frame_bytes={} "
@@ -1250,6 +1400,11 @@ bool DeviceSession::update_camera(
         _path_trace_delivered = false;
         _last_render_timings.reset();
         if (_kernel_parameters.max_bounces != saved_parameters.max_bounces) {
+            if (dynamic_cast<DepthSpecializedKernels *>(
+                    _custom_integrator_runner.get()) != nullptr) {
+                static_cast<void>(audit_runner_depth_memory(
+                    signature, count, RunnerMemoryAuditPhase::reuse));
+            }
             prepare_runner_depth(_custom_integrator_runner.get(), _kernel_parameters.max_bounces);
         }
         prepare_film_buffers(count, settings);

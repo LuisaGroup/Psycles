@@ -78,6 +78,41 @@ intersect_domain_replay_stages(const scheduler::ReplayStages &current,
 }
 
 template<typename Program, typename Recorder>
+[[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+quote_staged_subpath(
+    const std::shared_ptr<SceneData> &scene,
+    const PathKernelExecutorConfig &execution,
+    Recorder &&recorder,
+    std::initializer_list<const char *> refill = {path_transition::intersect_closest},
+    scheduler::SubpathFrames frames = {}) {
+  const auto replay = scene_replay_stages(scene, execution.scheduler);
+  auto exec = execution;
+  if (scheduler::uses_staged_subpath(execution.scheduler)) {
+    exec.shader_option.name = "";
+  }
+  auto adapt = [&](PathCoroutineCutPolicy cuts) {
+    if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy, scheduler::ReplayStages>) {
+      return recorder(cuts, replay);
+    } else if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy>) {
+      return recorder(cuts);
+    } else {
+      return recorder;
+    }
+  };
+  const bool any_filtered =
+      (replay.textures && scene && scene->virtual_texture_cache &&
+       scene->virtual_texture_cache->has_virtual_images() &&
+       !scene->virtual_texture_cache->eager_fallback_active() &&
+       scene->virtual_texture_cache->filtered_advance_enabled()) ||
+      replay.geometry || replay.partitions;
+  const bool any_blocking_async =
+      replay.textures && scene && scene->virtual_texture_cache &&
+      scene->virtual_texture_cache->async_worker_enabled();
+  return Program::quote_memory(
+      scene->device, adapt, exec, refill, frames, any_filtered, any_blocking_async);
+}
+
+template<typename Program, typename Recorder>
 void compile_staged_subpath(
     Program &program,
     const std::shared_ptr<SceneData> &scene,
@@ -145,6 +180,47 @@ public:
   [[nodiscard]] std::uint32_t frame_bytes() const noexcept { return _frame_bytes; }
   [[nodiscard]] std::uint64_t live_frame_bytes() const noexcept {
     return device_memory_usage().resident_bytes();
+  }
+
+  template<typename Recorder>
+  [[nodiscard]] static luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  quote_memory(const std::shared_ptr<SceneData> &scene,
+               const PathKernelExecutorConfig &execution,
+               ResidencyDomain domain,
+               std::uint32_t block_size,
+               Recorder &&recorder,
+               std::uint32_t max_frames = 65536u,
+               std::optional<luisa::compute::ShaderOption> scalar_option = std::nullopt) {
+    const auto scene_stages = scene_replay_stages(scene, execution.scheduler);
+    const auto stages = domain_replay_stages(scene_stages, domain);
+    if (!stages.active()) {
+      return {};
+    }
+    const auto make_fn = [&]() {
+      if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy, scheduler::ReplayStages>) {
+        return recorder(PathCoroutineCutPolicy::none, stages);
+      } else if constexpr (std::is_invocable_v<Recorder &, scheduler::ReplayStages>) {
+        return recorder(stages);
+      } else if constexpr (std::is_invocable_v<Recorder &, PathCoroutineCutPolicy>) {
+        return recorder(PathCoroutineCutPolicy::none);
+      } else {
+        return recorder;
+      }
+    };
+    const Coro program{make_fn()};
+    scheduler::SchedulerFactoryConfig cfg{};
+    cfg.kind = scheduler::SchedulerKind::fused;
+    cfg.frame_capacity =
+        std::min(std::max(1u, execution.wavefront_frame_capacity), max_frames);
+    cfg.block_size = std::max(32u, (block_size / 32u) * 32u);
+    cfg.shader_compile_threads =
+        execution.tuning.shader_compile_threads != 0u
+            ? execution.tuning.shader_compile_threads
+            : std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
+    cfg.shader_option = scalar_option.value_or(execution.shader_option);
+    cfg.shader_option.name = "";
+    return scheduler::quote_coro_scheduler_memory(
+        scene->device, program, cfg, stages, *scene);
   }
 
   template<typename Recorder>

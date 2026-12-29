@@ -160,6 +160,8 @@ int main(int argc, char **argv) {
     cfg.report_stats = kind == sched::SchedulerKind::fused;
     CacheProbe vt{"psycles.test.factory_add"};
     ProbeScene scene{&vt, nullptr, nullptr};
+    const auto static_quote = sched::quote_coro_scheduler_memory(
+        device, spawn_coro, cfg, false, false, false);
     auto scheduler = sched::make_coro_scheduler(device, spawn_coro, cfg);
     if (kind == sched::SchedulerKind::fused) {
       // The scene has virtual textures, but this particular program has no
@@ -171,8 +173,20 @@ int main(int argc, char **argv) {
         return 1;
       }
     }
+    const auto planned = scheduler->planned_device_memory_usage();
     scheduler->finalize();
     const auto memory = scheduler->device_memory_usage();
+    if (static_quote != planned || planned != memory) {
+      std::cerr << "Pre-allocation memory quote mismatch for '" << sched::scheduler_kind_name(kind)
+                << "' spawn program: quote=(" << static_quote.frame_bytes << ','
+                << static_quote.other_resident_bytes << ','
+                << static_quote.dispatch_transient_peak_bytes << ") planned=("
+                << planned.frame_bytes << ',' << planned.other_resident_bytes << ','
+                << planned.dispatch_transient_peak_bytes << ") live=(" << memory.frame_bytes << ','
+                << memory.other_resident_bytes << ',' << memory.dispatch_transient_peak_bytes
+                << ")\n";
+      return 1;
+    }
     std::vector<uint> got(kLanes, 0u);
     stream << out_buf.copy_from(got.data()) << synchronize();
     stream << (*scheduler)(out_buf).dispatch(kLanes)
@@ -229,6 +243,8 @@ int main(int argc, char **argv) {
     CacheProbe geometry{"psycles.test.geometry"};
     CacheProbe partitions{"psycles.test.partition"};
     ProbeScene scene{&vt, &geometry, &partitions};
+    const auto static_quote = sched::quote_coro_scheduler_memory(
+        device, ext_coro, cfg, true, false, false);
     auto scheduler = sched::make_coro_scheduler(device, ext_coro, cfg);
     sched::bind_scheduler_residency(*scheduler, kind, stream, {}, scene);
     sched::bind_scheduler_residency(*scheduler, kind, stream, enabled, scene);
@@ -238,8 +254,20 @@ int main(int argc, char **argv) {
                 << geometry.registrations << ", " << partitions.registrations << '\n';
       return false;
     }
+    const auto planned = scheduler->planned_device_memory_usage();
     scheduler->finalize();
     const auto memory = scheduler->device_memory_usage();
+    if (static_quote != planned || planned != memory) {
+      std::cerr << "Pre-allocation memory quote mismatch for '" << sched::scheduler_kind_name(kind)
+                << "' replay program: quote=(" << static_quote.frame_bytes << ','
+                << static_quote.other_resident_bytes << ','
+                << static_quote.dispatch_transient_peak_bytes << ") planned=("
+                << planned.frame_bytes << ',' << planned.other_resident_bytes << ','
+                << planned.dispatch_transient_peak_bytes << ") live=(" << memory.frame_bytes << ','
+                << memory.other_resident_bytes << ',' << memory.dispatch_transient_peak_bytes
+                << ")\n";
+      return false;
+    }
     std::vector<uint> got(kLanes, 0u);
     stream << out_buf.copy_from(got.data()) << synchronize();
     stream << (*scheduler)(out_buf).dispatch(kLanes)

@@ -122,35 +122,28 @@ public:
     if (_program) { acc.add_live(_program->device_memory_usage()); }
     acc.add_live(_tracer.shadow_device_memory_usage());
     acc.add_live(_transparency.device_memory_usage());
-    const bool depth_changed = _prepared_depth != subpath_depth(request.max_bounces);
+    const auto target_depth = subpath_depth(request.max_bounces);
+    const bool depth_changed = _prepared_depth != target_depth;
     if (_connect_boot_k) {
-      acc.add_live(_connect_boot_k->device_memory_usage(), depth_changed);
+      if (depth_changed && _program) {
+        acc.add_replacement(
+            _connect_boot_k->device_memory_usage(),
+            quote_connect_boot_memory(target_depth + 1u));
+      } else {
+        acc.add_live(_connect_boot_k->device_memory_usage(), depth_changed);
+      }
+    } else if (_program) {
+      acc.add_cold(quote_connect_boot_memory(target_depth + 1u));
     }
     if (_connect_chain_k) {
-      acc.add_live(_connect_chain_k->device_memory_usage(), depth_changed);
-    }
-    const auto connect_domain = _scene->may_have_transparent_surfaces()
-                                    ? ResidencyDomain::rays_and_shading
-                                    : ResidencyDomain::shading_only;
-    if ((!_connect_boot_k || !_connect_chain_k) && _program &&
-        domain_replay_stages(scene_replay_stages(_scene, _exec_cfg.scheduler),
-                             connect_domain).active()) {
-      const auto wf_cap = std::max(1u, _exec_cfg.wavefront_frame_capacity);
-      if (!_connect_boot_k) {
-        const auto boot_cap = std::min(
-            wf_cap, std::min<std::uint32_t>(65536u, std::max(1u, mlt::Batch::staged_lane_limit(_int_cfg))));
-        plan.request(0u, static_cast<std::uint64_t>(boot_cap) *
-                             _scene->ooc_wavefront_frame_bytes);
+      if (depth_changed && _program) {
+        acc.add_replacement(
+            _connect_chain_k->device_memory_usage(), quote_connect_chain_memory());
+      } else {
+        acc.add_live(_connect_chain_k->device_memory_usage(), depth_changed);
       }
-      if (!_connect_chain_k) {
-        const auto chain_cap = std::min(
-            wf_cap,
-            std::min<std::uint32_t>(
-                65536u,
-                std::max(1u, mlt::Batch::for_render(_int_cfg, false, UINT32_MAX, 0u, 1u).chains)));
-        plan.request(0u, static_cast<std::uint64_t>(chain_cap) *
-                             _scene->ooc_wavefront_frame_bytes);
-      }
+    } else if (_program) {
+      acc.add_cold(quote_connect_chain_memory());
     }
     acc.finish();
     return plan;
@@ -346,6 +339,128 @@ public:
   }
 
 private:
+  [[nodiscard]] std::uint32_t connect_boot_max_frames() const noexcept {
+    return std::min<std::uint32_t>(
+        65536u, std::max(1u, mlt::Batch::staged_lane_limit(_int_cfg)));
+  }
+
+  [[nodiscard]] std::uint32_t connect_chain_max_frames() const noexcept {
+    return std::min<std::uint32_t>(
+        65536u,
+        std::max(1u, mlt::Batch::for_render(_int_cfg, false, UINT32_MAX, 0u, 1u).chains));
+  }
+
+  auto make_connect_boot_recorder(std::uint32_t num_depths,
+                                  const BidirSurfaceContextOptions &connect_surf_opts) const noexcept {
+    const auto scene = _scene;
+    const auto proj = _camera_projection;
+    const auto light_meta = _light_meta;
+    return [scene, proj, light_meta, num_depths, connect_surf_opts](
+               scheduler::ReplayStages residency) {
+      return [scene, proj, light_meta = light_meta.with_residency(residency),
+              num_depths, connect_surf_opts = connect_surf_opts.with_residency(residency)](
+                 BufferVar<BidirVertexGpu> cam_verts,
+                 BufferUInt cam_counts,
+                 BufferVar<BidirVertexGpu> light_verts,
+                 BufferUInt light_counts,
+                 BufferFloat boot_L,
+                 BufferVar<WfShadowItemGpu> shadow_items,
+                 BufferUInt counters,
+                 UInt shadow_cap,
+                 Var<RenderKernelParameters> params,
+                 Var<BidirCameraParams> cam,
+                 UInt boot_off,
+                 UInt boot_cnt,
+                 UInt batch_seed,
+                 UInt d) noexcept {
+        const UInt lane = dispatch_x();
+        $if((lane < boot_cnt) & (d <= params.max_bounces)) {
+          const UInt rseed = mlt_boot_seed(batch_seed, boot_off + lane);
+          MltReplayStreamAdapter s0{rseed, 0u, kMMLTStreams, 0u};
+          (void)s0.next_float();
+          (void)s0.next_float();
+          const Float u_strat = s0.next_float();
+          const UInt n_strat = mlt_mmlt_num_strategies(d);
+          const UInt s = min(cast<luisa::uint>(u_strat * cast<float>(n_strat)), n_strat - 1u);
+          const UInt t = d + 2u - s;
+          $if((t <= cam_counts.read(lane)) &
+              (s <= connection_limit(light_meta, light_counts.read(lane)))) {
+            MltReplayStreamAdapter s3{rseed, 3u, kMMLTStreams, 0u};
+            BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
+            UInt spx = 0u, spy = 0u;
+            Bool is_sp = false;
+            bidir_connect_wf_enqueue(
+                scene, surf_ctx, light_meta, params, cam,
+                light_verts, lane, cam_verts, lane, boot_cnt,
+                s, t, false, false, lane * num_depths + d,
+                boot_L, shadow_items, counters, 2u, shadow_cap,
+                s3, spx, spy, is_sp);
+          };
+        };
+      };
+    };
+  }
+
+  auto make_connect_chain_recorder(
+      const BidirSurfaceContextOptions &connect_surf_opts) const noexcept {
+    const auto scene = _scene;
+    const auto proj = _camera_projection;
+    const auto light_meta = _light_meta;
+    const float sigma = std::max(_int_cfg.mlt_sigma, 1.0e-5f);
+    return [scene, proj, light_meta, sigma, connect_surf_opts](
+               scheduler::ReplayStages residency) {
+      return [scene, proj, light_meta = light_meta.with_residency(residency),
+              sigma, connect_surf_opts = connect_surf_opts.with_residency(residency)](
+                 BufferVar<PrimarySampleGpu> pss,
+                 BufferVar<MmltChainStateGpu> chains,
+                 BufferVar<BidirVertexGpu> cam_verts,
+                 BufferUInt cam_counts,
+                 BufferVar<BidirVertexGpu> light_verts,
+                 BufferUInt light_counts,
+                 BufferFloat prop_L,
+                 BufferVar<WfShadowItemGpu> shadow_items,
+                 BufferUInt counters,
+                 UInt shadow_cap,
+                 Var<RenderKernelParameters> params,
+                 Var<BidirCameraParams> cam,
+                 UInt num_chains,
+                 UInt is_replay_u) noexcept {
+        const UInt c = dispatch_x();
+        $if(c < num_chains) {
+          auto ch = chains.read(c);
+          const UInt s = ch.strat_s;
+          const UInt t = ch.strat_t;
+          $if((t <= cam_counts.read(c)) &
+              (s <= connection_limit(light_meta, light_counts.read(c)))) {
+            samplers::pcg::Stream rng{};
+            rng.state = ch.rng_state;
+            rng.inc = ((c + 1u) << 1u) | 1u;
+            PssSamplerDsl sampler{pss, c, num_chains, ch.current_iter, ch.last_large_iter,
+                                  ch.max_used_dim, ch.large_step != 0u, is_replay_u != 0u,
+                                  ch.replay_seed, &rng, sigma};
+            MltStreamAdapter s3{&sampler, 3u, kMMLTStreams, 0u};
+            BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
+            UInt spx = 0u, spy = 0u;
+            Bool is_sp = false;
+            bidir_connect_wf_enqueue(
+                scene, surf_ctx, light_meta, params, cam,
+                light_verts, c, cam_verts, c, num_chains,
+                s, t, false, false, c,
+                prop_L, shadow_items, counters, 2u, shadow_cap,
+                s3, spx, spy, is_sp);
+            $if(is_sp) {
+              ch.prop_px = spx;
+              ch.prop_py = spy;
+            };
+            ch.rng_state = rng.state;
+            ch.max_used_dim = sampler.max_used_dim;
+            chains.write(c, ch);
+          };
+        };
+      };
+    };
+  }
+
   void compile_kernels(std::uint32_t num_depths, std::uint32_t max_verts, bool is_cpu) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
@@ -485,118 +600,16 @@ private:
     const auto connect_domain = _scene->may_have_transparent_surfaces()
                                     ? bidir::ResidencyDomain::rays_and_shading
                                     : bidir::ResidencyDomain::shading_only;
-    {
-      auto &prog = _connect_boot_k.emplace();
-      prog.compile(
-          scene, _exec_cfg, connect_domain,
-          "mmlt_wf_connect_boot", block_sz,
-          [scene, proj, light_meta, num_depths, connect_surf_opts](
-              scheduler::ReplayStages residency) {
-            return [scene, proj, light_meta = light_meta.with_residency(residency),
-                    num_depths, connect_surf_opts = connect_surf_opts.with_residency(residency)](
-                       BufferVar<BidirVertexGpu> cam_verts,
-                       BufferUInt cam_counts,
-                       BufferVar<BidirVertexGpu> light_verts,
-                       BufferUInt light_counts,
-                       BufferFloat boot_L,
-                       BufferVar<WfShadowItemGpu> shadow_items,
-                       BufferUInt counters,
-                       UInt shadow_cap,
-                       Var<RenderKernelParameters> params,
-                       Var<BidirCameraParams> cam,
-                       UInt boot_off,
-                       UInt boot_cnt,
-                       UInt batch_seed,
-                       UInt d) noexcept {
-        const UInt lane = dispatch_x();
-        $if((lane < boot_cnt) & (d <= params.max_bounces)) {
-          const UInt rseed = mlt_boot_seed(batch_seed, boot_off + lane);
-          MltReplayStreamAdapter s0{rseed, 0u, kMMLTStreams, 0u};
-          (void)s0.next_float();
-          (void)s0.next_float();
-          const Float u_strat = s0.next_float();
-          const UInt n_strat = mlt_mmlt_num_strategies(d);
-          const UInt s = min(cast<luisa::uint>(u_strat * cast<float>(n_strat)), n_strat - 1u);
-          const UInt t = d + 2u - s;
-          $if((t <= cam_counts.read(lane)) & (s <= connection_limit(light_meta, light_counts.read(lane)))) {
-            MltReplayStreamAdapter s3{rseed, 3u, kMMLTStreams, 0u};
-            BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
-            UInt spx = 0u, spy = 0u;
-            Bool is_sp = false;
-            bidir_connect_wf_enqueue(
-                scene, surf_ctx, light_meta, params, cam,
-                light_verts, lane, cam_verts, lane, boot_cnt,
-                s, t, false, false, lane * num_depths + d,
-                boot_L, shadow_items, counters, 2u, shadow_cap,
-                s3, spx, spy, is_sp);
-          };
-        };
-      };
-      }, std::min<std::uint32_t>(65536u, std::max(1u, mlt::Batch::staged_lane_limit(_int_cfg))),
-      opt);
-    }
-
-    {
-      auto &prog = _connect_chain_k.emplace();
-      prog.compile(
-          scene, _exec_cfg, connect_domain,
-          "mmlt_wf_connect_chain", block_sz,
-          [scene, proj, light_meta, sigma, connect_surf_opts](
-              scheduler::ReplayStages residency) {
-            return [scene, proj, light_meta = light_meta.with_residency(residency),
-                    sigma, connect_surf_opts = connect_surf_opts.with_residency(residency)](
-                       BufferVar<PrimarySampleGpu> pss,
-                       BufferVar<MmltChainStateGpu> chains,
-                       BufferVar<BidirVertexGpu> cam_verts,
-                       BufferUInt cam_counts,
-                       BufferVar<BidirVertexGpu> light_verts,
-                       BufferUInt light_counts,
-                       BufferFloat prop_L,
-                       BufferVar<WfShadowItemGpu> shadow_items,
-                       BufferUInt counters,
-                       UInt shadow_cap,
-                       Var<RenderKernelParameters> params,
-                       Var<BidirCameraParams> cam,
-                       UInt num_chains,
-                       UInt is_replay_u) noexcept {
-        const UInt c = dispatch_x();
-        $if(c < num_chains) {
-          auto ch = chains.read(c);
-          const UInt s = ch.strat_s;
-          const UInt t = ch.strat_t;
-          $if((t <= cam_counts.read(c)) & (s <= connection_limit(light_meta, light_counts.read(c)))) {
-            samplers::pcg::Stream rng{};
-            rng.state = ch.rng_state;
-            rng.inc = ((c + 1u) << 1u) | 1u;
-            PssSamplerDsl sampler{pss, c, num_chains, ch.current_iter, ch.last_large_iter,
-                                  ch.max_used_dim, ch.large_step != 0u, is_replay_u != 0u,
-                                  ch.replay_seed, &rng, sigma};
-            MltStreamAdapter s3{&sampler, 3u, kMMLTStreams, 0u};
-            BidirSurfaceContext surf_ctx{scene, params, proj, connect_surf_opts};
-            UInt spx = 0u, spy = 0u;
-            Bool is_sp = false;
-            bidir_connect_wf_enqueue(
-                scene, surf_ctx, light_meta, params, cam,
-                light_verts, c, cam_verts, c, num_chains,
-                s, t, false, false, c,
-                prop_L, shadow_items, counters, 2u, shadow_cap,
-                s3, spx, spy, is_sp);
-            $if(is_sp) {
-              ch.prop_px = spx;
-              ch.prop_py = spy;
-            };
-            ch.rng_state = rng.state;
-            ch.max_used_dim = sampler.max_used_dim;
-            chains.write(c, ch);
-          };
-        };
-      };
-      },
-      std::min<std::uint32_t>(
-          65536u,
-          std::max(1u, mlt::Batch::for_render(_int_cfg, false, UINT32_MAX, 0u, 1u).chains)),
-      opt);
-    }
+    _connect_boot_k.emplace().compile(
+        scene, _exec_cfg, connect_domain,
+        "mmlt_wf_connect_boot", block_sz,
+        make_connect_boot_recorder(num_depths, connect_surf_opts),
+        connect_boot_max_frames(), opt);
+    _connect_chain_k.emplace().compile(
+        scene, _exec_cfg, connect_domain,
+        "mmlt_wf_connect_chain", block_sz,
+        make_connect_chain_recorder(connect_surf_opts),
+        connect_chain_max_frames(), opt);
 
     const bool allow_signed = bidir_scene_may_have_ray_portal(*_scene);
     {
@@ -694,16 +707,60 @@ private:
       Buffer<luisa::uint>, Buffer<WfTraceHitGpu>, Buffer<luisa::uint>,
       Buffer<WfTraceRayGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t, std::uint32_t,
       RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t, std::uint32_t>> _walk_light_k;
-  std::optional<bidir::ResidencyProgram1D<
+  using ConnectBootProg = bidir::ResidencyProgram1D<
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<float>, Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _connect_boot_k;
-  std::optional<bidir::ResidencyProgram1D<
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
+  using ConnectChainProg = bidir::ResidencyProgram1D<
       Buffer<PrimarySampleGpu>, Buffer<MmltChainStateGpu>,
       Buffer<BidirVertexGpu>, Buffer<luisa::uint>, Buffer<BidirVertexGpu>, Buffer<luisa::uint>,
       Buffer<float>, Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t,
-      RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t>> _connect_chain_k;
+      RenderKernelParameters, BidirCameraParams, std::uint32_t, std::uint32_t>;
+
+  [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  quote_connect_boot_memory(std::uint32_t num_depths) const noexcept {
+    if (_boot_quote && _boot_quote_depths == num_depths) {
+      return *_boot_quote;
+    }
+    const auto connect_surf_opts = _surf_opts.without_lod_telemetry();
+    const auto connect_domain = _scene->may_have_transparent_surfaces()
+                                    ? bidir::ResidencyDomain::rays_and_shading
+                                    : bidir::ResidencyDomain::shading_only;
+    const std::uint32_t block_sz =
+        platform::execution_policy(_scene->device).is_scalar_cpu() ? 64u : 128u;
+    const ShaderOption opt{.enable_cache = _enable_cache};
+    _boot_quote = ConnectBootProg::quote_memory(
+        _scene, _exec_cfg, connect_domain, block_sz,
+        make_connect_boot_recorder(num_depths, connect_surf_opts),
+        connect_boot_max_frames(), opt);
+    _boot_quote_depths = num_depths;
+    return *_boot_quote;
+  }
+
+  [[nodiscard]] luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  quote_connect_chain_memory() const noexcept {
+    if (!_chain_quote) {
+      const auto connect_surf_opts = _surf_opts.without_lod_telemetry();
+      const auto connect_domain = _scene->may_have_transparent_surfaces()
+                                      ? bidir::ResidencyDomain::rays_and_shading
+                                      : bidir::ResidencyDomain::shading_only;
+      const std::uint32_t block_sz =
+          platform::execution_policy(_scene->device).is_scalar_cpu() ? 64u : 128u;
+      const ShaderOption opt{.enable_cache = _enable_cache};
+      _chain_quote = ConnectChainProg::quote_memory(
+          _scene, _exec_cfg, connect_domain, block_sz,
+          make_connect_chain_recorder(connect_surf_opts),
+          connect_chain_max_frames(), opt);
+    }
+    return *_chain_quote;
+  }
+
+  std::optional<ConnectBootProg> _connect_boot_k;
+  std::optional<ConnectChainProg> _connect_chain_k;
+  mutable std::optional<luisa::compute::coro::CoroSchedulerDeviceMemoryUsage> _boot_quote;
+  mutable std::uint32_t _boot_quote_depths{};
+  mutable std::optional<luisa::compute::coro::CoroSchedulerDeviceMemoryUsage> _chain_quote;
   std::optional<Shader1D<Buffer<float>, Buffer<float>, RenderKernelParameters, std::uint32_t, std::uint32_t>> _collect_boot_k;
   std::optional<Shader1D<Buffer<MmltChainStateGpu>, Buffer<float>, std::uint32_t>> _finish_init_k;
   std::optional<Shader1D<

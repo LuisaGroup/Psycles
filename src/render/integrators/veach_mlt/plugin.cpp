@@ -100,18 +100,12 @@ public:
       if (_traversal->has_direct()) {
         _traversal->account_direct_memory(acc);
       } else {
-        plan.request(0u, static_cast<std::uint64_t>(
-                             std::max(1u, _exec_cfg.wavefront_frame_capacity)) *
-                             _scene->ooc_wavefront_frame_bytes);
+        _traversal->quote_direct_memory(acc);
       }
       if (_traversal->has_indirect()) {
         _traversal->account_indirect_memory(acc);
       } else if (veach_mlt::Shape::for_render(request).vertices() >= veach_mlt::kVeachIndirectMinLen) {
-        const auto indirect_cap = std::min(
-            std::max(1u, _exec_cfg.wavefront_frame_capacity),
-            std::max(32768u, _int_cfg.mlt_num_chains));
-        plan.request(0u, kIndirectCoroPrograms * static_cast<std::uint64_t>(indirect_cap) *
-                             _scene->ooc_wavefront_frame_bytes);
+        _traversal->quote_indirect_memory(acc);
       }
     }
     acc.finish();

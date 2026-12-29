@@ -58,55 +58,156 @@ class Traversal {
   std::optional<PickKernelT> _pick_kernel;
   std::optional<StepBidir> _step_bidir;
   std::array<std::optional<StepPerturb>, mutation_classes - 1u> _perturb;
+  mutable std::optional<luisa::compute::coro::CoroSchedulerDeviceMemoryUsage> _direct_quote;
+  mutable std::optional<std::array<
+      luisa::compute::coro::CoroSchedulerDeviceMemoryUsage, 1u + mutation_classes>>
+      _indirect_quotes;
 
-  void compile_direct() {
-    auto &program = _direct.emplace();
-    bidir::compile_staged_subpath(
-        program, _scene, _execution, "veach_direct",
-        [this](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
-          return [scene = _scene, proj = _projection,
-                  lights = _lights.with_residency(residency),
-                  surf_opts = _surf_opts.with_residency(residency), cuts](
-                     BufferVar<float> splat_rgb, Var<RenderKernelParameters> params,
-                     Var<BidirCameraParams> cam, UInt first_pixel, UInt pixel_count,
-                     UInt first_sample, UInt num_lanes, UInt depth) noexcept {
-            veach_direct_wave_lane(scene, proj, lights, params, cam, splat_rgb,
-                                   first_pixel, pixel_count, first_sample, num_lanes,
-                                   depth, cuts, surf_opts);
-          };
-        });
-  }
-
-  void compile_indirect() {
+  [[nodiscard]] PathKernelExecutorConfig indirect_execution() const noexcept {
     auto exec = _execution;
     exec.wavefront_frame_capacity =
         std::min(_execution.wavefront_frame_capacity, std::max(32768u, _config.mlt_num_chains));
+    return exec;
+  }
+
+  auto make_direct_recorder() const noexcept {
+    return [scene = _scene, proj = _projection, lights = _lights, surf_opts = _surf_opts](
+               PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+      return [scene, proj, lights = lights.with_residency(residency),
+              surf_opts = surf_opts.with_residency(residency), cuts](
+                 BufferVar<float> splat_rgb, Var<RenderKernelParameters> params,
+                 Var<BidirCameraParams> cam, UInt first_pixel, UInt pixel_count,
+                 UInt first_sample, UInt num_lanes, UInt depth) noexcept {
+        veach_direct_wave_lane(scene, proj, lights, params, cam, splat_rgb,
+                               first_pixel, pixel_count, first_sample, num_lanes,
+                               depth, cuts, surf_opts);
+      };
+    };
+  }
+
+  auto make_bootstrap_recorder() const noexcept {
+    const auto indirect_surf_opts = _surf_opts.without_lod_telemetry();
+    return [scene = _scene, proj = _projection, lights = _lights, indirect_surf_opts](
+               PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+      return [scene, proj, lights = lights.with_residency(residency),
+              indirect_surf_opts = indirect_surf_opts.with_residency(residency), cuts](
+                 BufferFloat weights, BufferVar<VeachPathHeaderGpu> headers,
+                 BufferVar<VeachVertexGpu> vertices,
+                 BufferVar<BidirVertexGpu> camera_scratch,
+                 BufferVar<BidirVertexGpu> light_scratch,
+                 Var<RenderKernelParameters> params, Var<BidirCameraParams> cam,
+                 UInt count, UInt depth, UInt offset, UInt seed) noexcept {
+        const UInt lane = dispatch_x();
+        $if(lane >= count) { $return(); };
+        const UInt max_vertices = depth + 2u;
+        const UInt base = lane * max_vertices;
+        BufferedVertices camera{camera_scratch, base}, light{light_scratch, base};
+        veach_bootstrap_sample(camera, light, scene, proj, lights, weights, headers, vertices,
+                               params, cam, offset + lane, seed, depth, max_vertices, cuts,
+                               indirect_surf_opts);
+      };
+    };
+  }
+
+  auto make_step_bidir_recorder() const noexcept {
+    const auto indirect_surf_opts = _surf_opts.without_lod_telemetry();
+    return [scene = _scene, proj = _projection, lights = _lights, cfg = _config,
+            indirect_surf_opts](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
+      return [scene, proj, lights = lights.with_residency(residency), cfg,
+              indirect_surf_opts = indirect_surf_opts.with_residency(residency), cuts](
+                 BufferVar<VeachPathHeaderGpu> cur_hdrs,
+                 BufferVar<VeachPathHeaderGpu> prop_hdrs,
+                 BufferFloat prop_acc,
+                 BufferVar<VeachVertexGpu> chain_verts,
+                 BufferVar<BidirVertexGpu> bidir_cam,
+                 BufferVar<BidirVertexGpu> bidir_light,
+                 BufferUInt rng_state,
+                 BufferUInt mut_queues,
+                 BufferUInt mut_counts,
+                 BufferFloat2 norm_sum_buf,
+                 BufferUInt norm_cnt_buf,
+                 Var<RenderKernelParameters> params,
+                 Var<BidirCameraParams> cam,
+                 UInt chains,
+                 UInt max_verts) noexcept {
+        maybe_suspend(cuts, path_transition::residency_entry);
+        propose_bidir(
+            scene, proj, lights, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
+            bidir_cam, bidir_light, rng_state, mut_queues, mut_counts, norm_sum_buf,
+            norm_cnt_buf, params, cam, chains, max_verts, dispatch_x(), cuts,
+            indirect_surf_opts);
+      };
+    };
+  }
+
+  auto make_perturb_recorder(std::uint32_t kind) const noexcept {
+    const auto indirect_surf_opts = _surf_opts.without_lod_telemetry();
+    return [scene = _scene, proj = _projection, lights = _lights, cfg = _config,
+            indirect_surf_opts, kind](PathCoroutineCutPolicy cuts,
+                                      scheduler::ReplayStages residency) {
+      return [scene, proj, lights = lights.with_residency(residency), cfg,
+              indirect_surf_opts = indirect_surf_opts.with_residency(residency),
+              kind, cuts](
+                 BufferVar<VeachPathHeaderGpu> cur_hdrs,
+                 BufferVar<VeachPathHeaderGpu> prop_hdrs,
+                 BufferFloat prop_acc,
+                 BufferVar<VeachVertexGpu> chain_verts,
+                 BufferVar<VeachVertexGpu> work_verts,
+                 BufferUInt rng_state,
+                 BufferVar<luisa::int4> mut_info,
+                 BufferUInt mut_queues,
+                 BufferUInt mut_counts,
+                 Var<RenderKernelParameters> params,
+                 Var<BidirCameraParams> cam,
+                 UInt chains) noexcept {
+        maybe_suspend(cuts, path_transition::residency_entry);
+        const UInt tid = dispatch_x();
+        const UInt active_n = min(mut_counts.read(kind), chains);
+        $if(tid < active_n) {
+          const UInt c = mut_queues.read(chains * kind + tid);
+          const auto info = mut_info.read(c);
+          BidirSurfaceContext surf_ctx{scene, params, proj, indirect_surf_opts};
+          samplers::pcg::Stream rng{};
+          rng.state = rng_state.read(c);
+          rng.inc = ((c + 1u) << 1u) | 1u;
+          const UInt cur_base = c * kVeachMaxVerts;
+          const UInt prop_base = (chains + c) * kVeachMaxVerts;
+          const auto cur_hdr = cur_hdrs.read(c);
+          Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
+          const auto apply = [&](auto mutate) {
+            return mutate(scene, surf_ctx, lights, params, cam, cfg,
+                          chain_verts, cur_base, cur_hdr, chain_verts, prop_base,
+                          prop_hdr, info.y, rng, cuts);
+          };
+          const auto acc = [&]() -> Float {
+            if (kind == 1u) { return apply(veach_mutate_lens); }
+            if (kind == 2u) { return apply(veach_mutate_caustic); }
+            if (kind == 3u) { return apply(veach_mutate_multichain); }
+            return veach_mutate_manifold(
+                scene, surf_ctx, lights, params, cam, cfg, chain_verts, cur_base,
+                cur_hdr, chain_verts, prop_base, prop_hdr, work_verts,
+                c * (kMaxManifoldChain + 2u), info.y, info.z, rng, cuts);
+          }();
+          prop_hdrs.write(c, prop_hdr);
+          prop_acc.write(c, acc);
+          rng_state.write(c, rng.state);
+        };
+      };
+    };
+  }
+
+  void compile_direct() {
+    auto &program = _direct.emplace();
+    bidir::compile_staged_subpath(program, _scene, _execution, "veach_direct",
+                                  make_direct_recorder());
+  }
+
+  void compile_indirect() {
+    const auto exec = indirect_execution();
 
     {
       auto &program = _bootstrap.emplace();
-      const auto indirect_surf_opts = _surf_opts.without_lod_telemetry();
-      const auto record_boot =
-          [this, indirect_surf_opts](PathCoroutineCutPolicy cuts,
-                                     scheduler::ReplayStages residency) {
-        return [scene = _scene, proj = _projection,
-                lights = _lights.with_residency(residency),
-                indirect_surf_opts = indirect_surf_opts.with_residency(residency), cuts](
-                   BufferFloat weights, BufferVar<VeachPathHeaderGpu> headers,
-                   BufferVar<VeachVertexGpu> vertices,
-                   BufferVar<BidirVertexGpu> camera_scratch,
-                   BufferVar<BidirVertexGpu> light_scratch,
-                   Var<RenderKernelParameters> params, Var<BidirCameraParams> cam,
-                   UInt count, UInt depth, UInt offset, UInt seed) noexcept {
-          const UInt lane = dispatch_x();
-          $if(lane >= count) { $return(); };
-          const UInt max_vertices = depth + 2u;
-          const UInt base = lane * max_vertices;
-          BufferedVertices camera{camera_scratch, base}, light{light_scratch, base};
-          veach_bootstrap_sample(camera, light, scene, proj, lights, weights, headers, vertices,
-                                 params, cam, offset + lane, seed, depth, max_vertices, cuts,
-                                 indirect_surf_opts);
-        };
-      };
+      const auto record_boot = make_bootstrap_recorder();
       if (_lights.light_dist_count > 0u) {
         bidir::compile_staged_subpath(
             program, _scene, exec, "veach_bootstrap", record_boot,
@@ -177,34 +278,7 @@ class Traversal {
       auto &program = _step_bidir.emplace();
       bidir::compile_staged_subpath(
           program, _scene, exec, "veach_step_bidir",
-          [this](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
-            return [scene = _scene, proj = _projection,
-                    lights = _lights.with_residency(residency), cfg = _config,
-                    indirect_surf_opts = _surf_opts.without_lod_telemetry().with_residency(residency),
-                    cuts](
-                       BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                       BufferVar<VeachPathHeaderGpu> prop_hdrs,
-                       BufferFloat prop_acc,
-                       BufferVar<VeachVertexGpu> chain_verts,
-                       BufferVar<BidirVertexGpu> bidir_cam,
-                       BufferVar<BidirVertexGpu> bidir_light,
-                       BufferUInt rng_state,
-                       BufferUInt mut_queues,
-                       BufferUInt mut_counts,
-                       BufferFloat2 norm_sum_buf,
-                       BufferUInt norm_cnt_buf,
-                       Var<RenderKernelParameters> params,
-                       Var<BidirCameraParams> cam,
-                       UInt chains,
-                       UInt max_verts) noexcept {
-              maybe_suspend(cuts, path_transition::residency_entry);
-              propose_bidir(
-                  scene, proj, lights, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
-                  bidir_cam, bidir_light, rng_state, mut_queues, mut_counts, norm_sum_buf,
-                  norm_cnt_buf, params, cam, chains, max_verts, dispatch_x(), cuts,
-                  indirect_surf_opts);
-            };
-          },
+          make_step_bidir_recorder(),
           {path_transition::residency_entry});
     }
 
@@ -215,57 +289,7 @@ class Traversal {
       auto &program = _perturb[kind - 1u].emplace();
       bidir::compile_staged_subpath(
           program, _scene, exec, names[kind - 1u],
-          [this, kind](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
-            return [scene = _scene, proj = _projection,
-                    lights = _lights.with_residency(residency), cfg = _config,
-                    indirect_surf_opts = _surf_opts.without_lod_telemetry().with_residency(residency),
-                    kind, cuts](
-                       BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                       BufferVar<VeachPathHeaderGpu> prop_hdrs,
-                       BufferFloat prop_acc,
-                       BufferVar<VeachVertexGpu> chain_verts,
-                       BufferVar<VeachVertexGpu> work_verts,
-                       BufferUInt rng_state,
-                       BufferVar<luisa::int4> mut_info,
-                       BufferUInt mut_queues,
-                       BufferUInt mut_counts,
-                       Var<RenderKernelParameters> params,
-                       Var<BidirCameraParams> cam,
-                       UInt chains) noexcept {
-              maybe_suspend(cuts, path_transition::residency_entry);
-              const UInt tid = dispatch_x();
-              const UInt active_n = min(mut_counts.read(kind), chains);
-              $if(tid < active_n) {
-                const UInt c = mut_queues.read(chains * kind + tid);
-                const auto info = mut_info.read(c);
-                BidirSurfaceContext surf_ctx{scene, params, proj, indirect_surf_opts};
-                samplers::pcg::Stream rng{};
-                rng.state = rng_state.read(c);
-                rng.inc = ((c + 1u) << 1u) | 1u;
-                const UInt cur_base = c * kVeachMaxVerts;
-                const UInt prop_base = (chains + c) * kVeachMaxVerts;
-                const auto cur_hdr = cur_hdrs.read(c);
-                Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
-                const auto apply = [&](auto mutate) {
-                  return mutate(scene, surf_ctx, lights, params, cam, cfg,
-                                chain_verts, cur_base, cur_hdr, chain_verts, prop_base,
-                                prop_hdr, info.y, rng, cuts);
-                };
-                const auto acc = [&]() -> Float {
-                  if (kind == 1u) { return apply(veach_mutate_lens); }
-                  if (kind == 2u) { return apply(veach_mutate_caustic); }
-                  if (kind == 3u) { return apply(veach_mutate_multichain); }
-                  return veach_mutate_manifold(
-                      scene, surf_ctx, lights, params, cam, cfg, chain_verts, cur_base,
-                      cur_hdr, chain_verts, prop_base, prop_hdr, work_verts,
-                      c * (kMaxManifoldChain + 2u), info.y, info.z, rng, cuts);
-                }();
-                prop_hdrs.write(c, prop_hdr);
-                prop_acc.write(c, acc);
-                rng_state.write(c, rng.state);
-              };
-            };
-          },
+          make_perturb_recorder(kind),
           {path_transition::residency_entry});
     }
   }
@@ -293,11 +317,42 @@ public:
   void account_direct_memory(CoroSchedulerMemoryAccounting &acc) const noexcept {
     if (_direct) { acc.add_live(_direct->device_memory_usage()); }
   }
+  void quote_direct_memory(CoroSchedulerMemoryAccounting &acc) const noexcept {
+    if (!_direct_quote) {
+      _direct_quote = bidir::quote_staged_subpath<Direct>(
+          _scene, _execution, make_direct_recorder());
+    }
+    acc.add_cold(*_direct_quote);
+  }
   void account_indirect_memory(CoroSchedulerMemoryAccounting &acc) const noexcept {
     if (_bootstrap) { acc.add_live(_bootstrap->device_memory_usage()); }
     if (_step_bidir) { acc.add_live(_step_bidir->device_memory_usage()); }
     for (const auto &p : _perturb) {
       if (p) { acc.add_live(p->device_memory_usage()); }
+    }
+  }
+  void quote_indirect_memory(CoroSchedulerMemoryAccounting &acc) const noexcept {
+    if (!_indirect_quotes) {
+      const auto exec = indirect_execution();
+      auto &quotes = _indirect_quotes.emplace();
+      const auto record_boot = make_bootstrap_recorder();
+      quotes[0u] = _lights.light_dist_count > 0u
+                       ? bidir::quote_staged_subpath<Bootstrap>(
+                             _scene, exec, record_boot,
+                             {path_transition::intersect_camera_subpath,
+                              path_transition::intersect_light_subpath})
+                       : bidir::quote_staged_subpath<Bootstrap>(
+                             _scene, exec, record_boot,
+                             {path_transition::intersect_camera_subpath});
+      quotes[1u] = bidir::quote_staged_subpath<StepBidir>(
+          _scene, exec, make_step_bidir_recorder(), {path_transition::residency_entry});
+      for (std::uint32_t kind = 1u; kind < mutation_classes; ++kind) {
+        quotes[1u + kind] = bidir::quote_staged_subpath<StepPerturb>(
+            _scene, exec, make_perturb_recorder(kind), {path_transition::residency_entry});
+      }
+    }
+    for (const auto &q : *_indirect_quotes) {
+      acc.add_cold(q);
     }
   }
   [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept {

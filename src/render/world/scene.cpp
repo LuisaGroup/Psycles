@@ -545,7 +545,7 @@ CompiledSceneDataResult compile_scene_data(
                   .frame_bytes = data->ooc_wavefront_frame_bytes,
                   .replay = replay,
                   .transparent_or_holdout =
-                      initial_render.transparent_background || data->may_have_holdout(),
+                      initial_render.transparent_background || data->may_have_holdout(&snapshot),
                   .has_non_lambertian = !pure_diff,
                   .has_transparent_surfaces = data->may_have_transparent_surfaces()});
         };

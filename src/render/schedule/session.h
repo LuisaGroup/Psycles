@@ -150,6 +150,11 @@ private:
     void clear_film_buffers(std::size_t count);
     [[nodiscard]] SessionKernelSignature update_kernel_parameters(
         const RenderSettings &settings);
+    [[nodiscard]] bool audit_runner_depth_memory(
+        const SessionKernelSignature &signature,
+        std::size_t count,
+        RunnerMemoryAuditPhase phase,
+        std::uint64_t *out_full_residency_target = nullptr);
     void initialize_executor(const SessionKernelSignature &signature,
                              std::size_t count, bool clear_film_on_build,
                              bool skip_vt_preflight = false);

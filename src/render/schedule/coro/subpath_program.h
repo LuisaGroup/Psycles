@@ -39,6 +39,38 @@ class SubpathProgram {
 
 public:
   template<typename Recorder>
+  [[nodiscard]] static luisa::compute::coro::CoroSchedulerDeviceMemoryUsage
+  quote_memory(const luisa::compute::Device &device, Recorder record,
+               const PathKernelExecutorConfig &execution,
+               std::initializer_list<const char *> refill = {path_transition::intersect_closest},
+               SubpathFrames frames = {},
+               bool assume_filtered_advance = false,
+               bool assume_side_blocking_async = false) {
+    using namespace luisa::compute;
+    if (select_subpath_mode(device, execution.scheduler) != SubpathMode::staged) {
+      return {};
+    }
+    const typename Staged::Coro program{record(PathCoroutineCutPolicy::staged)};
+    const auto block_size = staged_block_size(execution);
+    coro::WavefrontCoroSchedulerConfig config;
+    configure_wavefront(config, execution, block_size);
+    const auto frame_bytes = static_cast<std::uint32_t>(program.frame().frame_type()->size());
+    if (frames.capacity) {
+      config.thread_count = std::min(config.thread_count, frames.admit(frame_bytes));
+    }
+    configure_staged_frames(config, execution);
+    for (const auto *name : refill) {
+      config.refill_continuations.emplace_back(name);
+    }
+    auto usage = Staged::quote_device_memory(
+        device, program, config, assume_filtered_advance, assume_side_blocking_async);
+    if (!assume_side_blocking_async) {
+      usage.dispatch_transient_peak_bytes = 0ull;
+    }
+    return usage;
+  }
+
+  template<typename Recorder>
   void compile(luisa::compute::Device &device, Recorder record, const char *label,
                const PathKernelExecutorConfig &execution,
                std::initializer_list<const char *> refill = {path_transition::intersect_closest},

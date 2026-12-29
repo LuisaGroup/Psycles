@@ -90,9 +90,9 @@ struct SceneData {
     [[nodiscard]] bool needs_shadow_mis() const noexcept {
         return shader_runtime && shader_runtime->shadow_only_skip_buffer.has_value();
     }
-    [[nodiscard]] bool may_have_holdout() const noexcept {
-        if (!shader_runtime || !shader_runtime->objects ||
-            !shader_runtime->objects->image.valid) {
+    [[nodiscard]] bool may_have_holdout(
+        const scene::SceneSnapshot *snapshot = nullptr) const noexcept {
+        if (!shader_runtime) {
             return true;
         }
         const bool any_shader_holdout =
@@ -100,13 +100,27 @@ struct SceneData {
             shader_runtime->compilation.table
                 .usage_for(compiler::svm::SHADER_TYPE_SURFACE)
                 .node_types_used[compiler::svm::NODE_CLOSURE_HOLDOUT];
-        const bool any_object_holdout = std::any_of(
-            shader_runtime->objects->image.object_flags.begin(),
-            shader_runtime->objects->image.object_flags.end(),
-            [](std::uint32_t f) noexcept {
-                return (f & unsigned(compiler::svm::SD_OBJECT_HOLDOUT_MASK)) != 0u;
-            });
-        return any_shader_holdout || any_object_holdout;
+        if (any_shader_holdout) {
+            return true;
+        }
+        if (snapshot != nullptr) {
+            const bool any_inst_holdout = std::any_of(
+                snapshot->instances.begin(), snapshot->instances.end(),
+                [](const auto &kv) noexcept { return kv.second.use_holdout; });
+            const bool any_light_holdout = std::any_of(
+                snapshot->lights.begin(), snapshot->lights.end(),
+                [](const auto &kv) noexcept { return kv.second.use_holdout; });
+            return any_inst_holdout || any_light_holdout;
+        }
+        if (shader_runtime->objects && shader_runtime->objects->image.valid) {
+            return std::any_of(
+                shader_runtime->objects->image.object_flags.begin(),
+                shader_runtime->objects->image.object_flags.end(),
+                [](std::uint32_t f) noexcept {
+                    return (f & unsigned(compiler::svm::SD_OBJECT_HOLDOUT_MASK)) != 0u;
+                });
+        }
+        return true;
     }
     [[nodiscard]] bool may_have_transparent_surfaces() const noexcept {
         if (!shader_runtime) {
