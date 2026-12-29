@@ -18,6 +18,11 @@ function(psycles_runtime_package component)
     endif()
     if(TARGET psycles_engine)
         list(APPEND roots ${_psycles_backend_targets})
+        # The CUDA backend launches this helper from the runtime directory.
+        # Shared-library dependency discovery cannot see a subprocess.
+        if(TARGET luisa-compute-backend-cuda)
+            list(APPEND roots luisa-cuda-nvrtc-standalone-compiler)
+        endif()
         foreach(backend IN ITEMS hip metal metal4)
             if(TARGET luisa-compute-backend-${backend})
                 list(APPEND backend_dir "$<TARGET_FILE_DIR:luisa-compute-backend-${backend}>")

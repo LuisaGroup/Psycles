@@ -70,6 +70,14 @@ def _find_panel(name: str) -> Any | None:
 def test_backend_selection(mod: Any) -> None:
     bridge = mod.bridge
     assert bridge.resolve_backend("AUTO") == bridge.probe_backends()[0]
+    settings = bpy.context.scene.psycles
+    previous = settings.backend
+    try:
+        for backend in ("cuda", "vk"):
+            settings.backend = backend
+            assert settings.backend == backend
+    finally:
+        settings.backend = previous
     with patch.object(bridge, "probe_backends", return_value=["new_gpu", "fallback"]):
         assert bridge.resolve_backend("AUTO") == "new_gpu"
         assert bridge.resolve_backend("fallback") == "fallback"

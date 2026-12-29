@@ -200,6 +200,10 @@ Blender bridge. The ZIP tool below invokes this install step in isolation.
 On Unix the runtime components require explicit selection. Windows includes
 the CLI component in a normal install. Dependencies are resolved separately
 for each package. Missing imports or conflicting providers fail the install.
+CUDA packages include the standalone `luisa_nvrtc` compiler beside the
+backend. On Linux the Blender extension restores its owner execute bit
+after ZIP extraction. A custom runtime directory must supply an executable
+compiler.
 
 * Windows uses `dumpbin` and configured SDK directories. Use
   `PSYCLES_RUNTIME_DIRS` for additional redistributable directories.

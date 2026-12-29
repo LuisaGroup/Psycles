@@ -597,6 +597,9 @@ class PsyclesEngine:
     ) -> None:
         self.runtime_dir = runtime_dir
         self.backend_name = backend_name
+        if backend_name == "cuda":
+            from ._runtime import prepare_cuda_compiler
+            prepare_cuda_compiler(runtime_dir)
         self._lib = _load_library(runtime_dir)
         err = ctypes.create_string_buffer(2048)
         ptr = self._lib.psycles_engine_create(

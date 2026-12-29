@@ -78,6 +78,8 @@ class PsyclesSceneSettings(bpy.types.PropertyGroup):
             ("metal4", "Metal 4", "Apple Metal 4 AIR GPU backend"),
             ("simd", "CPU SIMD", "LLVM/Embree packet-vectorized CPU SIMD backend"),
             ("fallback", "CPU Fallback", "LLVM/Embree scalar CPU backend"),
+            # Append new entries to preserve backend indices in saved scenes.
+            ("cuda", "CUDA", "NVIDIA CUDA / OptiX GPU backend"),
         ],
         default="AUTO",
     )

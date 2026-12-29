@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -11,9 +12,38 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+NVRTC = "luisa_nvrtc.exe" if sys.platform == "win32" else "luisa_nvrtc"
+
+
+def check_cuda_compiler(folder, env):
+    version = subprocess.check_output([folder / NVRTC, "--version"], cwd=folder, env=env)
+    if not version.strip().isdigit():
+        raise ValueError(f"Unexpected NVRTC compiler version: {version!r}")
+
+
+def check_blender_cuda(archive, work, env):
+    helper = archive.extract("_runtime.py", work)
+    archive.extract("bin/" + NVRTC, work)
+    prepare = runpy.run_path(helper)["prepare_cuda_compiler"]
+    if os.name == "posix":
+        custom = work / "custom"
+        custom.mkdir()
+        (custom / NVRTC).touch(mode=0o600)
+        try:
+            prepare(custom)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Accepted a non-executable external compiler")
+        if os.access(custom / NVRTC, os.X_OK):
+            raise AssertionError("Modified an external runtime")
+    prepare(work / "bin")
+    check_cuda_compiler(work / "bin", env)
 
 
 def exercise(args):
+    cuda = any(Path(name).stem in {"libluisa-backend-cuda", "luisa-backend-cuda"}
+               for name in args.runtime)
     clean = os.environ.copy()
     for key in list(clean):
         if key.startswith(("DYLD_", "LD_")):
@@ -46,13 +76,16 @@ def exercise(args):
                     member = script.relative_to(source).as_posix()
                     if archive.read(member) != script.read_bytes():
                         raise ValueError(f"Stale packaged script: {member}")
-                unexpected = [n for n in names if n.lower().endswith((".pdb", ".exe", ".lib"))
+                allowed = {"bin/" + NVRTC} if cuda else set()
+                unexpected = [n for n in names - allowed if n.lower().endswith((".pdb", ".exe", ".lib"))
                               or n.startswith(("bin/.data/", "bin/.cache/"))]
                 if unexpected:
                     raise ValueError(f"Leaked build files: {unexpected}")
                 for name in args.runtime:
                     if "bin/" + name not in names:
                         raise ValueError(f"Missing packaged entry point: {name}")
+                if cuda:
+                    check_blender_cuda(archive, work, clean)
                 vulkan = "bin/libluisa-backend-vk.so"
                 if sys.platform.startswith("linux") and vulkan in names:
                     # A public Builder constructor lets Blender's USD copy
@@ -70,6 +103,8 @@ def exercise(args):
             command += ["--config", args.config]
         subprocess.run(command, check=True, cwd=work)
         folder = work / "bin"
+        if cuda:
+            check_cuda_compiler(folder, clean)
         for name in args.runtime:
             if not (folder / name).is_file():
                 raise ValueError(f"Missing installed entry point: {name}")
