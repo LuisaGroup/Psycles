@@ -135,7 +135,8 @@ CompiledSceneDataResult compile_scene_data(
         const auto window = effective_window(initial_render);
         if (window.width && window.height) {
             try {
-                denoise_bytes = oidn3::Filter::storage_bytes(window.width, window.height);
+                denoise_bytes = oidn3::Filter::storage_bytes(
+                    window.width, window.height, options.oidn3_stripe_rows);
             } catch (const std::invalid_argument &e) {
                 diagnose(result.diagnostics, e.what());
                 return result;

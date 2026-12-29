@@ -475,15 +475,17 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
                              ? _sample_combined : _combined;
   if (_spatial_denoiser) {
     [[maybe_unused]] auto zone = host_profile_zone("psycles.film.oidn3");
-    const auto rgba = _spatial_denoiser->execute(
-        _stream, combined, _albedo, _normal, _rendered_samples, exposure);
     _resolved_pass_host.resize(count * 4u);
-    const auto result = rgba.as<float>();
-    for (std::size_t first = 0; first < result.size(); first += film_chunk_floats) {
-      const auto n = std::min(film_chunk_floats, result.size() - first);
-      _stream << result.subview(first, n).copy_to(_resolved_pass_host.data() + first)
-              << synchronize();
-    }
+    _spatial_denoiser->execute(
+        _stream, combined, _albedo, _normal, _rendered_samples, exposure,
+        [&](std::size_t pixel, oidn3::Filter::Image band) {
+          const auto result = band.as<float>();
+          for (std::size_t first = 0; first < result.size(); first += film_chunk_floats) {
+            const auto n = std::min(film_chunk_floats, result.size() - first);
+            _stream << result.subview(first, n).copy_to(_resolved_pass_host.data() + 4u * pixel + first)
+                    << synchronize();
+          }
+        });
     for (const auto &pass : _settings.passes) {
       if (pass.kind == PassKind::denoised) {
         write_tile(PassTile{.pass = pass, .window = _window, .full_extent = _settings.full_extent,

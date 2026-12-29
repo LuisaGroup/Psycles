@@ -123,6 +123,12 @@ Command::Parse Command::parse_render_option(int &index, int argc, char **argv) {
         backend_options.oidn3_weights = std::filesystem::path{file};
         return Parse::handled;
     }
+    if (name == "--oidn3-stripe-rows") {
+        const auto rows = parse_unsigned<std::uint32_t>(value());
+        if (!rows || !*rows || *rows % 32) return invalid("a positive multiple of 32");
+        backend_options.oidn3_stripe_rows = *rows;
+        return Parse::handled;
+    }
     if (name == "--crop") {
         crop = parse_crop(value());
         return crop ? Parse::handled : invalid("x,y,width,height with a positive extent");

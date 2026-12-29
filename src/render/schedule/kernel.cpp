@@ -211,7 +211,7 @@ void DeviceSession::prepare_film_buffers(
             _spatial_denoiser = std::make_unique<oidn3::Filter>(
                 _scene->device, _stream, _options.oidn3_weights, !_options.tuning.disable_shader_cache);
         }
-        _spatial_denoiser->resize(_window.width, _window.height);
+        _spatial_denoiser->resize(_window.width, _window.height, _options.oidn3_stripe_rows);
     } else {
         _spatial_denoiser.reset();
     }

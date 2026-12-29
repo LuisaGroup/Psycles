@@ -39,7 +39,7 @@ directory shared by both trees unless the public column says otherwise.
 | `world/shaders` | Private | Compile scene shader tables, pack object and geometry attributes after displacement, and upload runtime data |
 | `schedule` | Engine, recording options, diagnostics and scheduler policies | Select an execution mode and manage submission, tiles and retries |
 | `schedule/coro`, `schedule/queues` | Private | Frames, continuations, compaction, ordering, storage and dispatch |
-| `schedule/memory` | Portable OOC and VT options and the memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses |
+| `schedule/memory` | Portable OOC and VT options and the memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses. `oidn3_stripes.h` schedules feature and output rows for the spatial filter. |
 | `integrators` | Host plugin contract | Estimators, phase boundaries and a standalone NRC reference entry |
 | `integrators/registry` | Private | Built-in factories, runner adapters and registration |
 | `integrators/transport/bidir`, `integrators/transport/mlt` | Private | Shared subpaths, endpoint visibility, primary sample storage and batches |
@@ -69,7 +69,7 @@ directory shared by both trees unless the public column says otherwise.
 | `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
 | `spectra`, `samplers` | Host plugin contracts | Sampled values, LUTs, wavelength sampling and conversion, or random sequences and addressing |
 | `sensors/film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
-| `sensors/film/oidn3` | Optional OIDN 3 spatial pass | Pinned TZA reader, quantized Luisa kernels, workspace plan and linear RGBA reconstruction. The session owns the filter. |
+| `sensors/film/oidn3` | Optional OIDN 3 spatial pass | Pinned TZA reader, fused quantized Luisa kernels, row buffers and linear RGBA reconstruction. The session owns the filter and downloads each completed band. |
 
 ## Building a shader graph
 

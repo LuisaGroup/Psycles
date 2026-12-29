@@ -39,13 +39,14 @@ Conv compile_conv(Device &device, Operation operation, const ShaderOption &optio
     // One invocation computes four output channels at four consecutive
     // pixels. Reuse each 16-byte input and weight load across the tile.
     const bool packed_dot = platform::execution_policy(device).is_gpu();
-    Kernel2D<Quads, Words, Words, Quads, Pixels, luisa::uint4, luisa::uint2, float> kernel =
-        [=](BufferUInt4 src, BufferUInt dst, BufferUInt skip, BufferUInt4 weights,
-            BufferFloat4 params, UInt4 shape, UInt2 offsets, Float ratio) noexcept {
+    Kernel2D<Quads, Words, Quads, Pixels, luisa::uint4, luisa::uint2, luisa::uint4> kernel =
+        [=](BufferUInt4 src, BufferUInt dst, BufferUInt4 weights,
+            BufferFloat4 params, UInt4 shape, UInt2 offsets, UInt4 rows) noexcept {
             set_block_size(8u, 16u);
             const auto channel = dispatch_x();
             const auto p = dispatch_y() * 4u;
-            const auto count = shape.x * shape.y;
+            // rows = first global row, pixel count, input and output ring heights.
+            const auto count = rows.y;
             const auto in_quads = shape.z;
             const auto out_words = shape.w;
             const auto param = offsets.y + 3u * channel;
@@ -59,9 +60,9 @@ Conv compile_conv(Device &device, Operation operation, const ShaderOption &optio
                     const auto pixel = p + i;
                     if (operation == Operation::spatial) {
                         const auto x = pixel % shape.x + tap % 3u - 1u;
-                        const auto y = pixel / shape.x + tap / 3u - 1u;
+                        const auto y = rows.x + pixel / shape.x + tap / 3u - 1u;
                         const auto inside = (x < shape.x) & (y < shape.y);
-                        indices[i] = select(0u, y * shape.x + x, inside);
+                        indices[i] = select(0u, (y % rows.z) * shape.x + x, inside);
                         masks[i] = select(0u, ~0u, inside);
                     } else {
                         indices[i] = min(pixel, count - 1u);
@@ -93,8 +94,12 @@ Conv compile_conv(Device &device, Operation operation, const ShaderOption &optio
             const auto bias = params.read(param + 1u);
             for (unsigned i = 0; i < 4; ++i) {
                 $if (p + i < count) {
-                    const auto index = (p + i) * out_words + channel;
-                    auto z = cast<luisa::float4>(sums[i]) * scale + bias;
+                    UInt pixel = p + i;
+                    if (operation == Operation::spatial) {
+                        $if (rows.w != 0u) { pixel = (pixel + rows.x * shape.x) % (rows.w * shape.x); };
+                    }
+                    const auto index = pixel * out_words + channel;
+                    const auto z = cast<luisa::float4>(sums[i]) * scale + bias;
                     dst.write(index, operation == Operation::predict ? encode(z) : quantize(z));
                 };
             }

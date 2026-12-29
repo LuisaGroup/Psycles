@@ -62,8 +62,10 @@ void input_embedding(BufferFloat4 film, BufferFloat4 albedo, BufferFloat4 normal
     Shared<unsigned> tile{64u * 8u};
     const auto p = (dispatch_y() * dispatch_size_x() + dispatch_x()) >> 2u;
     const auto lane = thread_x();
-    const auto x = (p % (dims.z >> 1u)) * 2u + (lane & 1u);
-    const auto y = (p / (dims.z >> 1u)) * 2u + ((lane >> 1u) & 1u);
+    const auto width = dispatch_size_x() >> 2u;
+    const auto x = (p % width) * 2u + (lane & 1u);
+    const auto y = (p / width + dims.z) * 2u + ((lane >> 1u) & 1u);
+    const auto slot = (p + dims.z * width) % dims.w;
     Float3 rgb, alb, nrm;
     $if ((x < dims.x) & (y < dims.y)) {
         const auto pixel = y * dims.x + x;
@@ -90,11 +92,11 @@ void input_embedding(BufferFloat4 film, BufferFloat4 albedo, BufferFloat4 normal
         UInt word = 0u;
         for (unsigned j = 0; j < 4; ++j)
             word |= ((tile[base + j] >> shift) & 255u) << (j * 8u);
-        output.write(p * 32u + 4u * c + (lane & 3u), word);
+        output.write(slot * 32u + 4u * c + (lane & 3u), word);
     }
 }
 
-void max_pool(BufferUInt src, BufferUInt dst, UInt2 dim) {
+void max_pool(BufferUInt src, BufferUInt dst, UInt4 dim) {
     set_block_size(8u, 16u);
     const auto stride = dispatch_size_x();
     $for (pixel, dispatch_y(), dim.x * dim.y, dispatch_size_y()) {
@@ -102,24 +104,26 @@ void max_pool(BufferUInt src, BufferUInt dst, UInt2 dim) {
         const auto last = first + 2u * dim.x * stride;
         const auto v = max(max(unpack(src.read(first)), unpack(src.read(first + stride))),
                            max(unpack(src.read(last)), unpack(src.read(last + stride))));
-        dst.write(pixel * stride + dispatch_x(), pack(v));
+        const auto slot = (pixel + dim.z * dim.x) % (dim.w * dim.x);
+        dst.write(slot * stride + dispatch_x(), pack(v));
     };
 }
 
-void upsample_add(BufferUInt src, BufferUInt skip, UInt2 dim) {
+void upsample_add(BufferUInt src, BufferUInt skip, UInt4 dim) {
     set_block_size(8u, 16u);
     const auto stride = dispatch_size_x();
     $for (pixel, dispatch_y(), dim.x * dim.y, dispatch_size_y()) {
         const auto j = ((pixel / dim.x) >> 1u) * (dim.x >> 1u) + ((pixel % dim.x) >> 1u);
-        const auto i = pixel * stride + dispatch_x();
+        const auto slot = (pixel + dim.z * dim.x) % (dim.w * dim.x);
+        const auto i = slot * stride + dispatch_x();
         const auto sum = unpack(src.read(j * stride + dispatch_x())) + unpack(skip.read(i));
         skip.write(i, pack(min(sum, 255u)));
     };
 }
 
-void resolve_film(BufferFloat4 input, BufferFloat4 output, UInt2 size, Float2 scales) {
+void resolve_film(BufferFloat4 input, BufferFloat4 output, UInt3 size, Float2 scales) {
     set_block_size(16u, 8u);
-    const auto pos = min(dispatch_id().xy(), size - 1u);
+    const auto pos = min(make_uint2(dispatch_x(), dispatch_y() + size.z), size.xy() - 1u);
     const auto sample = input.read(pos.y * size.x + pos.x);
     const auto rgb = clamp(sample.xyz() * scales.x, 0.f, 65504.f);
     const auto alpha = clamp(1.f - sample.w * scales.y, 0.f, 1.f);
@@ -143,12 +147,12 @@ Float decode(const UInt &code) {
 }
 
 void reconstruct_level(BufferFloat4 color, BufferUInt features, BufferFloat4 coarse,
-                       BufferFloat4 dst, UInt2 padded, UInt channels) {
+                       BufferFloat4 dst, UInt2 padded, UInt channels, UInt4 rows) {
     set_block_size(16u, 8u);
     const auto x = dispatch_x();
-    const auto y = dispatch_y();
-    const auto source = y * padded.x + x;
-    const auto base = ((y >> 1u) * (padded.x >> 1u) + (x >> 1u)) * channels;
+    const auto y = dispatch_y() + rows.x;
+    const auto source = (y - rows.y) * padded.x + x;
+    const auto base = ((dispatch_y() >> 1u) * (padded.x >> 1u) + (x >> 1u)) * channels;
     const auto shift = ((y & 1u) * 2u + (x & 1u)) * 8u;
     const auto logit = [&](UInt k) { return decode((features.read(base + k) >> shift) & 255u); };
     // E3M4 bounds logits by 62. Even 25 HDR taps at exp(62) fit FP32.
@@ -158,7 +162,7 @@ void reconstruct_level(BufferFloat4 color, BufferUInt features, BufferFloat4 coa
         const auto i = min(max(x + k % 5u, 2u) - 2u, padded.x - 1u);
         const auto j = min(max(y + k / 5u, 2u) - 2u, padded.y - 1u);
         const auto w = exp(logit(k));
-        fine += color.read(j * padded.x + i).xyz() * w;
+        fine += color.read((j - rows.y) * padded.x + i).xyz() * w;
         sum += w;
     };
     fine /= sum;
@@ -170,12 +174,13 @@ void reconstruct_level(BufferFloat4 color, BufferUInt features, BufferFloat4 coa
             const auto i = min((max(x + 2u * (k % 2u), 1u) - 1u) >> 1u, (padded.x >> 1u) - 1u);
             const auto j = min((max(y + 2u * (k / 2u), 1u) - 1u) >> 1u, (padded.y >> 1u) - 1u);
             const auto w = exp(logit(25u + k));
-            up += coarse.read(j * (padded.x >> 1u) + i).xyz() * w;
+            up += coarse.read((j % rows.z) * (padded.x >> 1u) + i).xyz() * w;
             sum += w;
         }
         fine += (up / sum - fine) / (1.f + exp(-logit(29u)));
     };
-    dst.write(y * dispatch_size_x() + x, make_float4(fine, color.read(source).w));
+    const auto slot = select(dispatch_y(), y % max(rows.w, 1u), rows.w != 0u);
+    dst.write(slot * dispatch_size_x() + x, make_float4(fine, color.read(source).w));
 }
 } // namespace
 

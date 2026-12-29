@@ -2,6 +2,7 @@
 #include "filter.h"
 #include "kernels.h"
 #include "model.h"
+#include "../../../schedule/memory/oidn3_stripes.h"
 
 #include <luisa/runtime/command_list.h>
 
@@ -11,51 +12,60 @@
 namespace psycles::render::detail::oidn3 {
 using namespace luisa::compute;
 namespace {
+using scheduler::OidnStripe;
+using scheduler::OidnStripes;
+using Rows = OidnStripe::Rows;
 
 struct Region {
     std::size_t offset{}, words{};
     [[nodiscard]] auto view(const Words &storage) const { return storage.view(offset, words); }
 };
 
-// A and B are the spatial and expansion tensors. Once all five heads
-// are ready, the same regions hold the output and input color pyramids.
-// The projection tensor dies before the finest head is produced.
 struct Plan {
     luisa::uint2 size{}, padded{}, bins{};
-    Region a, b;
-    std::array<Region, 4> skip{};
+    OidnStripes stripes;
+    Region spatial, projected;
+    std::array<Region, 6> features{};
     std::array<Region, 5> head{}, color{}, filtered{};
     std::size_t words{};
 
     Plan() = default;
-    Plan(unsigned width, unsigned height) : size{width, height} {
+    Plan(unsigned width, unsigned height, unsigned rows) : size{width, height} {
         if (!width || !height || width > 65535u || height > 65535u)
             throw std::invalid_argument{"Invalid OIDN 3 spatial extent"};
         padded = {std::max(64u, (width + 31u) & ~31u), (height + 31u) & ~31u};
         bins = {(width + 15u) / 16u, (height + 15u) / 16u};
+        stripes = OidnStripes{padded.y, rows};
         const auto pixels = std::size_t{padded.x} * padded.y;
-        // The largest convolution grid has one group per 64 half-resolution pixels.
         if (pixels > 65535ull * 64u * 4u)
             throw std::invalid_argument{"OIDN 3 spatial extent exceeds the single-window dispatch limit"};
-        const auto reserve = [](std::size_t &offset, std::size_t count) {
-            Region region{offset, count};
-            offset += (count + 63u) & ~std::size_t{63u};
+        const auto reserve = [&](std::size_t count) {
+            Region region{words, count};
+            words += (count + 63u) & ~std::size_t{63u};
             return region;
         };
-        a = reserve(words, pixels * 8);
-        b = reserve(words, pixels * 120 / 16);
-        auto input = b.offset + b.words;
-        auto output = a.offset;
-        for (unsigned level = 0; level < 5; ++level) {
-            const auto n = pixels >> (2u * level);
-            if (level < 4) skip[level] = reserve(words, n * blocks[level].input / 16);
-            head[level] = level == 0 ? b : reserve(words, n * blocks[9 - level].head / 16);
-            color[level] = reserve(output, n * 4);
-            filtered[level] = reserve(input, n * 4);
+
+        // The original linear color pyramid starts after the last spatial
+        // convolution. Both can use the same contiguous storage.
+        const auto band = std::size_t{padded.x} * stripes.rows;
+        for (unsigned i = 0; i < 5; ++i)
+            color[i] = reserve((std::size_t{padded.x} * stripes.color_rows() >> (2 * i)) * 4);
+        spatial = {0, band * 8};
+        // The finest filter reads only color[0] and filtered[1]. Its
+        // output can overwrite the other four levels of the color pyramid.
+        filtered[0] = {color[1].offset, band * 4};
+        words = std::max({words, spatial.words, filtered[0].offset + filtered[0].words});
+        // The finest prediction follows the last use of projected features.
+        projected = head[0] = reserve(band * blocks[9].head / 16);
+        for (unsigned i = 0; i < 6; ++i) {
+            const auto level = std::min(4u, i);
+            const auto w = padded.x >> (level + 1);
+            features[i] = reserve(std::size_t{w} * stripes.feature_rows(level) * blocks[i].input / 4);
         }
-        if (input > skip[0].offset + skip[0].words || output > a.offset + a.words ||
-            head[0].words < pixels * 6)
-            throw std::logic_error{"Invalid OIDN 3 workspace layout"};
+        for (unsigned i = 1; i < 5; ++i) {
+            head[i] = reserve((band >> (2 * i)) * blocks[9 - i].head / 16);
+            filtered[i] = reserve(std::size_t{padded.x >> i} * stripes.filtered_rows(i) * 4);
+        }
     }
 
     [[nodiscard]] unsigned bin_count() const { return bins.x * bins.y; }
@@ -84,53 +94,93 @@ struct Filter::Impl {
                << synchronize();
     }
 
-    void network(CommandList &commands) const {
-        const auto a = plan.a.view(arena);
-        const auto b = plan.b.view(arena);
-        const auto projection = b;
-        auto input = plan.skip[0].view(arena);
+    void network(CommandList &commands, const OidnStripe &stripe) const {
+        const auto spatial = plan.spatial.view(arena);
+        const auto projected = plan.projected.view(arena);
         for (unsigned i = 0; i < layers.size(); ++i) {
             const unsigned level = i < 5 ? i : 9 - i;
             const auto size = plan.padded >> (level + 1u);
-            const auto pixels = size.x * size.y;
             const auto &block = layers[i];
+            const auto ring = plan.stripes.feature_rows(level);
+            const auto input = plan.features[i == 5 ? 5 : level].view(arena);
+            const auto write_features = [&](const auto &shader, auto src, auto dst, Rows rows,
+                                            unsigned scale, unsigned channels) {
+                const auto width = plan.padded.x >> (scale + 1);
+                const auto capacity = plan.stripes.feature_rows(scale);
+                const auto dims = luisa::make_uint4(width, rows.count(), rows.first, capacity);
+                const auto work = std::min(width * rows.count(), 65535u * 16u);
+                commands << shader(src, dst, dims).dispatch(channels / 4, work);
+            };
+
+            // Merge into a skip only after its last encoder read. The
+            // decoder still needs the preceding two rows on the next step.
             if (i >= 6) {
-                const auto skip = plan.skip[level].view(arena);
-                commands << kernels.add(input, skip, size)
-                                .dispatch(block.spatial.input / 4, std::min(pixels, 65535u * 16u));
-                input = skip;
+                const auto added = stripe.decoder(level + 1).doubled();
+                if (added.count()) {
+                    write_features(kernels.add, i == 6 ? spatial : projected, input,
+                                   added, level, block.spatial.input);
+                }
             }
-            const auto conv = [&](const Conv &shader, const Layer &layer, auto src, auto dst) {
+            const auto rows = i < 4 ? stripe.encoder(level + 1).doubled()
+                            : i == 4 ? stripe.feature(4, 2) : stripe.decoder(level);
+            if (!rows.count()) continue;
+            const auto pixels = size.x * rows.count();
+            const auto conv = [&](const Conv &shader, const Layer &layer, auto src, auto dst, unsigned dst_ring) {
                 const auto shape = luisa::make_uint4(size.x, size.y, layer.input / 16, layer.output / 4);
                 const auto offsets = luisa::make_uint2(layer.weights, layer.params);
-                const auto residual = layer.residual != 0.f ? a : src;
-                commands << shader(src.template as<luisa::uint4>(), dst, residual, weights, params,
-                                   shape, offsets, layer.residual)
-                                .dispatch(shape.w, (pixels + 3u) / 4u);
+                const auto region = luisa::make_uint4(rows.first, pixels, ring, dst_ring);
+                commands << shader(src.template as<luisa::uint4>(), dst, weights, params,
+                                   shape, offsets, region).dispatch(shape.w, (pixels + 3u) / 4u);
             };
-            const auto spatial = i == 4 ? projection : a;
-            conv(kernels.spatial, block.spatial, input, spatial);
-            input = spatial;
+            if (i == 4) {
+                conv(kernels.spatial, block.spatial, input, plan.features[5].view(arena), ring);
+                continue;
+            }
+            conv(kernels.spatial, block.spatial, input, spatial, 0u);
             if (block.expansion.output) {
                 const auto &first = block.expansion;
                 const auto &last = block.projection.output ? block.projection : block.head;
                 const auto shape = luisa::make_uint4(first.input / 16, first.output / 4, last.output / 4, pixels);
                 const auto offsets = luisa::make_uint4(first.weights, first.params, last.weights, last.params);
                 const auto &shader = block.projection.output ? kernels.residual : kernels.final_head;
-                commands << shader(a.as<luisa::uint4>(), b, weights, params, shape, offsets, last.residual)
+                commands << shader(spatial.as<luisa::uint4>(), projected, weights, params, shape, offsets, last.residual)
                                 .dispatch(32u, ((pixels + 15u) / 16u) * 4u);
-                input = b;
             }
             if (block.head.output && i != 9) {
-                conv(kernels.predict, block.head, input, plan.head[level].view(arena));
+                conv(kernels.predict, block.head, i == 5 ? spatial : projected, plan.head[level].view(arena), 0u);
             }
             if (i < 4) {
-                // The last encoder pool fits B, whose expansion has been projected.
-                const auto pooled = i == 3 ? a : plan.skip[i + 1].view(arena);
-                commands << kernels.pool(input, pooled, size >> 1u)
-                                .dispatch(blocks[i].output / 4, std::min(pixels / 4, 65535u * 16u));
-                input = pooled;
+                write_features(kernels.pool, projected, plan.features[i + 1].view(arena),
+                               stripe.encoder(i + 1), i + 1, blocks[i].output);
             }
+        }
+    }
+
+    [[nodiscard]] auto filtered(unsigned i) const {
+        return plan.filtered[i].view(arena).as<luisa::float4>();
+    }
+
+    void reconstruct(CommandList &commands, const OidnStripe &stripe, Image combined, luisa::float2 scales) const {
+        if (!stripe.decoder(0).count()) return;
+        const auto color = [&](unsigned i) { return plan.color[i].view(arena).as<luisa::float4>(); };
+        const auto span = stripe.colors();
+        const auto dims = luisa::make_uint3(plan.size, span.first);
+        commands << kernels.resolve(combined, color(0), dims, scales).dispatch(plan.padded.x, span.count());
+        for (unsigned i = 1; i < 5; ++i)
+            commands << kernels.average(color(i - 1), color(i)).dispatch(plan.padded.x >> i, span.count() >> i);
+        for (unsigned i = 5; i-- > 0;) {
+            const auto rows = stripe.decoder(i).doubled();
+            const auto size = plan.padded >> i;
+            const auto output = i ? size : plan.size;
+            const auto end = std::min(output.y, rows.end);
+            if (end <= rows.first) continue;
+            const auto coarse = i == 4 ? color(i) : filtered(i + 1);
+            const auto ring = i == 4 ? 1u : plan.stripes.filtered_rows(i + 1);
+            const auto region = luisa::make_uint4(rows.first, span.first >> i, ring,
+                                                  i ? plan.stripes.filtered_rows(i) : 0u);
+            commands << kernels.reconstruct(color(i), plan.head[i].view(arena), coarse, filtered(i),
+                                             size, blocks[9 - i].head / 4, region)
+                                 .dispatch(output.x, end - rows.first);
         }
     }
 };
@@ -139,14 +189,14 @@ Filter::Filter(Device &device, Stream &stream, const std::filesystem::path &path
     : _impl{std::make_unique<Impl>(device, stream, load_model(path), enable_cache)} {}
 Filter::~Filter() = default;
 
-std::uint64_t Filter::storage_bytes(unsigned width, unsigned height) {
-    return Plan{width, height}.bytes();
+std::uint64_t Filter::storage_bytes(unsigned width, unsigned height, unsigned stripe_rows) {
+    return Plan{width, height, stripe_rows}.bytes();
 }
 
-void Filter::resize(unsigned width, unsigned height) {
+void Filter::resize(unsigned width, unsigned height, unsigned stripe_rows) {
     auto &d = *_impl;
-    const Plan plan{width, height};
-    if (d.plan.size.x == width && d.plan.size.y == height) return;
+    const Plan plan{width, height, stripe_rows};
+    if (d.plan.size.x == width && d.plan.size.y == height && d.plan.stripes.rows == plan.stripes.rows) return;
     // Drop old allocations before replacement. No extra retained capacity.
     d.plan = {};
     d.arena = {};
@@ -158,8 +208,8 @@ void Filter::resize(unsigned width, unsigned height) {
     d.plan = plan;
 }
 
-Filter::Image Filter::execute(Stream &stream, Image combined, Image albedo, Image normal,
-                              unsigned samples, float film_exposure) {
+void Filter::execute(Stream &stream, Image combined, Image albedo, Image normal,
+                     unsigned samples, float film_exposure, const Consume &consume) {
     const auto &d = *_impl;
     const auto &k = d.kernels;
     const auto &p = d.plan;
@@ -168,26 +218,32 @@ Filter::Image Filter::execute(Stream &stream, Image combined, Image albedo, Imag
         throw std::invalid_argument{"Missing OIDN 3 film data"};
     const auto inv = 1.f / static_cast<float>(samples);
     const auto scales = luisa::make_float2(inv * film_exposure, inv);
-    const auto dims = luisa::make_uint4(p.size, p.padded);
-    const auto color = [&](unsigned i) { return p.color[i].view(d.arena).as<luisa::float4>(); };
-    const auto filtered = [&](unsigned i) { return p.filtered[i].view(d.arena).as<luisa::float4>(); };
-    CommandList commands;
-    commands << k.luminance(combined, d.bins, p.size, scales.x).dispatch(p.bins)
-             << k.exposure(d.bins, p.bin_count()).dispatch(256u)
-             << k.embed(combined, albedo, normal, d.params, d.bins,
-                        p.skip[0].view(d.arena), dims, scales).dispatch(p.padded.x * 2u, p.padded.y / 2u);
-    d.network(commands);
-    commands << k.resolve(combined, color(0), p.size, scales).dispatch(p.padded);
-    for (unsigned i = 1; i < 5; ++i)
-        commands << k.average(color(i - 1), color(i)).dispatch(p.padded >> i);
-    for (unsigned i = 5; i-- > 0;) {
-        const auto size = p.padded >> i;
-        const auto coarse = i == 4 ? color(i) : filtered(i + 1);
-        commands << k.reconstruct(color(i), p.head[i].view(d.arena), coarse, filtered(i), size,
-                                  blocks[9 - i].head / 4).dispatch(i == 0 ? p.size : size);
-    }
-    stream << commands.commit();
-    return filtered(0).subview(0, pixels);
+    p.stripes.visit([&](const OidnStripe &stripe) {
+        const auto output = stripe.decoder(0).doubled();
+        // A final flush may cover only padding. Never leave work queued
+        // after the consumer has finished the last real output row.
+        if (output.first >= p.size.y) return;
+        auto commands = CommandList::create(48u);
+        if (!stripe.begin) {
+            commands << k.luminance(combined, d.bins, p.size, scales.x).dispatch(p.bins)
+                     << k.exposure(d.bins, p.bin_count()).dispatch(256u);
+        }
+        const auto rows = stripe.encoder(0);
+        if (rows.count()) {
+            const auto slots = (p.padded.x / 2) * p.stripes.feature_rows(0);
+            const auto dims = luisa::make_uint4(p.size, rows.first, slots);
+            commands << k.embed(combined, albedo, normal, d.params, d.bins,
+                                p.features[0].view(d.arena), dims, scales)
+                             .dispatch(p.padded.x * 2u, rows.count());
+        }
+        d.network(commands, stripe);
+        d.reconstruct(commands, stripe, combined, scales);
+        if (!commands.empty()) stream << commands.commit();
+        const auto end = std::min(output.end, p.size.y);
+        if (end > output.first && consume) {
+            consume(output.first * p.size.x, d.filtered(0).subview(0, (end - output.first) * p.size.x));
+        }
+    });
 }
 
 } // namespace psycles::render::detail::oidn3

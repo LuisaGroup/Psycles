@@ -2,15 +2,18 @@
 #include "../src/render/sensors/film/oidn3/filter.h"
 #include "../src/render/sensors/film/oidn3/kernels.h"
 #include "../src/render/sensors/film/optional_light_passes.h"
+#include <psycles/render/schedule/engine_config.h>
 #include <luisa/runtime/rhi/device_memory_info.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,6 +24,22 @@ using namespace psycles::render::detail::oidn3;
 
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error{what};
+}
+
+void download(Filter &filter, Stream &stream, Filter::Image film, Filter::Image albedo,
+              Filter::Image normal, unsigned samples, std::span<luisa::float4> output) {
+    std::size_t cursor = 0;
+    filter.execute(stream, film, albedo, normal, samples, 1.f,
+                   [&](std::size_t first, Filter::Image band) {
+        check(first == cursor && first + band.size() <= output.size(), "gap or overlap in output");
+        constexpr std::size_t chunk = (8u << 20u) / sizeof(luisa::float4);
+        for (std::size_t i = 0; i < band.size(); i += chunk) {
+            stream << band.subview(i, std::min(chunk, band.size() - i)).copy_to(output.data() + first + i)
+                   << synchronize();
+        }
+        cursor += band.size();
+    });
+    check(cursor == output.size(), "incomplete output");
 }
 
 void test_storage() {
@@ -34,15 +53,27 @@ void test_storage() {
     const auto filtered = plan_film_storage(35, settings.passes, true, false, 10);
     check(requested(settings) && filtered.attributes == 35 && filtered.lights == 1,
           "denoised preview needs guides but no light passes");
-    check(Filter::storage_bytes(1920, 1080) == Filter::storage_bytes(1920, 1088),
+    check(Filter::storage_bytes(1920, 1080, 128) == Filter::storage_bytes(1920, 1088, 128),
           "inconsistent padded buffer reservation");
     bool rejected = false;
     try {
-        (void)Filter::storage_bytes(8192, 4096);
+        (void)Filter::storage_bytes(8192, 4096, 128);
     } catch (const std::invalid_argument &) {
         rejected = true;
     }
     check(rejected, "accepted a grid exceeding the single-window dispatch limit");
+    for (const unsigned rows : {0u, 31u, 65u}) {
+        rejected = false;
+        try {
+            (void)Filter::storage_bytes(1920, 1080, rows);
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        check(rejected, "accepted an invalid stripe height");
+    }
+    check(Filter::storage_bytes(1920, 1080, 32) < Filter::storage_bytes(1920, 1080, 192) &&
+          Filter::storage_bytes(1920, 1080, 192) < Filter::storage_bytes(1920, 1080, 1088),
+          "stripe memory does not scale with height");
 }
 
 // Exercise signed weights, unsigned extremes, nonzero zero-point correction,
@@ -67,8 +98,9 @@ void test_conv(Device &device, Stream &stream) {
     std::array<unsigned, w * h> result{};
     stream << src.copy_from(pixels.data()) << weights_gpu.copy_from(weights.data())
            << params_gpu.copy_from(params.data())
-           << kernel(src, dst, src.view().as<unsigned>(), weights_gpu, params_gpu,
-                     luisa::make_uint4(w, h, 1u, 1u), luisa::make_uint2(0u), 0.f)
+           << kernel(src, dst, weights_gpu, params_gpu,
+                     luisa::make_uint4(w, h, 1u, 1u), luisa::make_uint2(0u),
+                     luisa::make_uint4(0u, w * h, h, 0u))
                   .dispatch(1u, 4u)
            << dst.copy_to(result.data()) << synchronize();
     for (unsigned p = 0; p < pixels.size(); ++p) {
@@ -83,6 +115,43 @@ void test_conv(Device &device, Stream &stream) {
         const auto expected = code(sum / 8.f) | (code(255.f - sum / 8.f) << 8) |
                               (code(count * 255.f / 8.f) << 16) | (62u << 24);
         check(expected == result[p], "packed spatial convolution mismatch");
+    }
+}
+
+// Compare every bit, including alpha, with the single-dispatch-range case.
+// Cross several ring wraps, the uneven last band and a partial 2x2 block.
+void test_stripes(Device &device, Stream &stream, Filter &filter) {
+    constexpr unsigned w = 65, h = 355, n = w * h;
+    std::vector<luisa::float4> input(n), colors(n), normals(n), reference(n), result(n);
+    for (unsigned y = 0; y < h; ++y) {
+        for (unsigned x = 0; x < w; ++x) {
+            const auto p = y * w + x;
+            const auto edge = (x + 3u * y) % 67u;
+            const float bright = edge == 0 ? 32.f : float((x * 11 + y * 5) % 13) / 16.f;
+            input[p] = luisa::make_float4(bright, y % 32u == 2u ? 8.f : 0.f,
+                                           float(y * y % 11) / 8.f, float(p % 9) / 8.f);
+            colors[p] = luisa::make_float4(float(x % 3) * .5f, float(y % 2), .75f, 0.f);
+            normals[p] = edge < 32 ? luisa::make_float4(0.f, 0.f, 1.f, 0.f)
+                                    : luisa::make_float4(0.f, -1.f, 0.f, 0.f);
+        }
+    }
+    auto film = device.create_buffer<luisa::float4>(n);
+    auto albedo = device.create_buffer<luisa::float4>(n);
+    auto normal = device.create_buffer<luisa::float4>(n);
+    stream << film.copy_from(input.data()) << albedo.copy_from(colors.data())
+           << normal.copy_from(normals.data()) << synchronize();
+    filter.resize(w, h, 384);
+    download(filter, stream, film, albedo, normal, 1, reference);
+    for (unsigned i = 0; i < n; ++i) {
+        check(reference[i].w == 1.f - input[i].w, "stripe alpha mismatch");
+        for (unsigned c = 0; c < 3; ++c)
+            check(std::isfinite(reference[i][c]), "nonfinite stripe reference");
+    }
+    for (const unsigned rows : {32u, 96u, 192u}) {
+        filter.resize(w, h, rows);
+        download(filter, stream, film, albedo, normal, 1, result);
+        check(std::memcmp(result.data(), reference.data(), n * sizeof(result[0])) == 0,
+              "striped inference differs from full-frame inference");
     }
 }
 
@@ -104,8 +173,8 @@ void test_model(Device &device, Stream &stream, const char *weights) {
     auto normal = device.create_buffer<luisa::float4>(count);
     stream << film.copy_from(pixels.data()) << albedo.copy_from(colors.data())
            << normal.copy_from(normals.data()) << synchronize();
-    filter.resize(width, height);
-    stream << filter.execute(stream, film, albedo, normal, 8, 1.f).copy_to(output.data()) << synchronize();
+    filter.resize(width, height, 32);
+    download(filter, stream, film, albedo, normal, 8, output);
     // NumPy reference evaluated on the same signed normals and linear RGB.
     constexpr unsigned sample[]{0, 8, 17, 28, 31, 43, 54, 62};
     constexpr float expected[][3]{
@@ -118,9 +187,10 @@ void test_model(Device &device, Stream &stream, const char *weights) {
     for (unsigned i = 0; i < std::size(sample); ++i)
         for (unsigned c = 0; c < 3; ++c)
             check(std::abs(output[sample[i]][c] - expected[i][c]) < 2.e-6f, "spatial RGB mismatch");
-    filter.resize(1, 1);
-    stream << filter.execute(stream, film, albedo, normal, 8, 1.f).copy_to(output.data()) << synchronize();
+    filter.resize(1, 1, 32);
+    download(filter, stream, film, albedo, normal, 8, std::span{output}.first(1));
     for (unsigned c = 0; c < 4; ++c) check(output[0][c] == 0.f, "black pixel resize mismatch");
+    test_stripes(device, stream, filter);
 }
 
 using Clock = std::chrono::steady_clock;
@@ -142,7 +212,9 @@ void benchmark(Device &device, Stream &stream, char **argv) {
     const auto height = std::stoul(argv[4]);
     const auto repeats = std::stoul(argv[7]);
     check(width <= 65535 && height <= 65535 && repeats > 0 && repeats <= 10000, "invalid benchmark shape");
-    const auto bytes = Filter::storage_bytes(width, height);
+    const auto stripe = argv[8] ? std::stoul(argv[8]) : psycles::render::EngineConfig{}.oidn3_stripe_rows;
+    check(stripe <= 65536u, "invalid stripe height");
+    const auto bytes = Filter::storage_bytes(width, height, stripe);
     const auto n = width * height;
     std::vector<luisa::float4> pixels(3 * n);
     std::ifstream input{argv[5], std::ios::binary};
@@ -158,31 +230,30 @@ void benchmark(Device &device, Stream &stream, char **argv) {
     memory(device, "inputs");
     const auto start = Clock::now();
     Filter filter{device, stream, argv[2]};
-    filter.resize(width, height);
+    filter.resize(width, height, stripe);
     stream << synchronize();
     std::cout << "setup_ms=" << elapsed(start) << " filter_bytes=" << bytes
               << " input_bytes=" << pixels.size() * sizeof(pixels[0]) << std::endl;
     memory(device, "allocated");
     const auto run = [&] {
-        auto result = filter.execute(stream, src, alb, nrm, 1u, 1.f);
+        filter.execute(stream, src, alb, nrm, 1u, 1.f, {});
         stream << synchronize();
-        return result;
     };
     const auto first = Clock::now();
-    auto result = run();
+    run();
     std::cout << "first_ms=" << elapsed(first) << std::endl;
     memory(device, "first");
     std::vector<luisa::float4> cold(n), warm(n);
-    stream << result.copy_to(cold.data()) << synchronize();
+    download(filter, stream, src, alb, nrm, 1, cold);
     for (unsigned i = 0; i < 3; ++i) run();
     std::vector<double> times;
     for (unsigned i = 0; i < repeats; ++i) {
         const auto begin = Clock::now();
-        result = run();
+        run();
         times.push_back(elapsed(begin));
     }
     memory(device, "warm");
-    stream << result.copy_to(warm.data()) << synchronize();
+    download(filter, stream, src, alb, nrm, 1, warm);
     for (unsigned p = 0; p < n; ++p) {
         for (unsigned c = 0; c < 4; ++c)
             check(std::isfinite(warm[p][c]) && warm[p][c] == cold[p][c], "nonfinite or unstable output");
@@ -191,6 +262,13 @@ void benchmark(Device &device, Stream &stream, char **argv) {
     std::sort(times.begin(), times.end());
     std::cout << "n=" << repeats << " min_ms=" << times.front() << " median_ms=" << times[repeats / 2]
               << " p95_ms=" << times[(repeats * 95 - 1) / 100] << " max_ms=" << times.back() << std::endl;
+    for (auto &time : times) {
+        const auto begin = Clock::now();
+        download(filter, stream, src, alb, nrm, 1, warm);
+        time = elapsed(begin);
+    }
+    std::sort(times.begin(), times.end());
+    std::cout << "readback_included_ms=" << times[repeats / 2] << std::endl;
     check(!std::filesystem::exists(argv[6]), "output path already exists");
     std::ofstream file{argv[6], std::ios::binary};
     check(bool(file.write(reinterpret_cast<const char *>(warm.data()), warm.size() * sizeof(warm[0]))),
@@ -199,11 +277,12 @@ void benchmark(Device &device, Stream &stream, char **argv) {
 } // namespace
 
 int main(int argc, char **argv) try {
-    check(argc == 2 || argc == 3 || argc == 8, "usage: backend [weights [width height input.f32 output.f32 repeats]]");
+    check(argc == 2 || argc == 3 || argc == 8 || argc == 9,
+          "usage: backend [weights [width height input.f32 output.f32 repeats [stripe_rows]]]");
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(argv[1]);
     auto stream = device.create_stream();
-    if (argc == 8) benchmark(device, stream, argv);
+    if (argc >= 8) benchmark(device, stream, argv);
     else if (argc == 3) test_model(device, stream, argv[2]);
     else {
         test_storage();

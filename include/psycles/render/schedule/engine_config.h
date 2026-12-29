@@ -110,6 +110,9 @@ struct EngineConfig {
   } batch_film{};
   // Loaded only by sessions requesting PassKind::denoised.
   std::filesystem::path oidn3_weights;
+  // Full-width inference stripes, in input rows. Must be a positive
+  // multiple of 32. The network keeps the required history between stripes.
+  std::uint32_t oidn3_stripe_rows{192u};
 };
 
 // DCC and C API adapters expose only the recording controls historically

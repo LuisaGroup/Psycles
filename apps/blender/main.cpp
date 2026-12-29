@@ -186,6 +186,7 @@ int psycles::apps::blender::Command::run() {
                "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
                "  --combined-only           Omit default auxiliary passes\n"
                "  --oidn3-weights FILE      Spatial denoising for preview and separate Denoised pass\n"
+               "  --oidn3-stripe-rows N     Inference stripe height, multiple of 32 (default 192)\n"
                "  --depth-pass              Include camera Z in the linear EXR\n"
                "  --vram-trace              Record device memory beside the output (.vram.csv)\n"
                "  --require-free-vram-mib N  Require N MiB of device budget before scene upload\n"

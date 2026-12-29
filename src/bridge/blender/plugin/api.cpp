@@ -4,6 +4,7 @@
 #include <psycles/platform/device_execution.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -593,6 +594,16 @@ PsyclesEngine *psycles_engine_create(
         psycles::render::apply_recording_env_overrides(options.tuning.recording);
         if (const auto *path = std::getenv("PSYCLES_VIEWPORT_OIDN3_WEIGHTS"); path && *path) {
             options.oidn3_weights = utf8_path(path);
+            if (const auto *rows = std::getenv("PSYCLES_VIEWPORT_OIDN3_STRIPE_ROWS"); rows && *rows) {
+                const auto *end = rows + std::strlen(rows);
+                const auto parsed = std::from_chars(rows, end, options.oidn3_stripe_rows);
+                if (parsed.ec != std::errc{} || parsed.ptr != end ||
+                    !options.oidn3_stripe_rows || options.oidn3_stripe_rows % 32) {
+                    write_cstr(err_buf, err_cap,
+                               "PSYCLES_VIEWPORT_OIDN3_STRIPE_ROWS must be a positive multiple of 32");
+                    return nullptr;
+                }
+            }
             engine->denoise_viewport = true;
         }
         options.next_event_estimation = true;

@@ -305,7 +305,8 @@ curl --fail --location --output "$model" \
     https://media.githubusercontent.com/media/RenderKit/oidn-weights/8dbb37d77409ddc85afe581898600b2d6e175358/rtvsd_col_alb_nrm_i8.tza
 echo "a0dc560f45f87058b53ec29e93d1a2ea6a36c150a1402788f332817a80ce0e4e  $model" | sha256sum --check
 ./build/bin/psycles_render_blender_scene /path/to/export-package output.ppm \
-    --backend cuda --width 1920 --height 1080 --spp 4 --oidn3-weights "$model"
+    --backend cuda --width 1920 --height 1080 --spp 4 --oidn3-weights "$model" \
+    --oidn3-stripe-rows 192
 ```
 
 The preview uses the filtered image. The renderer writes `output-denoised.pfm`
@@ -313,6 +314,16 @@ and, with OpenImageIO, `ViewLayer.Denoised.RGBA` alongside the original passes.
 Blender users can set `PSYCLES_VIEWPORT_OIDN3_WEIGHTS` to the absolute model
 path before starting Blender. This affects the interactive viewport only.
 Final-frame denoising settings are unchanged.
+
+The filter streams full-width stripes within one film window. Set
+`--oidn3-stripe-rows`, `PSYCLES_VIEWPORT_OIDN3_STRIPE_ROWS` in Blender, or
+`EngineConfig::oidn3_stripe_rows` to a positive multiple of 32. The default
+is 192. At 1920×1080 the filter requests 54.55 MiB with 192 rows and
+20.11 MiB with 32 rows, excluding film inputs and driver allocations.
+Smaller stripes reduce memory use and increase submission overhead. A value
+at least as large as the padded height processes the window in one stripe.
+The model uses one global exposure, retains neighboring rows at every scale,
+and delivers each pixel once. The host receives the same full RGBA window.
 
 For C++ callers, set `EngineConfig::oidn3_weights` and request the four-channel
 `PassKind::denoised` when compiling the scene and creating the session. The
@@ -329,12 +340,14 @@ and run `ctest --test-dir build -j1 -R luisa_oidn3 --output-on-failure`.
 The convolution test also runs without weights. For an isolated benchmark,
 use three consecutive row-major float32 planes of four components each,
 in the order Combined RGBA, albedo RGB0 and normal XYZ0. Choose a new output
-file for the resulting float32 RGBA. Timings include stream synchronization
-and exclude transfers, setup and three warm-up iterations.
+file for the resulting float32 RGBA. The last argument optionally sets the
+stripe height. Timings include stream synchronization and exclude setup,
+transfers and three warm-up iterations. The separate `readback_included_ms`
+median includes the chunked output transfer to the host.
 
 ```bash
-./build/bin/psycles_luisa_oidn3_tests cuda "$model" 1920 1080 input.f32 cuda.f32 51
-./build/bin/psycles_luisa_oidn3_tests vk "$model" 1920 1080 input.f32 vk.f32 51
+./build/bin/psycles_luisa_oidn3_tests cuda "$model" 1920 1080 input.f32 cuda.f32 51 192
+./build/bin/psycles_luisa_oidn3_tests vk "$model" 1920 1080 input.f32 vk.f32 51 192
 ```
 
 ### Shader Cache Behavior
