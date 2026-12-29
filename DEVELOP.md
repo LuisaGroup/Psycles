@@ -116,6 +116,28 @@ Do not put scene, driver or renderer workarounds into LuisaCompute.
 Publish a tested upstream change before advancing the gitlink. Record both
 SHAs when comparing results.
 
+### Coroutine tasks
+
+Use a single host-recorded path for serial and staged execution. Publish the
+inputs before the group. Each sibling owns its output and its random stream.
+Use an ordinary `Callable` for shared work, including work that suspends.
+
+```cpp
+$await {
+  $async("material_sample") { scatter = sample_material(surface); };
+  $async("nee") { accumulate_direct(surface); };
+};
+continue_path(scatter);
+```
+
+The end of `$await` joins every task started by this parent lane. This includes
+nested tasks, replay, pending writebacks and work that only updates a buffer.
+Other lanes remain independent. Keep phase barriers such as reservoir reuse
+or Poisson reconstruction outside the per-path group. Use `dsl::await_()`
+with chained `.async(name, body)` calls, or `dsl::async_(name, body)` inside
+the group body, when macros are disabled. The group is anonymous. Every
+task has a nonempty recording-time name.
+
 ### Rendering semantics
 
 - Use the native Cycles source and linear passes for Cycles compatibility.

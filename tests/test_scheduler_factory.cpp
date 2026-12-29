@@ -125,19 +125,19 @@ int main(int argc, char **argv) {
            stats.extension_count == expected && stats.resumed_count == expected;
   };
 
-  // 1. All 4 scheduler kinds via polymorphic make_coro_scheduler on a $spawn coroutine.
+  // 1. All 4 scheduler kinds via polymorphic make_coro_scheduler on a coroutine with an $await group.
   Coroutine<void(Buffer<uint>)> spawn_coro = [](BufferUInt out) noexcept {
     UInt tid = dispatch_id().x;
     UInt shared = tid * 5u + 3u;
     $suspend("pre_spawn");
     UInt a = 0u;
     UInt b = 0u;
-    $spawn {
-      $job("branch_a") {
+    $await {
+      $async("branch_a") {
         $suspend("a_mid");
         a = shared + 11u;
       };
-      $job("branch_b") {
+      $async("branch_b") {
         $suspend("b_mid");
         b = shared * 2u + 7u;
       };

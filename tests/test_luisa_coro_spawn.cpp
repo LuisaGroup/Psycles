@@ -42,7 +42,7 @@ bool check_writeback(Device &device, bool spawn, bool suspend_inside) {
       bump(b);
     };
     if (spawn) {
-      dsl::spawn_().job("update", update);
+      dsl::await_().async("update", update);
     } else {
       update();
     }
@@ -258,7 +258,7 @@ bool check_tickets(Device &device, std::string_view name, bool spawn, AsyncCase 
       value = payload + 3u;
     };
     if (spawn) {
-      dsl::spawn_().job("delayed", child);
+      dsl::await_().async("delayed", child);
     } else {
       child();
     }

@@ -17,6 +17,21 @@ def issues(text: str, path: str = "src/render/integrators/path/path.cpp"):
 
 
 class OwnershipLint(unittest.TestCase):
+    def test_coroutine_tasks(self):
+        for code in ('$spawn {}', '$job("j")', '$jobs(i, 4)', 'dsl::spawn_()', 'dsl::job_("j", f)',
+                     'group.job("j", f)', '$spawn_with_name("x")'):
+            with self.subTest(code=code):
+                self.assertEqual([x.rule for x in issues(code)], ["task-api"])
+        for code in ('$await()', '$await("group")', 'dsl::await_("name")'):
+            self.assertEqual([x.rule for x in issues(code)], ["task-group"])
+        for code in ('$async()', '$async("")', 'dsl::async_("", f)', 'group.async("", f)'):
+            self.assertEqual([x.rule for x in issues(code)], ["task-name"])
+        for code in ('$await { $async("nee") { shade(); }; };',
+                     'dsl::await_().async("x", work);',
+                     'dsl::await_() % [&] { dsl::async_(luisa::format("shift_{}", i), work); };',
+                     '// $spawn and $job()', 'log("$await()");'):
+            self.assertFalse(issues(code))
+
     def test_identifiers_not_literals(self):
         sample = r'''#include <vendor/cycles_math.h>
 // cycles_eval

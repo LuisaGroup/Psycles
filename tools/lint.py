@@ -29,6 +29,11 @@ INCLUDE = re.compile(r'(?m)^[ \t]*#[ \t]*include[ \t]*[<"]([^">\n]+)[">]')
 CORE_DEVICE = re.compile(r"\b(?:luisa\s*::|LUISA_(?:STRUCT|ASSERT|WARNING|ERROR)\b)")
 LEGACY_NAMESPACE = re.compile(
     r"\b(?:namespace\s+|psycles\s*::\s*)(?:frontend_\w+|cycles_\w+|luisa_backend)\b")
+OLD_TASK_API = re.compile(
+    r"\$(?:spawn|jobs?|spawn_with_name|job_with_name)\b"
+    r"|\b(?:spawn_|job_)\s*\(|\.\s*job\s*\(")
+TASK_SCOPE = re.compile(r"\$await\s*\(|\bawait_\s*\(")
+TASK_START = re.compile(r"\$async\s*\(|\basync_\s*\(|\.\s*async\s*\(")
 FROZEN_ENV = re.compile(
     r"\b(?:thread_local|static)\s+[^;(){}=]+\s*(?:=|\{)\s*"
     r"(?:\[\s*\][^{;]*\{)?[^;}]*\b(?:getenv|_dupenv_s)\s*\(")
@@ -84,6 +89,15 @@ def scan(path: Path, source: str) -> list[Finding]:
         chunks.append(" " * len(match[1]))
         start = match.end(1)
     code = "".join(chunks) + code[start:]
+    for match in OLD_TASK_API.finditer(code):
+        report(match.start(), "task-api", "Use $await with named $async tasks or dsl::await_ and dsl::async_")
+    for match in TASK_SCOPE.finditer(code):
+        if match[0].startswith("await_") and re.match(r"\s*\)", source[match.end():]):
+            continue
+        report(match.start(), "task-group", "The group is anonymous. Use $await { ... } or dsl::await_()")
+    for match in TASK_START.finditer(code):
+        if re.match(r'\s*(?:""\s*)?[,)]', source[match.end():]):
+            report(match.start(), "task-name", "Give the task a nonempty recording-time name")
     for match in LEGACY_NAMESPACE.finditer(code):
         report(match.start(), "legacy-namespace", "Use the current owner namespace")
     if rel.parts[0] == "bridge":
