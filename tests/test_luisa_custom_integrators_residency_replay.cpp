@@ -163,9 +163,9 @@ void test_auxiliary_wavefront_provider_and_dedup(Device &device, bool is_cpu) {
     c::IntegratorConfig veach_cfg{.plugin_name = "veach_mlt", .mlt_num_chains = 128u};
     require(query_aux(veach_cfg, b::PathScheduler::wavefront_staged, 40000u, all_replay, false, true, false, 1u) == 0ull &&
                 query_aux(veach_cfg, b::PathScheduler::wavefront_staged, 40000u, all_replay, false, true, false, 4u) ==
-                    6ull * 32768ull * kFrameBytes &&
+                    2ull * 32768ull * kFrameBytes &&
                 query_aux(veach_cfg, b::PathScheduler::wavefront_staged, 40000u, all_replay, true, true, false, 4u) ==
-                    (6ull * 32768ull + 40000ull) * kFrameBytes,
+                    (2ull * 32768ull + 40000ull) * kFrameBytes,
             "Veach MLT indirect/transparency auxiliary pool mismatch");
 
     const c::IntegratorConfig gdpt_cfg{.plugin_name = "gdpt"};
@@ -1973,6 +1973,7 @@ int main(int argc, char **argv) try {
     else if (check == "coro_async_tickets") { test_coro_async_tickets(device); }
     else if (check == "coro_async_slots") { test_coro_async_slots(device); }
     else if (check == "coro_async_domain") { test_coro_async_domain(device); }
+    else if (check == "coro_auxiliary_memory") { test_auxiliary_wavefront_provider_and_dedup(device, is_cpu); }
     else if (check == "restir_shadow_vt") { test_restir_shadow_vt(device); }
     else if (check == "restir_vt_only") { test_small_budget_multi_integrator_replay(device, is_cpu, true); }
     else if (check == "floor5tex") { test_multi_texture_sampling_floor_no_livelock(device, is_cpu); }

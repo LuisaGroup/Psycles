@@ -81,6 +81,15 @@ inline void accept_proposal(
 
 // Chain indices remain logical addresses across compaction. Only a full
 // proposal contributes a normalization sample, including rejected paths.
+// One chain chooses one proposal. The cut after the draw partitions
+// lanes without consuming an extra random dimension or materializing a
+// mutation list. The scalar recorder emits the same branch without a cut.
+inline constexpr char mutation_bidir[] = "veach_choose_bidir";
+inline constexpr char mutation_lens[] = "veach_choose_lens";
+inline constexpr char mutation_caustic[] = "veach_choose_caustic";
+inline constexpr char mutation_multichain[] = "veach_choose_multichain";
+inline constexpr char mutation_manifold[] = "veach_choose_manifold";
+
 template<typename Observe>
 [[nodiscard]] inline Float sample_proposal(
     const std::shared_ptr<SceneData> &scene, const BidirSurfaceContext &surf_ctx,
@@ -100,6 +109,7 @@ template<typename Observe>
   const auto choice = choose_mutation(chain_verts, cur_base, cur_hdr.len, cfg, rng);
 
   $if(choice.x == 0) {
+    maybe_suspend(cuts, mutation_bidir);
     Float norm_est = 0.0f;
     acc = veach_mutate_bidir_full(
         scene, surf_ctx, light_meta, params, cam, cfg,
@@ -111,6 +121,7 @@ template<typename Observe>
     observe(norm_est);
   }
   $elif(choice.x == 1) {
+    maybe_suspend(cuts, mutation_lens);
     acc = veach_mutate_lens(
         scene, surf_ctx, light_meta, params, cam, cfg,
         chain_verts, cur_base, cur_hdr,
@@ -118,6 +129,7 @@ template<typename Observe>
         choice.y, rng, cuts);
   }
   $elif(choice.x == 2) {
+    maybe_suspend(cuts, mutation_caustic);
     acc = veach_mutate_caustic(
         scene, surf_ctx, light_meta, params, cam, cfg,
         chain_verts, cur_base, cur_hdr,
@@ -125,6 +137,7 @@ template<typename Observe>
         choice.y, rng, cuts);
   }
   $elif(choice.x == 3) {
+    maybe_suspend(cuts, mutation_multichain);
     acc = veach_mutate_multichain(
         scene, surf_ctx, light_meta, params, cam, cfg,
         chain_verts, cur_base, cur_hdr,
@@ -132,6 +145,7 @@ template<typename Observe>
         choice.y, rng, cuts);
   }
   $elif(choice.x == 4) {
+    maybe_suspend(cuts, mutation_manifold);
     acc = veach_mutate_manifold(
         scene, surf_ctx, light_meta, params, cam, cfg,
         chain_verts, cur_base, cur_hdr,
@@ -175,6 +189,12 @@ inline void propose_chain(
     prop_hdrs.write(c, prop_hdr);
     prop_acc.write(c, acc);
     rng_state.write(c, rng.state);
+  }
+  $else {
+    // The acceptance phase reads one slot per chain on every iteration.
+    // Do not publish an earlier proposal for an uninitialized chain.
+    prop_hdrs.write(c, Var<VeachPathHeaderGpu>{});
+    prop_acc.write(c, 0.0f);
   };
 }
 

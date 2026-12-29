@@ -29,7 +29,8 @@ class VeachMltRunner final : public CustomIntegratorRunner, public RenderMemoryP
                              public DepthSpecializedKernels, public GeometryReplayRunner {
 public:
   static constexpr std::string_view key{"veach_mlt"};
-  static constexpr std::uint64_t kIndirectCoroPrograms = 1ull + veach_mlt::mutation_classes;
+  // Bootstrap publishes normalized starting paths before the proposal walk.
+  static constexpr std::uint64_t kIndirectCoroPrograms = 2ull;
 
   [[nodiscard]] static std::uint64_t auxiliary_wavefront_frames(
       const AuxiliaryWavefrontRequest &request) noexcept {

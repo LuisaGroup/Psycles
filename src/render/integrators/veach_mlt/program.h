@@ -17,7 +17,8 @@ namespace psycles::render::detail::veach_mlt {
 using namespace bidir;
 
 // Direct-only renders bind no indirect storage. Otherwise direct sampling,
-// bootstrap and each proposal strategy keep separate coroutine programs.
+// bootstrap and proposal are global phases. Mutually exclusive mutations
+// share one continuation graph with one entry and one result per chain.
 // All launches drain on the same stream before their outputs are consumed.
 class Traversal {
   using Direct = scheduler::SubpathProgram<
@@ -28,23 +29,11 @@ class Traversal {
       Buffer<BidirVertexGpu>, Buffer<BidirVertexGpu>,
       RenderKernelParameters, BidirCameraParams,
       luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
-  using ClearCountsKernelT = Shader1D<Buffer<luisa::uint>>;
-  using PickKernelT = Shader1D<
-      Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
-      Buffer<VeachVertexGpu>, Buffer<luisa::uint>, Buffer<luisa::int4>,
-      Buffer<luisa::uint>, Buffer<luisa::uint>, std::uint32_t>;
-  using StepBidir = scheduler::SubpathProgram<
+  using Proposal = scheduler::SubpathProgram<
       Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
       Buffer<VeachVertexGpu>, Buffer<BidirVertexGpu>, Buffer<BidirVertexGpu>,
-      Buffer<luisa::uint>, Buffer<luisa::uint>, Buffer<luisa::uint>,
-      Buffer<luisa::float2>, Buffer<luisa::uint>,
-      RenderKernelParameters, BidirCameraParams, luisa::uint, luisa::uint>;
-  using StepPerturb = scheduler::SubpathProgram<
-      Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
-      Buffer<VeachVertexGpu>, Buffer<VeachVertexGpu>,
-      Buffer<luisa::uint>, Buffer<luisa::int4>,
-      Buffer<luisa::uint>, Buffer<luisa::uint>,
-      RenderKernelParameters, BidirCameraParams, luisa::uint>;
+      Buffer<luisa::uint>, Buffer<VeachVertexGpu>, Buffer<luisa::float2>,
+      Buffer<luisa::uint>, RenderKernelParameters, BidirCameraParams, luisa::uint, luisa::uint>;
 
   std::shared_ptr<SceneData> _scene;
   CameraProjection _projection;
@@ -54,13 +43,10 @@ class Traversal {
   BidirSurfaceContextOptions _surf_opts{};
   std::optional<Direct> _direct;
   std::optional<Bootstrap> _bootstrap;
-  std::optional<ClearCountsKernelT> _clear_counts_k;
-  std::optional<PickKernelT> _pick_kernel;
-  std::optional<StepBidir> _step_bidir;
-  std::array<std::optional<StepPerturb>, mutation_classes - 1u> _perturb;
+  std::optional<Proposal> _proposal;
   mutable std::optional<luisa::compute::coro::CoroSchedulerDeviceMemoryUsage> _direct_quote;
   mutable std::optional<std::array<
-      luisa::compute::coro::CoroSchedulerDeviceMemoryUsage, 1u + mutation_classes>>
+      luisa::compute::coro::CoroSchedulerDeviceMemoryUsage, 2u>>
       _indirect_quotes;
 
   [[nodiscard]] PathKernelExecutorConfig indirect_execution() const noexcept {
@@ -109,7 +95,7 @@ class Traversal {
     };
   }
 
-  auto make_step_bidir_recorder() const noexcept {
+  auto make_proposal_recorder() const noexcept {
     const auto indirect_surf_opts = _surf_opts.without_lod_telemetry();
     return [scene = _scene, proj = _projection, lights = _lights, cfg = _config,
             indirect_surf_opts](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
@@ -122,79 +108,27 @@ class Traversal {
                  BufferVar<BidirVertexGpu> bidir_cam,
                  BufferVar<BidirVertexGpu> bidir_light,
                  BufferUInt rng_state,
-                 BufferUInt mut_queues,
-                 BufferUInt mut_counts,
+                 BufferVar<VeachVertexGpu> work_verts,
                  BufferFloat2 norm_sum_buf,
                  BufferUInt norm_cnt_buf,
                  Var<RenderKernelParameters> params,
                  Var<BidirCameraParams> cam,
                  UInt chains,
                  UInt max_verts) noexcept {
-        maybe_suspend(cuts, path_transition::residency_entry);
-        propose_bidir(
-            scene, proj, lights, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
-            bidir_cam, bidir_light, rng_state, mut_queues, mut_counts, norm_sum_buf,
-            norm_cnt_buf, params, cam, chains, max_verts, dispatch_x(), cuts,
-            indirect_surf_opts);
+        Callable<void(luisa::uint)> propose = [&](UInt chain) noexcept {
+          propose_chain(
+              scene, proj, lights, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
+              bidir_cam, bidir_light, rng_state, work_verts, norm_sum_buf, norm_cnt_buf,
+              params, cam, chains, max_verts, chain, cuts, indirect_surf_opts);
+        };
+        propose(dispatch_x());
       };
     };
   }
 
-  auto make_perturb_recorder(std::uint32_t kind) const noexcept {
-    const auto indirect_surf_opts = _surf_opts.without_lod_telemetry();
-    return [scene = _scene, proj = _projection, lights = _lights, cfg = _config,
-            indirect_surf_opts, kind](PathCoroutineCutPolicy cuts,
-                                      scheduler::ReplayStages residency) {
-      return [scene, proj, lights = lights.with_residency(residency), cfg,
-              indirect_surf_opts = indirect_surf_opts.with_residency(residency),
-              kind, cuts](
-                 BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                 BufferVar<VeachPathHeaderGpu> prop_hdrs,
-                 BufferFloat prop_acc,
-                 BufferVar<VeachVertexGpu> chain_verts,
-                 BufferVar<VeachVertexGpu> work_verts,
-                 BufferUInt rng_state,
-                 BufferVar<luisa::int4> mut_info,
-                 BufferUInt mut_queues,
-                 BufferUInt mut_counts,
-                 Var<RenderKernelParameters> params,
-                 Var<BidirCameraParams> cam,
-                 UInt chains) noexcept {
-        maybe_suspend(cuts, path_transition::residency_entry);
-        const UInt tid = dispatch_x();
-        const UInt active_n = min(mut_counts.read(kind), chains);
-        $if(tid < active_n) {
-          const UInt c = mut_queues.read(chains * kind + tid);
-          const auto info = mut_info.read(c);
-          BidirSurfaceContext surf_ctx{scene, params, proj, indirect_surf_opts};
-          samplers::pcg::Stream rng{};
-          rng.state = rng_state.read(c);
-          rng.inc = ((c + 1u) << 1u) | 1u;
-          const UInt cur_base = c * kVeachMaxVerts;
-          const UInt prop_base = (chains + c) * kVeachMaxVerts;
-          const auto cur_hdr = cur_hdrs.read(c);
-          Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
-          const auto apply = [&](auto mutate) {
-            return mutate(scene, surf_ctx, lights, params, cam, cfg,
-                          chain_verts, cur_base, cur_hdr, chain_verts, prop_base,
-                          prop_hdr, info.y, rng, cuts);
-          };
-          const auto acc = [&]() -> Float {
-            if (kind == 1u) { return apply(veach_mutate_lens); }
-            if (kind == 2u) { return apply(veach_mutate_caustic); }
-            if (kind == 3u) { return apply(veach_mutate_multichain); }
-            return veach_mutate_manifold(
-                scene, surf_ctx, lights, params, cam, cfg, chain_verts, cur_base,
-                cur_hdr, chain_verts, prop_base, prop_hdr, work_verts,
-                c * (kMaxManifoldChain + 2u), info.y, info.z, rng, cuts);
-          }();
-          prop_hdrs.write(c, prop_hdr);
-          prop_acc.write(c, acc);
-          rng_state.write(c, rng.state);
-        };
-      };
-    };
-  }
+  // All five cuts are alternative destinations of the same entry.
+  inline static constexpr std::initializer_list<const char *> proposal_refill{
+      mutation_bidir, mutation_lens, mutation_caustic, mutation_multichain, mutation_manifold};
 
   void compile_direct() {
     auto &program = _direct.emplace();
@@ -219,79 +153,9 @@ class Traversal {
       }
     }
 
-    const ShaderOption opt{.enable_cache = _execution.shader_option.enable_cache};
-    {
-      Kernel1D ck = [](BufferUInt counts) noexcept {
-        set_block_size(32u);
-        const UInt i = dispatch_x();
-        $if(i < mutation_classes) {
-          counts.write(i, 0u);
-        };
-      };
-      ck.function()->set_name("veach_clear_mut_counts");
-      _clear_counts_k = _scene->device.compile(ck, opt);
-    }
-
-    {
-      Kernel1D pk = [cfg = _config](BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                                    BufferVar<VeachPathHeaderGpu> prop_hdrs,
-                                    BufferFloat prop_acc,
-                                    BufferVar<VeachVertexGpu> chain_verts,
-                                    BufferUInt rng_state,
-                                    BufferVar<luisa::int4> mut_info,
-                                    BufferUInt mut_queues,
-                                    BufferUInt mut_counts,
-                                    UInt chains) noexcept {
-        set_block_size(128u);
-        const UInt c = dispatch_x();
-        $if(c < chains) {
-          Var<VeachPathHeaderGpu> ph{};
-          ph.len = 0u;
-          ph.lum = 0.0f;
-          ph.radiance = make_float3(0.0f);
-          prop_hdrs.write(c, ph);
-          prop_acc.write(c, 0.0f);
-
-          Int4 choice = make_int4(-1, -1, -1, 0);
-          const auto cur_hdr = cur_hdrs.read(c);
-          $if(cur_hdr.len >= kVeachIndirectMinLen) {
-            samplers::pcg::Stream rng{};
-            rng.state = rng_state.read(c);
-            rng.inc = ((c + 1u) << 1u) | 1u;
-            const UInt cur_base = c * kVeachMaxVerts;
-            choice = choose_mutation(chain_verts, cur_base, cur_hdr.len, cfg, rng);
-            rng_state.write(c, rng.state);
-          };
-          mut_info.write(c, choice);
-          $if(choice.x >= 0) {
-            const auto kind = cast<luisa::uint>(choice.x);
-            const UInt slot = mut_counts.atomic(kind).fetch_add(1u);
-            mut_queues.write(kind * chains + slot, c);
-          };
-        };
-      };
-      pk.function()->set_name("veach_step_pick");
-      _pick_kernel = _scene->device.compile(pk, opt);
-    }
-
-    {
-      auto &program = _step_bidir.emplace();
-      bidir::compile_staged_subpath(
-          program, _scene, exec, "veach_step_bidir",
-          make_step_bidir_recorder(),
-          {path_transition::residency_entry});
-    }
-
-    constexpr std::array names{"veach_step_lens", "veach_step_caustic",
-                               "veach_step_multichain", "veach_step_manifold"};
-    static_assert(names.size() == mutation_classes - 1u);
-    for (std::uint32_t kind = 1u; kind < mutation_classes; ++kind) {
-      auto &program = _perturb[kind - 1u].emplace();
-      bidir::compile_staged_subpath(
-          program, _scene, exec, names[kind - 1u],
-          make_perturb_recorder(kind),
-          {path_transition::residency_entry});
-    }
+    bidir::compile_staged_subpath(
+        _proposal.emplace(), _scene, exec, "veach_proposal",
+        make_proposal_recorder(), proposal_refill);
   }
 
 public:
@@ -326,10 +190,7 @@ public:
   }
   void account_indirect_memory(CoroSchedulerMemoryAccounting &acc) const noexcept {
     if (_bootstrap) { acc.add_live(_bootstrap->device_memory_usage()); }
-    if (_step_bidir) { acc.add_live(_step_bidir->device_memory_usage()); }
-    for (const auto &p : _perturb) {
-      if (p) { acc.add_live(p->device_memory_usage()); }
-    }
+    if (_proposal) { acc.add_live(_proposal->device_memory_usage()); }
   }
   void quote_indirect_memory(CoroSchedulerMemoryAccounting &acc) const noexcept {
     if (!_indirect_quotes) {
@@ -344,12 +205,8 @@ public:
                        : bidir::quote_staged_subpath<Bootstrap>(
                              _scene, exec, record_boot,
                              {path_transition::intersect_camera_subpath});
-      quotes[1u] = bidir::quote_staged_subpath<StepBidir>(
-          _scene, exec, make_step_bidir_recorder(), {path_transition::residency_entry});
-      for (std::uint32_t kind = 1u; kind < mutation_classes; ++kind) {
-        quotes[1u + kind] = bidir::quote_staged_subpath<StepPerturb>(
-            _scene, exec, make_perturb_recorder(kind), {path_transition::residency_entry});
-      }
+      quotes[1u] = bidir::quote_staged_subpath<Proposal>(
+          _scene, exec, make_proposal_recorder(), proposal_refill);
     }
     for (const auto &q : *_indirect_quotes) {
       acc.add_cold(q);
@@ -365,10 +222,7 @@ public:
                 .partitions = stages.partitions && p.partitions};
     };
     if (_bootstrap) { combine(*_bootstrap); }
-    if (_step_bidir) { combine(*_step_bidir); }
-    for (const auto &p : _perturb) {
-      if (p) { combine(*p); }
-    }
+    if (_proposal) { combine(*_proposal); }
     return stages;
   }
 
@@ -403,27 +257,12 @@ public:
   void propose(Stream &stream, const PathKernelDispatch &dispatch, const BidirCameraParams &cam,
                Shape shape, Buffers &storage) {
     const auto num_chains = shape.batch.chains;
-    stream << (*_clear_counts_k)(storage.mut_counts).dispatch(mutation_classes)
-           << (*_pick_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
-                              storage.chain_verts, storage.chain_rng_state, storage.chain_mut_info,
-                              storage.mut_queues, storage.mut_counts, num_chains)
-                  .dispatch(num_chains);
-    _step_bidir->dispatch(
+    _proposal->dispatch(
         stream, num_chains,
-        storage.cur_headers, storage.prop_headers, storage.prop_acc,
-        storage.chain_verts, storage.bidir_cam, storage.bidir_light,
-        storage.chain_rng_state, storage.mut_queues, storage.mut_counts,
+        storage.cur_headers, storage.prop_headers, storage.prop_acc, storage.chain_verts,
+        storage.bidir_cam, storage.bidir_light, storage.chain_rng_state, storage.work_verts,
         storage.chain_norm_sum, storage.chain_norm_cnt,
         dispatch.parameters, cam, num_chains, shape.vertices());
-    for (auto &program : _perturb) {
-      program->dispatch(
-          stream, num_chains,
-          storage.cur_headers, storage.prop_headers, storage.prop_acc,
-          storage.chain_verts, storage.work_verts,
-          storage.chain_rng_state, storage.chain_mut_info,
-          storage.mut_queues, storage.mut_counts,
-          dispatch.parameters, cam, num_chains);
-    }
   }
 };
 

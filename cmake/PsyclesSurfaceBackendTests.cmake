@@ -1502,6 +1502,7 @@ foreach(_backend IN LISTS _psycles_backends)
     set(_replay_tests "${_replay_case}")
     foreach(_check IN ITEMS
             coro_spawn_writeback coro_async_tickets coro_async_slots coro_async_domain
+            coro_auxiliary_memory
             restir_shadow_vt restir_vt_only floor5tex runner_memory_quote)
         set(_fast_case "${_replay_case}_${_check}")
         add_test(NAME "${_fast_case}"
