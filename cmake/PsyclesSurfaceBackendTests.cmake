@@ -1729,3 +1729,18 @@ if(TEST psycles.scheduler_factory_vk)
         PROPERTIES ENVIRONMENT
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
+
+psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_bidir_branch_pdf_tests
+    SOURCE tests/test_luisa_bidir_branch_pdf.cpp
+    TEST_STEM luisa_bidir_branch_pdf
+    LIBRARIES Psycles::engine Psycles::host_sensors)
+target_include_directories(
+    psycles_luisa_bidir_branch_pdf_tests
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+if(TEST psycles.luisa_bidir_branch_pdf_vk)
+    set_tests_properties(
+        psycles.luisa_bidir_branch_pdf_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()

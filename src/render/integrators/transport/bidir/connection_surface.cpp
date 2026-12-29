@@ -70,11 +70,22 @@ struct ReversePdfEval {
   return out;
 }
 
+[[nodiscard]] constexpr std::size_t eval_side_callable_index(
+    BsdfTransport transport, bool want_bsdf_prob) noexcept {
+  const std::size_t mode_bit = (transport.mode == TransportMode::importance) ? 8u : 0u;
+  const std::size_t rad_bit =
+      (transport.radiance == RadianceConvention::Reduced) ? 4u : 0u;
+  const std::size_t dom_bit =
+      (transport.domain == ClosureDomain::SpecularInterfaces) ? 2u : 0u;
+  const std::size_t prob_bit = want_bsdf_prob ? 1u : 0u;
+  return mode_bit | rad_bit | dom_bit | prob_bit;
+}
+
 // Keep closure storage local to one orientation. In particular, backface
 // tests, normal maps, Fresnel weights and dielectric IOR all depend on wi.
 // Reuse a kernel-scoped Callable across all endpoints; when Coro VT or OOC
 // geometry replay is active, coro_call lowers the suspendable Callable into a
-// single shared suspendable region per transport mode.
+// single shared suspendable region per (actual transport, want_bsdf_prob) key.
 [[nodiscard]] Var<BidirBsdfEval> evaluate_side(
     const ConnectionSurface &surface, const Var<BidirVertexGpu> &v, BsdfTransport transport,
     const Float3 &wi, const Float3 &wo, const Float &distance,
@@ -83,11 +94,8 @@ struct ReversePdfEval {
     Float *out_bsdf_prob = nullptr) noexcept {
   const bool want_bsdf_prob =
       out_bsdf_prob != nullptr && bidir_scene_has_subsurface(*surface.scene);
-  auto &slot = (transport.mode == TransportMode::radiance)
-                   ? surface.context.eval_radiance_callable
-                   : (want_bsdf_prob
-                          ? surface.context.eval_importance_bssrdf_callable
-                          : surface.context.eval_importance_callable);
+  auto &slot = surface.context.eval_side_callables[eval_side_callable_index(
+      transport, want_bsdf_prob)];
   if (!slot.has_value()) {
     const auto sc = surface.scene;
     const auto proj = surface.context.projection;

@@ -9,6 +9,8 @@
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
 
+#include <array>
+
 namespace psycles::render::detail {
 struct PathKernelConfig;
 class SceneTraversalComponent;
@@ -165,9 +167,8 @@ struct BidirSurfaceContext {
   mutable std::optional<UInt> active_vt_miss{};
   mutable std::optional<PartitionHitPayload> active_partition_hit{};
   mutable BidirAmbientOcclusionState active_ao{};
-  mutable std::optional<EvalSideCallable> eval_radiance_callable{};
-  mutable std::optional<EvalSideCallable> eval_importance_callable{};
-  mutable std::optional<EvalSideCallable> eval_importance_bssrdf_callable{};
+  // Keyed by actual (transport.mode, transport.radiance, transport.domain, want_bsdf_prob).
+  mutable std::array<std::optional<EvalSideCallable>, 16u> eval_side_callables{};
   std::shared_ptr<const SceneTraversalComponent> ao_traversal{};
   std::shared_ptr<const shaders::AmbientOcclusionServices> ao_services{};
   SceneKernelGlobals kg;
