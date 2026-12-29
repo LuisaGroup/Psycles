@@ -50,18 +50,21 @@ Var<WfTraceHitGpu> intersect_closest_task(
   return out;
 }
 
-Bool resolve_shadow_task(
+namespace {
+
+template<typename Ray>
+[[nodiscard]] Float3 evaluate_visibility(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
-    Var<WfShadowItemGpu> &item,
+    const Ray &item, const Bool &camera, Float3 rgb, UInt depth,
     scheduler::ReplayStages residency) noexcept {
   const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
   $if(item.t_max > 0.0f) {
     const auto ray = make_ray(item.origin, item.dir, 0.0f, item.t_max);
-    $if((item.target_and_flag & kWfCameraSegmentFlag) != 0u) {
+    $if(camera) {
       if (bidir_scene_may_have_transparent_surface(*scene) &&
           bidir_can_defer_camera_segment_transparency(*scene)) {
-        // Camera segments are enqueued directly in cam_pos -> surface orientation.
-        item.contrib *= connection_transmittance_with_visibility(
+        // Camera segments always point from the lens to the surface.
+        rgb *= connection_transmittance_with_visibility(
             scene, params, ray, item.skip_inst0, item.skip_prim0,
             item.skip_inst1, item.skip_prim1, SurfaceHistory::camera(params.max_bounces),
             scene::visibility_bit(scene::RayVisibility::camera), residency);
@@ -70,17 +73,36 @@ Bool resolve_shadow_task(
             scene, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1, item.skip_prim1,
             UInt{scene::visibility_bit(scene::RayVisibility::camera)}, residency);
         $if(!visible) {
-          item.contrib = make_float3(0.0f);
+          rgb = make_float3(0.0f);
         };
       }
     }
     $else {
-      item.contrib *= connection_transmittance(
+      rgb *= connection_transmittance(
           scene, params, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1,
           item.skip_prim1, SurfaceHistory{item.history}, residency);
     };
   };
-  item.contrib = Contribution{item.contrib, item.depth}.resolve(params, allow_signed);
+  return Contribution{rgb, depth}.resolve(params, allow_signed);
+}
+
+} // namespace
+
+Float3 resolve_visibility(
+    const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
+    const Var<VisibilityRay> &ray, Float3 rgb, UInt depth,
+    scheduler::ReplayStages residency) noexcept {
+  return evaluate_visibility(scene, params, ray, ray.camera, rgb, depth, residency);
+}
+
+Bool resolve_shadow_task(
+    const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
+    Var<WfShadowItemGpu> &item,
+    scheduler::ReplayStages residency) noexcept {
+  const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
+  item.contrib = evaluate_visibility(
+      scene, params, item, (item.target_and_flag & kWfCameraSegmentFlag) != 0u,
+      item.contrib, item.depth, residency);
   return !is_zero_radiance(item.contrib, allow_signed);
 }
 

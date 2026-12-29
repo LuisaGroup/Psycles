@@ -13,6 +13,14 @@ struct SampleWaves {
   std::uint32_t samples;
   std::uint32_t limit;
 
+  // Serial walks assign one writer to a pixel at a time. Staged walks
+  // can admit independent sample planes into the same bounded dispatch.
+  [[nodiscard]] static constexpr SampleWaves for_paths(
+      std::uint32_t pixels, std::uint32_t samples, std::uint32_t limit,
+      bool staged) noexcept {
+    return {pixels, samples, staged ? limit : std::min(limit, pixels)};
+  }
+
   [[nodiscard]] constexpr std::uint32_t capacity() const noexcept {
     return static_cast<std::uint32_t>(
         std::min<std::uint64_t>(std::uint64_t{pixels} * samples, limit));

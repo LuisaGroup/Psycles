@@ -868,7 +868,7 @@ void DeviceSession::initialize_executor(
                                      : RunnerMemoryAuditPhase::rebuild;
         _custom_integrator_runner = _integrator->create_custom_runner(
             kernel_config, executor_config);
-        if (dynamic_cast<DepthSpecializedKernels *>(
+        if (dynamic_cast<RenderMemoryProvider *>(
                 _custom_integrator_runner.get()) != nullptr) {
             std::uint64_t full_res_target = 0ull;
             if (audit_runner_depth_memory(signature, count, depth_phase, &full_res_target)) {
@@ -959,7 +959,8 @@ bool DeviceSession::audit_runner_depth_memory(
         _scene->device, signature.integrator_config, static_cast<std::uint32_t>(count),
         _options.scheduler, _options.batch_film.samples, _kernel_parameters.max_bounces,
         _scene->subsurface_accel.has_value(), _scene->kernel_shader_count()};
-    // Query the live unprepared/reused runner BEFORE prepare_runner_depth() allocates.
+    // Include eager schedulers as well as runners waiting for depth-specific
+    // compilation. Planned growth must exclude all already-live buffers.
     // Already-live eager schedulers stay in `current` (already reflected in live_usage);
     // only unallocated buffers, cold/replaced depth-specialized scheduler quotes, and
     // dispatch transient headroom enter `additional`.
@@ -1400,7 +1401,7 @@ bool DeviceSession::update_camera(
         _path_trace_delivered = false;
         _last_render_timings.reset();
         if (_kernel_parameters.max_bounces != saved_parameters.max_bounces) {
-            if (dynamic_cast<DepthSpecializedKernels *>(
+            if (dynamic_cast<RenderMemoryProvider *>(
                     _custom_integrator_runner.get()) != nullptr) {
                 static_cast<void>(audit_runner_depth_memory(
                     signature, count, RunnerMemoryAuditPhase::reuse));

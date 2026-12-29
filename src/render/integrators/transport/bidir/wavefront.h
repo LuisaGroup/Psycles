@@ -2,7 +2,7 @@
 
 #include "traversal.h"
 #include "common.h"
-#include "contribution.h"
+#include "visibility.h"
 #include "residency.h"
 
 namespace psycles::render::detail::bidir {
@@ -124,19 +124,6 @@ inline void wf_atomic_add_rgb3(const BufferVar<float> &buf,
 // Preserve the two endpoint exclusions and the finite-light epsilon.
 // The contribution and destination are estimator-specific. Visibility
 // uses the same segment and skip IDs for all shadow payloads.
-template<typename Item>
-inline void set_shadow_ray(Item &item, const Float3 &p0, const Float3 &ng0,
-                           UInt inst0, UInt prim0, const Float3 &dir, const Float &dist,
-                           UInt inst1, UInt prim1, const Bool &is_infinite_p1) noexcept {
-  item.origin = offset_ray_origin_dir(p0, ng0, dir);
-  item.t_max = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
-  item.dir = dir;
-  item.skip_inst0 = inst0;
-  item.skip_prim0 = prim0;
-  item.skip_inst1 = inst1;
-  item.skip_prim1 = prim1;
-}
-
 [[nodiscard]] inline Var<WfShadowItemGpu> make_shadow_task(
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
@@ -200,16 +187,7 @@ inline void wf_enqueue_shadow(
                                  camera_segment, preverified, allow_signed);
     // Keep camera segments in exact cam_pos -> surface orientation to match
     // bidir_camera_segment_transmittance (backfacing and grazing epsilon).
-    $if(camera_segment & !preverified) {
-      const Float3 wi_from_cam = -dir;
-      item.origin = p1 + wi_from_cam * kRayEps;
-      item.dir = wi_from_cam;
-      item.t_max = max(dist - 2.0f * kRayEps, 0.0f);
-      item.skip_inst0 = kInvalidId;
-      item.skip_prim0 = kInvalidId;
-      item.skip_inst1 = inst0;
-      item.skip_prim1 = prim0;
-    };
+    orient_camera_segment(item, p1, dir, dist, inst0, prim0, camera_segment, preverified);
     enqueue_shadow_task(shadow_items, shadow_count, shadow_count_off, shadow_cap, item);
   };
 }

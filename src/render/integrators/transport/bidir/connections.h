@@ -10,6 +10,7 @@
 #include "../shift/geometry.h"
 #include "../shift/visibility.h"
 #include "shadow.h"
+#include "visibility.h"
 #include "subsurface.h"
 
 namespace psycles::render::detail::bidir {
@@ -26,9 +27,33 @@ struct ConnectionSegment {
   Float3 preverified_transmittance{make_float3(1.0f)};
 };
 
+// The recorder already multiplied preverified camera transmittance into
+// the connection weight. A zero extent suppresses a second visibility test.
+template<typename Emit>
+inline void record_visibility(const ConnectionSegment &edge, const Contribution &value,
+                              bool allow_signed, Emit &&emit) noexcept {
+  const auto &v = edge.source;
+  const Float3 d = edge.end - v.p;
+  const Float d2 = dot(d, d);
+  $if((edge.preverified | (d2 > 1.0e-12f)) & is_finite3(value.rgb) &
+      !is_zero_radiance(value.rgb, allow_signed)) {
+    const Float dist = sqrt(max(d2, 1.0e-12f));
+    const Float3 dir = d / dist;
+    Var<VisibilityRay> ray{};
+    set_shadow_ray(ray, v.p, v.ng, v.inst_id, v.prim_id, dir, dist, edge.instance,
+                   edge.primitive, edge.infinite);
+    ray.history = select_history_bits(v.incident_history, SurfaceHistory::camera().bits,
+                                      edge.camera_segment);
+    ray.camera = edge.camera_segment;
+    $if(edge.preverified) { ray.t_max = 0.0f; };
+    orient_camera_segment(ray, edge.end, dir, dist, v.inst_id, v.prim_id,
+                          edge.camera_segment, edge.preverified);
+    emit(ray, allow_signed ? value.rgb : max(value.rgb, make_float3(0.0f)), value.depth);
+  };
+}
+
 // One definition of the four strategies, their sampling order and MIS.
-// Inline walks trace before computing weights. A wavefront caller instead
-// enqueues the weighted candidate for its visibility pass. No device tag.
+// A caller can test visibility before weighting or submit a weighted segment.
 template<typename Vertices, bool deferred = false>
 struct ConnectionRecorder {
   const std::shared_ptr<SceneData> &scene;

@@ -21,7 +21,7 @@ struct Walk {
   CameraProjection proj;
   const BidirLightMeta &light_meta;
   const BufferVar<BidirVertexGpu> &vertices;
-  const BufferUInt &counts;
+  UInt &vertex_count;
   const BufferFloat *cam_transparency{nullptr};
   Var<BdptWalkStateGpu> &ws;
   const Var<RenderKernelParameters> &params;
@@ -52,12 +52,12 @@ struct Walk {
           static_cast<void>(cam_transparency->atomic(pix).fetch_add(1.0f));
         }
       };
-      counts.write(lane, 0u);
+      vertex_count = 0u;
     }
     $else {
       const auto v0 = camera_endpoint(cam, cam_ray, params.max_bounces);
       vertices.write(lane, v0);
-      counts.write(lane, 1u);
+      vertex_count = 1u;
 
       ws.ray_o = cam_ray.origin;
       ws.ray_d = cam_ray.dir;
@@ -90,7 +90,7 @@ struct Walk {
     samplers::pcg::Stream rng{};
     rng.state = ws.rng_state;
     rng.inc = ws.rng_inc;
-    const UInt cur_idx = counts.read(lane);
+    const UInt cur_idx = vertex_count;
     const SurfaceHistory cur_hist{ws.history};
     const Bool is_primary =
         (cur_idx == 1u) & (cur_hist.transparent_bounce() == 0u) & (cur_hist.portal_bounce() == 0u);
@@ -194,7 +194,7 @@ struct Walk {
         vl.pdf_fwd = 0.0f;
       };
       vertices.write(cur_idx * num_lanes + lane, vl);
-      counts.write(lane, cur_idx + 1u);
+      vertex_count = cur_idx + 1u;
     }
     $elif(hit.hit == 0u) {
       $if(!opaque_bg & cur_hist.transparent_background()) {
@@ -210,7 +210,7 @@ struct Walk {
           vd.pdf_fwd = 0.0f;
         };
         vertices.write(cur_idx * num_lanes + lane, vd);
-        counts.write(lane, cur_idx + 1u);
+        vertex_count = cur_idx + 1u;
       }
       $elif(opaque_bg | !cur_hist.transparent_background()) {
         if (light_meta.has_background) {
@@ -229,7 +229,7 @@ struct Walk {
           };
           $if(!is_zero_radiance(venv.emission, allow_signed)) {
             vertices.write(cur_idx * num_lanes + lane, venv);
-            counts.write(lane, cur_idx + 1u);
+            vertex_count = cur_idx + 1u;
           };
         }
       };
@@ -287,7 +287,7 @@ struct Walk {
             step.vertex.pdf_fwd = 0.0f;
           };
           vertices.write(cur_idx * num_lanes + lane, step.vertex);
-          counts.write(lane, cur_idx + 1u);
+          vertex_count = cur_idx + 1u;
           ws.walk_flags &= ~1u;
           ws.seg_dist_accum = 0.0f;
 
@@ -333,7 +333,7 @@ struct Walk {
     const UInt sample_id = sample_first + (lane / p_cnt);
     const UInt light_hash = params.seed ^ sensors::full_raster_pixel(params, pix);
     auto rng = light_rng(params.seed, sensors::full_raster_pixel(params, pix), sample_id);
-    counts.write(lane, 0u);
+    vertex_count = 0u;
     $if((max_v > 0u) & (light_meta.light_dist_count > 0u)) {
       const Float u_l = rng.next_float();
       const Float2 u_p = rng.next_float2();
@@ -350,7 +350,7 @@ struct Walk {
       ws.mis_origin_obj = kInvalidId;
       start_emitter(scene, light_meta, params, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
         vertices.write(lane, v0);
-        counts.write(lane, 1u);
+        vertex_count = 1u;
 
         $if(max_v > 1u) {
           const Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
@@ -375,7 +375,7 @@ struct Walk {
       samplers::pcg::Stream rng{};
       rng.state = ws.rng_state;
       rng.inc = ws.rng_inc;
-      const UInt cur_idx = counts.read(lane);
+      const UInt cur_idx = vertex_count;
       const auto ray = make_ray(ws.ray_o, ws.ray_d, 0.0f, kInfDist);
       const SurfaceHistory light_hist{ws.history};
       Var<BidirVertexGpu> prev = vertices.read((cur_idx - 1u) * num_lanes + lane);
@@ -426,7 +426,7 @@ struct Walk {
         }
         $else {
           vertices.write(cur_idx * num_lanes + lane, step.vertex);
-          counts.write(lane, cur_idx + 1u);
+          vertex_count = cur_idx + 1u;
           ws.seg_dist_accum = 0.0f;
 
           $if(step.valid & (cur_idx + 1u < max_v)) {

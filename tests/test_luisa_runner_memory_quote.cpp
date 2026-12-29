@@ -239,12 +239,13 @@ void test_runner_memory_quote(Device &device) {
       const auto &cfg = settings.integrator.integrator_config;
       auto runner = reg.create(cfg)->create_custom_runner(kcfg, exec_cfg);
       auto *depth = dynamic_cast<bd::DepthSpecializedKernels *>(runner.get());
-      require(depth != nullptr, std::string{key} + ": missing DepthSpecializedKernels");
+      require((depth != nullptr) == (key != "bdpt"),
+              std::string{key} + ": unexpected depth specialization");
       const b::RenderMemoryRequest req_d3{
           device, cfg, 1024u, b::PathScheduler::wavefront_staged, 4u, 3u,
           sdata->has_subsurface, sdata->kernel_shader_count()};
       const auto before = bd::plan_integrator_memory(req_d3, runner.get());
-      depth->prepare_depth(3u);
+      if (depth) { depth->prepare_depth(3u); }
       const auto after = bd::plan_integrator_memory(req_d3, runner.get());
       log_plan(std::string{key} + " before", before);
       log_plan(std::string{key} + " after", after);
@@ -294,7 +295,7 @@ void test_runner_memory_quote(Device &device) {
   const auto cam = scene.cameras.at(*scene.active_camera);
   psycles::io::MemoryOutputSink sink;
 
-  // 2a. First build (BDPT d3): eager walk+shadow in current, cold connectors+buffers in additional.
+  // 2a. All BDPT domains are live on first build. Only vertex and film buffers grow.
   auto sess = replay_engine.create_session(*prod_comp.scene, bdpt_settings);
   require(sess != nullptr, "runner_memory_quote: create_session failed");
   const auto a_bdpt_first = audit;
@@ -306,7 +307,7 @@ void test_runner_memory_quote(Device &device) {
               a_bdpt_first.upcoming_additional_bytes >=
                   (a_bdpt_first.runner_retained_bytes - a_bdpt_first.runner_current_bytes) &&
               a_bdpt_first.upcoming_additional_bytes < a_bdpt_first.runner_retained_bytes,
-          "BDPT first_build audit must consume cold connector quotes without double-charging eager schedulers");
+          "BDPT first_build must include the paired scheduler and only reserve upcoming buffers");
 
   require(sess->render_samples({.first = 0u, .count = 1u, .offset = 0u, .total = 1u}, sink),
           "runner_memory_quote: bdpt render_samples failed");

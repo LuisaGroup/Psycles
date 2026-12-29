@@ -4,6 +4,7 @@
 #include "subpath_output.h"
 
 #include "../src/render/integrators/bdpt/buffers.h"
+#include "../src/render/integrators/transport/bidir/connections.h"
 #include "../src/render/integrators/mmlt/state.h"
 #include "../src/render/integrators/pssmlt/state.h"
 #include "../src/render/integrators/veach_mlt/buffers.h"
@@ -56,6 +57,58 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
 // Reference values for the 32-bit stream used by the original bidirectional
 // walks. Check host seeding, integer overflow and the high 24 sample bits
 // independently of the implementation shared by the two schedulers.
+[[nodiscard]] bool check_visibility_rays(Device &device) {
+  using namespace b::detail::bidir;
+  Kernel1D probe = [](BufferUInt output) {
+    const UInt tid = dispatch_x();
+    const Bool camera = tid != 0u;
+    const Bool verified = tid == 2u;
+    Var<BidirVertexGpu> source{};
+    source.p = make_float3(0.f, 0.f, 2.f);
+    source.ng = make_float3(0.f, 0.f, 1.f);
+    source.inst_id = 31u;
+    source.prim_id = 47u;
+    source.incident_history = make_uint2(13u, 17u);
+    const Float3 tint = make_float3(0.25f, 0.75f, 0.5f);
+    const ConnectionSegment segment{source, make_float3(0.f), 5u, 7u, Bool{false},
+                                    3u, camera, verified, tint};
+    UInt count = 0u;
+    Bool passed = false;
+    record_visibility(segment, Contribution{tint, 3u, tint}, false,
+                      [&](const auto &ray, Float3 value, UInt depth) {
+      count += 1u;
+      passed = (camera == ray.camera) & (depth == 3u) & all(value == tint);
+      $if(verified) {
+        passed &= ray.t_max == 0.f;
+      }
+      $else {
+        passed &= abs(ray.t_max - (2.f - 2.f * kRayEps)) < 1.e-6f;
+        $if(camera) {
+          passed &= (abs(ray.origin.z - kRayEps) < 1.e-7f) & (ray.dir.z == 1.f) &
+                    (ray.skip_inst0 == kInvalidId) & (ray.skip_prim0 == kInvalidId) &
+                    (ray.skip_inst1 == 31u) & (ray.skip_prim1 == 47u) &
+                    all(ray.history == SurfaceHistory::camera().bits);
+        }
+        $else {
+          passed &= (abs(ray.origin.z - (2.f - kRayEps)) < 1.e-6f) & (ray.dir.z == -1.f) &
+                    (ray.skip_inst0 == 31u) & (ray.skip_prim0 == 47u) &
+                    (ray.skip_inst1 == 5u) & (ray.skip_prim1 == 7u) &
+                    all(ray.history == source.incident_history);
+        };
+      };
+    });
+    output.write(tid, select(0u, 1u, passed & (count == 1u)));
+  };
+  auto shader = device.compile(probe);
+  std::array<unsigned, 3> result{};
+  auto output = device.create_buffer<luisa::uint>(result.size());
+  auto stream = device.create_stream();
+  stream << shader(output).dispatch(3u) << output.copy_to(result.data()) << synchronize();
+  std::cout << "surface, camera and preverified connections " << result[0] << ' '
+            << result[1] << ' ' << result[2] << '\n';
+  return result == std::array{1u, 1u, 1u};
+}
+
 [[nodiscard]] bool check_stream_values(Device &device) {
   using namespace b::detail::bidir;
   constexpr std::array seeds{0u, 42u, 113u, 0xffffffffu};
@@ -537,43 +590,32 @@ bool check_bdpt_storage(Device &device) {
   using Scheduler = b::PathScheduler;
   const c::IntegratorConfig cfg{.plugin_name = "bdpt"};
   const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
-  constexpr auto lane_bytes = 2u * sizeof(luisa::uint) +
-      sizeof(impl::bidir::WfTraceRayGpu) + sizeof(impl::bidir::WfTraceHitGpu);
-  const auto layout = [](Execution mode) {
-    return Shape::for_render(mode, 13u, 3u, 4u);
-  };
-  Buffers queued, staged, cpu;
-  const auto q = queued.plan(layout(Execution::queued));
-  const auto s = staged.plan(layout(Execution::staged));
-  const auto host = cpu.plan(layout(Execution::scalar));
-  if (q.additional != s.additional + 39u * lane_bytes ||
-      host.additional != 13u * 3u * sizeof(float) ||
-      impl::planned_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}, 1u << 20u) !=
+  if (impl::planned_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}, 1u << 20u) !=
           (scalar ? 0u : Shape::lane_limit) ||
       impl::planned_wavefront_frames({device, cfg, 13u, Scheduler::wavefront_staged}, 127u) !=
           (scalar ? 0u : 127u) ||
       impl::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront})) {
     return false;
   }
-  for (auto schedule : {Scheduler::wavefront, Scheduler::wavefront_staged}) {
-    const auto expected = scalar ? host : schedule == Scheduler::wavefront ? q : s;
-    const auto cold = impl::plan_integrator_memory({device, cfg, 13u, schedule, 3u, 4u});
-    if (cold.peak() != expected.peak()) { return false; }
-  }
-  for (auto mode : {Execution::scalar, Execution::queued, Execution::staged}) {
+  for (auto schedule : {Scheduler::megakernel, Scheduler::wavefront, Scheduler::wavefront_staged}) {
+    const bool staged = !scalar && schedule == Scheduler::wavefront_staged;
+    const auto lanes = staged ? 39u : 13u;
     Buffers storage;
-    const auto initial = layout(mode);
+    const auto initial = Shape::for_render(13u, 3u, 4u, staged);
     const auto cold = storage.plan(initial);
-    storage.reserve(device, initial);
-    const auto smaller = storage.plan(Shape::for_render(mode, 12u, 1u, 2u));
-    if (smaller.current != cold.retained || smaller.additional != 0u ||
-        bool(storage.closest.trace_rays) != (mode == Execution::queued)) {
+    const auto film = 7ull * 13u * sizeof(float);
+    const auto paths = 2ull * lanes * initial.max_vertices() * sizeof(impl::bidir::BidirVertexGpu);
+    const auto quoted = impl::plan_integrator_memory({device, cfg, 13u, schedule, 3u, 4u});
+    if (initial.waves.capacity() != lanes || cold.retained != film + paths ||
+        cold.additional != cold.retained || quoted.peak() != cold.peak()) {
       return false;
     }
-    const auto deep = Shape::for_render(mode, 13u, 3u, 7u);
+    storage.reserve(device, initial);
+    const auto smaller = storage.plan(Shape::for_render(12u, 1u, 2u, staged));
+    if (smaller.current != cold.retained || smaller.additional != 0u) { return false; }
+    const auto deep = Shape::for_render(13u, 3u, 7u, staged);
     const auto grow = storage.plan(deep);
-    const auto replacement = mode == Execution::scalar ? 0u :
-        2u * 39u * deep.max_vertices() * sizeof(impl::bidir::BidirVertexGpu);
+    const auto replacement = 2ull * lanes * deep.max_vertices() * sizeof(impl::bidir::BidirVertexGpu);
     if (grow.additional != replacement || grow.peak() != cold.retained + replacement) {
       return false;
     }
@@ -581,7 +623,7 @@ bool check_bdpt_storage(Device &device) {
     const auto after = storage.plan(deep);
     if (after.current != grow.retained || after.additional) { return false; }
   }
-  std::cout << "[PASS] BDPT storage and growth, explicit queue bytes per lane=" << lane_bytes << '\n';
+  std::cout << "[PASS] BDPT semantic storage, growth and scheduler-owned transient state\n";
   return true;
 }
 
@@ -716,6 +758,9 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  if (argc > 2 && std::string_view{argv[2]} == "--visibility-rays") {
+    return check_visibility_rays(device) ? 0 : 42;
+  }
   if (argc > 2 && std::string_view{argv[2]} == "--stream-dimensions") {
     return check_stream_dimensions(device) ? 0 : 41;
   }

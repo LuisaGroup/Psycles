@@ -135,15 +135,13 @@ void test_auxiliary_wavefront_provider_and_dedup(Device &device, bool is_cpu) {
             "Auxiliary planner must return 0 when non-staged, zero capacity, or replay inactive");
 
     const c::IntegratorConfig bdpt_cfg{.plugin_name = "bdpt"};
-    require(query_aux(bdpt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, all_replay, false, true, false) ==
-                4ull * kPrimaryCap * kFrameBytes &&
-                query_aux(bdpt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, ray_only, false, true, false) ==
-                    1ull * kPrimaryCap * kFrameBytes &&
-                query_aux(bdpt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, ray_only, false, true, true) ==
-                    2ull * kPrimaryCap * kFrameBytes &&
-                query_aux(bdpt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, tex_only, false, true, false) ==
-                    3ull * kPrimaryCap * kFrameBytes,
-            "BDPT auxiliary pool count mismatch");
+    for (auto replay : {all_replay, ray_only, tex_only, bd::scheduler::ReplayStages{}}) {
+      for (bool transparent : {false, true}) {
+        require(query_aux(bdpt_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap,
+                          replay, false, true, transparent) == 0ull,
+                "BDPT jobs must not be billed a second time as auxiliary schedulers");
+      }
+    }
 
     const c::IntegratorConfig pss_cfg{.plugin_name = "pssmlt"};
     require(query_aux(pss_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, all_replay, false, true) == 0ull &&
@@ -477,7 +475,13 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
       require(live_plan.current > 0ull &&
                   live_plan.retained >= cold_plan.retained + live_plan.current,
               std::string{key} + ": live plan failed to charge coexisting Coro pools");
-      if (key == "bdpt" || key == "mmlt" || key == "veach_mlt") {
+      if (key == "bdpt") {
+        require(unprepared_plan.current == live_plan.current &&
+                    live_plan.retained == cold_plan.retained + live_plan.current &&
+                    live_plan.additional >= cold_plan.additional,
+                "BDPT must charge the complete paired scheduler exactly once");
+      }
+      if (key == "mmlt" || key == "veach_mlt") {
         require(unprepared_plan.retained == live_plan.retained &&
                     unprepared_plan.peak() == live_plan.peak() &&
                     live_plan.current > unprepared_plan.current,
@@ -509,7 +513,6 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
     const b::RenderMemoryRequest req{device, bdpt_cfg, 1024u, b::PathScheduler::wavefront_staged, 4u, 3u};
     const auto res_cold = bd::plan_integrator_memory(req);
     const auto res_unprepared = bd::plan_integrator_memory(req, runner.get());
-    dynamic_cast<bd::DepthSpecializedKernels *>(runner.get())->prepare_depth(3u);
     require(!bd::runner_replays_geometry(runner.get()),
             "Resident no-OOC BdptRunner must report false for runner_replays_geometry");
     const auto res_live = bd::plan_integrator_memory(req, runner.get());
@@ -521,19 +524,18 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
                   res_live.current > 0ull &&
                   res_live.current == res_unprepared.current &&
                   res_live.retained == res_cold.retained + res_live.current,
-              "GPU Resident no-OOC staged BdptRunner must allocate only primary walk Coro frames (0 auxiliary pools)");
+              "Resident BDPT must account for all domains of one scheduler");
     }
 
     auto queued_exec = exec_cfg;
     queued_exec.scheduler = b::PathScheduler::wavefront;
     auto q_runner = reg.create(bdpt_cfg)->create_custom_runner(resident_kcfg, queued_exec);
-    dynamic_cast<bd::DepthSpecializedKernels *>(q_runner.get())->prepare_depth(3u);
     const b::RenderMemoryRequest q_req{device, bdpt_cfg, 1024u, b::PathScheduler::wavefront, 4u, 3u};
     const auto q_cold = bd::plan_integrator_memory(q_req);
     const auto q_live = bd::plan_integrator_memory(q_req, q_runner.get());
     require(!bd::runner_replays_geometry(q_runner.get()) &&
                 q_live.current == 0ull && q_live.retained == q_cold.retained,
-            "Queued wavefront BdptRunner must allocate 0 Coro frame bytes");
+            "Unsplit BDPT must allocate 0 Coro frame bytes");
   }
 }
 

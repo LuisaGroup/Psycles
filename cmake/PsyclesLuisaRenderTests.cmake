@@ -278,6 +278,8 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_bidir_mlt_${_backend})
+        add_test(NAME psycles.bidir_visibility_rays_${_backend}
+            COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --visibility-rays)
         add_test(NAME psycles.mlt_stream_dimensions_${_backend}
             COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --stream-dimensions)
         add_test(NAME psycles.bidir_sample_limits_${_backend}

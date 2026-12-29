@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include "common.h"
+#include "contribution.h"
+#include "residency.h"
+
+namespace psycles::render::detail::bidir {
+
+// No pixel, light strategy or destination lives on the ray. The estimator
+// owns the writeback and supplies radiance and clamp depth independently.
+struct VisibilityRay {
+  luisa::float3 origin{};
+  luisa::float3 dir{};
+  luisa::uint2 history{};
+  float t_max{};
+  luisa::uint skip_inst0{kInvalidId};
+  luisa::uint skip_prim0{kInvalidId};
+  luisa::uint skip_inst1{kInvalidId};
+  luisa::uint skip_prim1{kInvalidId};
+  bool camera{};
+};
+
+} // namespace psycles::render::detail::bidir
+
+LUISA_STRUCT(psycles::render::detail::bidir::VisibilityRay,
+             origin, dir, history, t_max, skip_inst0, skip_prim0, skip_inst1, skip_prim1, camera){};
+
+namespace psycles::render::detail::bidir {
+
+template<typename Item>
+inline void set_shadow_ray(Item &item, const Float3 &p0, const Float3 &ng0,
+                           UInt inst0, UInt prim0, const Float3 &dir, const Float &dist,
+                           UInt inst1, UInt prim1, const Bool &is_infinite_p1) noexcept {
+  item.origin = offset_ray_origin_dir(p0, ng0, dir);
+  item.t_max = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
+  item.dir = dir;
+  item.skip_inst0 = inst0;
+  item.skip_prim0 = prim0;
+  item.skip_inst1 = inst1;
+  item.skip_prim1 = prim1;
+}
+
+// The camera is the origin of this ray. Its visibility mask and transparent
+// interfaces must be evaluated in the same order as the camera walk.
+template<typename Ray>
+inline void orient_camera_segment(Ray &item, const Float3 &p1, const Float3 &dir,
+                                  Float dist, UInt inst0, UInt prim0,
+                                  Bool camera_segment, Bool preverified) noexcept {
+  $if(camera_segment & !preverified) {
+    const Float3 wi_from_cam = -dir;
+    item.origin = p1 + wi_from_cam * kRayEps;
+    item.dir = wi_from_cam;
+    item.t_max = max(dist - 2.0f * kRayEps, 0.0f);
+    item.skip_inst0 = kInvalidId;
+    item.skip_prim0 = kInvalidId;
+    item.skip_inst1 = inst0;
+    item.skip_prim1 = prim0;
+  };
+}
+
+[[nodiscard]] Float3 resolve_visibility(
+    const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
+    const Var<VisibilityRay> &ray, Float3 rgb, UInt depth,
+    scheduler::ReplayStages residency) noexcept;
+
+} // namespace psycles::render::detail::bidir
