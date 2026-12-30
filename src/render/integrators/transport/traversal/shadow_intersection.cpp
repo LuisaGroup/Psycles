@@ -13,7 +13,6 @@
 
 namespace psycles::render::detail {
 struct PagedShadowState {
-  ShadowIntersectionBatchCall batch;
   ShadowShaderContextCall context;
   ShadowTraceResultCall result;
   luisa::uint2 previous_triangle;
@@ -24,7 +23,7 @@ struct PagedShadowState {
 } // namespace psycles::render::detail
 
 LUISA_STRUCT(psycles::render::detail::PagedShadowState,
-             batch, context, result, previous_triangle, ray_minimum, cursor, shade_index) {};
+             context, result, previous_triangle, ray_minimum, cursor, shade_index) {};
 
 namespace psycles::render::detail {
 
@@ -303,32 +302,33 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
   // owns the entire run from the last exact checkpoint to the next fault.
   using Advance = Callable<luisa::uint2(luisa::compute::Ray, float, float,
       luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint,
-      RenderKernelParameters, PagedShadowState &)>;
+      RenderKernelParameters, PagedShadowState &, ShadowIntersectionBatchCall &)>;
   Advance advance = [collect_prefix, shade_surface, photons, has_texture = static_cast<bool>(wait_texture)](
       Var<luisa::compute::Ray> ray, Float ray_dP, Float ray_dD, UInt source_object,
       UInt source_primitive, UInt light_object, UInt light_primitive, UInt maximum,
-      Var<RenderKernelParameters> parameters, Var<PagedShadowState> &state) noexcept {
+      Var<RenderKernelParameters> parameters, Var<PagedShadowState> &state,
+      Var<ShadowIntersectionBatchCall> &batch) noexcept {
     luisa::compute::UInt2 request = luisa::compute::make_uint2(0u);
     ray->set_t_min(state.ray_minimum);
     $loop {
       $if(state.shade_index == collecting) {
         const auto remaining = maximum - min(maximum, state.context.path.transparent_depth);
         state.cursor = collect_prefix(ray, source_object, source_primitive, light_object,
-                                      light_primitive, state.previous_triangle, remaining, state.cursor, state.batch);
-        $if(state.batch.blocked == shadow_result_ooc_miss) {
+                                      light_primitive, state.previous_triangle, remaining, state.cursor, batch);
+        $if(batch.blocked == shadow_result_ooc_miss) {
           request = luisa::compute::make_uint2(geometry_request, state.cursor);
           $break;
         };
-        $if(state.batch.blocked != 0u) {
+        $if(batch.blocked != 0u) {
           state.result.transmittance = state.result.throughput = make_float3(0.0f);
           $break;
         };
-        sort_shadow_intersection_batch(state.batch);
+        sort_shadow_intersection_batch(batch);
         state.shade_index = 0u;
       };
 
-      $if(state.shade_index < state.batch.count) {
-        const auto hit = state.batch.hits[state.shade_index];
+      $if(state.shade_index < batch.count) {
+        const auto hit = batch.hits[state.shade_index];
         const auto surface = shade_surface(ray, hit, ray_dP, ray_dD, state.context, parameters);
         if (has_texture) {
           $if(surface->vt_miss_page != vt_invalid_page) {
@@ -356,19 +356,19 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
         state.shade_index += 1u;
       };
 
-      $if(state.shade_index == state.batch.count) {
+      $if(state.shade_index == batch.count) {
         $if(state.context.volume_bounds_bounce > shadow_volume_bounds_max) {
           state.result.transmittance = state.result.throughput = make_float3(0.0f);
           $break;
         };
         constexpr auto capacity = static_cast<luisa::uint>(shadow_intersection_batch_capacity);
-        $if(state.batch.count < capacity) { $break; };
-        state.previous_triangle = shadow_continuation_triangle(state.batch.hits[capacity - 1u]);
+        $if(batch.count < capacity) { $break; };
+        state.previous_triangle = shadow_continuation_triangle(batch.hits[capacity - 1u]);
         state.ray_minimum = surface_ray::intersection_t_offset(
-            state.batch.hits[capacity - 1u].distance);
+            batch.hits[capacity - 1u].distance);
         ray->set_t_min(state.ray_minimum);
         state.cursor = 0u;
-        state.batch.count = state.batch.total = 0u;
+        batch.count = batch.total = 0u;
         state.shade_index = collecting;
       };
     };
@@ -378,6 +378,10 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
       Float ray_dD, UInt source_object, UInt source_primitive, UInt light_object,
       UInt light_primitive, UInt maximum, UInt, UInt, Float3 throughput,
       Var<ShadowShaderContextCall> context, Var<RenderKernelParameters> parameters) noexcept {
+    // Traversal updates the same partial batch across geometry faults.
+    // Forward its root reference through both calls, so a prefix may
+    // return early without inlining into the texture sampling loop.
+    Var<ShadowIntersectionBatchCall> batch;
     Var<PagedShadowState> state;
     state.context = context;
     state.result.transmittance = make_float3(1.0f);
@@ -392,12 +396,12 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
     state.result.vt_miss_page = vt_invalid_page;
     state.ray_minimum = ray->t_min();
     state.previous_triangle = luisa::compute::make_uint2(~0u);
-    state.cursor = state.batch.count = state.batch.total = 0u;
+    state.cursor = batch.count = batch.total = 0u;
     state.shade_index = collecting;
     Bool shadow_loop = true;
     $while(shadow_loop) {
       const auto request = advance(ray, ray_dP, ray_dD, source_object, source_primitive,
-                                   light_object, light_primitive, maximum, parameters, state);
+                                   light_object, light_primitive, maximum, parameters, state, batch);
       $if(request.x == 0u) {
         shadow_loop = false;
       }
