@@ -261,10 +261,9 @@ void CandidateKernels::compile(
             BufferVar<WfTraceHitGpu> trace_hits,
             BufferVar<RestirInitWalkGpu> walks,
             BufferFloat4 prim_ng_depth,
-            BufferFloat4 prim_p_flags,
+            BufferVar<RestirPrefixGpu> prim_prefix,
             BufferFloat4 prim_ns_scale,
             BufferFloat4 prim_alb,
-            BufferFloat4 prim_beta,
             BufferFloat4 prim_wi_bu,
             BufferUInt4 prim_ip_bv,
             BufferUInt prim_fb,
@@ -418,10 +417,9 @@ void CandidateKernels::compile(
                                       select(0u, kPrimIsCurve, is_curve);
                   const UInt fb = restir_pack_prim_fb(pflags, 1u);
                   prim_ng_depth.write(pix, make_float4(dg.ng, hit.t));
-                  prim_p_flags.write(pix, make_float4(sp, 0.0f));
+                  prim_prefix.write(pix, restir_prefix(sp, make_float3(1.0f), cam_hist.bits));
                   prim_ns_scale.write(pix, make_float4(dg.ns, diff_pdf_scale));
                   prim_alb.write(pix, make_float4(diff_albedo, 0.0f));
-                  prim_beta.write(pix, make_float4(1.0f, 1.0f, 1.0f, 0.0f));
                   prim_wi_bu.write(pix, make_float4(wi, hit.bary.x));
                   prim_ip_bv.write(pix, make_uint4(hit.inst, hit.prim, as<luisa::uint>(hit.bary.y), fb));
                   prim_fb.write(pix, fb);
@@ -669,10 +667,9 @@ void CandidateKernels::compile(
                  BufferVar<RestirInitWalkGpu> walks,
                  BufferUInt active_in,
                  BufferFloat4 prim_ng_depth,
-                 BufferFloat4 prim_p_flags,
+                 BufferVar<RestirPrefixGpu> prim_prefix,
                  BufferFloat4 prim_ns_scale,
                  BufferFloat4 prim_alb,
-                 BufferFloat4 prim_beta,
                  BufferFloat4 prim_wi_bu,
                  BufferUInt4 prim_ip_bv,
                  BufferUInt prim_fb,
@@ -709,7 +706,7 @@ void CandidateKernels::compile(
         $if(lane >= min(counters.read(1u), pixel_count)) { $return(); };
         const UInt pix = active_in.read(lane);
         const recording::IndirectBounce bounce{
-            prim_ng_depth, prim_p_flags, prim_ns_scale, prim_alb, prim_beta, prim_wi_bu, prim_ip_bv,
+            prim_ng_depth, prim_prefix, prim_ns_scale, prim_alb, prim_wi_bu, prim_ip_bv,
             prim_fb, m_pair, direct_emit, pass_transparency, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
             rc_meta, rc_meta_valid, rc_sum_F, rc_sum_Ltail, deep_nee_rays, deep_nee_payloads,
             delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl, counters, deep_cap, di_cap,
@@ -779,10 +776,9 @@ void CandidateKernels::compile(
                      BufferUInt active_in,
                      BufferVar<WfTraceHitGpu> trace_hits,
                      BufferFloat4 prim_ng_depth,
-                     BufferFloat4 prim_p_flags,
+                     BufferVar<RestirPrefixGpu> prim_prefix,
                      BufferFloat4 prim_ns_scale,
                      BufferFloat4 prim_alb,
-                     BufferFloat4 prim_beta,
                      BufferFloat4 prim_wi_bu,
                      BufferUInt4 prim_ip_bv,
                      BufferUInt prim_fb,
@@ -822,7 +818,7 @@ void CandidateKernels::compile(
       set_block_size(block_sz);
       const UInt active_n = min(counters.read(in_off), pixel_count);
       const recording::IndirectBounce bounce{
-          prim_ng_depth, prim_p_flags, prim_ns_scale, prim_alb, prim_beta, prim_wi_bu, prim_ip_bv,
+          prim_ng_depth, prim_prefix, prim_ns_scale, prim_alb, prim_wi_bu, prim_ip_bv,
           prim_fb, m_pair, direct_emit, pass_transparency, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
           rc_meta, rc_meta_valid, rc_sum_F, rc_sum_Ltail, deep_nee_rays, deep_nee_payloads,
           delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl, counters, deep_cap, di_cap,

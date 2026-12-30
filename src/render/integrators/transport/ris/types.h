@@ -70,6 +70,16 @@ inline constexpr std::uint32_t kInitNeeToGiRes = 2u;
 inline constexpr std::uint32_t kInitNeeToGiSum = 3u;
 inline constexpr std::uint32_t kInitNeeToX2Nee = 4u;
 
+// Preserve the incident path at the receiver, including specular and
+// transparent prefixes. This replaces the two position and throughput
+// float4 buffers without increasing storage or casting history through float.
+struct RestirPrefixGpu {
+  luisa::float4 position_beta_x{};
+  luisa::float2 beta_yz{};
+  luisa::uint2 history{};
+};
+static_assert(sizeof(RestirPrefixGpu) == 32u);
+
 // Packed 64-byte DI geometry payload (hot F.xyz + W live in coalesced float4 buffer!).
 // All 16B slots use float4/uint4 (align 16, size 16) so there is zero float3 padding.
 struct RestirDiGeomGpu {
@@ -177,6 +187,8 @@ struct RestirSpatialOffsetsGpu {
 
 } // namespace psycles::render::detail::ris
 
+LUISA_STRUCT(psycles::render::detail::ris::RestirPrefixGpu,
+             position_beta_x, beta_yz, history){};
 LUISA_STRUCT(psycles::render::detail::ris::RestirDiGeomGpu,
              rc_p_pdf, rc_ng_inst, L_tail_prim, flags_pad){};
 
@@ -209,6 +221,19 @@ LUISA_STRUCT(psycles::render::detail::ris::RestirSpatialOffsetsGpu,
              mx4, my4, mx5, my5, mx6, my6, mx7, my7){};
 
 namespace psycles::render::detail::ris {
+
+[[nodiscard]] inline Var<RestirPrefixGpu> restir_prefix(
+    Float3 position, Float3 beta, UInt2 history) noexcept {
+  Var<RestirPrefixGpu> prefix{};
+  prefix.position_beta_x = make_float4(position, beta.x);
+  prefix.beta_yz = beta.yz();
+  prefix.history = history;
+  return prefix;
+}
+
+[[nodiscard]] inline Float3 restir_throughput(const Var<RestirPrefixGpu> &prefix) noexcept {
+  return make_float3(prefix.position_beta_x.w, prefix.beta_yz);
+}
 
 [[nodiscard]] inline UInt restir_pack_meta(
     UInt rc_type, UInt rc_bounce, UInt target_bounce) noexcept {

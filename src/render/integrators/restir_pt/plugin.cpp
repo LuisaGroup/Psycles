@@ -160,7 +160,10 @@ public:
         _candidates.primary && _candidates.primary->bound_residency().textures &&
         (!_scene->has_transparent_shadow_materials ||
          (_aux_kernels.init_di_vis_k && _aux_kernels.init_di_vis_k->bound_residency().textures &&
-          _aux_kernels.init_deep_vis_k && _aux_kernels.init_deep_vis_k->bound_residency().textures)) &&
+          _aux_kernels.init_deep_vis_k && _aux_kernels.init_deep_vis_k->bound_residency().textures &&
+          _shift_kernels.spatial_shift_lambert_k &&
+          _shift_kernels.spatial_shift_lambert_k->bound_residency().textures &&
+          _shift_kernels.trace_rc_vis_k && _shift_kernels.trace_rc_vis_k->bound_residency().textures)) &&
         (!_has_non_lambertian ||
          (_shift_kernels.eval_x2_svm_k && _shift_kernels.eval_x2_svm_k->bound_residency().textures &&
           _reuse_kernels.spatial_prep_nonlamb_k && _reuse_kernels.spatial_prep_nonlamb_k->bound_residency().textures)) &&
@@ -277,8 +280,8 @@ public:
         _clear_counts(stream, sample.counters, 3u);
         _reuse_kernels.temporal_prep_k->dispatch(
             batch, pixel_count,
-            primary.ng_depth, primary.p_flags, primary.ns_scale,
-            primary.alb, primary.beta, primary.wi_bu, primary.ip_bv,
+            primary.ng_depth, primary.prefix, primary.ns_scale,
+            primary.alb, primary.wi_bu, primary.ip_bv,
             b.previous.ng_depth, primary.fb, b.previous.fb,
             b.history.di_fw, b.history.di_geom, b.history.gi_fw, b.history.gi_geom,
             b.shift_di, b.shift_gi, b.rc_vis_items, sample.counters,
@@ -286,7 +289,8 @@ public:
         _shift_kernels.trace_rc_vis_k->dispatch(
             batch, vis_gs,
             b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
-            b.history.di_geom, b.history.gi_geom, b.shift_di, b.shift_gi, vis_gs);
+            b.history.di_geom, b.history.gi_geom, b.shift_di, b.shift_gi,
+            primary.prefix, 2u, dispatch.parameters, vis_gs);
         if (_has_non_lambertian) {
           _shift_kernels.eval_x2_svm_k->dispatch(
               batch, x2_gs,
@@ -297,8 +301,8 @@ public:
         _clear_counts(stream, sample.counters, 3u);
         _reuse_kernels.temporal_prep_k->dispatch(
             batch, pixel_count,
-            b.previous.ng_depth, b.previous.p_flags, b.previous.ns_scale,
-            b.previous.alb, b.previous.beta, b.previous.wi_bu, b.previous.ip_bv,
+            b.previous.ng_depth, b.previous.prefix, b.previous.ns_scale,
+            b.previous.alb, b.previous.wi_bu, b.previous.ip_bv,
             primary.ng_depth, b.previous.fb, primary.fb,
             current.di_fw, current.di_geom, current.gi_fw, current.gi_geom,
             b.shift_di, b.shift_gi, b.rc_vis_items, sample.counters,
@@ -306,7 +310,8 @@ public:
         _shift_kernels.trace_rc_vis_k->dispatch(
             batch, vis_gs,
             b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
-            current.di_geom, current.gi_geom, b.shift_di, b.shift_gi, vis_gs);
+            current.di_geom, current.gi_geom, b.shift_di, b.shift_gi,
+            b.previous.prefix, 2u, dispatch.parameters, vis_gs);
         if (_has_non_lambertian) {
           _shift_kernels.eval_x2_svm_k->dispatch(
               batch, x2_gs,
@@ -346,8 +351,8 @@ public:
         _clear_counts(stream, sample.counters, 3u);
         _shift_kernels.spatial_shift_lambert_k->dispatch(
             batch, pixel_count,
-            primary.ng_depth, primary.p_flags, primary.ns_scale,
-            primary.alb, primary.beta, primary.ip_bv,
+            primary.ng_depth, primary.prefix, primary.ns_scale,
+            primary.alb, primary.ip_bv,
             current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, current.m_pair, primary.fb,
             b.shift_di, b.shift_gi, b.rc_vis_items, b.x2_svm_queue,
             b.nonlamb_queue, sample.counters, vis_cap, dispatch.parameters, width, height, off, d_min,
@@ -359,8 +364,8 @@ public:
           const double tn0 = _profile ? commands.stamp() : 0.0;
           _reuse_kernels.spatial_prep_nonlamb_k->dispatch(
               batch, pixel_gs,
-              b.nonlamb_queue, primary.ng_depth, primary.p_flags,
-              primary.beta, primary.wi_bu, primary.ip_bv,
+              b.nonlamb_queue, primary.ng_depth, primary.prefix,
+              primary.wi_bu, primary.ip_bv,
               current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, primary.fb,
               b.rc_vis_items, sample.counters, vis_cap, dispatch.parameters,
               width, height, off, tau_r, d_min,
@@ -371,7 +376,8 @@ public:
           _shift_kernels.trace_rc_vis_k->dispatch(
               batch, vis_gs,
               b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
-              current.di_geom, current.gi_geom, b.shift_di, b.shift_gi, vis_gs);
+              current.di_geom, current.gi_geom, b.shift_di, b.shift_gi,
+              primary.prefix, spatial_k, dispatch.parameters, vis_gs);
           batch.flush();
           if (_profile) prof_sp_vis_ms += commands.stamp() - tn1;
 
@@ -502,8 +508,8 @@ public:
                                  ? request.residency.active()
                                  : request.residency.rays();
     const std::uint64_t ray_pools =
-        (request.residency.rays() ? 3ull : 0ull) +
-        (shadow_coro ? 2ull : 0ull);
+        (request.residency.rays() ? 1ull : 0ull) +
+        (shadow_coro ? 4ull : 0ull);
     const std::uint64_t tex_pools =
         request.residency.textures
             ? (1ull + (request.has_non_lambertian ? 2ull : 0ull) +

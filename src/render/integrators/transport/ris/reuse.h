@@ -13,8 +13,7 @@ struct RestirReuseKernels {
   std::optional<bidir::ResidencyProgram1D<
       Buffer<luisa::uint>,   // nonlamb_queue
       Buffer<luisa::float4>, // prim_ng_depth
-      Buffer<luisa::float4>, // prim_p_flags
-      Buffer<luisa::float4>, // prim_beta
+      Buffer<RestirPrefixGpu>, // prim_prefix
       Buffer<luisa::float4>, // prim_wi_bu
       Buffer<luisa::uint4>,  // prim_ip_bv
       Buffer<luisa::float4>, // di_fw
@@ -63,10 +62,9 @@ struct RestirReuseKernels {
 
   std::optional<bidir::ResidencyProgram1D<
       Buffer<luisa::float4>, // prim_ng_depth_dst
-      Buffer<luisa::float4>, // prim_p_flags_dst
+      Buffer<RestirPrefixGpu>, // prim_prefix_dst
       Buffer<luisa::float4>, // prim_ns_scale_dst
       Buffer<luisa::float4>, // prim_alb_dst
-      Buffer<luisa::float4>, // prim_beta_dst
       Buffer<luisa::float4>, // prim_wi_bu_dst
       Buffer<luisa::uint4>,  // prim_ip_bv_dst
       Buffer<luisa::float4>, // prim_ng_depth_src
@@ -243,8 +241,7 @@ inline void restir_compile_reuse_kernels(
                   reuse_surf_opts = reuse_surf_opts.with_residency(residency), cuts](
               BufferUInt nonlamb_queue,
               BufferFloat4 prim_ng_depth,
-              BufferFloat4 prim_p_flags,
-              BufferFloat4 prim_beta,
+              BufferVar<RestirPrefixGpu> prim_prefix,
               BufferFloat4 prim_wi_bu,
               BufferUInt4 prim_ip_bv,
               BufferFloat4 di_fw,
@@ -292,15 +289,16 @@ inline void restir_compile_reuse_kernels(
         };
 
         $if(sim_mask != 0u) {
-          const Float3 y_p = prim_p_flags.read(pix).xyz();
-          const Float3 y_beta = prim_beta.read(pix).xyz();
+          const auto prefix = prim_prefix.read(pix);
+          const Float3 y_p = prefix.position_beta_x.xyz();
+          const Float3 y_beta = restir_throughput(prefix);
           const Float4 wi_bu = prim_wi_bu.read(pix);
           const UInt4 ip_bv = prim_ip_bv.read(pix);
           const Float2 bary = make_float2(wi_bu.w, as<float>(ip_bv.z));
           const UInt slot_base = pix * off.k_count;
 
           const UInt y_b = restir_prim_bounce(fb_dst);
-          const auto cam_hist = bidir::SurfaceHistory::camera(params.max_bounces);
+          const bidir::SurfaceHistory incident{prefix.history};
           const auto limits =
               bidir::bidir_state_limits(params, reuse_surf_opts.surface_reflection_limit);
           bidir::BidirSurfaceContext surf_ctx{scene, params, proj, reuse_surf_opts};
@@ -328,7 +326,7 @@ inline void restir_compile_reuse_kernels(
                           const Bool apply_lobe = is_rc_surf & (y_b == 1u);
                           const auto ev = partitioned_bsdf::evaluate_partition(
                               surf_ctx, sd, pool, dir_y, Bool{true}, tau_r, l_flags, l_obj,
-                              &cam_hist, &limits, apply_lobe);
+                              &incident, &limits, apply_lobe);
                           f_r = ev.f_cos;
                           pdf_r = ev.pdf_w;
                           vis_r = ev.traversal_visibility;
@@ -573,10 +571,9 @@ inline void restir_compile_reuse_kernels(
                   emit_nonlamb_pair,
                   reuse_surf_opts = reuse_surf_opts.with_residency(residency)](
             BufferFloat4 prim_ng_depth_dst,
-            BufferFloat4 prim_p_flags_dst,
+            BufferVar<RestirPrefixGpu> prim_prefix_dst,
             BufferFloat4 prim_ns_scale_dst,
             BufferFloat4 prim_alb_dst,
-            BufferFloat4 prim_beta_dst,
             BufferFloat4 prim_wi_bu_dst,
             BufferUInt4 prim_ip_bv_dst,
             BufferFloat4 prim_ng_depth_src,
@@ -608,12 +605,13 @@ inline void restir_compile_reuse_kernels(
         const UInt fl_dst = restir_prim_flags(fb_dst);
         $if(restir_primary_similar_soa(ng_d_dst, fb_dst, ng_d_src, fb_src) &
             ((fl_dst & kPrimHasRough) != 0u)) {
-          const Float3 y_p = prim_p_flags_dst.read(pix).xyz();
-          const Float3 y_beta = prim_beta_dst.read(pix).xyz();
+          const auto prefix = prim_prefix_dst.read(pix);
+          const Float3 y_p = prefix.position_beta_x.xyz();
+          const Float3 y_beta = restir_throughput(prefix);
           const UInt4 ip_bv = prim_ip_bv_dst.read(pix);
           const Bool is_lamb = (fl_dst & kPrimPureLambert) != 0u;
           const UInt y_b = restir_prim_bounce(fb_dst);
-          const auto cam_hist = bidir::SurfaceHistory::camera(params.max_bounces);
+          const bidir::SurfaceHistory incident{prefix.history};
           const auto limits =
               bidir::bidir_state_limits(params, reuse_surf_opts.surface_reflection_limit);
           const Bool refl_lim_ok =
@@ -661,7 +659,7 @@ inline void restir_compile_reuse_kernels(
                         const Bool apply_lobe = is_rc_surf & (y_b == 1u);
                         const auto ev = partitioned_bsdf::evaluate_partition(
                             surf_ctx, sd, pool, dir_y, Bool{true}, tau_r, l_flags, l_obj,
-                            &cam_hist, &limits, apply_lobe);
+                            &incident, &limits, apply_lobe);
                         f_r = ev.f_cos;
                         pdf_r = ev.pdf_w;
                         vis_r = ev.traversal_visibility;

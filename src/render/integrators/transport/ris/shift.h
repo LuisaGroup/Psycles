@@ -3,6 +3,7 @@
 #include "../bidir/traversal.h"
 #include "../shift/visibility.h"
 #include "../bidir/light.h"
+#include "../bidir/shadow.h"
 #include "../bidir/surface.h"
 #include "../surface/partition.h"
 #include "types.h"
@@ -176,6 +177,31 @@ inline void restir_xor_pair_pixel(
   }
   // Both endpoints have already been offset for hardware intersection.
   return !scene->accel->intersect_any(ray, {.visibility_mask = visibility});
+}
+
+// A reused NEE sample carries the source-independent light factor. Its
+// original visibility was applied to source F, never to the stored tail.
+// Evaluate the new segment with the destination history exactly once.
+// A scatter reconnection retains the lobe mask and ordinary visibility.
+template<typename History>
+[[nodiscard]] inline Float3 restir_shift_transmittance(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<RenderKernelParameters> &params, const Var<luisa::compute::Ray> &ray,
+    UInt inst, UInt prim, UInt target_inst, UInt target_prim, UInt visibility,
+    Bool nee, History history, scheduler::ReplayStages residency) noexcept {
+  const auto visible = [&] {
+    return select(make_float3(0.0f), make_float3(1.0f), restir_traverse_any_visible(
+        scene, ray, inst, prim, target_inst, target_prim, visibility, residency));
+  };
+  if (!scene->has_transparent_shadow_materials) { return visible(); }
+  Float3 tr = make_float3(0.0f);
+  $if(nee) {
+    tr = bidir::connection_transmittance(
+        scene, params, ray, inst, prim, target_inst, target_prim,
+        bidir::SurfaceHistory{history()}, residency);
+  }
+  $else { tr = visible(); };
+  return tr;
 }
 
 // A DI record always ends on a light. A GI record may instead reconnect to

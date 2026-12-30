@@ -58,7 +58,8 @@ struct Shape {
 };
 
 struct Primary {
-  Buffer<luisa::float4> ng_depth, p_flags, ns_scale, alb, beta, wi_bu;
+  Buffer<luisa::float4> ng_depth, ns_scale, alb, wi_bu;
+  Buffer<ris::RestirPrefixGpu> prefix;
   Buffer<luisa::uint4> ip_bv;
   Buffer<luisa::uint> fb;
 };
@@ -142,11 +143,10 @@ private:
     if (!n) { return; }
     const auto primary_buffers = [&](auto &p, std::size_t count) {
       request(p.ng_depth, count);
-      request(p.p_flags, count);
+      request(p.prefix, count);
       request(p.ns_scale, count);
       request(p.alb, count);
-      request(p.beta, count);
-      request(p.wi_bu, count);
+        request(p.wi_bu, count);
       request(p.ip_bv, count);
       request(p.fb, count);
     };

@@ -26,10 +26,9 @@ using luisa::compute::isnan;
 // smooth visibility task, including their storage and scheduling.
 struct IndirectBounce {
   BufferFloat4 &prim_ng_depth;
-  BufferFloat4 &prim_p_flags;
+  BufferVar<RestirPrefixGpu> &prim_prefix;
   BufferFloat4 &prim_ns_scale;
   BufferFloat4 &prim_alb;
-  BufferFloat4 &prim_beta;
   BufferFloat4 &prim_wi_bu;
   BufferUInt4 &prim_ip_bv;
   BufferUInt &prim_fb;
@@ -476,10 +475,9 @@ struct IndirectBounce {
                   const UInt fb = restir_pack_prim_fb(pflags, depth);
                   const Float cum_d = ws.bary_flags_dist.w + hit.t;
                   prim_ng_depth.write(pix, make_float4(dg.ng, cum_d));
-                  prim_p_flags.write(pix, make_float4(sp, 0.0f));
+                  prim_prefix.write(pix, restir_prefix(sp, ws.beta_skip_prim.xyz(), eval_hist.bits));
                   prim_ns_scale.write(pix, make_float4(dg.ns, diff_pdf_scale));
                   prim_alb.write(pix, make_float4(diff_albedo, 0.0f));
-                  prim_beta.write(pix, make_float4(ws.beta_skip_prim.xyz(), 0.0f));
                   prim_wi_bu.write(pix, make_float4(wi, hit.bary.x));
                   prim_ip_bv.write(pix, make_uint4(hit.inst, hit.prim, as<luisa::uint>(hit.bary.y), fb));
                   prim_fb.write(pix, fb);

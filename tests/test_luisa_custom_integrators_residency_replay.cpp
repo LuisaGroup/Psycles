@@ -1706,6 +1706,7 @@ int main(int argc, char **argv) try {
     else if (check == "coro_async_domain") { test_coro_async_domain(device); }
     else if (check == "coro_auxiliary_memory") { test_auxiliary_wavefront_provider_and_dedup(device, is_cpu); }
     else if (check == "restir_shadow_vt") { test_restir_shadow_vt(device); }
+    else if (check == "restir_reuse_vt") { test_restir_reuse_vt(device); }
     else if (check == "restir_vt_only" || check == "bdpt_vt_only" ||
              check == "pssmlt_vt_only" || check == "mmlt_vt_only" ||
              check == "veach_mlt_vt_only" || check == "gdpt_vt_only") {

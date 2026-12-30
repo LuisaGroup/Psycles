@@ -49,8 +49,8 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
 
   shading.primary->dispatch(
       batch, pixel_count, b.closest.trace_rays, b.closest.trace_hits, b.init_walks,
-      b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-      b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+      b.primary.ng_depth, b.primary.prefix, b.primary.ns_scale,
+      b.primary.alb, b.primary.wi_bu, b.primary.ip_bv,
       b.primary.fb, b.current.m_pair, b.direct_emit, b.pass_transparency,
       b.closest.active_b,
       b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
@@ -70,8 +70,8 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
     const double start = commands.profile ? commands.stamp() : 0.0;
     shading.program->dispatch(
         commands.stream, pixel_count, b.init_walks, b.closest.active_b,
-        b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-        b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+        b.primary.ng_depth, b.primary.prefix, b.primary.ns_scale,
+        b.primary.alb, b.primary.wi_bu, b.primary.ip_bv,
         b.primary.fb, b.current.m_pair, b.direct_emit, b.pass_transparency,
         b.di_em_fw, b.di_em_geom,
         b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
@@ -104,8 +104,8 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
       }
 
       batch.push((*shading.indirect)(b.init_walks, in_act, b.closest.trace_hits,
-                                     b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-                                     b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+                                     b.primary.ng_depth, b.primary.prefix, b.primary.ns_scale,
+                                     b.primary.alb, b.primary.wi_bu, b.primary.ip_bv,
                                      b.primary.fb, b.current.m_pair, b.direct_emit, b.pass_transparency,
                                      b.di_em_fw, b.di_em_geom,
                                      b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,

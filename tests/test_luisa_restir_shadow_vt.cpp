@@ -131,9 +131,9 @@ b::EngineConfig shadow_options(std::uint64_t budget) {
 }
 
 ShadowResult render_shadow(Device &device, const c::SceneSnapshot &scene,
-                           std::uint64_t budget, std::string_view label) {
+                           std::uint64_t budget, std::string_view label,
+                           const c::RenderSettings &settings = shadow_settings()) {
   constexpr std::uint32_t spp = 4u;
-  auto settings = shadow_settings();
   b::Engine engine{Device{device.impl_shared()}, shadow_options(budget)};
   const auto compiled = engine.compile_scene(scene, settings);
   require(compiled.ok(), "compile shadow scene");
@@ -159,6 +159,83 @@ ShadowResult render_shadow(Device &device, const c::SceneSnapshot &scene,
     }
   }
   return result;
+}
+
+// Camera rays see a neutral receiver. Only shadow rays can hit the sheet.
+// Moving the same transmission into both lights gives an independent oracle
+// for the direct segment, including when a reservoir changes source pixel.
+constexpr Tint kFilterTint{51u, 170u, 85u, 255u};
+
+c::SceneSnapshot make_reuse_scene(bool lambert, bool sheet, bool textured) {
+  auto scene = make_simple_resident_scene(lambert, false);
+  scene.materials.at(c::MaterialId{10u}).shader =
+      make_solid_background_shader({0.0f, 0.0f, 0.0f}, 0.0f);
+  scene.world_sampling = c::WorldSampling::none;
+  add_filter(scene, textured, 2u, "shadow sheet", sheet ? 1.0f : 5.0f, 4.0f, kFilterTint);
+  for (std::uint32_t i = 0u; i < 2u; ++i) {
+    c::LightDesc point;
+    point.name = i == 0u ? "left" : "right";
+    point.type = c::LightType::point;
+    point.transform.elements[12] = i == 0u ? -1.1f : 1.4f;
+    point.transform.elements[13] = i == 0u ? -0.6f : 0.7f;
+    point.transform.elements[14] = i == 0u ? 2.2f : 2.7f;
+    point.color = {1.0f, 1.0f, 1.0f};
+    if (!sheet) {
+      point.color = {kFilterTint[0] / 255.0f, kFilterTint[1] / 255.0f,
+                     kFilterTint[2] / 255.0f};
+    }
+    point.power = i == 0u ? 70.0f : 95.0f;
+    point.size = 0.0f;
+    point.use_mis = true;
+    c::ensure_source_metadata(point).shader_index = 3u + i;
+    c::ensure_source_metadata(point).object_index = 2u + i;
+    scene.lights.emplace(c::LightId{i + 1u}, point);
+  }
+  return scene;
+}
+
+void check_reuse_filters(Device &device) {
+  for (bool lambert : {true, false}) {
+    std::array<RenderedPixels, 4u> references;
+    for (std::uint32_t mask = 0u; mask < 4u; ++mask) {
+      auto settings = shadow_settings();
+      settings.integrator.max_bounces = 1u;
+      settings.integrator.maximum_bounces_include_direct = true;
+      auto &integrator = settings.integrator.integrator_config;
+      integrator.restir_temporal_reuse = (mask & 1u) != 0u;
+      integrator.restir_spatial_rounds = (mask & 2u) != 0u ? 1u : 0u;
+      integrator.restir_roughness_threshold = 0.05f;
+      const std::string name = std::string{lambert ? "lambert" : "glossy"} +
+                               "_reuse_" + std::to_string(mask);
+      const auto control = render_shadow(
+          device, make_reuse_scene(lambert, false, false), 0u, name + "_source", settings);
+      const auto fixture = make_reuse_scene(lambert, true, true);
+      const auto eager = render_shadow(device, fixture, 0u, name + "_eager", settings);
+      const auto cold = render_shadow(device, fixture, 256u << 10u, name + "_cold", settings);
+      const auto diff = compare_rendered_pixels(control.pixels, eager.pixels, name);
+      const auto vt = compare_rendered_pixels(eager.pixels, cold.pixels, name);
+      std::cout << "FILTER " << name << " max=" << diff.max_rgb_abs_diff
+                << " mixed=" << diff.mixed_tol_outliers << " vt=" << vt.max_rgb_abs_diff
+                << " vt_mixed=" << vt.mixed_tol_outliers << " replay=" << cold.replay_ok
+                << " alpha=" << diff.max_alpha_abs_diff << " ref=" << diff.ref_val
+                << " got=" << diff.test_val << '\n';
+      require(control.pixels.opaque_alpha_pixels == 32u * 32u &&
+                  diff.max_alpha_abs_diff == 0.0f && diff.mixed_tol_outliers == 0u,
+              name + " reconnected light must see the destination filter exactly once");
+      require(cold.replay_ok && vt.mixed_tol_outliers == 0u && vt.max_alpha_abs_diff == 0.0f,
+              name + " cold transparent reconnection differs from resident evaluation");
+      // A disabled reuse pass would also match the independent filtered lights.
+      // Require every enabled pass to affect this deterministic two-light scene.
+      for (const auto bit : {1u, 2u}) {
+        if ((mask & bit) != 0u) {
+          const auto changed = compare_rendered_pixels(references[mask ^ bit], control.pixels, name);
+          require(changed.mixed_tol_outliers > 0u,
+                  name + (bit == 1u ? " temporal reuse inactive" : " spatial reuse inactive"));
+        }
+      }
+      references[mask] = control.pixels;
+    }
+  }
 }
 
 // Use a separate cache so this probe cannot warm the image comparison above.
@@ -249,20 +326,24 @@ void check_shadow_plan(Device &device) {
         .has_non_lambertian = false,
         .has_transparent_surfaces = transparent});
   };
-  // Direct and deep visibility each need a frame pool for a transparent
-  // texture lookup. Geometry replay already owns both pools when enabled.
+  // Two candidate and two reuse visibility passes may hit a transparent
+  // texture. Geometry replay already accounts for all four frame pools.
   const auto pool = psycles::platform::execution_policy(device).is_scalar_cpu()
                         ? 0ull : capacity * frame_bytes;
   const auto opaque = planned(false, false);
   const auto filter = planned(true, false);
   std::cout << "VT auxiliary bytes opaque=" << opaque << " transparent=" << filter << '\n';
-  require(opaque == pool && filter == 3u * pool,
-          "VT-only planning must include both transparent shadow pools only when needed");
+  require(opaque == pool && filter == 5u * pool,
+          "VT-only planning must include transparent candidate and reuse visibility");
   require(planned(false, true) == 6u * pool && planned(true, true) == 6u * pool,
           "geometry and VT must not double count shadow pools");
 }
 
 } // namespace
+
+void test_restir_reuse_vt(Device &device) {
+  check_reuse_filters(device);
+}
 
 void test_restir_shadow_vt(Device &device) {
   // Comparing two cache budgets alone would accept the same missing-page color twice.

@@ -9,14 +9,13 @@
 namespace psycles::render::detail::ris {
 
 struct RestirShiftKernels {
-  // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
+  // Lambertian spatial shifts and visibility.
   // Also records non-Lambertian pixels into nonlamb_queue if any exist.
   std::optional<bidir::ResidencyProgram1D<
       Buffer<luisa::float4>, // prim_ng_depth
-      Buffer<luisa::float4>, // prim_p_flags
+      Buffer<RestirPrefixGpu>, // prim_prefix
       Buffer<luisa::float4>, // prim_ns_scale
       Buffer<luisa::float4>, // prim_alb
-      Buffer<luisa::float4>, // prim_beta
       Buffer<luisa::uint4>,  // prim_ip_bv
       Buffer<luisa::float4>, // di_fw
       Buffer<RestirDiGeomGpu>,
@@ -39,7 +38,7 @@ struct RestirShiftKernels {
       std::uint32_t,         // w_mul
       std::uint32_t>> spatial_shift_lambert_k;
 
-  // Compacted pure-hardware-RT visibility pass for non-Lambertian spatial shifts only.
+  // Both temporal directions and non-Lambertian spatial shifts use this pass.
   std::optional<bidir::ResidencyProgram1D<
       Buffer<RestirRcVisItemGpu>,
       Buffer<luisa::uint>,
@@ -51,6 +50,8 @@ struct RestirShiftKernels {
       Buffer<RestirGiGeomGpu>,
       Buffer<luisa::float4>,
       Buffer<luisa::float4>,
+      Buffer<RestirPrefixGpu>,
+      std::uint32_t, RenderKernelParameters,
       std::uint32_t>> trace_rc_vis_k;
 
   // Compacted pure-CUDA SVM evaluation at non-Lambertian reconnection vertex x_k
@@ -82,20 +83,22 @@ inline void restir_compile_shift_kernels(
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
   const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
 
-  // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
+  const auto visibility_domain = scene->has_transparent_shadow_materials
+                                     ? bidir::ResidencyDomain::rays_and_shading
+                                     : bidir::ResidencyDomain::rays_only;
+  // Lambertian shifts can evaluate the new shadow edge immediately.
   if (!out.spatial_shift_lambert_k) {
     out.spatial_shift_lambert_k.emplace().compile(
-        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        scene, exec_cfg, visibility_domain,
         "restir_pt_spatial_shift_lambert", block_sz,
         [scene, light_meta, has_non_lambertian, allow_signed, surf_opts](
             PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
           return [scene, light_meta = light_meta.with_residency(residency),
                   has_non_lambertian, allow_signed, surf_opts, cuts, residency](
               BufferFloat4 prim_ng_depth,
-            BufferFloat4 prim_p_flags,
+            BufferVar<RestirPrefixGpu> prim_prefix,
             BufferFloat4 prim_ns_scale,
             BufferFloat4 prim_alb,
-            BufferFloat4 prim_beta,
             BufferUInt4 prim_ip_bv,
             BufferFloat4 di_fw,
             BufferVar<RestirDiGeomGpu> di_geom,
@@ -153,12 +156,13 @@ inline void restir_compile_shift_kernels(
           const UInt py = psycles::core::device::fast_div_u32(pix, w_mul, w_shift);
           const UInt px = pix - py * w;
           const Float4 ng_d_dst = prim_ng_depth.read(pix);
-          const Float3 y_p = prim_p_flags.read(pix).xyz();
+          const auto prefix = prim_prefix.read(pix);
+          const Float3 y_p = prefix.position_beta_x.xyz();
           const Float4 ns_sc = prim_ns_scale.read(pix);
           const Float3 y_ns = ns_sc.xyz();
           const Float pdf_sc = ns_sc.w;
           const Float3 y_alb = prim_alb.read(pix).xyz();
-          const Float3 y_beta = prim_beta.read(pix).xyz();
+          const Float3 y_beta = restir_throughput(prefix);
           const UInt4 ip_dst = prim_ip_bv.read(pix);
 
           UInt ki = 0u;
@@ -197,16 +201,19 @@ inline void restir_compile_shift_kernels(
                       v_ok, A_val, ro, rd, rtmax,
                       bidir::bidir_instance_source_object(scene, ip_dst.x));
                   $if(v_ok) {
-                    Bool vis = true;
+                    Float3 tr = make_float3(1.0f);
                     $if(rtmax > 0.0f) {
                       const auto ray = make_ray(ro, rd, 0.0f, rtmax);
-                      vis = restir_traverse_any_visible(
-                          scene, ray, ip_dst.x, ip_dst.y,
+                      tr = restir_shift_transmittance(
+                          scene, params, ray, ip_dst.x, ip_dst.y,
                           as<luisa::uint>(sdi_g.rc_ng_inst.w), as<luisa::uint>(sdi_g.L_tail_prim.w),
-                          restir_lambert_reconnection_visibility(sdi_g.flags_pad.x), residency);
+                          restir_lambert_reconnection_visibility(sdi_g.flags_pad.x),
+                          (sdi_g.flags_pad.x & kRcFlagIsNee) != 0u,
+                          [&] { return prefix.history; }, residency);
                     };
-                    $if(vis) {
-                      const Float3 F_sh = bidir::sanitize_radiance(A_val * sdi_g.L_tail_prim.xyz(), allow_signed);
+                    $if(!bidir::is_black(tr)) {
+                      const Float3 F_sh = bidir::sanitize_radiance(
+                          A_val * sdi_g.L_tail_prim.xyz() * tr, allow_signed);
                       $if(!bidir::is_zero_radiance(F_sh, allow_signed)) {
                         out_di = make_float4(F_sh, 1.0f);
                       };
@@ -301,7 +308,7 @@ inline void restir_compile_shift_kernels(
 
   if (!out.trace_rc_vis_k) {
     out.trace_rc_vis_k.emplace().compile(
-        scene, exec_cfg, bidir::ResidencyDomain::rays_only,
+        scene, exec_cfg, visibility_domain,
         "restir_pt_trace_rc_vis", block_sz,
         [scene, allow_signed](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
           return [scene, allow_signed, cuts, residency](
@@ -315,6 +322,9 @@ inline void restir_compile_shift_kernels(
               BufferVar<RestirGiGeomGpu> gi_geom_src,
               BufferFloat4 shift_di_out,
               BufferFloat4 shift_gi_out,
+              BufferVar<RestirPrefixGpu> dst_prefix,
+              UInt slots_per_pixel,
+              Var<RenderKernelParameters> params,
               UInt grid_stride) noexcept {
       const UInt n = min(counters.read(in_cnt_off), max_items);
       UInt tid = dispatch_x();
@@ -326,7 +336,7 @@ inline void restir_compile_shift_kernels(
         const Bool is_di = vis_mode == kVisModeDiDirect;
         const auto src_di = di_geom_src.read(src_pix);
         const auto src_gi = gi_geom_src.read(src_pix);
-        Bool vis = true;
+        Float3 tr = make_float3(1.0f);
         $if(it.origin_tmax.w > 0.0f) {
           const UInt rc_flags = select(
               as<luisa::uint>(src_gi.bary_flags_seed.z), src_di.flags_pad.x, is_di);
@@ -341,14 +351,15 @@ inline void restir_compile_shift_kernels(
           const UInt seg_vis = select(
               it.meta.x, restir_reconnection_visibility(rc_flags), it.meta.x == 0u);
           const auto ray = make_ray(it.origin_tmax.xyz(), it.dir_skip_inst0.xyz(), 0.0f, it.origin_tmax.w);
-          vis = restir_traverse_any_visible(
-              scene, ray, as<luisa::uint>(it.dir_skip_inst0.w),
+          tr = restir_shift_transmittance(
+              scene, params, ray, as<luisa::uint>(it.dir_skip_inst0.w),
               as<luisa::uint>(it.A_val_skip_prim0.w), skip_inst1, skip_prim1,
-              seg_vis, residency);
+              seg_vis, is_di & ((rc_flags & kRcFlagIsNee) != 0u),
+              [&] { return dst_prefix.read(it.meta.z / slots_per_pixel).history; }, residency);
         };
-        $if(vis) {
+        $if(!bidir::is_black(tr)) {
           $if(is_di) {
-            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src_di.L_tail_prim.xyz(), allow_signed);
+            const Float3 F_sh = bidir::sanitize_radiance(it.A_val_skip_prim0.xyz() * src_di.L_tail_prim.xyz() * tr, allow_signed);
             $if(!bidir::is_zero_radiance(F_sh, allow_signed)) {
               shift_di_out.write(it.meta.z, make_float4(F_sh, 1.0f));
             };

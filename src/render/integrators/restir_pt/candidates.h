@@ -33,8 +33,8 @@ struct CandidateKernels {
 
   std::optional<bidir::ResidencyProgram1D<
       Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, Buffer<ris::RestirInitWalkGpu>,
-      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
-      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
+      Buffer<luisa::float4>, Buffer<ris::RestirPrefixGpu>, Buffer<luisa::float4>,
+      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
       Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<ris::RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,
       Buffer<luisa::uint>, std::uint32_t,
@@ -42,8 +42,8 @@ struct CandidateKernels {
 
   std::optional<luisa::compute::Shader1D<
       Buffer<ris::RestirInitWalkGpu>, Buffer<luisa::uint>, Buffer<bidir::WfTraceHitGpu>,
-      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
-      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
+      Buffer<luisa::float4>, Buffer<ris::RestirPrefixGpu>, Buffer<luisa::float4>,
+      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
       Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<float>,
       Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,
       Buffer<luisa::float4>, Buffer<ris::RestirGiGeomGpu>, Buffer<float>, Buffer<luisa::uint>,
@@ -59,8 +59,8 @@ struct CandidateKernels {
 
   std::optional<scheduler::SubpathProgram<
       Buffer<ris::RestirInitWalkGpu>, Buffer<luisa::uint>,
-      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
-      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
+      Buffer<luisa::float4>, Buffer<ris::RestirPrefixGpu>, Buffer<luisa::float4>,
+      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
       Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<float>,
       Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,
       Buffer<luisa::float4>, Buffer<ris::RestirGiGeomGpu>, Buffer<float>, Buffer<luisa::uint>,
