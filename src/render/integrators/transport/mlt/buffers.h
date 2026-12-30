@@ -3,7 +3,7 @@
 #include "batch.h"
 #include "sampler.h"
 #include "../../../schedule/memory/buffer_plan.h"
-#include "../bidir/wavefront.h"
+#include "../bidir/common.h"
 
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/memory/render_memory.h>

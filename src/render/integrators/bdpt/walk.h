@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../transport/bidir/traversal.h"
+
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/endpoints.h"
 #include "state.h"
@@ -84,7 +86,7 @@ struct Walk {
   }
 
   template<typename Emit, typename EmitSame>
-  void step_camera(UInt /*step_idx*/, const Var<WfTraceHitGpu> &hit,
+  void step_camera(UInt /*step_idx*/, const Var<SubpathHit> &hit,
                    Emit &&emit, EmitSame &&emit_same) const noexcept {
     const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
     samplers::pcg::Stream rng{};
@@ -123,7 +125,7 @@ struct Walk {
               sanitize_radiance(ws.beta * al.radiance, allow_signed), cur_hist);
           const Float3 resolved = sanitize_radiance(value.resolve(params, allow_signed), allow_signed);
           $if(!is_zero_radiance(resolved, allow_signed)) {
-            wf_atomic_add_rgb3(*cam_rgb, ws.pixel_idx, resolved, allow_signed);
+            atomic_splat_rgb(*cam_rgb, ws.pixel_idx, resolved, allow_signed);
           };
         }
         terminated_primary = al.terminated;
@@ -369,7 +371,7 @@ struct Walk {
   }
 
   template<typename Emit, typename EmitSame>
-  void step_light(UInt /*step_idx*/, const Var<WfTraceHitGpu> &hit,
+  void step_light(UInt /*step_idx*/, const Var<SubpathHit> &hit,
                   Emit &&emit, EmitSame &&emit_same) const noexcept {
     $if(hit.hit != 0u) {
       samplers::pcg::Stream rng{};

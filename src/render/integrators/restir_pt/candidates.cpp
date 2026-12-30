@@ -289,7 +289,7 @@ void CandidateKernels::compile(
             di_fw.write(pix, make_float4(F * tr, weight));
             di_geom.write(pix, *geometry);
           } else {
-            wf_atomic_add_rgb3(direct_emit, pix, F * tr, allow_signed);
+            atomic_splat_rgb(direct_emit, pix, F * tr, allow_signed);
           }
         };
       };
@@ -301,18 +301,18 @@ void CandidateKernels::compile(
           const Float3 vis_F0 = pl.F0_pdf.xyz() * tr;
           const Float3 vis_Lt = pl.L_tail_mode.xyz() * tr;
           $if(mode == kInitNeeToGiSum) {
-            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, vis_F0, allow_signed);
-            bidir::wf_atomic_add_rgb3(rc_sum_Ltail, pix, vis_Lt, allow_signed);
+            bidir::atomic_splat_rgb(rc_sum_F, pix, vis_F0, allow_signed);
+            bidir::atomic_splat_rgb(rc_sum_Ltail, pix, vis_Lt, allow_signed);
           }
           $elif(mode == kInitNeeToX2Nee) {
-            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, vis_F0, allow_signed);
+            bidir::atomic_splat_rgb(rc_sum_F, pix, vis_F0, allow_signed);
             Var<RestirX2NeeGpu> xn{};
             xn.L_tail_pdf = make_float4(vis_Lt, pl.F0_pdf.w);
             xn.wo_flags = make_float4(pl.wo_seed.xyz(), as<float>(mode_flags >> 4u));
             x2_nee.write(pix, xn);
           }
           $elif(mode == kInitNeeToDirectEmit) {
-            bidir::wf_atomic_add_rgb3(direct_emit, pix, vis_F0, allow_signed);
+            bidir::atomic_splat_rgb(direct_emit, pix, vis_F0, allow_signed);
           }
           $else {
             commit_smooth(pix, vis_F0, mode_flags >> 4u, as<luisa::uint>(pl.wo_seed.w),
@@ -365,7 +365,7 @@ void CandidateKernels::compile(
       xn0.wo_flags = make_float4(0.0f);
       x2_nee.write(pix, xn0);
 
-      Var<bidir::WfTraceRayGpu> cr{};
+      Var<bidir::SubpathRay> cr{};
       cr.origin = sample.origin;
       cr.t_max = select(-1.0f, kInfDist, sample.valid);
       cr.dir = sample.dir;

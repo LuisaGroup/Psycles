@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../transport/bidir/visibility.h"
+
 #include "walk.h"
 #include "buffers.h"
 #include "../transport/bidir/connections.h"
@@ -63,9 +65,9 @@ inline auto record_paths(const std::shared_ptr<SceneData> &scene, CameraProjecti
                 const Bool ao = bidir::bidir_is_ao_bounce(hist, params);
                 t_max = bidir::bidir_ao_ray_tmax(scene, params, ao, state.mis_origin_obj);
               }
-              return intersect_closest_task(scene, walk_ray(state, state.history, t_max), residency);
+              return intersect_closest_task(scene, walk_ray(state, t_max), residency);
             },
-            [&](UInt depth, const Var<WfTraceHitGpu> &hit,
+            [&](UInt depth, const Var<SubpathHit> &hit,
                 const auto &emit, const auto &same) noexcept {
               if constexpr (FromLight) {
                 path.step_light(depth, hit, emit, same);
@@ -118,7 +120,7 @@ inline auto record_paths(const std::shared_ptr<SceneData> &scene, CameraProjecti
         record_visibility(edge, value, allow_signed, [&](const auto &ray, Float3 rgb, UInt depth) {
           scheduler::await_task(cuts, "visibility", [&] {
             const Float3 result = visibility(ray, rgb, depth);
-            wf_atomic_add_rgb3(splat ? splat_rgb : cam_rgb, target, result, allow_signed);
+            atomic_splat_rgb(splat ? splat_rgb : cam_rgb, target, result, allow_signed);
           });
         });
       };
@@ -154,7 +156,7 @@ inline auto record_paths(const std::shared_ptr<SceneData> &scene, CameraProjecti
         const auto pt = camera[t - 1u];
         if (select_s < 0 || select_s == 0) {
           connect.emission(pt, t, [&](const Contribution &c) {
-            wf_atomic_add_rgb3(cam_rgb, pix, c.resolve(params, allow_signed), allow_signed);
+            atomic_splat_rgb(cam_rgb, pix, c.resolve(params, allow_signed), allow_signed);
           });
         }
         const UInt s_end = last(select_s, min(light_limit, limit - t));

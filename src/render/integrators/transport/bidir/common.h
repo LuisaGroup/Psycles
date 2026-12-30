@@ -244,11 +244,10 @@ private:
 };
 
 inline void atomic_splat_rgb(const BufferVar<float> &splat_rgb,
-                             UInt px, UInt py, UInt width, UInt height,
-                             Float3 c, bool allow_signed = false) noexcept {
-  $if((px < width) & (py < height) & is_finite3(c)) {
+                             UInt index, Float3 c, bool allow_signed = false) noexcept {
+  $if(is_finite3(c)) {
     const Float3 sc = allow_signed ? c : max(c, make_float3(0.0f));
-    const UInt base = (py * width + px) * 3u;
+    const UInt base = index * 3u;
     if (allow_signed) {
       $if(sc.x != 0.0f) { static_cast<void>(splat_rgb.atomic(base + 0u).fetch_add(sc.x)); };
       $if(sc.y != 0.0f) { static_cast<void>(splat_rgb.atomic(base + 1u).fetch_add(sc.y)); };
@@ -258,6 +257,14 @@ inline void atomic_splat_rgb(const BufferVar<float> &splat_rgb,
       $if(sc.y > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 1u).fetch_add(sc.y)); };
       $if(sc.z > 0.0f) { static_cast<void>(splat_rgb.atomic(base + 2u).fetch_add(sc.z)); };
     }
+  };
+}
+
+inline void atomic_splat_rgb(const BufferVar<float> &splat_rgb,
+                             UInt px, UInt py, UInt width, UInt height,
+                             Float3 c, bool allow_signed = false) noexcept {
+  $if((px < width) & (py < height)) {
+    atomic_splat_rgb(splat_rgb, py * width + px, c, allow_signed);
   };
 }
 

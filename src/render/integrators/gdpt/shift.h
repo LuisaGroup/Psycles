@@ -3,7 +3,6 @@
 
 #include "../../sensors/pixel_index.h"
 #include "../transport/bidir/traversal.h"
-#include "../transport/bidir/wavefront.h"
 #include "subsurface.h"
 #include "../transport/shift/visibility.h"
 
@@ -87,7 +86,7 @@ inline void step_shift(
     const BufferFloat &base_nee_replay_rgb, const BufferFloat &base_sss_nee_rgb,
     const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
     const BufferFloat &rc_base_C_deeper, Float3 &gradient,
-    const Var<GdptShiftWalkGpu> &sw, const Var<bidir::WfTraceHitGpu> &hit,
+    const Var<GdptShiftWalkGpu> &sw, const Var<bidir::SubpathHit> &hit,
     UInt depth, UInt s_d, UInt max_d, Float tau_r, Float d_min,
     bool has_sss, Emit emit, EmitSame emit_same, Shadow shadow, Subsurface subsurface, Reconnect reconnect,
     bidir::BidirSurfaceContextOptions surf_opts = {}) noexcept {

@@ -4,7 +4,6 @@
 #include "../../sensors/pixel_index.h"
 #include "../../schedule/coro/residency.h"
 #include "../transport/bidir/traversal.h"
-#include "../transport/bidir/wavefront.h"
 #include "subsurface.h"
 #include "../transport/shift/measure.h"
 
@@ -95,7 +94,7 @@ inline void step_base(
     const BufferFloat &rc_L_deeper, const BufferFloat &rc_base_C_deeper,
     const BufferFloat &accum_primal, const BufferFloat &accum_transparency,
     Var<GdptBaseWalkGpu> &ws,
-    const Var<bidir::WfTraceHitGpu> &hit, UInt b, UInt depth, UInt s_d, UInt max_d,
+    const Var<bidir::SubpathHit> &hit, UInt b, UInt depth, UInt s_d, UInt max_d,
     Float tau_r, Float d_min, bool has_sss, Emit emit, EmitSame emit_same, Shadow shadow, Subsurface subsurface,
     bidir::BidirSurfaceContextOptions surf_opts = {}) noexcept {
   using namespace bidir;

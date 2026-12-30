@@ -15,8 +15,7 @@ psycles_engine_component(bidir
     bidir/shadow.cpp
     bidir/subsurface.cpp
     bidir/surface.cpp
-    bidir/traversal.cpp
-    bidir/wavefront.cpp)
+    bidir/traversal.cpp)
 
 psycles_engine_component(subsurface
     subsurface/intersection.cpp

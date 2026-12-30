@@ -82,7 +82,7 @@ inline void compile_walks(
               },
               [&] {
                 return bidir::intersect_closest_task(
-                    scene, bidir::walk_ray(camera, camera.history, t_max), residency);
+                    scene, bidir::walk_ray(camera, t_max), residency);
               },
               [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
                 auto shadow = [&](const auto &segment) { return direct(segment); };
@@ -130,7 +130,7 @@ inline void compile_walks(
                     },
                     [&] {
                       return bidir::intersect_closest_task(
-                          scene, bidir::walk_ray(walk, walk.history, next_tmax), residency);
+                          scene, bidir::walk_ray(walk, next_tmax), residency);
                     },
                     [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
                       const auto advance = [&](const auto &next, Float limit) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../transport/bidir/traversal.h"
+
 #include "../../samplers/dimensions.h"
 #include "../../samplers/pcg.h"
 #include "../../sensors/pixel_index.h"
@@ -129,7 +131,7 @@ struct Walk {
   void shade(const std::shared_ptr<SceneData> &scene, CameraProjection proj,
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
              UInt depth, UInt /*max_depth*/, Bool is_replay, Bool write_pss,
-             const Var<WfTraceHitGpu> &hit, Emit &&emit, EmitSame &&emit_same,
+             const Var<SubpathHit> &hit, Emit &&emit, EmitSame &&emit_same,
              PathCoroutineCutPolicy cuts, Shadow &&emit_shadow) const noexcept {
     const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
     const Float3 ray_o = ws.ray_o;

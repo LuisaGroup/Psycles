@@ -212,7 +212,7 @@ void check_gdpt(Device &device) {
 void check_restir_ray(Device &device) {
   using namespace luisa::compute;
   using Walk = impl::ris::RestirInitWalkGpu;
-  using Ray = impl::bidir::WfTraceRayGpu;
+  using Ray = impl::bidir::SubpathRay;
   // Small IDs look like subnormal floats. The invalid ID looks like a NaN.
   // Cross an actual buffer boundary to catch numeric conversion or flushing.
   constexpr std::array ids{luisa::uint2{0u, 1u}, luisa::uint2{37u, 19u},
@@ -220,7 +220,7 @@ void check_restir_ray(Device &device) {
   Kernel1D pack = [](BufferUInt2 input, BufferVar<Walk> walks) noexcept {
     const auto lane = dispatch_x();
     const auto id = input.read(lane);
-    Var<impl::bidir::WfTraceHitGpu> hit{};
+    Var<impl::bidir::SubpathHit> hit{};
     hit.inst = id.x;
     hit.prim = id.y;
     Var<impl::partitioned_bsdf::Sample> bs{};

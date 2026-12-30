@@ -2,7 +2,6 @@
 
 #include "../bidir/shadow.h"
 #include "../bidir/traversal.h"
-#include "../bidir/wavefront.h"
 #include "../surface/partition.h"
 #include "shift.h"
 
@@ -11,7 +10,7 @@ namespace psycles::render::detail::ris {
 // The primary pass and every surviving bounce write the same packed ray.
 inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origin,
                                const Var<partitioned_bsdf::Sample> &sample, const Float3 &beta,
-                               const Var<bidir::WfTraceHitGpu> &hit,
+                               const Var<bidir::SubpathHit> &hit,
                                const Float &t_max = Float{kInfDist}) noexcept {
   walk.ray_o_pdf = make_float4(origin, sample.pdf_w);
   walk.ray_d_skip_inst = make_float4(sample.wo, as<float>(hit.inst));
@@ -22,9 +21,9 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
 // Continuations already keep the outgoing ray in their path record. Decode
 // after resumption so only the pixel ID has to cross the intersection cut.
 // The two IDs share float lanes with direction and throughput, bit for bit.
-[[nodiscard]] inline Var<bidir::WfTraceRayGpu> continuation_ray(
+[[nodiscard]] inline Var<bidir::SubpathRay> continuation_ray(
     const Var<RestirInitWalkGpu> &walk) noexcept {
-  Var<bidir::WfTraceRayGpu> ray{};
+  Var<bidir::SubpathRay> ray{};
   ray.origin = walk.ray_o_pdf.xyz();
   ray.t_max = as<float>(walk.hist_min_pdf_pad.z);
   ray.dir = walk.ray_d_skip_inst.xyz();
@@ -36,10 +35,10 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
 
 // Keep the same self-intersection policy for the camera, the queue
 // reference and each continuation of an indirect candidate.
-[[nodiscard]] inline Var<bidir::WfTraceHitGpu> trace_candidate(
-    const std::shared_ptr<SceneData> &scene, const Var<bidir::WfTraceRayGpu> &r,
+[[nodiscard]] inline Var<bidir::SubpathHit> trace_candidate(
+    const std::shared_ptr<SceneData> &scene, const Var<bidir::SubpathRay> &r,
     bool is_cpu, scheduler::ReplayStages residency = {}) noexcept {
-  Var<bidir::WfTraceHitGpu> ho{};
+  Var<bidir::SubpathHit> ho{};
   ho.hit = 0u;
   ho.t = kInfDist;
   ho.inst = kInvalidId;

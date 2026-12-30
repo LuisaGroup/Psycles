@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../transport/bidir/wavefront.h"
+#include "../transport/bidir/traversal.h"
 
 namespace psycles::render::detail::bdpt {
 

@@ -54,7 +54,7 @@ struct IndirectBounce {
   void shade(const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
              const BidirLightMeta &light_meta,
              bool delayed_di, const auto &emit_di_nee_at_primary, UInt pix,
-             UInt /*step_idx*/, const Var<WfTraceHitGpu> &hit, Var<RestirInitWalkGpu> &ws,
+             UInt /*step_idx*/, const Var<SubpathHit> &hit, Var<RestirInitWalkGpu> &ws,
              const auto &commit_direct, const auto &commit_indirect, const auto &resume,
              const auto &resume_same) const noexcept {
     const std::uint32_t m_gi_cands = 1u;
@@ -109,7 +109,7 @@ struct IndirectBounce {
             cur_hist, Bool{false}, &fwd_rcvr);
         const Float3 al_rad = sanitize_radiance(ws.beta_skip_prim.xyz() * al.radiance, allow_signed);
         $if(!is_zero_radiance(al_rad, allow_signed)) {
-          wf_atomic_add_rgb3(direct_emit, pix, al_rad, allow_signed);
+          atomic_splat_rgb(direct_emit, pix, al_rad, allow_signed);
         };
         terminated_primary = al.terminated;
       }
@@ -134,7 +134,7 @@ struct IndirectBounce {
       $if(!is_zero_radiance(F_em, allow_signed)) {
         $if((prim_bounce == 0u) | (crossed_sss & (rc_bounce == 0u))) {
           // Primary specular chain or post-BSSRDF path before any reconnection.
-          wf_atomic_add_rgb3(direct_emit, pix, F_em, allow_signed);
+          atomic_splat_rgb(direct_emit, pix, F_em, allow_signed);
         }
         $elif(depth == prim_bounce + 1u) {
           // First rough bounce emission hit -> merge into ReSTIR DI for spatial reuse!
@@ -176,7 +176,7 @@ struct IndirectBounce {
             di_em_geom.write(pix, dg_em);
           }
           $else {
-            wf_atomic_add_rgb3(direct_emit, pix, F_em, allow_signed);
+            atomic_splat_rgb(direct_emit, pix, F_em, allow_signed);
           };
         }
         $else {
@@ -229,8 +229,8 @@ struct IndirectBounce {
               const Float3 lt = sanitize_radiance(
                   ws.beta_after_rc_seed.xyz() * Le * mis_w / max(ws.rc_p_q0.w, 1.0e-20f),
                   allow_signed);
-              wf_atomic_add_rgb3(rc_sum_F, pix, F_em, allow_signed);
-              wf_atomic_add_rgb3(rc_sum_Ltail, pix, lt, allow_signed);
+              atomic_splat_rgb(rc_sum_F, pix, F_em, allow_signed);
+              atomic_splat_rgb(rc_sum_Ltail, pix, lt, allow_signed);
             };
           };
         };

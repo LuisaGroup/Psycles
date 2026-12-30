@@ -72,6 +72,8 @@ void test_small_budget_multi_integrator_replay(
       .ooc_instance_partition = {.enabled = !is_cpu, .max_resident_slots = 4u}};
 
   b::EngineConfig vt_only_small_opts = large_budget_opts;
+  // Validate the lowered frame domains and I/O masks on real, faulting walks.
+  vt_only_small_opts.tuning.dump_coroutine_frame = !vt_only.empty();
   vt_only_small_opts.virtual_texture_cache.gpu_cache_budget_bytes = 256ull * 1024ull;
 
   b::EngineConfig ooc_only_small_opts = large_budget_opts;

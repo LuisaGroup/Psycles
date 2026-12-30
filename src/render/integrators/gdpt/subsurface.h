@@ -5,7 +5,7 @@
 #include "../transport/bidir/shadow.h"
 #include "../transport/bidir/subsurface.h"
 #include "../transport/bidir/surface.h"
-#include "../transport/bidir/wavefront.h"
+#include "../transport/bidir/visibility.h"
 #include "../../sensors/raster_layout.h"
 #include "types.h"
 

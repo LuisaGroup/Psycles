@@ -4,7 +4,7 @@
 #include "../../schedule/executor.h"
 #include "../transport/bidir/residency.h"
 #include "../transport/bidir/surface.h"
-#include "../transport/bidir/wavefront.h"
+#include "../transport/bidir/traversal.h"
 #include "../transport/ris/types.h"
 
 #include <cstdint>

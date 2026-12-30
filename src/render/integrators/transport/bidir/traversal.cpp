@@ -519,4 +519,28 @@ Bool bidir_test_visibility(
   return vis;
 }
 
+Var<SubpathHit> intersect_closest_task(
+    const std::shared_ptr<SceneData> &sc,
+    const Var<SubpathRay> &r,
+    scheduler::ReplayStages residency) noexcept {
+  const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
+  const auto visibility = SurfaceHistory{r.history}.traversal_visibility();
+  const auto q = bidir_trace_closest(sc, ray, r.skip_inst, r.skip_prim, visibility, residency);
+  Var<SubpathHit> out{};
+  $if(q->miss()) {
+    out.hit = 0u;
+    out.t = kInfDist;
+    out.inst = kInvalidId;
+    out.prim = kInvalidId;
+  }
+  $else {
+    out.hit = 1u;
+    out.t = q->committed_ray_t;
+    out.bary = q.bary;
+    out.inst = q.inst;
+    out.prim = q.prim;
+  };
+  return out;
+}
+
 } // namespace psycles::render::detail::bidir

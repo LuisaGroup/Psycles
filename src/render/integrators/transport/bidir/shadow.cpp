@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "shadow.h"
+#include "surface.h"
+#include "visibility.h"
 #include "../shift/visibility.h"
 #include "traversal.h"
 #include "../traversal/shadow_intersection.h"
@@ -186,6 +188,39 @@ Float3 connection_transmittance(
                                       target_instance, target_primitive, history, residency);
   });
   return weight;
+}
+
+Float3 resolve_visibility(
+    const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
+    const Var<VisibilityRay> &item, Float3 rgb, UInt depth,
+    scheduler::ReplayStages residency) noexcept {
+  const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
+  $if(item.t_max > 0.0f) {
+    const auto ray = make_ray(item.origin, item.dir, 0.0f, item.t_max);
+    $if(item.camera) {
+      if (bidir_scene_may_have_transparent_surface(*scene) &&
+          bidir_can_defer_camera_segment_transparency(*scene)) {
+        // Camera segments always point from the lens to the surface.
+        rgb *= connection_transmittance_with_visibility(
+            scene, params, ray, item.skip_inst0, item.skip_prim0,
+            item.skip_inst1, item.skip_prim1, SurfaceHistory::camera(params.max_bounces),
+            scene::visibility_bit(scene::RayVisibility::camera), residency);
+      } else {
+        const Bool visible = segment_visible(
+            scene, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1, item.skip_prim1,
+            UInt{scene::visibility_bit(scene::RayVisibility::camera)}, residency);
+        $if(!visible) {
+          rgb = make_float3(0.0f);
+        };
+      }
+    }
+    $else {
+      rgb *= connection_transmittance(
+          scene, params, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1,
+          item.skip_prim1, SurfaceHistory{item.history}, residency);
+    };
+  };
+  return Contribution{rgb, depth}.resolve(params, allow_signed);
 }
 
 } // namespace psycles::render::detail::bidir

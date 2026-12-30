@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "../transport/bidir/visibility.h"
+
 #include "walk.h"
 #include "../transport/mlt/metropolis.h"
 #include "../transport/bidir/connections.h"
@@ -69,9 +71,9 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
                   t_max = bidir::bidir_ao_ray_tmax(
                       scene, params, bidir::bidir_is_ao_bounce(hist, params), state.mis_origin_obj);
                 }
-                return intersect_closest_task(scene, walk_ray(state, state.history, t_max), residency);
+                return intersect_closest_task(scene, walk_ray(state, t_max), residency);
               },
-              [&](UInt depth, const Var<WfTraceHitGpu> &hit,
+              [&](UInt depth, const Var<SubpathHit> &hit,
                   const auto &emit, const auto &same) noexcept {
                 path.shade(Camera, scene, proj, lights, params, cam, depth,
                            is_replay, write_pss, hit, emit, same);
