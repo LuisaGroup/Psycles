@@ -129,33 +129,17 @@ public:
     _profile = (prof_env != nullptr && prof_env[0] == '1');
 
     const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
-    _clear_counts.compile(_scene->device, _enable_cache);
     _clear_values.compile(_scene->device, _enable_cache);
     compile_kernels(is_cpu, exec_cfg);
   }
 
   [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
-    const auto cand_geom = _candidates.program.bound_residency();
-    if (!cand_geom.active()) { return {}; }
-    const bool geom =
-        cand_geom.geometry &&
-        _shift_kernels.spatial_shift_lambert_k && _shift_kernels.spatial_shift_lambert_k->bound_residency().geometry &&
-        _shift_kernels.trace_rc_vis_k && _shift_kernels.trace_rc_vis_k->bound_residency().geometry;
-    const bool part =
-        cand_geom.partitions &&
-        _shift_kernels.spatial_shift_lambert_k && _shift_kernels.spatial_shift_lambert_k->bound_residency().partitions &&
-        _shift_kernels.trace_rc_vis_k && _shift_kernels.trace_rc_vis_k->bound_residency().partitions;
-    const bool tex =
-        cand_geom.textures &&
-        (!_scene->has_transparent_shadow_materials ||
-         (_shift_kernels.spatial_shift_lambert_k &&
-          _shift_kernels.spatial_shift_lambert_k->bound_residency().textures &&
-          _shift_kernels.trace_rc_vis_k && _shift_kernels.trace_rc_vis_k->bound_residency().textures)) &&
-        (!_has_non_lambertian ||
-         (_shift_kernels.eval_x2_svm_k && _shift_kernels.eval_x2_svm_k->bound_residency().textures &&
-          _reuse_kernels.spatial_prep_nonlamb_k && _reuse_kernels.spatial_prep_nonlamb_k->bound_residency().textures)) &&
-        (!_reuse_kernels.temporal_prep_k || _reuse_kernels.temporal_prep_k->bound_residency().textures);
-    return {.textures = tex, .geometry = geom, .partitions = part};
+    const auto walk = _candidates.program.bound_residency();
+    if (!_reconnect) { return walk; }
+    const auto reuse = _reconnect->bound_residency();
+    return {.textures = walk.textures && reuse.textures,
+            .geometry = walk.geometry && reuse.geometry,
+            .partitions = walk.partitions && reuse.partitions};
   }
 
   [[nodiscard]] core::RenderMemoryPlan
@@ -163,15 +147,7 @@ public:
     auto plan = _buffers.plan(restir_pt::Shape::for_render(request));
     CoroSchedulerMemoryAccounting acc{plan};
     acc.add_live(_candidates.program.device_memory_usage());
-    if (_shift_kernels.spatial_shift_lambert_k) {
-      acc.add_live(_shift_kernels.spatial_shift_lambert_k->device_memory_usage());
-    }
-    if (_shift_kernels.trace_rc_vis_k) { acc.add_live(_shift_kernels.trace_rc_vis_k->device_memory_usage()); }
-    if (_shift_kernels.eval_x2_svm_k) { acc.add_live(_shift_kernels.eval_x2_svm_k->device_memory_usage()); }
-    if (_reuse_kernels.spatial_prep_nonlamb_k) {
-      acc.add_live(_reuse_kernels.spatial_prep_nonlamb_k->device_memory_usage());
-    }
-    if (_reuse_kernels.temporal_prep_k) { acc.add_live(_reuse_kernels.temporal_prep_k->device_memory_usage()); }
+    if (_reconnect) { acc.add_live(_reconnect->device_memory_usage()); }
     acc.finish();
     return plan;
   }
@@ -186,7 +162,6 @@ public:
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const auto shape = restir_pt::Shape::for_render(_int_cfg, pixel_count);
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
-    const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
 
     const std::uint32_t spatial_rounds = std::min(_int_cfg.restir_spatial_rounds, 4u);
     const auto spatial_k = shape.neighbors;
@@ -213,17 +188,11 @@ public:
 
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
-    const auto vis_cap = static_cast<std::uint32_t>(shape.visibility());
-    const std::uint32_t pixel_gs = is_cpu ? pixel_count : std::min(pixel_count, 65536u);
-    const std::uint32_t vis_gs = is_cpu ? vis_cap : std::min(vis_cap, 131072u);
-    const std::uint32_t x2_gs = is_cpu ? vis_cap : std::min(vis_cap, 65536u);
     constexpr std::uint32_t kTemporalEpoch = 8u;
 
     double prof_acc_ms = 0.0;
-    double prof_sp_lam_ms = 0.0, prof_sp_nl_ms = 0.0, prof_sp_vis_ms = 0.0;
-    double prof_sp_x2_ms = 0.0, prof_sp_res_ms = 0.0;
+    double prof_sp_reconnect_ms = 0.0, prof_sp_res_ms = 0.0;
     const auto layout = sensors::RasterLayout::from(dispatch.parameters);
-    const auto spatial_wdiv = core::make_fast_div_u32(width);
     restir_pt::CandidateWalk candidates{
         .shading = _candidates,
         .aux = _aux_kernels,
@@ -240,58 +209,18 @@ public:
       const std::uint32_t pass_id = dispatch.sample_first + s;
       const bool do_temporal =
           use_temporal && _has_prev_pass && ((_accum_passes % kTemporalEpoch) != 0u);
-      // An empty queue for one sample says nothing about later paths.
-      // Only the compiled closure set can eliminate a phase for all samples.
       restir_pt::SampleCommands commands{stream, _profile};
       auto &batch = commands.batch;
       candidates.generate(commands, sample, pass_id);
 
       // Reuse the previous pass before spatial resampling.
-      if (do_temporal && _reuse_kernels.temporal_prep_k && _reuse_kernels.temporal_merge_k) {
+      if (do_temporal && _reuse_kernels.temporal_merge_k) {
         [[maybe_unused]] auto _hp_temporal = detail::host_profile_zone("psycles.restir_pt.temporal");
         batch.flush();
-        _clear_counts(stream, b.reuse_counts, 3u);
-        _reuse_kernels.temporal_prep_k->dispatch(
-            batch, pixel_count,
-            primary.ng_depth, primary.prefix, primary.ns_scale,
-            primary.alb, primary.wi_bu, primary.ip_bv,
-            b.previous.ng_depth, primary.fb, b.previous.fb,
-            b.history.di_fw, b.history.di_geom, b.history.gi_fw, b.history.gi_geom,
-            b.shift_di, b.shift_gi, b.rc_vis_items, b.reuse_counts,
-            vis_cap, pixel_count, 0u, dispatch.parameters, tau_r, d_min);
-        _shift_kernels.trace_rc_vis_k->dispatch(
-            batch, vis_gs,
-            b.rc_vis_items, b.reuse_counts, 0u, 1u, vis_cap, b.x2_svm_queue,
-            b.history.di_geom, b.history.gi_geom, b.shift_di, b.shift_gi,
-            primary.prefix, 2u, dispatch.parameters, vis_gs);
-        if (_has_non_lambertian) {
-          _shift_kernels.eval_x2_svm_k->dispatch(
-              batch, x2_gs,
-              b.rc_vis_items, b.x2_svm_queue, b.reuse_counts, 1u, vis_cap,
-              b.history.gi_geom, b.history.x2_nee, b.shift_gi, dispatch.parameters, tau_r, x2_gs);
-        }
-        batch.flush(); // order counter clear after first temporal direction
-        _clear_counts(stream, b.reuse_counts, 3u);
-        _reuse_kernels.temporal_prep_k->dispatch(
-            batch, pixel_count,
-            b.previous.ng_depth, b.previous.prefix, b.previous.ns_scale,
-            b.previous.alb, b.previous.wi_bu, b.previous.ip_bv,
-            primary.ng_depth, b.previous.fb, primary.fb,
-            current.di_fw, current.di_geom, current.gi_fw, current.gi_geom,
-            b.shift_di, b.shift_gi, b.rc_vis_items, b.reuse_counts,
-            vis_cap, pixel_count, 1u, dispatch.parameters, tau_r, d_min);
-        _shift_kernels.trace_rc_vis_k->dispatch(
-            batch, vis_gs,
-            b.rc_vis_items, b.reuse_counts, 0u, 1u, vis_cap, b.x2_svm_queue,
-            current.di_geom, current.gi_geom, b.shift_di, b.shift_gi,
-            b.previous.prefix, 2u, dispatch.parameters, vis_gs);
-        if (_has_non_lambertian) {
-          _shift_kernels.eval_x2_svm_k->dispatch(
-              batch, x2_gs,
-              b.rc_vis_items, b.x2_svm_queue, b.reuse_counts, 1u, vis_cap,
-              current.gi_geom, current.x2_nee, b.shift_gi, dispatch.parameters, tau_r, x2_gs);
-        }
-
+        _reconnect->dispatch(stream, primary, b.previous, b.history, b.shift_di, b.shift_gi,
+                             dispatch.parameters, {}, width, height, 0u, tau_r, d_min);
+        _reconnect->dispatch(stream, b.previous, primary, current, b.shift_di, b.shift_gi,
+                             dispatch.parameters, {}, width, height, 1u, tau_r, d_min);
         const std::uint32_t t_seed = host_hash32(dispatch.parameters.seed ^ (pass_id * 0x85ebca6bu + 17u));
         batch.push((*_reuse_kernels.temporal_merge_k)(
                        primary.ng_depth, b.previous.ng_depth,
@@ -307,7 +236,7 @@ public:
         batch.flush();
       }
 
-      // Spatial reuse compacts the non-Lambertian work separately.
+      // A resampling round can begin only after all reconnections have completed.
       const std::uint32_t eff_rounds =
           (do_temporal && spatial_rounds > 1u) ? 1u : spatial_rounds;
 
@@ -321,47 +250,9 @@ public:
 
         const double tl0 = _profile ? commands.stamp() : 0.0;
         batch.flush();
-        _clear_counts(stream, b.reuse_counts, 3u);
-        _shift_kernels.spatial_shift_lambert_k->dispatch(
-            batch, pixel_count,
-            primary.ng_depth, primary.prefix, primary.ns_scale,
-            primary.alb, primary.ip_bv,
-            current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, current.m_pair, primary.fb,
-            b.shift_di, b.shift_gi, b.rc_vis_items, b.x2_svm_queue,
-            b.nonlamb_queue, b.reuse_counts, vis_cap, dispatch.parameters, width, height, off, d_min,
-            spatial_wdiv.mul, spatial_wdiv.shift);
-        batch.flush();
-        if (_profile) prof_sp_lam_ms += commands.stamp() - tl0;
-
-        if (_has_non_lambertian) {
-          const double tn0 = _profile ? commands.stamp() : 0.0;
-          _reuse_kernels.spatial_prep_nonlamb_k->dispatch(
-              batch, pixel_gs,
-              b.nonlamb_queue, primary.ng_depth, primary.prefix,
-              primary.wi_bu, primary.ip_bv,
-              current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, primary.fb,
-              b.rc_vis_items, b.reuse_counts, vis_cap, dispatch.parameters,
-              width, height, off, tau_r, d_min,
-              spatial_wdiv.mul, spatial_wdiv.shift, pixel_gs);
-          const double tn1 = _profile ? commands.stamp() : 0.0;
-          if (_profile) prof_sp_nl_ms += tn1 - tn0;
-
-          _shift_kernels.trace_rc_vis_k->dispatch(
-              batch, vis_gs,
-              b.rc_vis_items, b.reuse_counts, 0u, 1u, vis_cap, b.x2_svm_queue,
-              current.di_geom, current.gi_geom, b.shift_di, b.shift_gi,
-              primary.prefix, spatial_k, dispatch.parameters, vis_gs);
-          batch.flush();
-          if (_profile) prof_sp_vis_ms += commands.stamp() - tn1;
-
-          const double tx0 = _profile ? commands.stamp() : 0.0;
-          _shift_kernels.eval_x2_svm_k->dispatch(
-              batch, x2_gs,
-              b.rc_vis_items, b.x2_svm_queue, b.reuse_counts, 1u, vis_cap,
-              current.gi_geom, current.x2_nee, b.shift_gi, dispatch.parameters, tau_r, x2_gs);
-          batch.flush();
-          if (_profile) prof_sp_x2_ms += commands.stamp() - tx0;
-        }
+          _reconnect->dispatch(stream, primary, primary, current, b.shift_di, b.shift_gi,
+                               dispatch.parameters, off, width, height, 0u, tau_r, d_min);
+          if (_profile) { prof_sp_reconnect_ms += commands.stamp() - tl0; }
 
         const double tr0 = _profile ? commands.stamp() : 0.0;
         const std::uint32_t copy_geom = ((r + 1u < eff_rounds) || use_temporal) ? 1u : 0u;
@@ -399,16 +290,13 @@ public:
     if (_profile) {
       const auto &timings = candidates.timings;
       const double inv = 1.0 / static_cast<double>(total_samples);
-      std::cout << "[ReSTIR Profile v6] passes=" << total_samples
+      std::cout << "[ReSTIR Profile v7] passes=" << total_samples
                 << " non_lambertian=" << _has_non_lambertian
                 << " | init=" << timings.total * inv
                 << "ms (walk=" << timings.walk * inv
                 << " fin=" << timings.finalize * inv
                 << ") acc=" << prof_acc_ms * inv
-                << "ms | sp_lam=" << prof_sp_lam_ms * inv
-                << "ms sp_nl=" << prof_sp_nl_ms * inv
-                << "ms sp_vis=" << prof_sp_vis_ms * inv
-                << "ms sp_x2=" << prof_sp_x2_ms * inv
+                << "ms | sp_reconnect=" << prof_sp_reconnect_ms * inv
                 << "ms sp_res=" << prof_sp_res_ms * inv << "ms\n";
     }
   }
@@ -417,17 +305,16 @@ private:
   void compile_kernels(bool is_cpu, const PathKernelExecutorConfig &execution) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
-    const auto light_meta =
-        bidir::build_bidir_light_meta(scene, _background_sampling, _use_light_tree);
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
 
     restir_compile_init_aux_kernels(scene, is_cpu, opt, _aux_kernels);
-    restir_compile_shift_kernels(scene, proj, light_meta, is_cpu, _has_non_lambertian,
-                                 execution, opt, _shift_kernels, _surf_opts.without_lod_telemetry());
-    restir_compile_reuse_kernels(scene, proj, light_meta, is_cpu, _int_cfg.restir_temporal_reuse,
-                                 _has_non_lambertian, execution, opt, _reuse_kernels,
-                                 _surf_opts.without_lod_telemetry());
+    if (_int_cfg.restir_spatial_rounds || _int_cfg.restir_temporal_reuse) {
+      const auto lights = bidir::build_bidir_light_meta(scene, _background_sampling, _use_light_tree);
+      _reconnect.emplace().compile(scene, proj, lights, _has_non_lambertian, execution, _surf_opts);
+      restir_compile_reuse_kernels(scene, is_cpu, _int_cfg.restir_temporal_reuse,
+                                   _has_non_lambertian, opt, _reuse_kernels);
+    }
     _candidates.compile(scene, proj, is_cpu, _has_non_lambertian, execution,
                         _background_sampling, _use_light_tree, _surf_opts);
   }
@@ -440,10 +327,9 @@ private:
   bool _use_light_tree{false};
   bidir::BidirSurfaceContextOptions _surf_opts;
   restir_pt::CandidateKernels _candidates;
-  scheduler::BufferClear<luisa::uint> _clear_counts;
   scheduler::BufferClear<float> _clear_values;
   RestirInitAuxKernels _aux_kernels;
-  RestirShiftKernels _shift_kernels;
+  std::optional<ReconnectionProgram> _reconnect;
   RestirReuseKernels _reuse_kernels;
 
   std::uint32_t _accum_passes{0u};
@@ -467,18 +353,9 @@ public:
     if (!uses_wavefront_frames(request.memory)) {
       return 0ull;
     }
-    const bool shadow_coro = request.has_transparent_surfaces
-                                 ? request.residency.active()
-                                 : request.residency.rays();
-    // Only the two cross-pixel visibility programs need separate ray
-    // pools. All initial path work belongs to the candidate scheduler.
-    const std::uint64_t ray_pools = shadow_coro ? 2ull : 0ull;
-    const std::uint64_t tex_pools =
-        request.residency.textures
-            ? ((request.has_non_lambertian ? 2ull : 0ull) +
-               (request.memory.integrator.restir_temporal_reuse ? 1ull : 0ull))
-            : 0ull;
-    return (ray_pools + tex_pools) * request.bounded_frames(65536u);
+    const auto &cfg = request.memory.integrator;
+    // Both temporal directions and every spatial round share one program.
+    return cfg.restir_spatial_rounds || cfg.restir_temporal_reuse ? request.primary_frames : 0ull;
   }
 
   [[nodiscard]] core::RenderMemoryPlan

@@ -58,11 +58,6 @@ inline constexpr std::uint32_t kWalkPrevValidMis = 1u << 4u;
 inline constexpr std::uint32_t kWalkCrossedSubsurface = 1u << 5u;
 inline constexpr std::uint32_t kWalkPrevSameDepth = 1u << 6u;
 
-// RestirRcVisItemGpu::needs_x2_svm mode
-inline constexpr std::uint32_t kVisModeGiDirect = 0u;
-inline constexpr std::uint32_t kVisModeGiX2Svm = 1u;
-inline constexpr std::uint32_t kVisModeDiDirect = 3u;
-
 // Init NEE target mode
 inline constexpr std::uint32_t kInitNeeToDirectEmit = 0u;
 inline constexpr std::uint32_t kInitNeeToDiRes = 1u;
@@ -149,19 +144,6 @@ struct RestirDeepNeePayloadGpu {
 };
 static_assert(sizeof(RestirDeepNeePayloadGpu) == 48u);
 
-// Packed 64-byte visibility queue item (used for temporal shifts, non-Lambertian spatial shifts, and x2_svm).
-// meta = (vis_mask, min_bsdf_pdf_bits, dst_slot, packed src_pix|mode); trace_rc_vis_k recovers skip_inst1/skip_prim1
-// from already-loaded src_di/src_gi based on is_di (and eval_x2_svm_k reads min_bsdf_pdf, src_pix & dst_slot).
-// meta.w packs (src_pix in bits 0..29 up to 0x3fffffff, needs_x2_svm mode 0..3 in bits 30..31);
-// src_pix spans 1,073,741,823 pixels without 24-bit truncation.
-struct RestirRcVisItemGpu {
-  luisa::float4 origin_tmax{};      // (origin.xyz, t_max)
-  luisa::float4 dir_skip_inst0{};   // (dir.xyz, as<float>(skip_inst0))
-  luisa::float4 A_val_skip_prim0{}; // (A_val.xyz, as<float>(skip_prim0))
-  luisa::uint4 meta{};              // (vis_mask, as<uint>(pdf_r), dst_slot, packed src_pix|mode)
-};
-static_assert(sizeof(RestirRcVisItemGpu) == 64u);
-
 struct RestirSpatialOffsetsGpu {
   luisa::uint ox{0u};
   luisa::uint oy{0u};
@@ -212,9 +194,6 @@ LUISA_STRUCT(psycles::render::detail::ris::RestirShadowRayGpu,
 LUISA_STRUCT(psycles::render::detail::ris::RestirDeepNeePayloadGpu,
              F0_pdf, L_tail_mode, wo_seed){};
 
-LUISA_STRUCT(psycles::render::detail::ris::RestirRcVisItemGpu,
-             origin_tmax, dir_skip_inst0, A_val_skip_prim0, meta){};
-
 LUISA_STRUCT(psycles::render::detail::ris::RestirSpatialOffsetsGpu,
              ox, oy, k_count, pad0,
              mx0, my0, mx1, my1, mx2, my2, mx3, my3,
@@ -240,19 +219,9 @@ namespace psycles::render::detail::ris {
   return (rc_type & 0xfu) | ((rc_bounce & 0xfu) << 4u) | ((target_bounce & 0xfu) << 8u);
 }
 
-inline constexpr std::uint32_t kRestirVisMaxSrcPix = 0x3fffffffu;
-
-// RestirRcVisItemGpu meta.w packing: bits 0..29 = src_pix, bits 30..31 = needs_x2_svm mode.
-[[nodiscard]] inline UInt restir_vis_pack_src_mode(UInt src_pix, UInt mode) noexcept {
-  return (src_pix & kRestirVisMaxSrcPix) | ((mode & 3u) << 30u);
+[[nodiscard]] inline UInt restir_shift_slot(UInt pixel, UInt stride, UInt direction) noexcept {
+  return pixel * stride + direction;
 }
-[[nodiscard]] inline UInt restir_vis_src_pix(UInt packed_src_mode) noexcept {
-  return packed_src_mode & kRestirVisMaxSrcPix;
-}
-[[nodiscard]] inline UInt restir_vis_mode(UInt packed_src_mode) noexcept {
-  return packed_src_mode >> 30u;
-}
-
 [[nodiscard]] inline UInt restir_meta_type(UInt meta) noexcept { return meta & 0xfu; }
 [[nodiscard]] inline UInt restir_meta_rc_bounce(UInt meta) noexcept { return (meta >> 4u) & 0xfu; }
 [[nodiscard]] inline UInt restir_meta_target_bounce(UInt meta) noexcept { return (meta >> 8u) & 0xfu; }

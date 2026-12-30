@@ -284,8 +284,8 @@ void check_restir(Device &device) {
           "ReSTIR PT reserved staged frames for a non-staged path");
   const auto cold = impl::plan_integrator_memory(a);
   require(!cold.current && cold.additional && cold.additional == cold.retained &&
-              first.shifts() == 26u && first.visibility() == 52u,
-          "ReSTIR PT initial budget and minimum queue limits");
+              first.shifts() == 13u,
+          "ReSTIR PT spatial result count");
   pt::Buffers storage;
   auto &sample = storage.sample;
   const auto initial = storage.reserve(device, first);
@@ -298,9 +298,7 @@ void check_restir(Device &device) {
               warm.current == cold.peak() && !warm.additional &&
               !storage.previous.ng_depth && !storage.history.di_fw &&
               sample.primary.prefix.size() == a.pixels && sample.gi_init_rng.size() == a.pixels &&
-              storage.reuse_counts.size() == 3u && storage.nonlamb_queue.size() == a.pixels &&
-              storage.rc_vis_items.size() == first.visibility() &&
-              storage.x2_svm_queue.size() == first.visibility(),
+              storage.shift_di.size() == first.shifts() && storage.shift_gi.size() == first.shifts(),
           "ReSTIR PT cold plan disagrees with allocations");
   auto deep = a;
   deep.max_bounces = UINT32_MAX;
@@ -322,11 +320,18 @@ void check_restir(Device &device) {
                               sizeof(impl::ris::RestirGiGeomGpu) + sizeof(impl::ris::RestirX2NeeGpu) +
                               sizeof(luisa::float2);
   const auto with_history = storage.plan(temporal);
-  require(with_history.additional == 13u * (primary + reservoirs) &&
-              with_history.retained == impl::plan_integrator_memory(a).peak(),
-          "ReSTIR PT temporal delta");
+  // Both directions replace their single-neighbor result buffers while
+  // the previous spatial pass can still be in flight.
+  constexpr auto shift_pair = 2u * sizeof(luisa::float4);
+  require(temporal.shifts() == 26u && with_history.current == warm.current &&
+              with_history.additional == 13u * (primary + reservoirs) + 26u * shift_pair &&
+              with_history.retained == impl::plan_integrator_memory(a).peak() &&
+              with_history.peak() - with_history.retained == 13u * shift_pair,
+          "ReSTIR PT temporal replacement and retained bytes");
   const auto history = storage.reserve(device, temporal);
-  require(!history.film && history.history, "ReSTIR PT history growth");
+  require(!history.film && history.history && storage.shift_di.size() == 26u &&
+              storage.shift_gi.size() == 26u && storage.plan(temporal).current == with_history.retained,
+          "ReSTIR PT history growth");
   std::swap(sample.current, storage.next);
   std::swap(sample.current, storage.history);
   std::swap(sample.primary, storage.previous);
@@ -342,20 +347,31 @@ void check_restir(Device &device) {
               grow.peak() > grow.retained, "ReSTIR PT growing budget");
   const auto replacement = storage.reserve(device, large);
   require(replacement.film && replacement.history &&
-              storage.rc_vis_items.size() == 29u * impl::ris::kRestirMaxNeighbors * 2u &&
-              storage.x2_svm_queue.size() == large.visibility() &&
-              storage.nonlamb_queue.size() == b.pixels &&
+              storage.shift_di.size() == large.shifts() && storage.shift_gi.size() == large.shifts() &&
               storage.history.x2_nee.size() == 29u,
           "ReSTIR PT growing allocations");
   const auto shrink = storage.plan(first);
   require(shrink.current == grow.retained && !shrink.additional &&
               shrink.current == shrink.retained, "ReSTIR PT retained bytes on shrink");
+  cfg.restir_temporal_reuse = false;
+  cfg.restir_spatial_rounds = 0u;
+  pt::Buffers local;
+  const auto solo = pt::Shape::for_render(a);
+  require(!solo.shifts() && local.reserve(device, solo).film &&
+              !local.shift_di && !local.shift_gi && !local.next.di_fw &&
+              local.plan(solo).current + 13u * (reservoirs + 2u * sizeof(luisa::float4)) == cold.peak(),
+          "Disabled ReSTIR reuse retained a reconnection destination");
+  const auto limit = UINT32_MAX / 3u;
+  require(pt::Shape::for_render(cfg, limit).addressable() &&
+              !pt::Shape::for_render(cfg, limit + 1u).addressable(),
+          "ReSTIR film must fit a 32-bit RGB index");
+  cfg.restir_spatial_rounds = 1u;
   const auto huge = pt::Shape::for_render(cfg, UINT32_MAX);
-  require(!huge.addressable() && huge.visibility() > UINT32_MAX &&
-              storage.plan(huge).peak() > UINT32_MAX, "ReSTIR PT queue index overflow");
+  require(!huge.addressable() && huge.shifts() > UINT32_MAX &&
+              storage.plan(huge).peak() > UINT32_MAX, "ReSTIR PT shift index overflow");
   try {
     static_cast<void>(storage.reserve(device, huge));
-    require(false, "ReSTIR PT accepted a wrapped queue");
+    require(false, "ReSTIR PT accepted a wrapped shift index");
   } catch (const std::overflow_error &) {}
   std::cout << "ReSTIR PT cold=" << cold.peak() << " growth peak=" << grow.peak()
             << " retained=" << shrink.retained << '\n';

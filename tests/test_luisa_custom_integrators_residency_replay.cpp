@@ -189,18 +189,21 @@ void test_auxiliary_wavefront_provider_and_dedup(Device &device, bool is_cpu) {
                 std::min(16384u, bd::nrc::kMaxTrainRays) * std::uint64_t{kFrameBytes},
             "Cached path must report NRC training auxiliary pool");
 
-    c::IntegratorConfig ris_cfg{.plugin_name = "restir_pt", .restir_temporal_reuse = false};
-    require(query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, ray_only, false, false) ==
-                2ull * kPrimaryCap * kFrameBytes &&
-                query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, tex_only, false, false) ==
-                    0ull &&
-                query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, all_replay, false, true) ==
-                    (2ull + 2ull) * kPrimaryCap * kFrameBytes,
-            "ReSTIR PT auxiliary pool mismatch (temporal=false)");
-    ris_cfg.restir_temporal_reuse = true;
-    require(query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, all_replay, false, true) ==
-                5ull * kPrimaryCap * kFrameBytes,
-            "ReSTIR PT auxiliary pool mismatch (temporal=true)");
+    c::IntegratorConfig ris_cfg{.plugin_name = "restir_pt"};
+    for (const auto rounds : {0u, 2u}) {
+      ris_cfg.restir_spatial_rounds = rounds;
+      for (const bool temporal : {false, true}) {
+        ris_cfg.restir_temporal_reuse = temporal;
+        const auto bytes = rounds || temporal ? kPrimaryCap * kFrameBytes : 0ull;
+        for (auto replay : {all_replay, ray_only, tex_only, bd::scheduler::ReplayStages{}}) {
+          for (const bool glossy : {false, true}) {
+            require(query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap,
+                              replay, false, glossy) == bytes,
+                    "ReSTIR PT must reserve exactly one program for active reuse");
+          }
+        }
+      }
+    }
   }
 
   // Verify deduplicated SceneData helpers.

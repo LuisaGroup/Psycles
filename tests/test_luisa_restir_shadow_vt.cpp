@@ -326,17 +326,14 @@ void check_shadow_plan(Device &device) {
         .has_non_lambertian = false,
         .has_transparent_surfaces = transparent});
   };
-  // The candidate owns its visibility continuation. Only the two
-  // reconnection passes have separate visibility frame pools.
   const auto pool = psycles::platform::execution_policy(device).is_scalar_cpu()
                         ? 0ull : capacity * frame_bytes;
   const auto opaque = planned(false, false);
   const auto filter = planned(true, false);
   std::cout << "VT auxiliary bytes opaque=" << opaque << " transparent=" << filter << '\n';
-  require(opaque == 0ull && filter == 2u * pool,
-          "VT-only planning must include only transparent reuse visibility");
-  require(planned(false, true) == 2u * pool && planned(true, true) == 2u * pool,
-          "geometry and VT must not double count shadow pools");
+  require(opaque == pool && filter == pool &&
+              planned(false, true) == pool && planned(true, true) == pool,
+          "All spatial shifts must share the reconnection program");
 }
 
 } // namespace

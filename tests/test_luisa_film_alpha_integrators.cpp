@@ -258,71 +258,28 @@ struct RenderedFrame {
   return true;
 }
 
-[[nodiscard]] bool check_restir_vis_src_mode_30bit_roundtrip(Device &device, Stream &stream) {
-  static constexpr std::array<std::uint32_t, 10u> kSrcPixCases{{
-      0u,
-      1u,
-      0x00fffffeu,
-      0x00ffffffu,
-      0x01000000u,
-      0x01000001u,
-      0x15555555u,
-      0x2aaaaaaau,
-      0x3ffffffeu,
-      b::detail::ris::kRestirVisMaxSrcPix,
-  }};
-  static constexpr std::uint32_t kNumCases =
-      static_cast<std::uint32_t>(kSrcPixCases.size()) * 4u;
-  auto in_src = device.create_buffer<luisa::uint>(kNumCases);
-  auto in_mode = device.create_buffer<luisa::uint>(kNumCases);
-  auto out_packed = device.create_buffer<luisa::uint>(kNumCases);
-  auto out_src = device.create_buffer<luisa::uint>(kNumCases);
-  auto out_mode = device.create_buffer<luisa::uint>(kNumCases);
-
-  std::vector<luisa::uint> host_in_src(kNumCases);
-  std::vector<luisa::uint> host_in_mode(kNumCases);
-  for (std::uint32_t m = 0u; m < 4u; ++m) {
-    for (std::size_t i = 0u; i < kSrcPixCases.size(); ++i) {
-      const std::size_t idx = static_cast<std::size_t>(m) * kSrcPixCases.size() + i;
-      host_in_src[idx] = kSrcPixCases[i];
-      host_in_mode[idx] = m;
-    }
-  }
-
-  Kernel1D k = [](BufferUInt src_buf, BufferUInt mode_buf, BufferUInt packed_buf,
-                  BufferUInt decoded_src_buf, BufferUInt decoded_mode_buf) noexcept {
-    const UInt idx = dispatch_x();
-    const UInt s = src_buf.read(idx);
-    const UInt m = mode_buf.read(idx);
-    const UInt packed = b::detail::ris::restir_vis_pack_src_mode(s, m);
-    packed_buf.write(idx, packed);
-    decoded_src_buf.write(idx, b::detail::ris::restir_vis_src_pix(packed));
-    decoded_mode_buf.write(idx, b::detail::ris::restir_vis_mode(packed));
+[[nodiscard]] bool check_restir_shift_addresses(Device &device, Stream &stream) {
+  // These destination indices use both of the bits previously reserved for
+  // the ray kind. Check on device without allocating a four-billion-slot film.
+  constexpr std::array<luisa::uint, 8u> pixels{
+      0u, 1u, 0xffffffu, 0x1000000u, 0xfffffffu, 0x10000000u, 0x20000000u, 0x3ffffffeu};
+  auto source = device.create_buffer<luisa::uint>(pixels.size());
+  std::array<luisa::uint, pixels.size() * 4u> results{};
+  auto slots = device.create_buffer<luisa::uint>(results.size());
+  Kernel1D k = [](BufferUInt input, BufferUInt output) noexcept {
+    const UInt i = dispatch_x();
+    output.write(i, b::detail::ris::restir_shift_slot(input.read(i / 4u), 4u, i % 4u));
   };
   auto shader = device.compile(k);
-  std::vector<luisa::uint> host_packed(kNumCases);
-  std::vector<luisa::uint> host_out_src(kNumCases);
-  std::vector<luisa::uint> host_out_mode(kNumCases);
-  stream << in_src.copy_from(host_in_src.data())
-         << in_mode.copy_from(host_in_mode.data())
-         << shader(in_src, in_mode, out_packed, out_src, out_mode).dispatch(kNumCases)
-         << out_packed.copy_to(host_packed.data())
-         << out_src.copy_to(host_out_src.data())
-         << out_mode.copy_to(host_out_mode.data())
-         << synchronize();
-
-  for (std::size_t idx = 0u; idx < kNumCases; ++idx) {
-    if (host_out_src[idx] != host_in_src[idx] || host_out_mode[idx] != host_in_mode[idx]) {
-      std::cerr << "FAIL restir_vis 30-bit roundtrip idx=" << idx
-                << " in_src=0x" << std::hex << host_in_src[idx]
-                << " in_mode=" << std::dec << host_in_mode[idx]
-                << " packed=0x" << std::hex << host_packed[idx]
-                << " out_src=0x" << host_out_src[idx]
-                << " out_mode=" << std::dec << host_out_mode[idx] << '\n';
+  stream << source.copy_from(pixels.data())
+         << shader(source, slots).dispatch(static_cast<luisa::uint>(results.size()))
+         << slots.copy_to(results.data()) << synchronize();
+  for (std::size_t i = 0; i < results.size(); ++i) {
+    if (results[i] != 4u * pixels[i / 4u] + i % 4u) {
+      std::cerr << "ReSTIR PT shift address truncated for lane " << i << '\n';
       return false;
     }
   }
-  std::cout << "[PASS] check_restir_vis_src_mode_30bit_roundtrip (" << kNumCases << " cases)\n";
   return true;
 }
 
@@ -1673,8 +1630,11 @@ int main(int argc, char **argv) {
   auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
   auto stream = device.create_stream();
 
+  if (argc > 2 && std::string_view{argv[2]} == "--restir-shift-addresses") {
+    return check_restir_shift_addresses(device, stream) ? 0 : 1;
+  }
   if (!check_camera_ray_out_of_coverage(device, stream) ||
-      !check_restir_vis_src_mode_30bit_roundtrip(device, stream)) {
+      !check_restir_shift_addresses(device, stream)) {
     return 1;
   }
 

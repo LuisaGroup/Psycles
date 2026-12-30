@@ -1466,9 +1466,16 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_film_alpha_integrators_tests
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+foreach(_backend IN LISTS _psycles_backends)
+    if(TEST psycles.luisa_film_alpha_integrators_${_backend})
+        add_test(NAME psycles.restir_shift_addresses_${_backend}
+            COMMAND psycles_luisa_film_alpha_integrators_tests ${_backend} --restir-shift-addresses)
+    endif()
+endforeach()
 if(TEST psycles.luisa_film_alpha_integrators_vk)
     set_tests_properties(
         psycles.luisa_film_alpha_integrators_vk
+        psycles.restir_shift_addresses_vk
         PROPERTIES ENVIRONMENT
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()

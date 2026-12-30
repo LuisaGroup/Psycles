@@ -21,7 +21,10 @@ struct Shape {
 
   [[nodiscard]] static Shape for_render(const scene::IntegratorConfig &cfg,
                                         std::uint32_t pixels) noexcept {
-    return {pixels, std::clamp(cfg.restir_spatial_neighbors, 1u, ris::kRestirMaxNeighbors),
+    const auto neighbors = cfg.restir_spatial_rounds
+                               ? std::clamp(cfg.restir_spatial_neighbors, 1u, ris::kRestirMaxNeighbors)
+                               : 0u;
+    return {pixels, neighbors,
             cfg.restir_temporal_reuse};
   }
 
@@ -29,14 +32,12 @@ struct Shape {
     return for_render(r.integrator, r.pixels);
   }
 
-  // Reuse always needs at least two candidate slots. A shift can issue two
-  // visibility tests. Compute in 64 bits before binding 32-bit device counts.
+  // Temporal directions can reuse spatial storage after each pass.
   [[nodiscard]] std::uint64_t shifts() const noexcept {
-    return std::uint64_t{pixels} * std::max(neighbors, 2u);
+    return std::uint64_t{pixels} * std::max(neighbors, temporal ? 2u : 0u);
   }
-  [[nodiscard]] std::uint64_t visibility() const noexcept { return 2u * shifts(); }
   [[nodiscard]] bool addressable() const noexcept {
-    return visibility() <= UINT32_MAX;
+    return pixels <= UINT32_MAX / 3u && shifts() <= UINT32_MAX;
   }
 };
 
@@ -74,14 +75,11 @@ struct CandidateBuffers {
 
 struct Buffers {
   CandidateBuffers sample;
-  Buffer<luisa::uint> reuse_counts;
   Buffer<float> accum_rgb;
   Buffer<float> accum_transparency;
   Primary previous;
   Reservoirs next, history;
   Buffer<luisa::float4> shift_di, shift_gi;
-  Buffer<ris::RestirRcVisItemGpu> rc_vis_items;
-  Buffer<luisa::uint> x2_svm_queue, nonlamb_queue;
 
   [[nodiscard]] static core::RenderMemoryPlan cold_plan(const RenderMemoryRequest &r) noexcept {
     return Buffers{}.plan(Shape::for_render(r));
@@ -100,7 +98,7 @@ struct Buffers {
 
   [[nodiscard]] Growth reserve(Device &device, const Shape &shape) {
     if (!shape.addressable()) {
-      throw std::overflow_error{"ReSTIR PT queue exceeds 32-bit indexing"};
+      throw std::overflow_error{"ReSTIR PT film or shifts exceed 32-bit indexing"};
     }
     const Growth growth{
         !accum_rgb || accum_rgb.size() < std::size_t{shape.pixels} * 3u ||
@@ -133,14 +131,13 @@ private:
       request(r.m_pair, count);
     };
     auto &sample = s.sample;
-    request(s.reuse_counts, 3u);
     request(s.accum_rgb, n * 3u);
     request(s.accum_transparency, n);
     request(sample.direct_emit, n * 3u);
     request(sample.pass_transparency, n);
     primary_buffers(sample.primary, n);
     reservoirs(sample.current, n);
-    reservoirs(s.next, n);
+    reservoirs(s.next, shape.shifts() ? n : 0u);
     primary_buffers(s.previous, shape.temporal ? n : 0u);
     reservoirs(s.history, shape.temporal ? n : 0u);
     request(sample.di_em_fw, n);
@@ -151,11 +148,8 @@ private:
     request(sample.rc_meta_valid, n);
     request(sample.rc_sum_F, n * 3u);
     request(sample.rc_sum_Ltail, n * 3u);
-    request(s.nonlamb_queue, n);
     request(s.shift_di, shape.shifts());
     request(s.shift_gi, shape.shifts());
-    request(s.rc_vis_items, shape.visibility());
-    request(s.x2_svm_queue, shape.visibility());
   }
 };
 
