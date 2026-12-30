@@ -4,16 +4,9 @@
 #include <psycles/render/integrators/transport/volume/guiding.h>
 
 #include <array>
-#include <cstdlib>
-#include <string_view>
 #include <type_traits>
 
 namespace psycles::render::detail {
-
-bool use_epoch_optical_depth_diagnostic() noexcept {
-    const auto *mode = std::getenv("PSYCLES_VSPG_EPOCH_OPTICAL_DEPTH");
-    return mode && std::string_view{mode} == "1";
-}
 
 namespace {
 
@@ -101,9 +94,8 @@ template<bool UseByteBuffer>
 [[nodiscard]] FilterXKernel<UseByteBuffer> make_filter_x() {
     using IntermediateVar = std::conditional_t<
         UseByteBuffer, ByteBufferVar, BufferUInt>;
-    const bool snapshot_optical_depth = use_epoch_optical_depth_diagnostic();
     FilterXKernel<UseByteBuffer> kernel =
-        [snapshot_optical_depth](BufferFloat4 raw,
+        [](BufferFloat4 raw,
            BufferUInt sample_count,
            IntermediateVar intermediate,
            UInt width) noexcept {
@@ -155,6 +147,13 @@ template<bool UseByteBuffer>
                 tile_sz.write(shared_index, scatter_norm.z);
                 const auto transmit_raw =
                     raw.read(raw_base + guiding::raw_transmit_slot);
+                // The filter runs after the complete sampling epoch. Publish
+                // once per output pixel, excluding the overlapping halo taps.
+                $if((global_x >= base_x + static_cast<int>(guiding::filter_radius)) &
+                    (global_x < base_x + static_cast<int>(guiding::filter_radius + filter_block_x))) {
+                    raw.write(raw_base + guiding::optical_depth_slot,
+                              make_float4(scatter_raw.w, transmit_raw.w, 0.0f, 0.0f));
+                };
                 const auto transmit_norm = transmit_raw.xyz() * inv_count;
                 tile_tx.write(shared_index, transmit_norm.x);
                 tile_ty.write(shared_index, transmit_norm.y);
@@ -188,14 +187,6 @@ template<bool UseByteBuffer>
         const auto y = block_y() * filter_block_y + local_y;
         const auto pixel = y * width + x;
         $if((x < width) & (pixel < total_pixels)) {
-            if (snapshot_optical_depth) {
-                const auto slot =
-                    pixel * guiding::raw_pixel_stride + guiding::optical_depth_slot;
-                const auto depth = raw.read(slot);
-                // Only x,y accumulate terminal optical depth and count. The full
-                // image is drained here and the Gaussian taps read only RGB slots.
-                raw.write(slot, make_float4(depth.x, depth.y, depth.x, depth.y));
-            }
             Float3 scatter = make_float3(0.0f);
             Float3 transmit = make_float3(0.0f);
             const auto shared_base = shared_row + local_x;

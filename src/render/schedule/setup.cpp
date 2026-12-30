@@ -5,7 +5,6 @@
 #include "builder.h"
 #include "../shaders/context/emission.h"
 #include "../shaders/context/environment.h"
-#include "../integrators/transport/volume/guiding_filter.h"
 
 #include <psycles/render/integrators/transport/lighting/analytic_sampling.h>
 #include <psycles/render/integrators/transport/state.h>
@@ -102,8 +101,6 @@ begin_path_kernel(const PathKernelConfig &config,
         make_float4(0.0f);
     Float4 volume_guiding_transmit_sum =
         make_float4(0.0f);
-    Float4 volume_guiding_optical_depth_sum =
-        make_float4(0.0f);
     Float3 volume_guiding_scattered_radiance =
         make_float3(0.0f);
     Float3 volume_guiding_transmitted_radiance =
@@ -122,11 +119,6 @@ begin_path_kernel(const PathKernelConfig &config,
                 volume_guiding_raw_base +
                 volume::guiding::
                     raw_transmit_slot);
-        volume_guiding_optical_depth_sum =
-            film_value(volume_guiding_raw,
-                volume_guiding_raw_base +
-                volume::guiding::
-                    optical_depth_slot);
         const auto denoised_base =
             pixel *
             volume::guiding::
@@ -197,8 +189,6 @@ begin_path_kernel(const PathKernelConfig &config,
             std::move(volume_guiding_scatter_sum),
             std::move(volume_guiding_transmit_sum),
             std::move(
-                volume_guiding_optical_depth_sum),
-            std::move(
                 volume_guiding_scattered_radiance),
             std::move(
                 volume_guiding_transmitted_radiance),
@@ -236,28 +226,15 @@ Float PathKernelInvocation::sample_light_roulette(
 Float PathKernelInvocation::
 volume_guiding_majorant_optical_depth()
     const noexcept {
-    // Cycles GPU reads this raw running statistic from the shared render
-    // buffer. A per-sample invocation must do the same: its local field holds
-    // only the contribution that will later be atomically added, not the
-    // history. The serial pixel owner instead carries the history locally so
-    // later iterations of its sample loop observe earlier samples exactly.
-    auto history = volume_guiding_optical_depth_sum;
-    if (film_accumulation == PathFilmAccumulation::atomic) {
-        history = volume_guiding_raw.read(
-            volume_guiding_raw_base +
-            volume::guiding::optical_depth_slot);
-        if (use_epoch_optical_depth_diagnostic()) {
-            history = make_float4(history.z, history.w, 0.0f, 0.0f);
-        }
-    }
-    return select(
-        std::numeric_limits<float>::max(),
-        history.x /
-            max(
-                history.y,
-                1.0f),
-        history.y >
-            0.0f);
+    // One serial owner can consume its own completed samples immediately.
+    // Concurrent paths share the proposal published at the last full filter
+    // boundary. Page misses or task ordering cannot change it mid-sample.
+    const auto history = film_accumulation == PathFilmAccumulation::serial
+        ? make_float2(volume_guiding_scatter_sum.w, volume_guiding_transmit_sum.w)
+        : volume_guiding_raw.read(volume_guiding_raw_base +
+                                  volume::guiding::optical_depth_slot).xy();
+    return select(std::numeric_limits<float>::max(),
+                  history.x / max(history.y, 1.0f), history.y > 0.0f);
 }
 
 SurfaceEvaluation SurfaceShadingState::evaluate_light(

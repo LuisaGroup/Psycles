@@ -52,7 +52,6 @@ struct PathKernelInvocation {
     UInt volume_guiding_raw_base;
     Float4 volume_guiding_scatter_sum;
     Float4 volume_guiding_transmit_sum;
-    Float4 volume_guiding_optical_depth_sum;
     Float3 volume_guiding_scattered_radiance;
     Float3 volume_guiding_transmitted_radiance;
     SurfaceQuery surface_query;

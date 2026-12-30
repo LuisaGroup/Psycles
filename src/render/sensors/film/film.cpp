@@ -217,26 +217,14 @@ void emit_path_sample_film_contributions(PathSampleContext &sample,
         sample.sample_transmission_color);
 
     if (invocation.config.volume_state) {
-    const auto emit_volume_guiding = [&](auto &sum, std::uint32_t slot,
-                const Float4 &value) noexcept {
-      emit(sum, invocation.volume_guiding_raw,
-           invocation.volume_guiding_raw_base + slot, value);
-            };
-    emit_volume_guiding(invocation.volume_guiding_scatter_sum,
-            volume::guiding::raw_scatter_slot,
-                        make_float4(sample.volume_guiding_scatter, 0.0f));
-    emit_volume_guiding(invocation.volume_guiding_transmit_sum,
-            volume::guiding::raw_transmit_slot,
-                        make_float4(sample.volume_guiding_transmit, 0.0f));
-        const auto primary_volume_transmit =
-        (sample.path_flags & path_flag::volume_primary_transmit) !=
-        0u;
-        emit_volume_guiding(
-            invocation.volume_guiding_optical_depth_sum,
-            volume::guiding::optical_depth_slot,
-        select(make_float4(0.0f),
-               make_float4(sample.optical_depth, 1.0f, 0.0f, 0.0f),
-                primary_volume_transmit));
+        const auto primary = (sample.path_flags & path_flag::volume_primary_transmit) != 0u;
+        const auto emit_guiding = [&](auto &sum, std::uint32_t slot, const Float4 &value) noexcept {
+            emit(sum, invocation.volume_guiding_raw, invocation.volume_guiding_raw_base + slot, value);
+        };
+        emit_guiding(invocation.volume_guiding_scatter_sum, volume::guiding::raw_scatter_slot,
+                     make_float4(sample.volume_guiding_scatter, select(0.0f, sample.optical_depth, primary)));
+        emit_guiding(invocation.volume_guiding_transmit_sum, volume::guiding::raw_transmit_slot,
+                     make_float4(sample.volume_guiding_transmit, select(0.0f, 1.0f, primary)));
     }
 }
 
@@ -454,19 +442,18 @@ void accumulate_path_sample(PathSampleContext &sample) noexcept {
     auto &invocation = sample.invocation;
 
   if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
-        // Optical depth is path-terminal state in Cycles, not an additive
-        // per-event film contribution. Keep this one scalar live and write it
-        // exactly once when the path terminates.
+        // Each transmitted path contributes its final depth and one count.
         if (invocation.config.volume_state) {
             const auto primary_volume_transmit =
                 (sample.path_flags &
            path_flag::volume_primary_transmit) != 0u;
             $if(primary_volume_transmit) {
-        atomic_accumulate_float4(
-                    invocation.volume_guiding_raw,
-                    invocation.volume_guiding_raw_base +
-                        volume::guiding::optical_depth_slot,
-            make_float4(sample.optical_depth, 1.0f, 0.0f, 0.0f));
+                const auto base = invocation.volume_guiding_raw_base;
+                auto &raw = invocation.volume_guiding_raw;
+                $if(sample.optical_depth != 0.0f) {
+                    raw.atomic(base + volume::guiding::raw_scatter_slot).w.fetch_add(sample.optical_depth);
+                };
+                raw.atomic(base + volume::guiding::raw_transmit_slot).w.fetch_add(1.0f);
             };
         }
         const auto mode = film_atomic_warp_agg_mode();
@@ -548,11 +535,9 @@ void PathKernelInvocation::write_film() noexcept {
         const auto r_completed = luisa::compute::warp_active_sum(completed);
         Float4 r_vg_scatter = make_float4(0.0f);
         Float4 r_vg_transmit = make_float4(0.0f);
-        Float4 r_vg_optical = make_float4(0.0f);
         if (config.volume_state) {
             r_vg_scatter = reduce_f4(volume_guiding_scatter_sum);
             r_vg_transmit = reduce_f4(volume_guiding_transmit_sum);
-            r_vg_optical = reduce_f4(volume_guiding_optical_depth_sum);
         }
         $if((luisa::compute::dispatch_x() & 7u) == 0u) {
             const auto add_float4 = [](const BufferFloat4 &buffer,
@@ -626,10 +611,6 @@ void PathKernelInvocation::write_film() noexcept {
                            volume_guiding_raw_base +
                                volume::guiding::raw_transmit_slot,
                            r_vg_transmit);
-                add_float4(volume_guiding_raw,
-                           volume_guiding_raw_base +
-                               volume::guiding::optical_depth_slot,
-                           r_vg_optical);
             }
             sample_count.write(pixel, sample_count.read(pixel) + r_completed);
         };
@@ -707,9 +688,6 @@ void PathKernelInvocation::write_film() noexcept {
     write_float4(volume_guiding_raw,
                  volume_guiding_raw_base + volume::guiding::raw_transmit_slot,
             volume_guiding_transmit_sum);
-    write_float4(volume_guiding_raw,
-                 volume_guiding_raw_base + volume::guiding::optical_depth_slot,
-            volume_guiding_optical_depth_sum);
     }
     sample_count.write(pixel, completed);
 }

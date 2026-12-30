@@ -446,8 +446,7 @@ struct TileComparisonError {
                                           std::string_view only_mode, std::string_view scenario) {
     using namespace psycles::render;
     const bool volume = scenario != "surface";
-    const bool frozen = scenario == "frozen";
-    set_tile_test_environment("PSYCLES_VSPG_EPOCH_OPTICAL_DEPTH", frozen ? "1" : "");
+    const bool individual = scenario == "individual";
     const auto check = [](bool ok, const std::string &why) {
         if (!ok) throw std::runtime_error(why);
     };
@@ -484,10 +483,15 @@ struct TileComparisonError {
             Snapshots film;
             unsigned start = 0;
             for (unsigned i = 0; i < ends.size(); ++i) {
-                check(session->render_samples({.first = start, .count = ends[i] - start, .total = ends.back()}, film[i].film),
-                      "tile/volume progressive render failed at " + std::to_string(ends[i]));
+                while (start < ends[i]) {
+                    const unsigned count = individual ? 1u : ends[i] - start;
+                    psycles::io::MemoryOutputSink partial;
+                    auto &sink = start + count == ends[i] ? film[i].film : partial;
+                    check(session->render_samples({.first = start, .count = count, .total = ends.back()}, sink),
+                          "tile/volume progressive render failed at " + std::to_string(ends[i]));
+                    start += count;
+                }
                 if (volume) film[i].guide = Guide::read(*session);
-                start = ends[i];
             }
             return film;
         };
@@ -496,11 +500,6 @@ struct TileComparisonError {
         const auto compare = [&](const Snapshots &reference, const Snapshots &sample,
                                  PixelWindow window, std::string_view mode) {
             for (unsigned i = 0; i < ends.size(); ++i) {
-                const auto count_in_epoch = ends[i] - (i ? ends[i - 1u] : 0u);
-                // Both windows fit in one native 128x128 tile. Plane and
-                // default thus assign the same pixel and sample to every lane.
-                const bool strict_epoch = scenario != "live" || mode == "plane" || count_in_epoch == 1u;
-                bool observed_guide_divergence = false;
                 if (volume) {
                     const auto &a = reference[i].guide;
                     const auto &b = sample[i].guide;
@@ -513,8 +512,15 @@ struct TileComparisonError {
                     unsigned raw_count_changes = 0, frozen_count_changes = 0, populated = 0;
                     unsigned denoised_changes = 0, state_errors = 0;
                     for (unsigned p = 0; p < pixels; ++p) {
-                        const auto slot = p * volume::guiding::raw_pixel_stride + volume::guiding::optical_depth_slot;
-                        const auto av = a.raw[slot], bv = b.raw[slot];
+                        const auto base = p * volume::guiding::raw_pixel_stride;
+                        const auto depth_at = [base](const Guide::Snapshot &guide) {
+                            const auto proposal = guide.raw[base + volume::guiding::optical_depth_slot];
+                            return luisa::float4{
+                                guide.raw[base + volume::guiding::raw_scatter_slot].w,
+                                guide.raw[base + volume::guiding::raw_transmit_slot].w,
+                                proposal.x, proposal.y};
+                        };
+                        const auto av = depth_at(a), bv = depth_at(b);
                         raw_sum.add(av.x, bv.x);
                         frozen_sum.add(av.z, bv.z);
                         raw_count_changes += av.y != bv.y || !std::isfinite(av.y);
@@ -525,10 +531,9 @@ struct TileComparisonError {
                                        std::floor(count) == count;
                             };
                             if (!valid_count(depth.y) || !valid_count(depth.w)) return false;
-                            if (!frozen) return depth.z == 0.f && depth.w == 0.f;
                             // Cuts 1, 2 and 4 run the full-frame filter. The last
                             // three samples retain the proposal captured at 4.
-                            const auto &last = snapshots[i + 1u == ends.size() ? i - 1u : i].guide.raw[slot];
+                            const auto last = depth_at(snapshots[i + 1u == ends.size() ? i - 1u : i].guide);
                             return depth.z == last.x && depth.w == last.y;
                         };
                         state_errors += !validate_state(reference, av) || !validate_state(sample, bv);
@@ -544,15 +549,10 @@ struct TileComparisonError {
                         frozen_sum.nonfinite + frozen_depth.nonfinite;
                     const bool raw_changed = raw_count_changes != 0u || raw_sum.maximum > 1e-4f ||
                                              raw_depth.maximum > 1e-4f;
-                    // Reordered concurrent samples may use another live history.
-                    // Require independent raw and filtered evidence at this cut
-                    // before attributing a film difference to that history.
-                    observed_guide_divergence = raw_changed && denoised_changes != 0u;
                     const bool same_guide = !raw_changed && denoised_changes == 0u &&
                         frozen_count_changes == 0u && frozen_sum.maximum <= 1e-4f &&
                         frozen_depth.maximum <= 1e-4f;
-                    passed &= populated != 0u && invalid == 0u && state_errors == 0u &&
-                              (!strict_epoch || same_guide);
+                    passed &= populated != 0u && invalid == 0u && state_errors == 0u && same_guide;
                     std::cout << "[Tile guide] case=" << scenario << " mode=" << mode
                               << " crop=" << window.x << "," << window.y << "," << window.width << "," << window.height
                               << " spp=" << ends[i] << " populated=" << populated
@@ -563,8 +563,7 @@ struct TileComparisonError {
                               << " frozen_depth_max=" << frozen_depth.maximum << " frozen_depth_mean=" << frozen_depth.mean()
                               << " denoised_changed=" << denoised_changes << "/" << a.denoised.size()
                               << " nonfinite=" << invalid << " state_errors=" << state_errors
-                              << " strict_epoch=" << strict_epoch
-                              << " live_guide_diverged=" << (!strict_epoch && observed_guide_divergence) << '\n';
+                              << '\n';
                 }
                 for (const auto &request : settings.passes) {
                     const auto *a = reference[i].film.find(request.kind);
@@ -573,7 +572,7 @@ struct TileComparisonError {
                           a->pixels.size() == w*h*request.channels && b->pixels.size() == a->pixels.size(),
                           "missing tile/volume pass " + request.name);
                     std::array<unsigned, 2> lit_reference{}, lit_candidate{};
-                    unsigned failures = 0, hard_failures = 0, nonfinite = 0, samples = 0, count_errors = 0;
+                    unsigned failures = 0, nonfinite = 0, samples = 0, count_errors = 0;
                     unsigned max_x = 0, max_y = 0, max_channel = 0;
                     float max_error = 0.f, max_reference = 0.f, max_candidate = 0.f;
                     double error_sum = 0.0;
@@ -591,7 +590,6 @@ struct TileComparisonError {
                                 (!counted || (av == (in ? static_cast<float>(ends[i]) : 0.f) && bv == av));
                             const bool different = error > 1e-4f;
                             failures += !valid || different;
-                            hard_failures += !valid || (different && (strict_epoch || !observed_guide_divergence));
                             if (counted && (av != (in ? static_cast<float>(ends[i]) : 0.f) || bv != av)) ++count_errors;
                             if (in) {
                                 ++samples;
@@ -610,13 +608,12 @@ struct TileComparisonError {
                             lit_candidate[side] += b->pixels[idx] > 1.e-5f;
                         }
                     }
-                    passed &= hard_failures == 0;
+                    passed &= failures == 0;
                     largest_error = std::max(largest_error, max_error);
                     std::cout << "[Tile parity] case=" << scenario << " mode=" << mode << " crop=" << window.x << "," << window.y
                               << "," << window.width << "," << window.height << " spp=" << ends[i]
                               << " pass=" << request.name << " max=" << max_error
                               << " mean=" << error_sum / samples << " bad_channels=" << failures
-                              << " hard_failures=" << hard_failures
                               << " nonfinite=" << nonfinite << " sample_count_errors=" << count_errors
                               << " max_at=" << max_x << "," << max_y << "," << max_channel
                               << " reference=" << max_reference << " candidate=" << max_candidate << '\n';
@@ -655,11 +652,10 @@ struct TileComparisonError {
 [[nodiscard]] bool test_tile_guiding(luisa::compute::Device &device,
                                      std::string_view mode = {}, std::string_view scenario = {}) {
     RestoreTileEnvironment old_mode{"PSYCLES_WAVEFRONT_PIXEL_ORDER"};
-    RestoreTileEnvironment old_depth{"PSYCLES_VSPG_EPOCH_OPTICAL_DEPTH"};
     if (mode == "all") mode = {};
     if (scenario == "all") scenario = {};
     bool passed = true, ran = false;
-    for (std::string_view current : {"surface", "frozen", "live"}) {
+    for (std::string_view current : {"surface", "batched", "individual"}) {
         if (!scenario.empty() && current != scenario) continue;
         ran = true;
         passed &= test_tile_guiding_case(device, mode, current);

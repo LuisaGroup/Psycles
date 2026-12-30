@@ -6,10 +6,6 @@
 
 namespace psycles::render::detail {
 
-// Diagnostic for measuring pixel/sample scheduling independently of Cycles'
-// online optical-depth proposal. Selected when the session shaders are built.
-[[nodiscard]] bool use_epoch_optical_depth_diagnostic() noexcept;
-
 // SPIR-V codegen assigns kernel-argument ByteBuffers a direct-buffer bias
 // alignment of 1, so byte-addressed stores/loads degrade to unaligned
 // byte-splitting accesses on Vulkan. DXIL/CUDA keep the ByteBuffer variants so

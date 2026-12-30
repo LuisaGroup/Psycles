@@ -6,6 +6,10 @@
 
 namespace psycles::render::volume::guiding {
 
+// During tracing RGB accumulates radiance. The spare scatter.w and
+// transmit.w lanes accumulate terminal optical depth and count. The
+// separate optical slot holds the last published pair in xy. A path
+// may read that slot as a whole while the two sums are changing.
 inline constexpr std::uint32_t raw_scatter_slot = 0u;
 inline constexpr std::uint32_t raw_transmit_slot = 1u;
 inline constexpr std::uint32_t optical_depth_slot = 2u;
