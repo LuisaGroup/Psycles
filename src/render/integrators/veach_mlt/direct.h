@@ -628,42 +628,7 @@ inline Float3 veach_trace_direct_sample(
   return sanitize_radiance(L, scene && bidir_scene_may_have_ray_portal(*scene));
 }
 
-inline void veach_direct_pixel(
-    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
-    const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
-    const Var<BidirCameraParams> &cam, const BufferFloat4 &combined,
-    UInt pix, UInt sample_first, UInt total_samples, UInt max_depth,
-    PathCoroutineCutPolicy cuts,
-    BidirSurfaceContextOptions surf_opts = {}) noexcept {
-  const bool may_have_emissive_mesh =
-      std::any_of(scene->material_bindings.begin(), scene->material_bindings.end(),
-                  [](const auto &entry) { return (entry.second.flags & material_flag_may_emit) != 0u; });
-  const UInt px = pix % cam.window_w;
-  const UInt py = pix / cam.window_w;
-  const UInt raster = sensors::full_raster_pixel(cam, px, py);
-  const UInt rng_hash = params.seed ^ raster;
-  BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
-  const Bool opaque_bg = params.transparent_background == 0u;
-  const Bool allow_bounce1 = (max_depth >= 1u) & (params.max_bounces >= 1u);
-  Float3 acc = make_float3(0.0f);
-  UInt s_i = 0u;
-  $while(s_i < total_samples) {
-    const UInt sample_id = sample_first + s_i;
-    samplers::pcg::Stream rng{samplers::pcg::mix(params.seed ^ (pix * 0x9e3779b9u + 31u), sample_id + 1u), pix + 3u};
-    acc += veach_trace_direct_sample(
-        scene, surf_ctx, light_meta, params, cam, px, py,
-        allow_bounce1, opaque_bg, may_have_emissive_mesh,
-        rng_hash, sample_id, raster, rng, cuts);
-    s_i += 1u;
-  };
-  Float4 prev = combined.read(pix);
-  prev.x += acc.x;
-  prev.y += acc.y;
-  prev.z += acc.z;
-  combined.write(pix, prev);
-}
-
-inline void veach_direct_wave_lane(
+inline void veach_direct_sample(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam, const BufferVar<float> &splat_rgb,

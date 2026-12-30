@@ -9,6 +9,7 @@
 #include "../src/render/integrators/transport/mlt/metropolis.h"
 #include "../src/render/integrators/pssmlt/state.h"
 #include "../src/render/integrators/veach_mlt/buffers.h"
+#include "../src/render/integrators/veach_mlt/selection.h"
 #include "../src/render/samplers/dimensions.h"
 #include "../src/render/samplers/pcg.h"
 #include "../src/render/schedule/memory/render_memory.h"
@@ -558,15 +559,65 @@ void write_ppm(const std::string &path,
   }
 }
 
+bool check_veach_selection(Device &device) {
+  using namespace b::detail::bidir;
+  constexpr unsigned moves = 5u;
+  constexpr unsigned stride = 5u;
+  std::array<VeachVertexGpu, stride * moves> paths{};
+  for (unsigned move = 0u; move < moves; ++move) {
+    // An interior specular vertex enables caustic and manifold proposals.
+    // A second specular segment next to the camera enables a multi-chain.
+    auto *v = paths.data() + stride * move;
+    v[0].packed_type_flags = kVertLight;
+    v[1].packed_type_flags = kVertSurface | ((move >= 2u ? kFlagDelta : 0u) << 8u);
+    v[1].inst_id = 0u;
+    v[2].packed_type_flags = kVertSurface;
+    v[3].packed_type_flags = move == 3u ? kVertSurface | (kFlagDelta << 8u) : kVertCamera;
+    v[3].inst_id = 1u;
+    v[4].packed_type_flags = kVertCamera;
+  }
+  Kernel1D select_move = [](BufferVar<VeachVertexGpu> vertices, BufferUInt results) {
+    const UInt lane = dispatch_x();
+    b::samplers::pcg::Stream rng{42u, 1u};
+    b::samplers::pcg::Stream expected{42u, 1u};
+    (void)expected.next_float();
+    for (unsigned move = 0u; move < moves; ++move) {
+      $if(lane == move) {
+        c::IntegratorConfig config{};
+        config.veach_bidir_prob = move == 0u ? 1.f : 0.f;
+        config.veach_lens_prob = move == 1u ? 1.f : 0.f;
+        config.veach_caustic_prob = move == 2u ? 1.f : 0.f;
+        config.veach_multichain_prob = move == 3u ? 1.f : 0.f;
+        config.veach_manifold_prob = move == 4u ? 1.f : 0.f;
+        const auto selection = b::detail::veach_mlt::choose_mutation(
+            vertices, move * stride, move == 3u ? 5u : 4u, config, rng);
+        const int anchor = move == 0u ? -1 : move == 1u ? 2 : 0;
+        const auto wanted = make_int3(static_cast<int>(move), anchor, move == 4u ? 2 : -1);
+        const Bool valid = all(selection == wanted) & (rng.state == expected.state);
+        results.write(lane, select(0u, 1u, valid));
+      };
+    }
+  };
+  auto shader = device.compile(select_move);
+  auto stream = device.create_stream();
+  auto vertices = device.create_buffer<VeachVertexGpu>(paths.size());
+  auto results = device.create_buffer<luisa::uint>(moves);
+  std::array<unsigned, moves> selected{};
+  stream << vertices.copy_from(paths.data()) << shader(vertices, results).dispatch(moves)
+         << results.copy_to(selected.data()) << synchronize();
+  return std::all_of(selected.begin(), selected.end(), [](unsigned ok) { return ok == 1u; });
+}
+
 bool check_veach_storage(Device &device) {
   namespace impl = b::detail;
   namespace veach = impl::veach_mlt;
   using Scheduler = b::PathScheduler;
   c::IntegratorConfig cfg{.plugin_name = "veach_mlt"};
   const b::RenderMemoryRequest defaults{device, cfg, 5000u, Scheduler::wavefront_staged};
+  const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
   const auto max_batch = veach::Shape::for_render(defaults);
   if (max_batch.batch.bootstrap != 131072u ||
-      max_batch.batch.chains != (max_batch.scalar() ? 4096u : 5000u)) { return false; }
+      max_batch.batch.chains != (scalar ? 4096u : 5000u)) { return false; }
 
   cfg.mlt_bootstrap_samples = 19u;
   cfg.mlt_num_chains = 17u;
@@ -577,39 +628,31 @@ bool check_veach_storage(Device &device) {
   const auto film_bytes = 13u * 3u * sizeof(float);
   veach::Buffers storage;
   if (impl::plan_integrator_memory(direct).peak() != film_bytes ||
-      impl::planned_wavefront_frames(direct, 4096u) != (small.scalar() ? 0u : 4096u) ||
-      impl::planned_wavefront_frames(indirect, 4096u) != (large.scalar() ? 0u : 4096u) ||
+      impl::planned_wavefront_frames(direct, 4096u) != (scalar ? 0u : 4096u) ||
+      impl::planned_wavefront_frames(indirect, 4096u) != (scalar ? 0u : 4096u) ||
       impl::uses_wavefront_frames({device, cfg, 13u, Scheduler::wavefront, 2u, 4u})) {
     return false;
   }
   storage.reserve(device, small);
-  if (storage.boot_verts || storage.chain_verts || storage.mut_counts) { return false; }
+  if (storage.boot_verts || storage.chain_verts) { return false; }
   const auto grow = storage.plan(large);
   if (!grow.additional || grow.current != film_bytes ||
       grow.peak() != impl::plan_integrator_memory(indirect).peak()) { return false; }
   storage.reserve(device, large);
   const auto shrink = storage.plan(small);
   if (shrink.current != grow.retained || shrink.additional || shrink.retained != grow.retained ||
-      storage.chain_mut_info || storage.mut_queues || storage.mut_counts ||
-      bool(storage.prop_headers) == large.scalar() || bool(storage.prop_acc) == large.scalar() ||
+      storage.chain_rng_state.size() != 17u || storage.chain_norm_sum.size() != 17u ||
+      storage.chain_norm_cnt.size() != 17u || storage.bidir_light.size() != 17u * 6u ||
       storage.bidir_cam.size() != 17u * 6u ||
       storage.chain_verts.size() != 2u * 17u * impl::bidir::kVeachMaxVerts) { return false; }
 
-  // Only the explicit wavefront reference needs per-class queues. This
-  // request adds exactly those buffers and any missing proposal records.
-  const b::RenderMemoryRequest queued_req{device, cfg, 13u, Scheduler::wavefront, 2u, 4u};
-  const auto queued = veach::Shape::for_render(queued_req);
-  const auto queue_bytes = 17u * (sizeof(luisa::int4) + veach::mutation_classes * sizeof(luisa::uint)) +
-                           veach::mutation_classes * sizeof(luisa::uint);
-  const auto proposal_bytes = 17u * (sizeof(impl::bidir::VeachPathHeaderGpu) + sizeof(float));
-  const auto delta = storage.plan(queued);
-  if (!queued.queued() || delta.additional != queue_bytes + (large.scalar() ? proposal_bytes : 0u) ||
-      delta.peak() != impl::plan_integrator_memory(queued_req).peak()) { return false; }
-  storage.reserve(device, queued);
-  if (!storage.chain_mut_info || !storage.mut_queues || !storage.mut_counts ||
-      storage.mut_queues.size() != 17u * veach::mutation_classes ||
-      storage.mut_counts.size() != veach::mutation_classes ||
-      storage.chain_mut_info.size() != 17u) { return false; }
+  // A scheduler change cannot allocate mutation queues or proposal buffers.
+  const b::RenderMemoryRequest alternate{device, cfg, 13u, Scheduler::wavefront, 2u, 4u};
+  const auto shape = veach::Shape::for_render(alternate);
+  const auto delta = storage.plan(shape);
+  if (delta.additional || delta.retained != grow.retained ||
+      delta.peak() != impl::plan_integrator_memory(alternate).peak()) { return false; }
+  storage.reserve(device, shape);
   const auto reuse = storage.plan(large);
   return !reuse.additional && reuse.current == delta.retained && reuse.retained == delta.retained;
 }
@@ -843,6 +886,9 @@ int main(int argc, char **argv) {
   }
   if (argc > 2 && std::string_view{argv[2]} == "--chain-commit") {
     return check_chain_commit(device) ? 0 : 43;
+  }
+  if (argc > 2 && std::string_view{argv[2]} == "--veach-selection") {
+    return check_veach_selection(device) ? 0 : 44;
   }
   if (argc > 2 && std::string_view{argv[2]} == "--stream-dimensions") {
     return check_stream_dimensions(device) ? 0 : 41;

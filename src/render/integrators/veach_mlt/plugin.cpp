@@ -1,7 +1,6 @@
 #include "program.h"
 #include "../transport/bidir/transparency.h"
 #include "../../samplers/pcg.h"
-#include "queued.h"
 
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
@@ -58,12 +57,9 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(
             config.scene, config.background_sampling, config.use_light_tree)},
-        _surf_opts{make_bidir_surface_context_options(config)} {
+        _surf_opts{make_bidir_surface_context_options(config)},
+        _traversal{_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg, _surf_opts} {
     _buffers.splat.compile(_scene->device, _enable_cache);
-    if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) ==
-        scheduler::SubpathMode::staged) {
-      _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg, _surf_opts);
-    }
     if (config.transparent_background || bidir_scene_may_have_holdout(*_scene)) {
       _transparency.prepare(_scene, _camera_projection, _light_meta, _exec_cfg, _surf_opts);
     }
@@ -73,19 +69,12 @@ public:
     const auto depth = subpath_depth(max_bounces);
     const auto vertices = std::min(depth + 2u, kVeachMaxVerts);
     const bool indirect = vertices >= kVeachIndirectMinLen;
-    const bool scalar = scheduler::select_subpath_mode(_scene->device, _scheduler) ==
-                        scheduler::SubpathMode::scalar;
-    if (_traversal) {
-      _traversal->prepare(indirect);
-    } else {
-      ensure_direct_kernel(scalar);
-    }
-    if (indirect) { ensure_mlt_kernels(depth, vertices, scalar); }
+    _traversal.prepare(indirect);
+    if (indirect && !_init_kernel) { compile_init(); }
   }
 
   [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
-    if (!_traversal) { return {}; }
-    auto stages = _traversal->bound_residency();
+    auto stages = _traversal.bound_residency();
     if (_transparency.is_compiled()) {
       stages = intersect_replay_stages(stages, _transparency.bound_residency());
     }
@@ -97,17 +86,15 @@ public:
     auto plan = _buffers.plan(veach_mlt::Shape::for_render(request));
     CoroSchedulerMemoryAccounting acc{plan};
     acc.add_live(_transparency.device_memory_usage());
-    if (_traversal) {
-      if (_traversal->has_direct()) {
-        _traversal->account_direct_memory(acc);
-      } else {
-        _traversal->quote_direct_memory(acc);
-      }
-      if (_traversal->has_indirect()) {
-        _traversal->account_indirect_memory(acc);
-      } else if (veach_mlt::Shape::for_render(request).vertices() >= veach_mlt::kVeachIndirectMinLen) {
-        _traversal->quote_indirect_memory(acc);
-      }
+    if (_traversal.has_direct()) {
+      _traversal.account_direct_memory(acc);
+    } else {
+      _traversal.quote_direct_memory(acc);
+    }
+    if (_traversal.has_indirect()) {
+      _traversal.account_indirect_memory(acc);
+    } else if (veach_mlt::Shape::for_render(request).vertices() >= veach_mlt::kVeachIndirectMinLen) {
+      _traversal.quote_indirect_memory(acc);
     }
     acc.finish();
     return plan;
@@ -121,16 +108,14 @@ public:
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const auto shape = veach_mlt::Shape::for_render(
         {_scene->device, _int_cfg, pixel_count, _scheduler, total_samples, dispatch.parameters.max_bounces});
-    const auto max_depth = shape.batch.depth;
     const auto max_verts = shape.vertices();
-    const bool scalar = shape.scalar();
 
     if (is_first_batch) {
       _norm_sum = 0.0;
       _norm_count = 0u;
     }
 
-    LUISA_ASSERT(max_verts < kVeachIndirectMinLen || _compiled_vertices == max_verts,
+    LUISA_ASSERT(max_verts < kVeachIndirectMinLen || (_traversal.has_indirect() && _init_kernel),
                  "Veach MLT dispatch depth was not prepared.");
     _buffers.reserve(_scene->device, shape);
     auto &storage = _buffers;
@@ -141,21 +126,10 @@ public:
     // 1. Direct lighting pass (len == 2 directly visible + len == 3 NEE/BSDF MIS)
     // ------------------------------------------------------------------
     const bool direct_only = max_verts < kVeachIndirectMinLen;
-    if (_traversal) {
-      storage.splat.clear(stream, pixel_count);
-      _traversal->direct(stream, dispatch, cam_params, shape, storage);
-      storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
-                                    pixel_count, total_samples, 1.0f, direct_only);
-    } else {
-      stream << (*_direct_kernel)(dispatch.combined, dispatch.parameters, cam_params,
-                                  pixel_count, dispatch.sample_first, total_samples, max_depth)
-                    .dispatch(pixel_count);
-      if (direct_only) {
-        storage.splat.clear(stream, pixel_count);
-        storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
-                                      pixel_count, total_samples, 0.0f, true);
-      }
-    }
+    storage.splat.clear(stream, pixel_count);
+    _traversal.direct(stream, dispatch, cam_params, shape, storage);
+    storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
+                                  pixel_count, total_samples, 1.0f, direct_only);
 
     // If max_verts < 4 (max_bounces <= 1), there is no indirect transport (len >= 4).
     if (direct_only) {
@@ -175,15 +149,9 @@ public:
     const std::uint32_t batch_seed =
         samplers::pcg::hash(dispatch.parameters.seed ^ (dispatch.sample_first * 0xbf58476du + 53u));
 
-    // 2a. Bootstrap all eligible path lengths before chain selection.
+    // Bootstrap all eligible path lengths before chain selection.
     std::vector<float> host_weights(n_boot, 0.0f);
-    if (_traversal) {
-      _traversal->bootstrap(stream, dispatch, cam_params, shape, storage, batch_seed);
-    } else {
-      stream << (*_boot_kernel)(storage.boot_weights, storage.boot_headers, storage.boot_verts,
-                                dispatch.parameters, cam_params, n_boot, batch_seed)
-                    .dispatch(n_boot);
-    }
+    _traversal.bootstrap(stream, dispatch, cam_params, shape, storage, batch_seed);
     stream << storage.boot_weights.view(0u, n_boot).copy_to(host_weights.data())
            << synchronize();
 
@@ -205,7 +173,7 @@ public:
       return;
     }
 
-    // 2b. Stratified systematic resampling from HostAliasTable
+    // Stratified systematic resampling from HostAliasTable
     HostAliasTable alias;
     alias.build(host_weights);
     std::vector<luisa::uint> boot_picks(num_chains, 0u);
@@ -240,33 +208,9 @@ public:
     }
     double max_chain_avg = 0.0;
     std::uint32_t zero_norm_chains = 0u;
-    shape.batch.record_mutations(total_samples, [&](std::uint32_t steps, bool last) {
-      if (scalar) {
-        stream << (*_cpu_mega_kernel)(storage.splat.buffer(), storage.cur_headers, storage.chain_verts, storage.work_verts,
-                                      storage.bidir_cam, storage.bidir_light, storage.chain_rng_state,
-                                      storage.chain_norm_sum, storage.chain_norm_cnt,
-                                      dispatch.parameters, cam_params,
-                                      num_chains, steps)
-                      .dispatch(num_chains);
-      } else {
-        for (std::uint32_t m = 0u; m < steps; ++m) {
-          if (_traversal) {
-            _traversal->propose(stream, dispatch, cam_params, shape, storage);
-          } else {
-            _queued.propose(stream, dispatch, cam_params, shape, storage);
-          }
-          // All proposals drain before the shared chain update.
-          stream << (*_accept_kernel)(storage.splat.buffer(), storage.cur_headers, storage.prop_headers,
-                                     storage.prop_acc, storage.chain_verts, storage.chain_rng_state,
-                                     cam_params, num_chains)
-                        .dispatch(num_chains);
-          if ((m + 1u) % 64u == 0u) {
-            stream << synchronize();
-          }
-        }
-      }
-
-      // 2d. Reduce per-chain full-path mutation normalization estimates into global fp64 accumulator
+    shape.batch.record_mutations(total_samples, [&](std::uint32_t steps, bool) {
+      _traversal.propose(stream, dispatch, cam_params, shape, storage, steps);
+      // Reduce per-chain full-path mutation normalization estimates into global fp64 accumulator
       stream << storage.chain_norm_sum.view(0u, num_chains).copy_to(host_norm_sum.data())
              << storage.chain_norm_cnt.view(0u, num_chains).copy_to(host_norm_cnt.data())
              << synchronize();
@@ -288,13 +232,6 @@ public:
         }
         _norm_count += static_cast<std::uint64_t>(host_norm_cnt[c]);
         batch_chain_cnt += static_cast<std::uint64_t>(host_norm_cnt[c]);
-      }
-      if (!last && !scalar) {
-        std::fill(host_norm_sum.begin(), host_norm_sum.end(), luisa::make_float2(0.f));
-        std::fill(host_norm_cnt.begin(), host_norm_cnt.end(), 0u);
-        stream << storage.chain_norm_sum.view(0u, num_chains).copy_from(host_norm_sum.data())
-               << storage.chain_norm_cnt.view(0u, num_chains).copy_from(host_norm_cnt.data())
-               << synchronize();
       }
     });
 
@@ -335,229 +272,42 @@ public:
   }
 
 private:
-  void ensure_direct_kernel(bool scalar) {
-    if (_direct_kernel) {
-      return;
-    }
-    const auto scene = _scene;
-    const auto proj = _camera_projection;
-    const auto light_meta = _light_meta;
-    const std::uint32_t block_sz = scalar ? 64u : 128u;
+  void compile_init() {
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
-
-    Kernel1D dk = [scene, proj, light_meta, block_sz, surf_opts = _surf_opts](
-                      BufferFloat4 combined,
-                      Var<RenderKernelParameters> params,
-                      Var<BidirCameraParams> cam,
-                      UInt pixel_count,
-                      UInt sample_first,
-                      UInt total_samples,
-                      UInt max_depth) noexcept {
-      set_block_size(block_sz);
-      const UInt pix = dispatch_x();
-      $if(pix < pixel_count) {
-        veach_direct_pixel(scene, proj, light_meta, params, cam, combined, pix,
-                           sample_first, total_samples, max_depth,
-                           PathCoroutineCutPolicy::none, surf_opts);
+    Kernel1D ik = [](BufferVar<VeachPathHeaderGpu> cur_hdrs,
+                     BufferVar<VeachVertexGpu> chain_verts,
+                     BufferUInt rng_state,
+                     BufferFloat2 norm_sum,
+                     BufferUInt norm_cnt,
+                     BufferVar<VeachPathHeaderGpu> boot_hdrs,
+                     BufferVar<VeachVertexGpu> boot_verts,
+                     BufferUInt boot_idx,
+                     UInt chains,
+                     UInt batch_seed) noexcept {
+      set_block_size(64u);
+      const UInt c = dispatch_x();
+      $if(c < chains) {
+        const UInt bi = boot_idx.read(c);
+        const auto h = boot_hdrs.read(bi);
+        cur_hdrs.write(c, h);
+        veach_copy_path(chain_verts, c * kVeachMaxVerts,
+                        boot_verts, bi * kVeachMaxVerts, h.len);
+        samplers::pcg::Stream rng{samplers::pcg::mix(batch_seed, c + 0x7f4a7c15u), c + 1u};
+        rng_state.write(c, rng.state);
+        norm_sum.write(c, make_float2(0.0f));
+        norm_cnt.write(c, 0u);
       };
     };
-    dk.function()->set_name("veach_mlt_direct");
-    _direct_kernel = _scene->device.compile(dk, opt);
+    ik.function()->set_name("veach_mlt_init_chains");
+    _init_kernel = _scene->device.compile(ik, opt);
   }
 
-  void ensure_mlt_kernels(std::uint32_t max_depth, std::uint32_t max_verts, bool scalar) {
-    const auto scene = _scene;
-    const auto proj = _camera_projection;
-    const auto light_meta = _light_meta;
-    const auto cfg = _int_cfg;
-    ShaderOption opt{};
-    opt.enable_cache = _enable_cache;
-
-    if (_compiled_vertices != max_verts) {
-      // These kernels address scratch using a captured vertex stride.
-      _boot_kernel.reset();
-      _cpu_mega_kernel.reset();
-      _compiled_vertices = max_verts;
-    }
-    if (!_traversal && !_boot_kernel) {
-      Kernel1D bk = [scene, proj, light_meta, max_depth, max_verts,
-                     indirect_surf_opts = _surf_opts.without_lod_telemetry()](
-                        BufferFloat boot_w,
-                        BufferVar<VeachPathHeaderGpu> boot_hdrs,
-                        BufferVar<VeachVertexGpu> boot_verts,
-                        Var<RenderKernelParameters> params,
-                        Var<BidirCameraParams> cam,
-                        UInt boot_count,
-                        UInt batch_seed) noexcept {
-        set_block_size(64u);
-        const UInt i = dispatch_x();
-        $if(i < boot_count) {
-          LocalVertices camera_vertices, light_vertices;
-          veach_bootstrap_sample(camera_vertices, light_vertices, scene, proj, light_meta,
-                                 boot_w, boot_hdrs, boot_verts, params, cam, i, batch_seed,
-                                 max_depth, max_verts, PathCoroutineCutPolicy::none,
-                                 indirect_surf_opts);
-        };
-      };
-      bk.function()->set_name("veach_mlt_bootstrap_indirect");
-      _boot_kernel = _scene->device.compile(bk, opt);
-    }
-
-    if (!_init_kernel) {
-      Kernel1D ik = [](BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                       BufferVar<VeachVertexGpu> chain_verts,
-                       BufferUInt rng_state,
-                       BufferFloat2 norm_sum,
-                       BufferUInt norm_cnt,
-                       BufferVar<VeachPathHeaderGpu> boot_hdrs,
-                       BufferVar<VeachVertexGpu> boot_verts,
-                       BufferUInt boot_idx,
-                       UInt chains,
-                       UInt batch_seed) noexcept {
-        set_block_size(64u);
-        const UInt c = dispatch_x();
-        $if(c < chains) {
-          const UInt bi = boot_idx.read(c);
-          const auto h = boot_hdrs.read(bi);
-          cur_hdrs.write(c, h);
-          veach_copy_path(chain_verts, c * kVeachMaxVerts,
-                          boot_verts, bi * kVeachMaxVerts, h.len);
-          samplers::pcg::Stream rng{samplers::pcg::mix(batch_seed, c + 0x7f4a7c15u), c + 1u};
-          rng_state.write(c, rng.state);
-          norm_sum.write(c, make_float2(0.0f));
-          norm_cnt.write(c, 0u);
-        };
-      };
-      ik.function()->set_name("veach_mlt_init_chains");
-      _init_kernel = _scene->device.compile(ik, opt);
-    }
-
-    if (scalar) {
-      if (!_cpu_mega_kernel) {
-        Kernel1D mk = [scene, proj, light_meta, cfg, max_verts,
-                       indirect_surf_opts = _surf_opts.without_lod_telemetry()](
-                          BufferFloat splat_rgb,
-                          BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                          BufferVar<VeachVertexGpu> chain_verts,
-                          BufferVar<VeachVertexGpu> work_verts,
-                          BufferVar<BidirVertexGpu> bidir_cam,
-                          BufferVar<BidirVertexGpu> bidir_light,
-                          BufferUInt rng_state,
-                          BufferFloat2 norm_sum_buf,
-                          BufferUInt norm_cnt_buf,
-                          Var<RenderKernelParameters> params,
-                          Var<BidirCameraParams> cam,
-                          UInt chains,
-                          UInt n_mut) noexcept {
-          // Minimum valid Luisa block size (32) so 2048-4096 chains fan out into 64-128 tasks across CPU cores.
-          set_block_size(32u);
-          const UInt c = dispatch_x();
-          $if(c < chains) {
-            Var<VeachPathHeaderGpu> cur_hdr = cur_hdrs.read(c);
-            $if(cur_hdr.len >= kVeachIndirectMinLen) {
-              BidirSurfaceContext surf_ctx{scene, params, proj, indirect_surf_opts};
-              samplers::pcg::Stream rng{};
-              rng.state = rng_state.read(c);
-              rng.inc = ((c + 1u) << 1u) | 1u;
-
-              const UInt cur_base = c * kVeachMaxVerts;
-              const UInt prop_base = (chains + c) * kVeachMaxVerts;
-              const UInt wbase = c * (kMaxManifoldChain + 2u);
-              const UInt bidir_base = c * max_verts;
-
-              Float2 norm_acc = make_float2(0.0f);
-              UInt norm_cnt = 0u;
-
-              UInt m = 0u;
-              $while(m < n_mut) {
-                Var<VeachPathHeaderGpu> prop_hdr{};
-                const Float acc = veach_mlt::sample_proposal(
-                    scene, surf_ctx, light_meta, cfg, params, cam, chain_verts,
-                    cur_base, prop_base, cur_hdr, prop_hdr, work_verts, wbase,
-                    bidir_cam, bidir_light, bidir_base, max_verts, rng,
-                    PathCoroutineCutPolicy::none, [&](Float sample) {
-                      veach_mlt::kahan_add_dsl(norm_acc, sample);
-                      norm_cnt += 1u;
-                    });
-
-                veach_mlt::accept_proposal(scene, splat_rgb, cam, chain_verts, cur_base, prop_base,
-                                           cur_hdr, prop_hdr, acc, rng);
-
-                m += 1u;
-              };
-
-              rng_state.write(c, rng.state);
-              cur_hdrs.write(c, cur_hdr);
-              norm_sum_buf.write(c, norm_acc);
-              norm_cnt_buf.write(c, norm_cnt);
-            };
-          };
-        };
-        mk.function()->set_name("veach_mlt_cpu_megakernel");
-        _cpu_mega_kernel = _scene->device.compile(mk, opt);
-      }
-      return;
-    }
-
-    constexpr std::uint32_t block_sz = 128u;
-    if (!_traversal) {
-      _queued.prepare(scene, proj, light_meta, cfg, max_verts, opt, _surf_opts);
-    }
-    if (!_accept_kernel) {
-      Kernel1D ak = [scene](BufferFloat splat_rgb,
-                       BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                       BufferVar<VeachPathHeaderGpu> prop_hdrs,
-                       BufferFloat prop_acc,
-                       BufferVar<VeachVertexGpu> chain_verts,
-                       BufferUInt rng_state,
-                       Var<BidirCameraParams> cam,
-                       UInt chains) noexcept {
-        set_block_size(block_sz);
-        const UInt c = dispatch_x();
-        $if(c < chains) {
-          Var<VeachPathHeaderGpu> cur_hdr = cur_hdrs.read(c);
-          $if(cur_hdr.len >= kVeachIndirectMinLen) {
-            const auto prop_hdr = prop_hdrs.read(c);
-            samplers::pcg::Stream rng{};
-            rng.state = rng_state.read(c);
-            rng.inc = ((c + 1u) << 1u) | 1u;
-            veach_mlt::accept_proposal(
-                scene, splat_rgb, cam, chain_verts, c * kVeachMaxVerts,
-                (chains + c) * kVeachMaxVerts, cur_hdr, prop_hdr, prop_acc.read(c), rng);
-            rng_state.write(c, rng.state);
-            cur_hdrs.write(c, cur_hdr);
-          };
-        };
-      };
-      ak.function()->set_name("veach_step_accept");
-      _accept_kernel = _scene->device.compile(ak, opt);
-    }
-  }
-
-  using DirectKernelT = Shader1D<
-      Buffer<luisa::float4>, RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
-  using BootKernelT = Shader1D<
-      Buffer<float>, Buffer<VeachPathHeaderGpu>, Buffer<VeachVertexGpu>,
-      RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t>;
   using InitKernelT = Shader1D<
       Buffer<VeachPathHeaderGpu>, Buffer<VeachVertexGpu>, Buffer<luisa::uint>,
       Buffer<luisa::float2>, Buffer<luisa::uint>,
       Buffer<VeachPathHeaderGpu>, Buffer<VeachVertexGpu>,
       Buffer<luisa::uint>, std::uint32_t, std::uint32_t>;
-  using CpuMegaKernelT = Shader1D<
-      Buffer<float>, Buffer<VeachPathHeaderGpu>,
-      Buffer<VeachVertexGpu>, Buffer<VeachVertexGpu>,
-      Buffer<BidirVertexGpu>, Buffer<BidirVertexGpu>,
-      Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<luisa::uint>,
-      RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t>;
-  using AcceptKernelT = Shader1D<
-      Buffer<float>, Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
-      Buffer<VeachVertexGpu>, Buffer<luisa::uint>,
-      BidirCameraParams, std::uint32_t>;
 
   std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
@@ -569,19 +319,13 @@ private:
   BidirSurfaceContextOptions _surf_opts;
   veach_mlt::Buffers _buffers;
   BidirTransparencyPass _transparency;
-  std::optional<veach_mlt::Traversal> _traversal;
-  std::uint32_t _compiled_vertices{};
+  veach_mlt::Traversal _traversal;
 
   // Persistent global fp64 normalization factor accumulator (bootstrap + all full-path mutations)
   double _norm_sum{0.0};
   std::uint64_t _norm_count{0u};
 
-  std::optional<DirectKernelT> _direct_kernel;
-  std::optional<BootKernelT> _boot_kernel;
   std::optional<InitKernelT> _init_kernel;
-  std::optional<CpuMegaKernelT> _cpu_mega_kernel;
-  veach_mlt::QueuedProposals _queued;
-  std::optional<AcceptKernelT> _accept_kernel;
 };
 
 } // namespace

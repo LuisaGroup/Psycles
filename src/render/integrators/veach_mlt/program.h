@@ -30,10 +30,11 @@ class Traversal {
       RenderKernelParameters, BidirCameraParams,
       luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
   using Proposal = scheduler::SubpathProgram<
-      Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
+      Buffer<VeachPathHeaderGpu>, Buffer<float>,
       Buffer<VeachVertexGpu>, Buffer<BidirVertexGpu>, Buffer<BidirVertexGpu>,
       Buffer<luisa::uint>, Buffer<VeachVertexGpu>, Buffer<luisa::float2>,
-      Buffer<luisa::uint>, RenderKernelParameters, BidirCameraParams, luisa::uint, luisa::uint>;
+      Buffer<luisa::uint>, RenderKernelParameters, BidirCameraParams,
+      luisa::uint, luisa::uint, luisa::uint>;
 
   std::shared_ptr<SceneData> _scene;
   CameraProjection _projection;
@@ -64,7 +65,7 @@ class Traversal {
                  BufferVar<float> splat_rgb, Var<RenderKernelParameters> params,
                  Var<BidirCameraParams> cam, UInt first_pixel, UInt pixel_count,
                  UInt first_sample, UInt num_lanes, UInt depth) noexcept {
-        veach_direct_wave_lane(scene, proj, lights, params, cam, splat_rgb,
+        veach_direct_sample(scene, proj, lights, params, cam, splat_rgb,
                                first_pixel, pixel_count, first_sample, num_lanes,
                                depth, cuts, surf_opts);
       };
@@ -102,8 +103,7 @@ class Traversal {
       return [scene, proj, lights = lights.with_residency(residency), cfg,
               indirect_surf_opts = indirect_surf_opts.with_residency(residency), cuts](
                  BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                 BufferVar<VeachPathHeaderGpu> prop_hdrs,
-                 BufferFloat prop_acc,
+                 BufferFloat splat_rgb,
                  BufferVar<VeachVertexGpu> chain_verts,
                  BufferVar<BidirVertexGpu> bidir_cam,
                  BufferVar<BidirVertexGpu> bidir_light,
@@ -114,12 +114,13 @@ class Traversal {
                  Var<RenderKernelParameters> params,
                  Var<BidirCameraParams> cam,
                  UInt chains,
-                 UInt max_verts) noexcept {
+                 UInt max_verts,
+                 UInt steps) noexcept {
         Callable<void(luisa::uint)> propose = [&](UInt chain) noexcept {
-          propose_chain(
-              scene, proj, lights, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
+          mutate_chain(
+              scene, proj, lights, cfg, cur_hdrs, splat_rgb, chain_verts,
               bidir_cam, bidir_light, rng_state, work_verts, norm_sum_buf, norm_cnt_buf,
-              params, cam, chains, max_verts, chain, cuts, indirect_surf_opts);
+              params, cam, chains, max_verts, steps, chain, cuts, indirect_surf_opts);
         };
         propose(dispatch_x());
       };
@@ -230,9 +231,9 @@ public:
               Shape shape, Buffers &storage) {
     const auto pixels = shape.batch.pixels;
     const auto samples = std::max(dispatch.samples, 1u);
-    const auto limit = _direct->capacity() ? _direct->capacity()
-                                           : std::max(1u, _execution.wavefront_frame_capacity);
-    const scheduler::SampleWaves waves{pixels, samples, limit};
+    const auto capacity = _direct->capacity();
+    const auto waves = scheduler::SampleWaves::for_paths(
+        pixels, samples, capacity ? capacity : pixels, capacity != 0u);
     waves.record(dispatch.sample_first, [&](const scheduler::SampleWaves::Wave &wave) {
       _direct->dispatch(
           stream, wave.lanes, storage.splat.buffer(), dispatch.parameters, cam,
@@ -255,14 +256,14 @@ public:
   }
 
   void propose(Stream &stream, const PathKernelDispatch &dispatch, const BidirCameraParams &cam,
-               Shape shape, Buffers &storage) {
+               Shape shape, Buffers &storage, std::uint32_t steps) {
     const auto num_chains = shape.batch.chains;
     _proposal->dispatch(
         stream, num_chains,
-        storage.cur_headers, storage.prop_headers, storage.prop_acc, storage.chain_verts,
+        storage.cur_headers, storage.splat.buffer(), storage.chain_verts,
         storage.bidir_cam, storage.bidir_light, storage.chain_rng_state, storage.work_verts,
         storage.chain_norm_sum, storage.chain_norm_cnt,
-        dispatch.parameters, cam, num_chains, shape.vertices());
+        dispatch.parameters, cam, num_chains, shape.vertices(), steps);
   }
 };
 

@@ -5,6 +5,7 @@
 #include "buffers.h"
 #include "full_path.h"
 #include "mutations.h"
+#include "selection.h"
 
 namespace psycles::render::detail::veach_mlt {
 
@@ -13,40 +14,6 @@ inline void kahan_add_dsl(Float2 &acc, Float val) noexcept {
   const Float t = acc.x + y;
   acc.y = (t - acc.x) - y;
   acc.x = t;
-}
-
-// The queued reference stores the choice in an int4. Serial and staged
-// walkers carry it locally. Analyze the current path once per selection.
-[[nodiscard]] inline Int4 choose_mutation(
-    const BufferVar<VeachVertexGpu> &verts, UInt base, UInt len,
-    const scene::IntegratorConfig &cfg, samplers::pcg::Stream &rng) noexcept {
-  Int kind = -1;
-  Int arg0 = -1;
-  Int arg1 = -1;
-  const auto pa = veach_analyze_path(verts, base, len);
-  const auto probs = veach_mutation_probs(pa, cfg);
-  const Float u_mut = rng.next_float();
-  $if(u_mut < probs.p0) {
-    kind = 0;
-  }
-  $elif((u_mut < probs.p0 + probs.p1) & (pa.lens_a >= 0)) {
-    kind = 1;
-    arg0 = pa.lens_a;
-  }
-  $elif((u_mut < probs.p0 + probs.p1 + probs.p2) & (pa.caustic_a >= 0)) {
-    kind = 2;
-    arg0 = pa.caustic_a;
-  }
-  $elif((u_mut < probs.p0 + probs.p1 + probs.p2 + probs.p3) & (pa.mc_b >= 0)) {
-    kind = 3;
-    arg0 = pa.mc_b;
-  }
-  $elif((pa.mf_c >= 0) & (pa.mf_b >= 2)) {
-    kind = 4;
-    arg0 = pa.mf_c;
-    arg1 = pa.mf_b;
-  };
-  return make_int4(kind, arg0, arg1, 0);
 }
 
 inline void accept_proposal(
@@ -155,91 +122,55 @@ template<typename Observe>
   return acc;
 }
 
-inline void propose_chain(
+// Each chain accepts or rejects before drawing the next mutation. Neither
+// its provisional header nor the acceptance ratio escapes the continuation.
+inline void mutate_chain(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const BidirLightMeta &light_meta, const scene::IntegratorConfig &cfg,
-    const BufferVar<VeachPathHeaderGpu> &cur_hdrs,
-    const BufferVar<VeachPathHeaderGpu> &prop_hdrs,
-    const BufferFloat &prop_acc, const BufferVar<VeachVertexGpu> &chain_verts,
-    const BufferVar<BidirVertexGpu> &bidir_cam, const BufferVar<BidirVertexGpu> &bidir_light,
-    const BufferUInt &rng_state, const BufferVar<VeachVertexGpu> &work_verts,
-    const BufferFloat2 &norm_sum_buf, const BufferUInt &norm_cnt_buf,
-    const Var<RenderKernelParameters> &params, const Var<BidirCameraParams> &cam,
-    UInt chains, UInt max_verts, UInt c, PathCoroutineCutPolicy cuts,
-    BidirSurfaceContextOptions surf_opts = {}) noexcept {
-  const auto cur_hdr = cur_hdrs.read(c);
-  // Acceptance has the same length guard. Inactive chains consume no random
-  // dimensions and never publish proposals or normalization estimates.
+    const BufferVar<VeachPathHeaderGpu> &cur_hdrs, const BufferFloat &splat_rgb,
+    const BufferVar<VeachVertexGpu> &chain_verts, const BufferVar<BidirVertexGpu> &bidir_cam,
+    const BufferVar<BidirVertexGpu> &bidir_light, const BufferUInt &rng_state,
+    const BufferVar<VeachVertexGpu> &work_verts, const BufferFloat2 &norm_sum_buf,
+    const BufferUInt &norm_cnt_buf, const Var<RenderKernelParameters> &params,
+    const Var<BidirCameraParams> &cam, UInt chains, UInt max_verts, UInt steps,
+    UInt c, PathCoroutineCutPolicy cuts, BidirSurfaceContextOptions surf_opts) noexcept {
+  Float2 norm_acc = make_float2(0.0f);
+  UInt norm_cnt = 0u;
+  Var<VeachPathHeaderGpu> cur_hdr = cur_hdrs.read(c);
   $if(cur_hdr.len >= kVeachIndirectMinLen) {
-    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
+    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
     samplers::pcg::Stream rng{};
     rng.state = rng_state.read(c);
     rng.inc = ((c + 1u) << 1u) | 1u;
-    Var<VeachPathHeaderGpu> prop_hdr{};
-    const Float acc = sample_proposal(
-        scene, surf_ctx, light_meta, cfg, params, cam,
-        chain_verts, c * kVeachMaxVerts, (chains + c) * kVeachMaxVerts, cur_hdr, prop_hdr,
-        work_verts, c * (kMaxManifoldChain + 2u), bidir_cam, bidir_light, c * max_verts,
-        max_verts, rng, cuts, [&](Float sample) {
-          Float2 sum = norm_sum_buf.read(c);
-          kahan_add_dsl(sum, sample);
-          norm_sum_buf.write(c, sum);
-          norm_cnt_buf.write(c, norm_cnt_buf.read(c) + 1u);
-        });
-    prop_hdrs.write(c, prop_hdr);
-    prop_acc.write(c, acc);
-    rng_state.write(c, rng.state);
-  }
-  $else {
-    // The acceptance phase reads one slot per chain on every iteration.
-    // Do not publish an earlier proposal for an uninitialized chain.
-    prop_hdrs.write(c, Var<VeachPathHeaderGpu>{});
-    prop_acc.write(c, 0.0f);
-  };
-}
 
-// A dispatch lane owns one selected chain. Selection and acceptance remain
-// separate launches. Index the proposal, normalization and RNG state by
-// chain even when a continuation resumes on a different physical lane.
-inline void propose_bidir(
-    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
-    const BidirLightMeta &light_meta, const scene::IntegratorConfig &cfg,
-    const BufferVar<VeachPathHeaderGpu> &cur_hdrs,
-    const BufferVar<VeachPathHeaderGpu> &prop_hdrs,
-    const BufferFloat &prop_acc, const BufferVar<VeachVertexGpu> &chain_verts,
-    const BufferVar<BidirVertexGpu> &bidir_cam, const BufferVar<BidirVertexGpu> &bidir_light,
-    const BufferUInt &rng_state, const BufferUInt &mut_queues, const BufferUInt &mut_counts,
-    const BufferFloat2 &norm_sum_buf, const BufferUInt &norm_cnt_buf,
-    const Var<RenderKernelParameters> &params, const Var<BidirCameraParams> &cam,
-    const UInt &chains, const UInt &max_verts, const UInt &tid,
-    PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none,
-    BidirSurfaceContextOptions surf_opts = {}) noexcept {
-  const UInt active_n = min(mut_counts.read(0u), chains);
-  $if(tid < active_n) {
-    const UInt c = mut_queues.read(tid);
-    BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts.without_lod_telemetry()};
-    samplers::pcg::Stream rng{};
-    rng.state = rng_state.read(c);
-    rng.inc = ((c + 1u) << 1u) | 1u;
     const UInt cur_base = c * kVeachMaxVerts;
     const UInt prop_base = (chains + c) * kVeachMaxVerts;
-    const auto cur_hdr = cur_hdrs.read(c);
-    Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
-    Float norm_est = 0.0f;
-    const Float acc = veach_mutate_bidir_full(
-        scene, surf_ctx, light_meta, params, cam, cfg,
-        UInt{kVeachIndirectMinLen}, max_verts,
-        bidir_cam, bidir_light, c * max_verts,
-        chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
-        norm_est, rng, cuts);
-    Float2 na = norm_sum_buf.read(c);
-    kahan_add_dsl(na, norm_est);
-    norm_sum_buf.write(c, na);
-    norm_cnt_buf.write(c, norm_cnt_buf.read(c) + 1u);
-    prop_hdrs.write(c, prop_hdr);
-    prop_acc.write(c, acc);
+    const UInt wbase = c * (kMaxManifoldChain + 2u);
+    const UInt bidir_base = c * max_verts;
+
+    UInt m = 0u;
+    $while(m < steps) {
+      Var<VeachPathHeaderGpu> prop_hdr{};
+      const Float acc = sample_proposal(
+          scene, surf_ctx, light_meta, cfg, params, cam, chain_verts,
+          cur_base, prop_base, cur_hdr, prop_hdr, work_verts, wbase,
+          bidir_cam, bidir_light, bidir_base, max_verts, rng,
+          cuts, [&](Float sample) {
+            kahan_add_dsl(norm_acc, sample);
+            norm_cnt += 1u;
+          });
+
+      accept_proposal(scene, splat_rgb, cam, chain_verts, cur_base, prop_base,
+                      cur_hdr, prop_hdr, acc, rng);
+
+      m += 1u;
+    };
+
     rng_state.write(c, rng.state);
+    cur_hdrs.write(c, cur_hdr);
   };
+  norm_sum_buf.write(c, norm_acc);
+  norm_cnt_buf.write(c, norm_cnt);
 }
 
 } // namespace psycles::render::detail::veach_mlt

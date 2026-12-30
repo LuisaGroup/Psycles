@@ -282,6 +282,8 @@ foreach(_backend IN LISTS _psycles_backends)
             COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --visibility-rays)
         add_test(NAME psycles.mlt_chain_commit_${_backend}
             COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --chain-commit)
+        add_test(NAME psycles.veach_selection_${_backend}
+            COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --veach-selection)
         add_test(NAME psycles.mlt_stream_dimensions_${_backend}
             COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --stream-dimensions)
         add_test(NAME psycles.bidir_sample_limits_${_backend}
@@ -307,9 +309,13 @@ foreach(_backend IN LISTS _psycles_backends)
         # Cold GPU/SIMD compilation of the two scenes and five integrators
         # (including Veach manifold exploration) can exceed five minutes.
         if(_backend MATCHES "^(simd|dx|cuda|vk|hip)$")
-            # MMLT records distinct bootstrap and chain programs for the
+            # Separate bootstrap and chain programs are compiled for the
             # diffuse and glass scenes, including the cropped replay.
-            set_tests_properties(psycles.mmlt_subpaths_${_backend} PROPERTIES TIMEOUT 900)
+            set_tests_properties(
+                psycles.mmlt_subpaths_${_backend}
+                psycles.veach_mlt_subpaths_${_backend}
+                psycles.veach_proposals_${_backend}
+                PROPERTIES TIMEOUT 900)
             set_tests_properties(psycles.luisa_bidir_mlt_${_backend}
                 PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
         else()
