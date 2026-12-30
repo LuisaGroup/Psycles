@@ -72,22 +72,27 @@ def run(args):
     vt = ("--vt-budget-mb", "8", "--vt-compression", "off",
           "--vt-copy-queue", "direct", "--vt-tile-size", "128")
     resident = render(args, "resident", **options)
-    if args.scheduler == "wavefront-staged":
+    if args.scheduler == "wavefront-staged" and args.backend == "fallback":
+        # The camera can stage on the scalar backend. The scheduler keeps
+        # the photon loop serial, even for a staged camera request.
+        assert "Psycles Coro graph 'path_staged'" in resident[3]
+        assert "Psycles subpath 'sppm_photons':" not in resident[3]
+    elif args.scheduler == "wavefront-staged":
         program = re.search(r"Psycles subpath 'sppm_photons': subroutines=(\d+) "
                             r"frame_bytes=(\d+) capacity=(\d+)", resident[3])
         assert program, "missing staged SPPM photon program"
         routines, stride, capacity = map(int, program.groups())
         assert routines >= 2 and stride and 0 < capacity <= 32768 < options["photons"]
-        segment = re.search(r"Psycles Coro node 'sppm_photons' index=(\d+) "
+        segment = re.search(r"Psycles Coro node 'sppm_photons' domain=0 index=(\d+) "
                             r"name='photon_segment' read=(\d+)", resident[3])
         assert segment and 0 < int(segment[2]) <= stride
-        writes = re.findall(r"Psycles Coro edge 'sppm_photons' from=\d+ "
+        writes = re.findall(r"Psycles Coro edge 'sppm_photons' domain=0 from=\d+ "
                             rf"to={segment[1]} write=(\d+)", resident[3])
         assert writes and all(0 < int(size) <= stride for size in writes)
-        connection = re.search(r"Psycles Coro node 'sppm_photons' index=(\d+) "
+        connection = re.search(r"Psycles Coro node 'sppm_photons' domain=0 index=(\d+) "
                                r"name='photon_volume_connection' read=(\d+)", resident[3])
         assert connection and segment[1] != connection[1] and 0 < int(connection[2]) <= stride
-        assert re.search(rf"Psycles Coro edge 'sppm_photons' from={segment[1]} "
+        assert re.search(rf"Psycles Coro edge 'sppm_photons' domain=0 from={segment[1]} "
                          rf"to={connection[1]} write=[1-9]", resident[3])
     assert min(resident[1].mean(), resident[2].mean()) > .01
     counts = photon_counts(resident[3])

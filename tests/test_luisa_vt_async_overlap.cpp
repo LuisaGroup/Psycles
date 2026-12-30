@@ -16,7 +16,7 @@
 
 #include <luisa/coro/coro_frame_storage.h>
 #include <luisa/coro/schedulers/wavefront.h>
-#include <luisa/coro/schedulers/wavefront_auxiliary.h>
+#include "vt_join.h"
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>
 #include <luisa/runtime/bindless_array.h>
@@ -586,157 +586,12 @@ void test_coro_graph_blocking_async_overlap_and_rw_parity(Device &device,
 }
 
 // =========================================================================
-// Test 2: Real VirtualTextureCache async worker parity + eviction + aux drain
+// Test 2: Real VirtualTextureCache async worker parity + eviction + joined secondary reads
 // =========================================================================
 
-class TestVtAuxWork final
-    : public WavefrontCoroAuxiliaryWork<luisa::compute::Buffer<luisa::float4>,
-                                        luisa::compute::Buffer<luisa::float4>,
-                                        luisa::compute::Buffer<luisa::uint>> {
-private:
-  std::uint32_t _capacity;
-  std::shared_ptr<VirtualTextureCache> _vt;
-  luisa::compute::BindlessArray _direct_heap;
-  luisa::compute::Buffer<luisa::uint2> _item_ids; // (tid, binding)
-  luisa::compute::Buffer<luisa::float2> _item_uv;
-  luisa::compute::Buffer<luisa::uint> _active;
-  luisa::compute::Buffer<luisa::uint> _free_slots;
-  luisa::compute::Buffer<luisa::uint> _free_count;
-  luisa::compute::Buffer<luisa::uint> _counts; // [0]=active_count, [1]=miss_flag
-  std::array<luisa::uint, 2u> _host_counts{0u, 0u};
-  std::array<WavefrontCoroAuxiliaryProducer, 1u> _producers{
-      {{.continuation = "after_vt_even", .max_emitted_per_invocation = 1u}}};
-  luisa::compute::Shader1D<luisa::uint> _init_shader;
-  luisa::compute::Shader1D<luisa::uint> _clear_flag_shader;
-  luisa::compute::Shader1D<luisa::compute::Buffer<luisa::float4>, luisa::uint>
-      _consume_shader;
-
-public:
-  std::uint64_t aux_miss_drains_seen{0ull};
-
-  TestVtAuxWork(Device &device, std::uint32_t capacity,
-                std::shared_ptr<VirtualTextureCache> vt,
-                const BindlessArray &direct_heap)
-      : _capacity{capacity},
-        _vt{std::move(vt)},
-        _direct_heap{direct_heap},
-        _item_ids{device.create_buffer<luisa::uint2>(capacity)},
-        _item_uv{device.create_buffer<luisa::float2>(capacity)},
-        _active{device.create_buffer<luisa::uint>(capacity)},
-        _free_slots{device.create_buffer<luisa::uint>(capacity)},
-        _free_count{device.create_buffer<luisa::uint>(1u)},
-        _counts{device.create_buffer<luisa::uint>(2u)} {
-    Kernel1D init_k = [this](UInt cap) noexcept {
-      const auto x = dispatch_x();
-      $if(x < cap) {
-        _active->write(x, 0u);
-        _free_slots->write(x, x);
-      };
-    };
-    _init_shader = device.compile(init_k);
-
-    Kernel1D clr_k = [this](UInt idx) noexcept {
-      _counts->write(idx, 0u);
-    };
-    _clear_flag_shader = device.compile(clr_k);
-
-    Kernel1D consume_k = [this](BufferFloat4 aux_out, UInt cap) noexcept {
-      const auto slot = dispatch_x();
-      $if(slot >= cap) { $return(); };
-      $if(_active->read(slot) != 0u) {
-        const auto ids = _item_ids->read(slot);
-        const auto uv = _item_uv->read(slot);
-        UInt miss = vt_invalid_page;
-        const auto col = _vt->sample_2d_dynamic(
-            Int(ids.y), uv, _direct_heap, &miss, false);
-        $if(miss != vt_invalid_page) {
-          _vt->record_aux_miss(miss);
-          _counts->atomic(1u).fetch_add(1u);
-        }
-        $else {
-          aux_out.write(ids.x, col);
-          _active->write(slot, 0u);
-          _counts->atomic(0u).fetch_sub(1u);
-          const auto fi = _free_count->atomic(0u).fetch_add(1u);
-          $if(fi < cap) { _free_slots->write(fi, slot); };
-        };
-      };
-    };
-    _consume_shader = device.compile(consume_k);
-  }
-
-  void emit(Expr<luisa::uint> tid, Expr<luisa::float2> uv,
-            Expr<luisa::uint> binding_id) const noexcept {
-    const auto fc = _free_count->atomic(0u).fetch_sub(1u);
-    $if((fc != 0u) & (fc <= _capacity)) {
-      const auto slot = _free_slots->read(fc - 1u);
-      _item_ids->write(slot, make_uint2(tid, binding_id));
-      _item_uv->write(slot, uv);
-      _active->write(slot, 1u);
-      _counts->atomic(0u).fetch_add(1u);
-    };
-  }
-
-  [[nodiscard]] luisa::string_view name() const noexcept override {
-    return "test_vt_aux";
-  }
-  [[nodiscard]] luisa::uint capacity() const noexcept override {
-    return _capacity;
-  }
-  [[nodiscard]] luisa::span<const WavefrontCoroAuxiliaryProducer>
-  producers() const noexcept override {
-    return _producers;
-  }
-  void reset(Stream &stream) noexcept override {
-    _host_counts = {0u, 0u};
-    aux_miss_drains_seen = 0ull;
-    const std::array<luisa::uint, 2u> zeros{0u, 0u};
-    stream << _init_shader(_capacity).dispatch(_capacity)
-           << _free_count.copy_from(luisa::span{&_capacity, 1u})
-           << _counts.copy_from(luisa::span{zeros});
-  }
-  void enqueue_count_readback(Stream &stream) noexcept override {
-    stream << _counts.copy_to(luisa::span{_host_counts});
-  }
-  [[nodiscard]] luisa::uint host_count() const noexcept override {
-    return _host_counts[0u];
-  }
-  [[nodiscard]] luisa::uint host_available_slots() const noexcept override {
-    return _capacity - _host_counts[0u];
-  }
-  [[nodiscard]] bool stage_blocks_async_domain(
-      luisa::uint /*stage*/, luisa::string_view domain) const noexcept override {
-    return _vt != nullptr && _host_counts[1u] != 0u &&
-           domain == vt_extension_schema;
-  }
-  void encode_dispatch_stage(luisa::uint /*stage*/, Stream &stream,
-                             CommandList &commands,
-                             BufferView<luisa::float4>,
-                             BufferView<luisa::float4> aux_out,
-                             BufferView<luisa::uint>) noexcept override {
-    if (_vt && _host_counts[1u] != 0u) {
-      if (!commands.empty()) {
-        stream << commands.commit();
-      }
-      _vt->service_aux_misses(stream);
-      ++aux_miss_drains_seen;
-      _host_counts[1u] = 0u;
-      commands << _clear_flag_shader(1u).dispatch(1u);
-    }
-    commands << _consume_shader(aux_out, _capacity).dispatch(_capacity);
-  }
-  void dispatch(Stream &stream, BufferView<luisa::float4> main_out,
-                BufferView<luisa::float4> aux_out,
-                BufferView<luisa::uint> indep_out) noexcept override {
-    CommandList cmd;
-    encode_dispatch_stage(0u, stream, cmd, main_out, aux_out, indep_out);
-    stream << cmd.commit();
-  }
-};
-
-void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
+void test_vt_cache_async_worker_parity_and_joined_reads(Device &device,
                                                      Stream &stream) {
-  std::cout << "[Async Test 2] VirtualTextureCache async worker NPOT BYTE4+FLOAT4 + eviction + aux parity...\n";
+  std::cout << "[Async Test 2] VirtualTextureCache async worker NPOT BYTE4+FLOAT4 + eviction + secondary parity...\n";
 
   // NPOT dimensions spanning multiple 60x60 logical tiles:
   // BYTE4 313x197 -> 6x4 = 24 tiles/ext * 4 exts = 96 virtual pages
@@ -837,7 +692,8 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
   struct VtRunResult {
     VirtualTextureCacheStats stats{};
     std::vector<luisa::float4> main_out;
-    std::vector<luisa::float4> aux_out;
+    std::vector<luisa::float4> secondary_out;
+    std::uint64_t secondary_faults{0u};
     std::vector<luisa::uint> indep_out;
   };
 
@@ -863,7 +719,7 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
         static_cast<std::size_t>(kThreads) * dispatch_repeats;
     VtRunResult result;
     result.main_out.resize(total_out);
-    result.aux_out.resize(total_out);
+    result.secondary_out.resize(total_out);
     result.indep_out.resize(total_out);
     {
       auto vt = VirtualTextureCache::create(device, stream, opts, probed_images,
@@ -892,15 +748,13 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
         return col;
       };
 
-      auto aux_work = std::make_shared<TestVtAuxWork>(
-          device, kThreads, vt, dummy_direct_heap);
+      test::JoinedTextureReads reads{device, kThreads};
       auto pass_salt_buf = device.create_buffer<luisa::uint>(1u);
 
       Coroutine<void(Buffer<luisa::float4>, Buffer<luisa::float4>,
                      Buffer<luisa::uint>)>
-          coro{[&](BufferFloat4 main_out, BufferFloat4 aux_out,
+          coro{[&](BufferFloat4 main_out, BufferFloat4 secondary_out,
                    BufferUInt indep_out) {
-            (void)aux_out;
             const auto tid = dispatch_x();
             const UInt rep_salt = pass_salt_buf->read(0u);
             const UInt b0 = (tid * 7u + (tid / 32u)) % num_bindings;
@@ -911,21 +765,20 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
                 -0.25f + 1.50f * (cast<float>(gx) / 255.0f),
                 -0.20f + 1.45f * (cast<float>(gy) / 255.0f));
             $if((tid & 1u) == 0u) {
-              const auto c0 = sample_with_vt(b0, uv0);
-              Float4 c_const = make_float4(0.0f);
-              $loop {
-                UInt miss_c = vt_invalid_page;
-                c_const = vt->sample_2d_const(0, uv0, &miss_c);
-                $if(miss_c == vt_invalid_page) { $break; };
-                vt_wait_resident(miss_c);
-              };
-              main_out.write(tid, c0 + c_const);
-              indep_out.write(tid, tid ^ (rep_salt * 0x13579bdfu) ^ 0xa5a5a5a5u);
-              $suspend("after_vt_even");
-              $if((tid & 7u) == 0u) {
-                const UInt aux_b = (b0 + 13u) % num_bindings;
-                aux_work->emit(tid, uv0, aux_b);
-              };
+              reads.record(*vt, dummy_direct_heap, tid, (tid & 7u) == 0u,
+                           (b0 + 13u) % num_bindings, uv0, secondary_out, [&] {
+                  const auto c0 = sample_with_vt(b0, uv0);
+                  Float4 c_const = make_float4(0.0f);
+                  $loop {
+                    UInt miss_c = vt_invalid_page;
+                    c_const = vt->sample_2d_const(0, uv0, &miss_c);
+                    $if(miss_c == vt_invalid_page) { $break; };
+                    vt_wait_resident(miss_c);
+                  };
+                  main_out.write(tid, c0 + c_const);
+                  indep_out.write(tid, tid ^ (rep_salt * 0x13579bdfu) ^ 0xa5a5a5a5u);
+                  $suspend("after_vt_even");
+              });
             }
             $else {
               UInt acc = def(tid * 11u + 5u + rep_salt * 17u);
@@ -949,29 +802,32 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
       cfg.incremental_continuation_counts = true;
       cfg.fused_continuation_counts = true;
 
-      WavefrontCoroScheduler<Buffer<luisa::float4>, Buffer<luisa::float4>,
-                             Buffer<luisa::uint>>
-          scheduler{device, coro, cfg};
-      scheduler.register_extension_handler(
-          stream, vt->make_wavefront_extension_handler());
-      scheduler.register_auxiliary_work(aux_work);
+      cfg.child_frame_capacity = kPoolCap;
+      using Scheduler = WavefrontCoroScheduler<Buffer<luisa::float4>,
+                                               Buffer<luisa::float4>, Buffer<luisa::uint>>;
+      auto schedule = scheduler::make_coro_scheduler<Scheduler>(device, coro, cfg);
+      schedule->register_extension_handler(stream, vt->make_wavefront_extension_handler());
 
       auto main_buf = device.create_buffer<luisa::float4>(kThreads);
-      auto aux_buf = device.create_buffer<luisa::float4>(kThreads);
+      auto secondary_buf = device.create_buffer<luisa::float4>(kThreads);
       auto indep_buf = device.create_buffer<luisa::uint>(kThreads);
       std::vector<luisa::float4> zero_f4(kThreads, luisa::make_float4(0.0f));
       std::vector<luisa::uint> zero_u32(kThreads, 0u);
       for (std::uint32_t rep = 0u; rep < dispatch_repeats; ++rep) {
         const std::size_t off = static_cast<std::size_t>(rep) * kThreads;
+        reads.clear(stream);
         stream << pass_salt_buf.copy_from(&rep)
                << main_buf.copy_from(luisa::span{zero_f4})
-               << aux_buf.copy_from(luisa::span{zero_f4})
+               << secondary_buf.copy_from(luisa::span{zero_f4})
                << indep_buf.copy_from(luisa::span{zero_u32}) << commit();
-        stream << scheduler(main_buf, aux_buf, indep_buf).dispatch(kThreads);
+        stream << (*schedule)(main_buf, secondary_buf, indep_buf).dispatch(kThreads);
         stream << main_buf.copy_to(luisa::span{result.main_out.data() + off, kThreads})
-               << aux_buf.copy_to(luisa::span{result.aux_out.data() + off, kThreads})
+               << secondary_buf.copy_to(luisa::span{result.secondary_out.data() + off, kThreads})
                << indep_buf.copy_to(luisa::span{result.indep_out.data() + off, kThreads})
                << synchronize();
+        result.secondary_faults += reads.verify(stream, [](std::uint32_t tid) {
+          return (tid & 7u) == 0u;
+        });
       }
 
       result.stats = vt->stats();
@@ -1048,27 +904,26 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
       for (int c = 0; c < 4; ++c) {
         require(std::isfinite((&async_res.main_out[i].x)[c]),
                 tag + " non-finite main_out");
-        require(std::isfinite((&async_res.aux_out[i].x)[c]),
-                tag + " non-finite aux_out");
+        require(std::isfinite((&async_res.secondary_out[i].x)[c]),
+                tag + " non-finite secondary_out");
       }
     }
     std::cout << "  " << tag << " stats:\n"
               << "    sync : fault_batches=" << sync_res.stats.fault_batches
-              << " aux_batches=" << sync_res.stats.aux_fault_batches
+              << " secondary_faults=" << sync_res.secondary_faults
               << " loaded=" << sync_res.stats.tiles_loaded
               << " evicted=" << sync_res.stats.tiles_evicted << '\n'
               << "    async: async_batches=" << async_res.stats.async_batches
               << " fault_batches=" << async_res.stats.fault_batches
-              << " aux_batches=" << async_res.stats.aux_fault_batches
+              << " secondary_faults=" << async_res.secondary_faults
               << " loaded=" << async_res.stats.tiles_loaded
               << " evicted=" << async_res.stats.tiles_evicted
               << " poll_ready=" << async_res.stats.async_poll_ready_hits
-              << " wait_calls=" << async_res.stats.async_wait_calls
-              << " aux_drains=" << async_res.stats.async_aux_drains << '\n';
+              << " wait_calls=" << async_res.stats.async_wait_calls << '\n';
     const double main_max_diff = check_f4_parity(
         tag, "main_out", sync_res.main_out, async_res.main_out, 0u);
-    const double aux_max_diff = check_f4_parity(
-        tag, "aux_out", sync_res.aux_out, async_res.aux_out, 13u);
+    const double secondary_max_diff = check_f4_parity(
+        tag, "secondary_out", sync_res.secondary_out, async_res.secondary_out, 13u);
     require(sync_res.indep_out.size() == async_res.indep_out.size() &&
                 std::memcmp(sync_res.indep_out.data(), async_res.indep_out.data(),
                             sync_res.indep_out.size() * sizeof(luisa::uint)) == 0,
@@ -1081,7 +936,7 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
     require(async_res.stats.tiles_evicted > 0ull,
             tag + " expected tiles_evicted > 0 under 1 MiB budget");
     std::cout << "    parity OK (closest=0-ULP, main_filtered_max_abs="
-              << main_max_diff << ", aux_filtered_max_abs=" << aux_max_diff
+              << main_max_diff << ", secondary_filtered_max_abs=" << secondary_max_diff
               << ")\n";
 
     if (psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
@@ -1096,8 +951,8 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
           for (int c = 0; c < 4; ++c) {
             require(std::isfinite((&cq_res.main_out[i].x)[c]),
                     sub_tag + " non-finite main_out");
-            require(std::isfinite((&cq_res.aux_out[i].x)[c]),
-                    sub_tag + " non-finite aux_out");
+            require(std::isfinite((&cq_res.secondary_out[i].x)[c]),
+                    sub_tag + " non-finite secondary_out");
           }
         }
         require(cq_res.stats.active_copy_queue_mode == cq_mode,
@@ -1116,8 +971,8 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
         }
         const double cq_main_diff = check_f4_parity(
             sub_tag, "cq_main_out", sync_res.main_out, cq_res.main_out, 0u);
-        const double cq_aux_diff = check_f4_parity(
-            sub_tag, "cq_aux_out", sync_res.aux_out, cq_res.aux_out, 13u);
+        const double cq_secondary_diff = check_f4_parity(
+            sub_tag, "cq_secondary_out", sync_res.secondary_out, cq_res.secondary_out, 13u);
         require(sync_res.indep_out.size() == cq_res.indep_out.size() &&
                     std::memcmp(sync_res.indep_out.data(),
                                 cq_res.indep_out.data(),
@@ -1129,7 +984,7 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
                   << " h2d_B=" << cq_res.stats.copy_queue_h2d_bytes
                   << " atlas_B=" << cq_res.stats.copy_queue_atlas_bytes
                   << " main_max_abs=" << cq_main_diff
-                  << " aux_max_abs=" << cq_aux_diff << " (0-ULP OK)\n";
+                  << " secondary_max_abs=" << cq_secondary_diff << " (0-ULP OK)\n";
       };
       for (const auto cq_mode :
            {VirtualTextureCopyQueueMode::direct,
@@ -1152,7 +1007,7 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
     const double m3 = check_f4_parity(
         tag, "main_out", sync3.main_out, async3.main_out, 0u);
     const double a3 = check_f4_parity(
-        tag, "aux_out", sync3.aux_out, async3.aux_out, 13u);
+        tag, "secondary_out", sync3.secondary_out, async3.secondary_out, 13u);
     require(sync3.indep_out.size() == async3.indep_out.size() &&
                 std::memcmp(sync3.indep_out.data(), async3.indep_out.data(),
                             sync3.indep_out.size() * sizeof(luisa::uint)) == 0,
@@ -1165,18 +1020,18 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
               << " loaded=" << async3.stats.tiles_loaded
               << " evicted=" << async3.stats.tiles_evicted
               << " deferred_admissions=" << async3.stats.async_deferred_admissions
-              << " main_max_abs=" << m3 << " aux_max_abs=" << a3
+              << " main_max_abs=" << m3 << " secondary_max_abs=" << a3
               << " (bit-exact OK)\n";
   }
 }
 
-void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
+void test_vt_cache_async_multichunk_joined_interleave_parity(Device &device,
                                                           Stream &stream) {
-  std::cout << "[Async Test 3] VirtualTextureCache multi-chunk (>512 tiles) + aux interleave parity...\n";
+  std::cout << "[Async Test 3] VirtualTextureCache multi-chunk (>512 tiles) + secondary interleave parity...\n";
 
   // 2347x1807 NPOT RGBA8 -> 40x31 = 1240 logical 60x60 tiles per image.
   // Two distinct images = 2480 tiles, forcing multi-chunk (>512) batches
-  // and eviction interleaved with multi-chunk sync aux servicing.
+  // and eviction interleaved with secondary texture reads.
   constexpr std::uint32_t img_w = 2347u;
   constexpr std::uint32_t img_h = 1807u;
   constexpr std::uint32_t tiles_x = 40u;
@@ -1255,7 +1110,8 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
   struct RunRes {
     VirtualTextureCacheStats stats{};
     std::vector<luisa::float4> main_out;
-    std::vector<luisa::float4> aux_out;
+    std::vector<luisa::float4> secondary_out;
+    std::uint64_t secondary_faults{0u};
   };
 
   auto run_case = [&](std::uint64_t budget_mb,
@@ -1276,7 +1132,7 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
 
     RunRes res;
     res.main_out.resize(kThreads);
-    res.aux_out.resize(kThreads);
+    res.secondary_out.resize(kThreads);
     {
       auto vt = VirtualTextureCache::create(device, stream, opts, probed_images,
                                             handles, gpu_bindings);
@@ -1317,14 +1173,12 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
         return make_float2(u, v);
       };
 
-      auto aux_work = std::make_shared<TestVtAuxWork>(
-          device, kThreads, vt, dummy_direct_heap);
+      test::JoinedTextureReads reads{device, kThreads};
 
       Coroutine<void(Buffer<luisa::float4>, Buffer<luisa::float4>,
                      Buffer<luisa::uint>)>
-          coro{[&](BufferFloat4 main_out, BufferFloat4 aux_out,
+          coro{[&](BufferFloat4 main_out, BufferFloat4 secondary_out,
                    BufferUInt indep_out) {
-            (void)aux_out;
             const auto tid = dispatch_x();
             const UInt local = tid % kPoolCap;
             const UInt tile_a = (tid * 17u + (tid / 64u)) % tiles_per_img;
@@ -1334,21 +1188,22 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
             const UInt bind_a = tid & 1u;
             const UInt bind_b = 2u + (tid & 1u);
 
-            // Majority enters after_vt_even first -> aux_work emits 2560 items on Image A while
-            // continuations split into 1280-thread buckets (<2560), so sync aux_work wins and
-            // services >1000 Image A tiles across 3 chunks (dirtying _b4_slot_fence[0..2]).
-            // Next, threads converge onto Image B in multi-chunk async waves with eviction + refill aux interleave.
+            // The 2560 secondary reads span more than 512 image-A tiles.
+            // Split image-B reads into two continuations to interleave faults,
+            // publication and eviction across both task domains.
             $if(local < 2560u) {
               $suspend("after_vt_even");
-              aux_work->emit(tid, uv_a, bind_a);
-              $if((tid & 1u) == 0u) {
-                $suspend("after_aux_even");
-              }
-              $else {
-                $suspend("after_aux_odd");
-              };
-              const auto cb = sample_with_vt(bind_b, uv_b);
-              main_out.write(tid, cb);
+              reads.record(*vt, dummy_direct_heap, tid, true,
+                           bind_a, uv_a, secondary_out, [&] {
+                  $if((tid & 1u) == 0u) {
+                    $suspend("before_primary_even");
+                  }
+                  $else {
+                    $suspend("before_primary_odd");
+                  };
+                  const auto cb = sample_with_vt(bind_b, uv_b);
+                  main_out.write(tid, cb);
+              });
             }
             $else {
               UInt acc = def(tid * 13u + 3u);
@@ -1370,24 +1225,27 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
       cfg.incremental_continuation_counts = true;
       cfg.fused_continuation_counts = true;
 
-      WavefrontCoroScheduler<Buffer<luisa::float4>, Buffer<luisa::float4>,
-                             Buffer<luisa::uint>>
-          scheduler{device, coro, cfg};
-      scheduler.register_extension_handler(
-          stream, vt->make_wavefront_extension_handler());
-      scheduler.register_auxiliary_work(aux_work);
+      cfg.child_frame_capacity = kPoolCap;
+      using Scheduler = WavefrontCoroScheduler<Buffer<luisa::float4>,
+                                               Buffer<luisa::float4>, Buffer<luisa::uint>>;
+      auto schedule = scheduler::make_coro_scheduler<Scheduler>(device, coro, cfg);
+      schedule->register_extension_handler(stream, vt->make_wavefront_extension_handler());
 
       auto main_buf = device.create_buffer<luisa::float4>(kThreads);
-      auto aux_buf = device.create_buffer<luisa::float4>(kThreads);
+      auto secondary_buf = device.create_buffer<luisa::float4>(kThreads);
       auto indep_buf = device.create_buffer<luisa::uint>(kThreads);
       std::vector<luisa::float4> zero_f4(kThreads, luisa::make_float4(0.0f));
       std::vector<luisa::uint> zero_u32(kThreads, 0u);
+      reads.clear(stream);
       stream << main_buf.copy_from(luisa::span{zero_f4})
-             << aux_buf.copy_from(luisa::span{zero_f4})
+             << secondary_buf.copy_from(luisa::span{zero_f4})
              << indep_buf.copy_from(luisa::span{zero_u32}) << commit();
-      stream << scheduler(main_buf, aux_buf, indep_buf).dispatch(kThreads);
+      stream << (*schedule)(main_buf, secondary_buf, indep_buf).dispatch(kThreads);
       stream << main_buf.copy_to(luisa::span{res.main_out})
-             << aux_buf.copy_to(luisa::span{res.aux_out}) << synchronize();
+             << secondary_buf.copy_to(luisa::span{res.secondary_out}) << synchronize();
+      res.secondary_faults = reads.verify(stream, [](std::uint32_t tid) {
+        return tid % kPoolCap < 2560u;
+      });
       res.stats = vt->stats();
     }
     return res;
@@ -1446,16 +1304,16 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
       };
 
       const double main_max = verify_buf("main_out", sync_res.main_out, async_res.main_out);
-      const double aux_max = verify_buf("aux_out", sync_res.aux_out, async_res.aux_out);
+      const double secondary_max = verify_buf("secondary_out", sync_res.secondary_out, async_res.secondary_out);
       require(async_res.stats.async_batches > 0ull, tag + " expected async_batches > 0");
-      require(async_res.stats.aux_fault_batches > 0ull, tag + " expected aux_fault_batches > 0");
+      require(async_res.secondary_faults > 0ull, tag + " expected misses in the secondary domain");
       require(async_res.stats.tiles_loaded > 512ull, tag + " expected tiles_loaded > 512");
       std::cout << "  " << tag << ": batches=" << async_res.stats.fault_batches
                 << " async=" << async_res.stats.async_batches
-                << " aux=" << async_res.stats.aux_fault_batches
+                << " secondary_faults=" << async_res.secondary_faults
                 << " loaded=" << async_res.stats.tiles_loaded
                 << " evicted=" << async_res.stats.tiles_evicted
-                << " main_max_abs=" << main_max << " aux_max_abs=" << aux_max
+                << " main_max_abs=" << main_max << " secondary_max_abs=" << secondary_max
                 << " (0-ULP OK)\n";
 
       if (budget_mb == 16ull &&
@@ -1469,8 +1327,8 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
                 run_case(budget_mb, prepack_mode, aw, cq_mode);
             const double cq_main = verify_buf(
                 "cq_main_out", sync_res.main_out, cq_res.main_out);
-            const double cq_aux =
-                verify_buf("cq_aux_out", sync_res.aux_out, cq_res.aux_out);
+            const double cq_secondary =
+                verify_buf("cq_secondary_out", sync_res.secondary_out, cq_res.secondary_out);
             require(cq_res.stats.copy_queue_batches > 0ull,
                     tag + " multichunk expected copy_queue_batches > 0");
             require(cq_res.stats.tiles_loaded > 512ull,
@@ -1481,7 +1339,7 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
                       << cq_res.stats.copy_queue_batches
                       << " loaded=" << cq_res.stats.tiles_loaded
                       << " main_max_abs=" << cq_main
-                      << " aux_max_abs=" << cq_aux << " (0-ULP OK)\n";
+                      << " secondary_max_abs=" << cq_secondary << " (0-ULP OK)\n";
           }
         }
       }
@@ -1663,8 +1521,8 @@ int main(int argc, char **argv) {
               << backend << '\n';
 
     test_coro_graph_blocking_async_overlap_and_rw_parity(device, stream);
-    test_vt_cache_async_worker_parity_and_aux_drain(device, stream);
-    test_vt_cache_async_multichunk_aux_interleave_parity(device, stream);
+    test_vt_cache_async_worker_parity_and_joined_reads(device, stream);
+    test_vt_cache_async_multichunk_joined_interleave_parity(device, stream);
     test_coro_scheduler_online_timing_and_time_budget(device, stream, backend);
 
     std::cout << "ALL STAGE 3A & 3B ASYNC / COPY QUEUE TESTS PASSED on "

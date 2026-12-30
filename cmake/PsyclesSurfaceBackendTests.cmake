@@ -1521,6 +1521,11 @@ foreach(_backend IN LISTS _psycles_backends)
         if(_check MATCHES "^(restir_reuse_vt|runner_memory_quote|(bdpt|pssmlt|mmlt|veach_mlt|gdpt)_vt_only)$"
            AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
             set(_check_timeout 900)
+            # A cold quote builds all three bidirectional programs in one
+            # process. Allow the same wall clock as the parent replay suite.
+            if(_check STREQUAL "runner_memory_quote")
+                set(_check_timeout 1200)
+            endif()
         endif()
         set_tests_properties("${_fast_case}" PROPERTIES TIMEOUT ${_check_timeout} RUN_SERIAL TRUE)
         if(_check MATCHES "^coro_async_")

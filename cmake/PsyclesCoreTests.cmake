@@ -974,8 +974,12 @@ if(PSYCLES_BUILD_TESTS)
                                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_resident_walks.py"
                                 "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend}
                                 --integrators path)
-                    set_tests_properties(psycles.resident_walks_${_backend} psycles.path_frame_${_backend}
-                        psycles.sppm_replay_${_backend} PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                    # The two resident walks each render four configurations.
+                    # Keep the per-render watchdog in test_usd_resident_walks.py.
+                    set_tests_properties(psycles.resident_walks_${_backend}
+                        PROPERTIES RUN_SERIAL TRUE TIMEOUT 1200)
+                    set_tests_properties(psycles.path_frame_${_backend} psycles.sppm_replay_${_backend}
+                        PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
                 endforeach()
             else()
                 message(STATUS "USD transport EXR tests require Python NumPy and OpenImageIO")

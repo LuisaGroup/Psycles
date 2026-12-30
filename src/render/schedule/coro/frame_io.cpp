@@ -3,7 +3,9 @@
 #include <luisa/core/logging.h>
 #include <luisa/coro/coro_frame_storage.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <vector>
 #include <string>
 
 namespace psycles::render::detail::scheduler {
@@ -13,12 +15,15 @@ namespace {
 // extension handler traffic are distinct from the continuation dataflow.
 struct Slots {
   std::size_t bytes{};
+  std::size_t scheduler_bytes{};
   std::string indices;
 
   Slots(const luisa::compute::CoroFrameDesc &frame, const auto &fields) {
     for (auto slot : fields) {
       LUISA_ASSERT(slot < frame.frame_field_count(), "Unknown Coro field {}.", slot);
-      bytes += frame.frame_field_type(slot)->size();
+      const auto size = frame.frame_field_type(slot)->size();
+      bytes += size;
+      if (slot < frame.reserved_field_count) { scheduler_bytes += size; }
       if (!indices.empty()) { indices += ','; }
       indices += std::to_string(slot);
     }
@@ -39,13 +44,55 @@ void log_frame_domain(const char *label, const luisa::compute::CoroFrameDesc &fr
                       const luisa::compute::coro::CoroGraph &graph,
                       const luisa::compute::coro::CoroFrameIOPlan &plan,
                       std::size_t domain, std::uint32_t capacity, std::uint64_t bytes) {
+  const auto in_domain = [domain](const auto &node) { return node.domain_id == domain; };
+  const auto local_edge = [&](const auto &edge) {
+    return in_domain(graph.node(edge.from_index)) && in_domain(graph.node(edge.to_index));
+  };
+  const auto nodes = graph.nodes();
+  const auto edges = graph.edges();
+  const auto node_count = std::count_if(nodes.begin(), nodes.end(), in_domain);
+  const auto edge_count = std::count_if(edges.begin(), edges.end(), local_edge);
+  if (domain == 0u) {
+    LUISA_INFO("Psycles Coro graph '{}' graph_nodes={} graph_edges={} domains={}.",
+               label, nodes.size(), edges.size(), std::max<std::size_t>(graph.frame_domain_count(), 1u));
+  }
   LUISA_INFO("Psycles Coro plan '{}' domain={} fields={} struct_bytes={} "
-             "capacity={} storage_bytes={} nodes={} edges={}.",
+             "capacity={} storage_bytes={} domain_nodes={} domain_edges={}.",
              label, domain, frame.frame_field_count(), frame.frame_type()->size(),
-             capacity, bytes, graph.node_count(), graph.edges().size());
+             capacity, bytes, node_count, edge_count);
+  // These inputs are supplied across domain boundaries. They have no
+  // producer on a normal edge of the receiving domain.
+  std::vector<std::size_t> incoming;
+  if (domain) {
+    if (const auto slot = graph.frame_domain(domain).parent_slot_field) {
+      incoming.push_back(*slot);
+    }
+  }
+  for (const auto &site : graph.spawn_edges()) {
+    for (const auto &job : site.jobs) {
+      if (job.child_domain_id != domain) { continue; }
+      for (const auto &mapping : job.seed_mappings) {
+        incoming.push_back(mapping.child_field_index);
+      }
+      for (const auto &mapping : job.shared_read_mappings) {
+        incoming.push_back(mapping.child_field_index);
+      }
+    }
+  }
+  for (const auto &join : graph.join_edges()) {
+    if (join.parent_domain_id != domain) { continue; }
+    for (const auto &mapping : join.writeback_mappings) {
+      incoming.push_back(mapping.parent_field_index);
+    }
+  }
+  std::sort(incoming.begin(), incoming.end());
+  incoming.erase(std::unique(incoming.begin(), incoming.end()), incoming.end());
+  const Slots supplied{frame, incoming};
+  LUISA_INFO("Psycles Coro inputs '{}' domain={} supplied={} [{}].",
+             label, domain, supplied.bytes, supplied.indices);
   const auto entry_index = domain ? graph.frame_domain(domain).entry_node_index : graph.entry_index();
-  for (const auto &node : graph.nodes()) {
-    if (node.domain_id != domain) { continue; }
+  for (const auto &node : nodes) {
+    if (!in_domain(node)) { continue; }
     const auto *name = node.index == entry_index ? "<entry>" : node.name.c_str();
     // Only the root generator starts without an admitted frame.
     const auto generate = domain == 0u && node.index == entry_index;
@@ -53,9 +100,9 @@ void log_frame_domain(const char *label, const luisa::compute::CoroFrameDesc &fr
     const Slots move{frame, plan.relocation(node.index)};
     const Slots done{frame, plan.output(node.index, entry_index)};
     LUISA_INFO("Psycles Coro node '{}' domain={} index={} name='{}' read={} [{}] "
-               "relocate={} [{}] return={} [{}].",
+               "relocate={} [{}] return={} [{}] scheduler_read={}.",
                label, domain, node.index, name, read.bytes, read.indices,
-               move.bytes, move.indices, done.bytes, done.indices);
+               move.bytes, move.indices, done.bytes, done.indices, read.scheduler_bytes);
   }
   for (const auto &site : graph.spawn_edges()) {
     if (site.parent_domain_id != domain) { continue; }
@@ -73,9 +120,8 @@ void log_frame_domain(const char *label, const luisa::compute::CoroFrameDesc &fr
     LUISA_INFO("Psycles Coro join '{}' site={} child={} writeback_bytes={}.",
                label, join.site_index, join.child_domain_id, mapping_bytes(join.writeback_mappings));
   }
-  for (const auto &edge : graph.edges()) {
-    if (graph.node(edge.from_index).domain_id != domain ||
-        graph.node(edge.to_index).domain_id != domain) { continue; }
+  for (const auto &edge : edges) {
+    if (!local_edge(edge)) { continue; }
     const Slots write{frame, plan.output(edge.from_index, edge.to_index)};
     LUISA_INFO("Psycles Coro edge '{}' domain={} from={} to={} write={} [{}].",
                label, domain, edge.from_index, edge.to_index, write.bytes, write.indices);

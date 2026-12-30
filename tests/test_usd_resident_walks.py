@@ -21,34 +21,60 @@ def stats(log, key):
 
 
 def check_frame(log, label):
-    # A slot can pass through one or more continuations without a store.
-    # On this plate the path has no external payload producer. A slot read
-    # without a writer anywhere in the graph is redundant or uninitialized.
-    plans = [part for part in log.split("Psycles Coro plan ") if part.startswith(f"'{label}'")]
-    assert plans, f"missing frame plan for {label}"
-    for plan in plans:
-        shape = re.match(rf"'{label}' fields=(\d+) struct_bytes=(\d+) nodes=(\d+) edges=(\d+)", plan)
-        assert shape, plan[:160]
-        fields, stride, node_count, edge_count = map(int, shape.groups())
-        nodes = re.findall(rf"Coro node '{label}' index=(\d+) name='([^']+)' read=(\d+) \[([0-9,]*)\]", plan)
-        edges = re.findall(rf"Coro edge '{label}' from=\d+ to=\d+ write=(\d+) \[([0-9,]*)\]", plan)
-        assert len(nodes) == node_count and len(edges) == edge_count, shape.group()
-        assert any(name == "intersect_closest" for _, name, _, _ in nodes)
+    graphs = [part for part in log.split("Psycles Coro graph ")[1:] if part.startswith(f"'{label}'")]
+    assert graphs, f"missing frame graph for {label}"
+    for graph in graphs:
+        header = re.match(rf"'{label}' graph_nodes=(\d+) graph_edges=(\d+) domains=(\d+)", graph)
+        assert header, graph[:160]
+        total_nodes, total_edges, domains = map(int, header.groups())
+        plans = graph.split("Psycles Coro plan ")[1:]
+        assert len(plans) == domains > 0
+        seen = set()
+        count_edges = 0
+        for domain, plan in enumerate(plans):
+            shape = re.match(rf"'{label}' domain={domain} fields=(\d+) struct_bytes=(\d+) "
+                             r"capacity=(\d+) storage_bytes=(\d+) domain_nodes=(\d+) domain_edges=(\d+)", plan)
+            assert shape, plan[:160]
+            fields, stride, capacity, storage, node_count, edge_count = map(int, shape.groups())
+            assert fields and stride and capacity and storage
+            tag = rf"'{label}' domain={domain} "
+            inputs = re.findall(rf"Coro inputs {tag}supplied=(\d+) \[([0-9,]*)\]", plan)
+            nodes = re.findall(rf"Coro node {tag}index=(\d+) name='([^']+)' read=(\d+) "
+                               r"\[([0-9,]*)\].*? scheduler_read=(\d+)", plan)
+            edges = re.findall(rf"Coro edge {tag}from=(\d+) to=(\d+) write=(\d+) \[([0-9,]*)\]", plan)
+            assert len(inputs) == 1 and len(nodes) == node_count and len(edges) == edge_count, shape.group()
+            local = {node[0] for node in nodes}
+            assert len(local) == node_count and not seen.intersection(local)
+            seen.update(local)
+            count_edges += len(edges)
+            assert all(src in local and dst in local for src, dst, _, _ in edges)
+            if domain == 0:
+                assert any(node[1] == "intersect_closest" for node in nodes)
 
-        def slots(size, values):
-            indices = {int(value) for value in values.split(",") if value}
-            assert 0 <= int(size) <= stride and all(i < fields for i in indices)
-            assert bool(int(size)) == bool(indices)
-            return indices
+            def slots(size, values):
+                indices = [int(value) for value in values.split(",") if value]
+                assert len(set(indices)) == len(indices)
+                assert 0 <= int(size) <= stride and all(i < fields for i in indices)
+                assert bool(int(size)) == bool(indices)
+                return set(indices)
 
-        written = set().union(*(slots(size, values) for size, values in edges))
-        for index, name, size, values in nodes:
-            missing = slots(size, values) - written
-            assert not missing, (index, name, "frame fields read but never written", sorted(missing))
-            if label == "restir_candidates" and name == "intersect_closest":
-                # Only the pixel and depth cross this cut. The full ray is
-                # already in the path buffer, even on a shadow-free bounce.
-                assert int(size) <= 8, (name, "unexpected continuation payload", size, values)
+            # Seed, shared-read, parent link and writeback slots have
+            # producers across an await boundary, outside the local CFG.
+            written = slots(*inputs[0])
+            for _, _, size, values in edges:
+                written.update(slots(size, values))
+            for index, name, size, values, scheduler_read in nodes:
+                read = slots(size, values)
+                missing = read - written
+                assert not missing, (domain, index, name, "frame fields read but never written", sorted(missing))
+                # CoroFrameDesc reserves the logical ID, grid extent and token.
+                assert int(scheduler_read) == 4 * len(read.intersection(range(7)))
+                if domain == 0 and label == "restir_candidates" and name == "intersect_closest":
+                    # The old external 176-byte RestirInitWalkGpu is now in
+                    # the frame. Allow one walk and two control words only.
+                    walk_bytes = 176
+                    assert int(size) - int(scheduler_read) - walk_bytes <= 8, (name, size, values)
+        assert len(seen) == total_nodes and count_edges == total_edges, header.group()
 
 
 def run(renderer, backend, root, kinds):
