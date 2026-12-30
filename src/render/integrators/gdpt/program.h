@@ -7,21 +7,20 @@
 #include "../transport/bidir/residency.h"
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/coro/subpath_walk.h"
-#include "../../schedule/coro/lane_tasks.h"
+#include "../../schedule/coro/tasks.h"
+
+#include <array>
 
 namespace psycles::render::detail::gdpt {
 
-// Both phases use one physical frame pool. The base launch publishes the
-// replay records consumed by four independent neighbor lanes in the next
-// launch. These records must survive frame reuse and queue compaction.
+// The parent publishes a replay prefix, then four independent shifts return
+// their gradients. The global reconstruction runs after the dispatch drains.
 using WalkProgram = scheduler::SubpathProgram<
-    Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>,
+    Buffer<float>, Buffer<float>, Buffer<float>,
     Buffer<GdptBaseBounceRecGpu>, Buffer<float>, Buffer<float>,
     Buffer<GdptReconnectRecGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
-    Buffer<GdptBaseShadowItemGpu>, Buffer<GdptGradShadowItemGpu>,
-    Buffer<GdptRcVisItemGpu>, Buffer<GdptSssWalkItemGpu>,
     RenderKernelParameters, bidir::BidirCameraParams,
-    luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint, float, float, luisa::uint>;
+    luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint, float, float>;
 
 inline void compile_walks(
     WalkProgram &program, const PathKernelExecutorConfig &execution,
@@ -39,137 +38,151 @@ inline void compile_walks(
         return [scene, proj, light_meta = replay_lights, has_sss,
                 surf_opts = base_surf_opts, shift_surf_opts = shift_res_opts,
                 cuts, residency](
-               BufferFloat primal, BufferFloat gx, BufferFloat gy,
-               BufferFloat transparency,
+               BufferFloat primal, BufferFloat gradients, BufferFloat transparency,
                BufferVar<GdptBaseBounceRecGpu> recs,
                BufferFloat nee, BufferFloat sss_nee,
                BufferVar<GdptReconnectRecGpu> rc, BufferUInt rc_vis,
                BufferFloat deeper, BufferFloat base_deeper,
-               BufferVar<GdptBaseShadowItemGpu> base_shadows,
-               BufferVar<GdptGradShadowItemGpu> gradient_shadows,
-               BufferVar<GdptRcVisItemGpu> connections,
-               BufferVar<GdptSssWalkItemGpu> scatter,
                Var<RenderKernelParameters> params, Var<bidir::BidirCameraParams> cam,
                UInt p_off, UInt p_cnt, UInt sample_first, UInt num_base,
-               UInt max_d, Float tau_r, Float d_min, UInt shifted) noexcept {
-      const UInt lane = dispatch_id().x;
-      const UInt stride = max_d + 1u;
-      const UInt runtime_extra =
-          (bidir::bidir_scene_may_have_transparent_surface(*scene) ||
-           bidir::bidir_scene_may_have_ray_portal(*scene))
-              ? params.transparent_max_bounces + 16u
-              : UInt{0u};
-      $if(shifted == 0u) {
-        $if(lane >= num_base) { $return(); };
-        Var<GdptBaseWalkGpu> walk{};
-        Float next_tmax = bidir::kInfDist;
-        scheduler::record_subpath_walk(
-            cuts, 0u, stride,
-            [&](const auto &emit) {
-              start_base(params, cam, p_off, p_cnt, sample_first, recs, rc, transparency,
-                         lane, stride,
-                         [&](const auto &start) { walk = start; emit(); });
-            },
-            [&] {
-              return bidir::intersect_closest_task(
-                  scene, bidir::walk_ray(walk, walk.history, next_tmax), residency);
-            },
-            [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
-              scheduler::LaneTasks shadows{base_shadows, lane, num_base, Shape::base_slots(has_sss)};
-              const auto shadow = [&](const auto &item) { shadows.append(item); };
-              Bool pending = false;
-              step_base(scene, proj, light_meta, params, recs, rc, deeper, base_deeper,
-                        primal, transparency, walk, hit, lane, depth, stride, max_d,
-                        tau_r, d_min, has_sss,
-                        [&](const auto &, Float tmax) { next_tmax = tmax; emit(); },
-                        [&](const auto &, Float tmax) { next_tmax = tmax; emit_same(); },
-                        shadow,
-                        [&](const auto &item) { scatter.write(lane, item); pending = true; },
-                        surf_opts);
+               UInt max_d, Float tau_r, Float d_min) noexcept {
 
-              // Never suspend with a material closure pool live. The optional
-              // exit may add a second shadow for this same bounce.
-              if (has_sss) {
-                $if(pending) {
-                  maybe_suspend(cuts, gdpt_base_subsurface);
-                  scatter_base(scene, proj, light_meta, params, scatter.read(lane),
-                               [&](const auto &next, Float tmax) {
-                                 walk = next;
-                                 next_tmax = tmax;
-                                 emit();
-                               },
-                               shadow, surf_opts);
-                };
-              }
-              shadows.drain(cuts, gdpt_base_shadow, [&](const auto &task) {
-                resolve_base_shadow(scene, params, task, primal, nee, sss_nee, rc_vis, deeper,
-                                    base_deeper, stride, rc, residency);
+          const UInt base = dispatch_x();
+          $if(base >= num_base) { $return(); };
+          const UInt stride = max_d + 1u;
+          const UInt runtime_extra =
+              (bidir::bidir_scene_may_have_transparent_surface(*scene) ||
+               bidir::bidir_scene_may_have_ray_portal(*scene))
+                  ? params.transparent_max_bounces + 16u
+                  : UInt{0u};
+
+          Callable<luisa::float3(GdptBaseShadowItemGpu)> direct =
+              [&](Var<GdptBaseShadowItemGpu> segment) {
+                maybe_suspend(cuts, gdpt_base_shadow);
+                return resolve_base_shadow(scene, params, segment, primal, nee, sss_nee,
+                                           rc_vis, deeper, base_deeper, stride, residency);
+              };
+          gdpt_write_rgb3(primal, base, make_float3(0.0f));
+          transparency.write(base, 0.0f);
+          rc_vis.write(base, 0u);
+          gdpt_write_rgb3(deeper, base, make_float3(0.0f));
+          gdpt_write_rgb3(base_deeper, base, make_float3(0.0f));
+          Var<GdptBaseWalkGpu> camera{};
+          Float t_max = bidir::kInfDist;
+          scheduler::record_subpath_walk(
+              cuts, 0u, stride,
+              [&](const auto &emit) {
+                start_base(params, cam, p_off, p_cnt, sample_first, recs, rc, transparency,
+                           base, stride,
+                           [&](UInt slot) {
+                             gdpt_write_rgb3(nee, slot, make_float3(0.0f));
+                             if (has_sss) { gdpt_write_rgb3(sss_nee, slot, make_float3(0.0f)); }
+                           },
+                           [&](const auto &start) { camera = start; emit(); });
+              },
+              [&] {
+                return bidir::intersect_closest_task(
+                    scene, bidir::walk_ray(camera, camera.history, t_max), residency);
+              },
+              [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
+                auto shadow = [&](const auto &segment) { return direct(segment); };
+                step_base(
+                    scene, proj, light_meta, params, recs, rc, deeper, base_deeper,
+                    primal, transparency, camera, hit, base, depth, stride, max_d,
+                    tau_r, d_min, has_sss,
+                    [&](const auto &, Float limit) { t_max = limit; emit(); },
+                    [&](const auto &, Float limit) { t_max = limit; emit_same(); },
+                    shadow,
+                    [&](const auto &entry) {
+                      maybe_suspend(cuts, gdpt_base_subsurface);
+                      scatter_base(scene, proj, light_meta, params, entry,
+                                   [&](const auto &next, Float limit) {
+                                     camera = next;
+                                     t_max = limit;
+                                     emit();
+                                   },
+                                   shadow, surf_opts);
+                    },
+                    surf_opts);
+              },
+              gdpt_base_closest, runtime_extra);
+
+          // The base prefix, reconnect record and NEE visibility are complete.
+          // Siblings can read them in parallel. Each returns one private edge.
+          Callable<void(GdptGradShadowItemGpu, luisa::float3 &)> gradient_shadow =
+              [&](Var<GdptGradShadowItemGpu> segment, Float3 &sum) {
+                maybe_suspend(cuts, gdpt_shift_shadow);
+                resolve_shift_shadow(scene, params, segment, sum, residency);
+              };
+          Callable<void(luisa::uint, luisa::float3 &)> shift_path =
+              [&](UInt direction, Float3 &edge) {
+                Var<GdptShiftWalkGpu> walk{};
+                Float next_tmax = bidir::kInfDist;
+                Float3 gradient = make_float3(0.0f);
+                scheduler::record_subpath_walk(
+                    cuts, 0u, stride,
+                    [&](const auto &emit) {
+                      start_shift(params, cam, p_off, p_cnt, sample_first, base, direction,
+                                  [&](const auto &start) {
+                                    walk = start;
+                                    emit();
+                                  });
+                    },
+                    [&] {
+                      return bidir::intersect_closest_task(
+                          scene, bidir::walk_ray(walk, walk.history, next_tmax), residency);
+                    },
+                    [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
+                      const auto advance = [&](const auto &next, Float limit) {
+                        walk = next;
+                        next_tmax = limit;
+                        emit();
+                      };
+                      const auto advance_same = [&](const auto &next, Float limit) {
+                        walk = next;
+                        next_tmax = limit;
+                        emit_same();
+                      };
+                      const auto shadow = [&](const auto &segment) { gradient_shadow(segment, gradient); };
+                      step_shift(
+                          scene, proj, light_meta, params, recs, nee, sss_nee, rc, rc_vis,
+                          base_deeper, gradient, walk, hit, depth, stride, max_d,
+                          tau_r, d_min, has_sss, advance, advance_same, shadow,
+                          [&](const auto &entry) {
+                            maybe_suspend(cuts, gdpt_shift_subsurface);
+                            scatter_shift(scene, proj, light_meta, params, recs, nee, sss_nee,
+                                          rc, rc_vis, base_deeper, gradient, entry, stride,
+                                          advance, shadow, shift_surf_opts);
+                          },
+                          [&](const auto &segment) {
+                            maybe_suspend(cuts, gdpt_reconnect_visibility);
+                            check_reconnection(scene, segment, rc, rc_vis, base_deeper, gradient, [&] {
+                              maybe_suspend(cuts, gdpt_reconnect_surface);
+                              evaluate_reconnection(scene, proj, params, segment, rc, rc_vis, deeper,
+                                                    base_deeper, gradient, tau_r, shift_surf_opts);
+                            }, residency);
+                          },
+                          shift_surf_opts);
+                    },
+                    gdpt_shift_closest, runtime_extra);
+                // Invalidating the complete directional sample preserves the
+                // estimator when two signed terms cancel or overflow.
+                edge = select(make_float3(0.0f), gradient, bidir::is_finite3(gradient));
+              };
+
+          std::array<Float3, kGdptNeighborCount> edges{};
+          scheduler::await_tasks(cuts, [&](auto &&task) {
+            for (auto i = 0u; i < kGdptNeighborCount; ++i) {
+              task(luisa::format("shift_{}", i), [&, i] {
+                shift_path(i, edges[i]);
               });
-            }, gdpt_base_closest, runtime_extra);
-      }
-      $else {
-        const UInt num_shift = num_base * kGdptNeighborCount;
-        $if(lane >= num_shift) { $return(); };
-        Var<GdptShiftWalkGpu> walk{};
-        Float next_tmax = bidir::kInfDist;
-        scheduler::record_subpath_walk(
-            cuts, 0u, stride,
-            [&](const auto &emit) {
-              start_shift(params, cam, p_off, p_cnt, sample_first, lane, num_base,
-                          [&](const auto &start) { walk = start; emit(); });
-            },
-            [&] {
-              return bidir::intersect_closest_task(
-                  scene, bidir::walk_ray(walk, walk.history, next_tmax), residency);
-            },
-            [&](UInt depth, const auto &hit, const auto &emit, const auto &emit_same) {
-              scheduler::LaneTasks shadows{gradient_shadows, lane, num_shift, Shape::shift_slots(has_sss)};
-              const auto shadow = [&](const auto &item) { shadows.append(item); };
-              const auto advance = [&](const auto &next, Float tmax) {
-                walk = next;
-                next_tmax = tmax;
-                emit();
-              };
-              const auto advance_same = [&](const auto &next, Float tmax) {
-                walk = next;
-                next_tmax = tmax;
-                emit_same();
-              };
-              Bool pending = false;
-              Bool reconnect = false;
-              step_shift(scene, proj, light_meta, params, recs, nee, sss_nee, rc, rc_vis,
-                         base_deeper, gx, gy, walk, hit, lane, depth, stride, max_d,
-                         tau_r, d_min, has_sss, advance, advance_same, shadow,
-                         [&](const auto &item) { scatter.write(lane, item); pending = true; },
-                         [&](const auto &item) { connections.write(lane, item); reconnect = true; },
-                         shift_surf_opts);
-              if (has_sss) {
-                $if(pending) {
-                  maybe_suspend(cuts, gdpt_shift_subsurface);
-                  scatter_shift(scene, proj, light_meta, params, recs, nee, sss_nee, rc, rc_vis,
-                                base_deeper, gx, gy, scatter.read(lane), stride, advance, shadow,
-                                shift_surf_opts);
-                };
-              }
-              shadows.drain(cuts, gdpt_shift_shadow, [&](const auto &task) {
-                resolve_shift_shadow(scene, params, task, gx, gy, residency);
-              });
-              $if(reconnect) {
-                maybe_suspend(cuts, gdpt_reconnect_visibility);
-                Bool visible = false;
-                check_reconnection(scene, connections.read(lane), rc, rc_vis, base_deeper,
-                                   gx, gy, [&] { visible = true; }, residency);
-                $if(visible) {
-                  maybe_suspend(cuts, gdpt_reconnect_surface);
-                  evaluate_reconnection(scene, proj, params, connections.read(lane), rc,
-                                        rc_vis, deeper, base_deeper, gx, gy, tau_r,
-                                        shift_surf_opts);
-                };
-              };
-            }, gdpt_shift_closest, runtime_extra);
-      };
-    };
-  }, {gdpt_base_closest, gdpt_shift_closest});
+            }
+          });
+          for (auto i = 0u; i < kGdptNeighborCount; ++i) {
+            gdpt_write_rgb3(gradients, base * kGdptNeighborCount + i, edges[i]);
+          }
+        };
+      }, {gdpt_base_closest});
 }
 
 } // namespace psycles::render::detail::gdpt

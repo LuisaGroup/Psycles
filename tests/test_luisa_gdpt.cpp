@@ -390,8 +390,8 @@ void write_signed_grad_ppm(const std::string &path,
   return scene;
 }
 
-// Use the original explicit wavefront on device and the scalar walk on
-// CPU. A result with the right average but the wrong neighbor still fails.
+// Compare one uninterrupted scalar walk per sample with a four-sample
+// batch limit and a small frame pool. Check individual signed edges too.
 [[nodiscard]] bool check_subpaths(Device &device, b::Engine &compiler) {
   constexpr std::uint32_t w = 17u, h = 11u, spp = 9u;
   for (const bool subsurface : {false, true}) {

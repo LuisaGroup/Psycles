@@ -283,8 +283,8 @@ void test_small_budget_multi_integrator_replay(
     }
 
     if (tc.deterministic_rgb) {
-      // veach_mlt_cpu_megakernel sets block_size=32, so 64 chains execute across
-      // two concurrent CPU tasks racing on FP32 atomic_splat_rgb addition order.
+      // Independent Veach chains can atomically splat into the same pixel
+      // in a different order when the scheduler changes the batch size.
       const bool cpu_multiblock_atomic_splat = std::string_view{tc.plugin} == "veach_mlt";
       assert_deterministic_diff(d, tc.label, cpu_multiblock_atomic_splat);
     } else {

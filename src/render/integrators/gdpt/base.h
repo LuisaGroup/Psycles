@@ -15,13 +15,13 @@ namespace psycles::render::detail::gdpt {
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 
-template<typename Emit>
+template<typename Clear, typename Emit>
 inline void start_base(
     const Var<RenderKernelParameters> &params, const Var<bidir::BidirCameraParams> &cam,
     UInt p_off, UInt p_cnt, UInt sample_first,
     const BufferVar<GdptBaseBounceRecGpu> &recs, const BufferVar<GdptReconnectRecGpu> &rc_recs,
     const BufferFloat &accum_transparency,
-    UInt b, UInt s_d, Emit emit) noexcept {
+    UInt b, UInt s_d, Clear clear, Emit emit) noexcept {
   using namespace bidir;
   const UInt pix = p_off + (b % p_cnt);
   const UInt sample_id = sample_first + (b / p_cnt);
@@ -50,6 +50,7 @@ inline void start_base(
     empty_r.em_rc_shader_flags = shaders::shader_use_mis;
     empty_r.em_rc_light_obj = kInvalidId;
     recs.write(rbase + i, empty_r);
+    clear(rbase + i);
     i += 1u;
   };
 
@@ -60,7 +61,7 @@ inline void start_base(
   };
   const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u, lens_u);
   $if(!cr.valid) {
-    accum_transparency.atomic(pix).fetch_add(1.0f);
+    accum_transparency.atomic(b).fetch_add(1.0f);
   }
   $else {
     Var<GdptBaseWalkGpu> ws{};
@@ -140,7 +141,7 @@ inline void step_base(
         scene, light_meta, params, ray_o, ray_d, tri_t, cur_history, Bool{false}, &fwd_rcvr);
     const Float3 C_al = sanitize_radiance(beta * al.radiance, allow_signed);
     $if(!is_zero_radiance(C_al, allow_signed)) {
-      gdpt_atomic_add_signed_rgb3(accum_primal, ws.pixel_idx, C_al);
+      gdpt_atomic_add_signed_rgb3(accum_primal, b, C_al);
       $if(rc_state == 0u) {
         auto rec = recs.read(rec_idx);
         rec.C_em_replay += C_al;
@@ -169,7 +170,7 @@ inline void step_base(
     const Float3 unit_em = sanitize_radiance(Le * mis_w, allow_signed);
     const Float3 C_em = sanitize_radiance(beta * unit_em, allow_signed);
     $if(!is_zero_radiance(C_em, allow_signed)) {
-      gdpt_atomic_add_signed_rgb3(accum_primal, ws.pixel_idx, C_em);
+      gdpt_atomic_add_signed_rgb3(accum_primal, b, C_em);
       $if(rc_state == 0u) {
         auto rec = recs.read(rec_idx);
         const Float cos_l = abs(dot(hit_ng, -ray_d));
@@ -236,7 +237,7 @@ inline void step_base(
   }
   $elif(hit.hit == 0u) {
     $if(!opaque_bg & prev_trans_bg) {
-      accum_transparency.atomic(ws.pixel_idx).fetch_add(average_transparency(beta));
+      accum_transparency.atomic(b).fetch_add(average_transparency(beta));
     };
     Var<BidirDistantLightHit> dist_hit{};
     $if(!ao_bounce) {
@@ -336,7 +337,7 @@ inline void step_base(
             Bool backfacing) noexcept {
           const auto holdout = bidir_apply_surface_holdout(*scene, sd, eval_hist, beta);
           $if(holdout.transparency_add > 0.0f) {
-            accum_transparency.atomic(ws.pixel_idx).fetch_add(holdout.transparency_add);
+            accum_transparency.atomic(b).fetch_add(holdout.transparency_add);
           };
           $if(!holdout.terminated) {
           const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
@@ -482,10 +483,16 @@ inline void step_base(
                     si.contrib_sub = make_float3(0.0f);
                     si.base_lane = b;
                     si.depth = depth;
-                    si.pixel_idx = ws.pixel_idx;
+
                     si.target_mode = 1u;
                     si.history = eval_hist.bits;
-                    shadow(si);
+                    const Float3 tr = shadow(si);
+                    if (scene->has_transparent_shadow_materials) {
+                      $if(!is_black(tr)) {
+                        rc.rc_nee_Le_over_pdf = sanitize_radiance(rc.rc_nee_Le_over_pdf * tr, allow_signed);
+                        rc.rc_nee_base_C = contrib_p * tr;
+                      };
+                    }
                   };
                 };
               };
@@ -553,7 +560,7 @@ inline void step_base(
                     si.contrib_sub = select(make_float3(0.0f), sanitize_radiance(beta_sub * unit_nee, allow_signed), rc_state >= 2u);
                     si.base_lane = b;
                     si.depth = depth;
-                    si.pixel_idx = ws.pixel_idx;
+
                     si.target_mode = select(UInt{2u}, UInt{0u}, rc_state == 0u);
                     si.history = eval_hist.bits;
                     shadow(si);
@@ -616,7 +623,7 @@ inline void step_base(
                     subsurface(make_path_sss_item(
                         hit_p, hit.inst, dg.ng, dg.ns, hit.prim, wi, backfacing, bs,
                         cb, select(beta_sub, sanitize_radiance(beta_sub * bs.weight, allow_signed), rc_state >= 2u),
-                        b, b, ws.pixel_idx, depth, ws.path_seed, rc_state, 0u, 0u,
+                        b, ws.pixel_idx, depth, ws.path_seed, rc_state,
                         eval_hist.bits, ws.min_bsdf_pdf));
                   };
                 }
@@ -668,13 +675,12 @@ inline void step_base(
   };
 }
 
-inline void resolve_base_shadow(
+inline Float3 resolve_base_shadow(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<GdptBaseShadowItemGpu> &it,
     const BufferFloat &accum_primal, const BufferFloat &base_nee_replay_rgb,
     const BufferFloat &base_sss_nee_rgb, const BufferUInt &base_rc_nee_vis,
     const BufferFloat &rc_L_deeper, const BufferFloat &rc_base_C_deeper, UInt s_d,
-    const BufferVar<GdptReconnectRecGpu> &rc_recs,
     scheduler::ReplayStages residency = {}) noexcept {
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   Float3 tr = make_float3(1.0f);
@@ -692,19 +698,11 @@ inline void resolve_base_shadow(
   $if(missed) {
     const Float3 primal_vis = it.contrib_primal * tr;
     const Float3 sub_vis = it.contrib_sub * tr;
-    gdpt_atomic_add_signed_rgb3(accum_primal, it.pixel_idx, primal_vis);
+    gdpt_atomic_add_signed_rgb3(accum_primal, it.base_lane, primal_vis);
     $if(it.target_mode == 0u) {
       gdpt_write_rgb3(base_nee_replay_rgb, it.base_lane * s_d + it.depth, primal_vis);
     }
     $elif(it.target_mode == 1u) {
-      if (scene->has_transparent_shadow_materials) {
-        auto rc = rc_recs.read(it.base_lane);
-        rc.rc_nee_Le_over_pdf = bidir::sanitize_radiance(
-            rc.rc_nee_Le_over_pdf * tr,
-            scene && bidir::bidir_scene_may_have_ray_portal(*scene));
-        rc.rc_nee_base_C = primal_vis;
-        rc_recs.write(it.base_lane, rc);
-      }
       base_rc_nee_vis.write(it.base_lane, 1u);
     }
     $elif(it.target_mode == 3u) {
@@ -715,6 +713,7 @@ inline void resolve_base_shadow(
       gdpt_atomic_add_signed_rgb3(rc_base_C_deeper, it.base_lane, primal_vis);
     };
   };
+  return tr;
 }
 
 } // namespace psycles::render::detail::gdpt

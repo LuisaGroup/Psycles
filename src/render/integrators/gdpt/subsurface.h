@@ -93,30 +93,6 @@ struct ExitLighting {
     bidir::set_shadow_ray(item, exit.exit_p, exit.exit_ng, exit.exit_inst, exit.exit_prim,
                           light.wi, light.dist, light.shadow_inst, light.shadow_prim, light.is_infinite);
   }
-
-  [[nodiscard]] Bool visible(const std::shared_ptr<SceneData> &scene,
-                             scheduler::ReplayStages residency = {}) const noexcept {
-    Var<bidir::WfShadowItemGpu> ray{};
-    set_ray(ray);
-    return bidir::segment_visible(scene, make_ray(ray.origin, ray.dir, 0.0f, ray.t_max),
-                                  ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1,
-                                  vis_mask, residency);
-  }
-
-  [[nodiscard]] Float3 transmittance(const std::shared_ptr<SceneData> &scene,
-                                     const Var<RenderKernelParameters> &params,
-                                     UInt2 history_bits,
-                                     scheduler::ReplayStages residency = {}) const noexcept {
-    if (scene->has_transparent_shadow_materials) {
-      Var<bidir::WfShadowItemGpu> ray{};
-      set_ray(ray);
-      return bidir::connection_transmittance(
-          scene, params, make_ray(ray.origin, ray.dir, 0.0f, ray.t_max),
-          ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1,
-          bidir::SurfaceHistory{history_bits}, residency);
-    }
-    return select(make_float3(0.0f), make_float3(1.0f), visible(scene, residency));
-  }
 };
 
 template<typename Visit>
@@ -253,11 +229,8 @@ inline void gdpt_flush_rc_rec(
     const BufferVar<GdptReconnectRecGpu> &rc_recs,
     const BufferVar<luisa::uint> &base_rc_nee_vis,
     const BufferVar<float> &rc_base_C_deeper,
-    const BufferVar<float> &gx_buf,
-    const BufferVar<float> &gy_buf,
+    Float3 &gradient,
     UInt base_lane,
-    UInt grad_idx,
-    UInt axis_and_sign,
     bool allow_signed = false) noexcept {
   const auto rc = rc_recs.read(base_lane);
   Float3 sum = make_float3(0.0f);
@@ -269,7 +242,7 @@ inline void gdpt_flush_rc_rec(
   };
   sum += gdpt_read_rgb3(rc_base_C_deeper, base_lane);
   $if(!bidir::is_zero_radiance(sum, allow_signed)) {
-    gdpt_accum_grad(gx_buf, gy_buf, grad_idx, axis_and_sign, -sum);
+    gradient -= sum;
   };
 }
 
@@ -280,13 +253,10 @@ inline void gdpt_flush_failed_from(
     const Var<GdptReconnectRecGpu> &rc_meta,
     const BufferVar<luisa::uint> &base_rc_nee_vis,
     const BufferVar<float> &rc_base_C_deeper,
-    const BufferVar<float> &gx_buf,
-    const BufferVar<float> &gy_buf,
+    Float3 &gradient,
     UInt base_lane,
     UInt rbase,
     UInt base_max_d,
-    UInt grad_idx,
-    UInt axis_and_sign,
     UInt start_d,
     Bool inc_em_replay_start,
     Bool inc_nee_replay_start,
@@ -327,7 +297,7 @@ inline void gdpt_flush_failed_from(
     sum += gdpt_read_rgb3(rc_base_C_deeper, base_lane);
   };
   $if(!bidir::is_zero_radiance(sum, allow_signed)) {
-    gdpt_accum_grad(gx_buf, gy_buf, grad_idx, axis_and_sign, -sum);
+    gradient -= sum;
   };
 }
 
@@ -336,17 +306,14 @@ inline void gdpt_flush_failed_from(
     UInt entry_prim, Float3 wi, Bool backfacing,
     const Var<partitioned_bsdf::Sample> &bs,
     Float3 beta, Float3 beta_sub,
-    UInt lane_idx, UInt base_lane, UInt pixel_idx, UInt depth,
-    UInt path_seed, UInt rc_state, UInt grad_idx, UInt grad_axis_and_sign,
+    UInt base_lane, UInt pixel_idx, UInt depth,
+    UInt path_seed, UInt rc_state,
     UInt2 history,
     Float min_bsdf_pdf = std::numeric_limits<float>::max()) noexcept {
   auto swi = make_sss_item(entry_p, entry_inst, entry_ng, entry_ns, entry_prim, wi,
                            backfacing, bs, beta, beta_sub, depth, path_seed, rc_state, history, min_bsdf_pdf);
-  swi.lane_idx = lane_idx;
   swi.base_lane = base_lane;
   swi.pixel_idx = pixel_idx;
-  swi.grad_idx = grad_idx;
-  swi.grad_axis_and_sign = grad_axis_and_sign;
   return swi;
 }
 
@@ -375,7 +342,7 @@ inline void scatter_base(
             it.rc_state >= 2u);
         si.base_lane = it.base_lane;
         si.depth = it.depth;
-        si.pixel_idx = it.pixel_idx;
+
         si.target_mode = select(UInt{2u}, UInt{3u}, it.rc_state == 0u);
         si.history = bidir::SurfaceHistory{it.history}.subsurface_exit().bits;
         shadow(si);
@@ -435,7 +402,7 @@ inline void scatter_shift(
     const BufferVar<GdptBaseBounceRecGpu> &base_recs,
     const BufferFloat &base_nee_replay_rgb, const BufferFloat &base_sss_nee_rgb,
     const BufferVar<GdptReconnectRecGpu> &rc_recs, const BufferUInt &base_rc_nee_vis,
-    const BufferFloat &rc_base_C_deeper, const BufferFloat &accum_gx, const BufferFloat &accum_gy,
+    const BufferFloat &rc_base_C_deeper, Float3 &gradient,
     const Var<GdptSssWalkItemGpu> &it, UInt s_d, Emit emit, Shadow shadow,
     const bidir::BidirSurfaceContextOptions &surf_opts = {}) noexcept {
   const UInt b = it.base_lane;
@@ -449,13 +416,12 @@ inline void scatter_shift(
 
   $if(!res.valid) {
     $if(!bidir::is_zero_radiance(C_sss_x, allow_signed)) {
-      gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
+      gradient -= C_sss_x;
     };
     gdpt_flush_failed_from(
         base_recs, base_nee_replay_rgb, base_sss_nee_rgb,
         rc_meta, base_rc_nee_vis, rc_base_C_deeper,
-        accum_gx, accum_gy, b, rbase, base_max_d,
-        it.grad_idx, it.grad_axis_and_sign,
+        gradient, b, rbase, base_max_d,
         it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true,
         allow_signed);
   }
@@ -471,8 +437,6 @@ inline void scatter_shift(
           light.set_ray(gi);
           gi.C_base = C_sss_x;
           gi.C_off = C_sss_y;
-          gi.grad_idx = it.grad_idx;
-          gi.grad_axis_and_sign = it.grad_axis_and_sign;
           gi.shift_w = 0.5f;
           gi.vis_mask = light.vis_mask;
           gi.history = bidir::SurfaceHistory{it.history}.subsurface_exit().bits;
@@ -481,7 +445,7 @@ inline void scatter_shift(
         };
       }, surf_opts);
       $if(!enqueued) {
-        gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
+        gradient -= C_sss_x;
       };
     };
 
@@ -506,8 +470,6 @@ inline void scatter_shift(
         nsw.skip_inst = res.exit_inst;
         nsw.skip_prim = res.exit_prim;
         nsw.base_lane = b;
-        nsw.grad_idx = it.grad_idx;
-        nsw.grad_axis_and_sign = it.grad_axis_and_sign;
         nsw.prev_flags = kGdptPrevValidMis;
         nsw.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_normal);
         nsw.mis_origin_p = res.exit_p;
@@ -534,8 +496,7 @@ inline void scatter_shift(
         gdpt_flush_failed_from(
             base_recs, base_nee_replay_rgb, base_sss_nee_rgb,
             rc_meta, base_rc_nee_vis, rc_base_C_deeper,
-            accum_gx, accum_gy, b, rbase, base_max_d,
-            it.grad_idx, it.grad_axis_and_sign,
+            gradient, b, rbase, base_max_d,
             it.depth + 1u, Bool{true}, Bool{true}, Bool{true}, Bool{true}, it.depth + 2u, true,
             allow_signed);
       };

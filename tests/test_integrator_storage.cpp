@@ -1,4 +1,4 @@
-#include "../src/render/integrators/gdpt/buffers.h"
+#include "../src/render/integrators/gdpt/reduction.h"
 #include "../src/render/integrators/restir_pt/buffers.h"
 #include "../src/render/integrators/transport/photon/buffers.h"
 #include "../src/render/integrators/transport/ris/candidate.h"
@@ -12,6 +12,7 @@
 #include <array>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 namespace render = psycles::render;
@@ -72,6 +73,73 @@ void check_dispatch_bindings(Device &device) {
   require(dispatch.has_normal_albedo(), "Dispatch disabled full attribute buffers");
 }
 
+void check_gdpt_edges(Device &device) {
+  // Include cuts inside a row, shorter than a row, and a final odd plane.
+  constexpr auto width = 5u, pixels = 15u, samples = 5u;
+  using Rgb = std::array<float, pixels * 3u>;
+  using Alpha = std::array<float, pixels>;
+  const auto term = [](unsigned sample, unsigned pixel, unsigned channel) {
+    // Regrouping the first three terms changes the low bits.
+    constexpr std::array<float, samples> values{0x1p26f, 1.0f, -0x1p26f, 2.0f, 0.5f};
+    return values[sample] * static_cast<float>(1u + pixel * 3u + channel);
+  };
+  Rgb expected_p{}, expected_x{}, expected_y{};
+  for (auto s = 0u; s < samples; ++s) {
+    for (auto p = 0u; p < pixels; ++p) {
+      for (auto c = 0u; c < 3u; ++c) {
+        const auto j = 3u * p + c;
+        expected_p[j] += term(s, p, c);
+        if (p % width + 1u < width) {
+          expected_x[j] += term(s, p, c);
+          expected_x[j] -= term(s, p + 1u, c + 3u);
+        }
+        if (p + width < pixels) {
+          expected_y[j] += term(s, p, c + 6u);
+          expected_y[j] -= term(s, p + width, c + 9u);
+        }
+      }
+    }
+  }
+
+  auto stream = device.create_stream();
+  gdpt::SampleReduction reduction;
+  reduction.compile(device, true);
+  for (auto cap : {3u, 7u, pixels, 2u * pixels}) {
+    const impl::scheduler::SampleWaves waves{pixels, samples, cap};
+    gdpt::Buffers b;
+    require(b.reserve(device, {waves, 0u, true, false, false}), "GDPT synthetic film allocation");
+    Rgb primal{}, dx{}, dy{};
+    Alpha alpha{};
+    stream << b.primal.copy_from(primal.data()) << b.gx.copy_from(dx.data())
+           << b.gy.copy_from(dy.data()) << b.transparency.copy_from(alpha.data());
+    waves.record(0u, [&](auto wave) {
+      std::vector<float> rgb(3u * cap), edges(12u * cap), coverage(cap, 0.5f);
+      for (auto lane = 0u; lane < wave.lanes; ++lane) {
+        const auto p = wave.first_pixel + lane % wave.pixel_count;
+        const auto s = wave.first_sample + lane / wave.pixel_count;
+        for (auto c = 0u; c < 3u; ++c) {
+          const float v = term(s, p, c);
+          rgb[lane * 3u + c] = v;
+          if (p % width + 1u < width) { edges[lane * 12u + c] = v; }
+          if (p % width != 0u) { edges[lane * 12u + 3u + c] = term(s, p, c + 3u); }
+          if (p + width < pixels) { edges[lane * 12u + 6u + c] = term(s, p, c + 6u); }
+          if (p >= width) { edges[lane * 12u + 9u + c] = term(s, p, c + 9u); }
+        }
+      }
+      stream << b.radiance.copy_from(rgb.data()) << b.gradients.copy_from(edges.data())
+             << b.sample_transparency.copy_from(coverage.data());
+      reduction.dispatch(stream, b, wave, width);
+      stream << luisa::compute::synchronize();
+    });
+    stream << b.primal.copy_to(primal.data()) << b.gx.copy_to(dx.data())
+           << b.gy.copy_to(dy.data()) << b.transparency.copy_to(alpha.data())
+           << luisa::compute::synchronize();
+    require(primal == expected_p && dx == expected_x && dy == expected_y,
+            "GDPT regrouped a sample or lost a cross-span edge");
+    for (auto value : alpha) { require(value == samples * 0.5f, "GDPT transparency count"); }
+  }
+}
+
 void check_gdpt(Device &device) {
   constexpr auto staged = PathScheduler::wavefront_staged;
   IntegratorConfig cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = gdpt::kGdptReconL2};
@@ -79,17 +147,17 @@ void check_gdpt(Device &device) {
   const auto first = gdpt::Shape::for_render(a);
   const auto cold = impl::plan_integrator_memory(a);
   constexpr std::uint64_t rgb_bytes = 13u * 3u * sizeof(float);
-  require(first.staged == !first.scalar && impl::uses_wavefront_frames(a) == first.staged,
+  require(impl::uses_wavefront_frames(a) == first.staged,
           "Only staged GDPT owns shared frames");
   require(impl::planned_wavefront_frames(a, 1u << 20u) ==
-              (first.staged ? gdpt::Shape::lane_limit * gdpt::kGdptNeighborCount : 0u) &&
+              (first.staged ? gdpt::Shape::lane_limit : 0u) &&
               impl::planned_wavefront_frames(a, 37u) == (first.staged ? 37u : 0u),
           "GDPT exceeded either physical capacity or its largest logical launch");
   auto queued_request = a;
   queued_request.scheduler = PathScheduler::wavefront;
-  require(!impl::uses_wavefront_frames(queued_request), "GDPT charged reference queues for Coro frames");
-  require(first.base() == 26u && first.shifts() == 104u && first.stride() == 5u &&
-              first.base_shadows() == 26u && first.gradient_shadows() == 208u, "GDPT lane counts");
+  require(!impl::uses_wavefront_frames(queued_request), "GDPT charged serial traversal for Coro frames");
+  require(first.base() == (first.staged ? 26u : 13u) && first.stride() == 5u,
+          "GDPT replay prefix count");
   require(!cold.current && cold.peak() == cold.retained && cold.additional >= 7u * rgb_bytes,
           "GDPT cold allocation");
   gdpt::Buffers storage;
@@ -97,24 +165,23 @@ void check_gdpt(Device &device) {
   const auto warm = storage.plan(first);
   require(warm.current == cold.retained && !warm.additional && !storage.reconstruction.wp,
           "GDPT live bytes or unexpected L1 weights");
-  if (first.scalar) {
-    require(warm.current == 7u * rgb_bytes + 13u * sizeof(float) &&
-                !storage.base_walks && !storage.closest.active_a,
-            "scalar GDPT reserved GPU queues");
-  } else {
-    require(storage.base_recs.size() == 130u && storage.base_sss_nee_rgb.size() == 3u &&
-                storage.grad_shadows.size() == first.gradient_shadows() &&
-                !storage.counters && !storage.closest.trace_hits && !storage.closest.active_a &&
-                !storage.base_walks && !storage.shift_walks && !storage.rc_vis_passed,
-            "staged GDPT reserved redundant walk or intersection buffers");
-    gdpt::Buffers reference;
-    const auto queued = gdpt::Shape::for_render(queued_request);
-    const auto budget = impl::plan_integrator_memory(queued_request);
-    require(!queued.staged && budget.peak() > cold.peak() && reference.reserve(device, queued) &&
-                reference.closest.trace_hits.size() == first.shifts() &&
-                reference.shift_walks.size() == first.shifts() &&
-                reference.plan(queued).current == budget.peak(), "GDPT reference queue sizes");
-  }
+  const auto prefix_bytes = [](std::size_t lanes, std::size_t stride, bool sss) {
+    return lanes * (sizeof(gdpt::GdptReconnectRecGpu) + (6u + 16u) * sizeof(float) + sizeof(luisa::uint)) +
+           lanes * stride * (sizeof(gdpt::GdptBaseBounceRecGpu) + 3u * sizeof(float)) +
+           (sss ? lanes * stride : 1u) * 3u * sizeof(float);
+  };
+  const auto film = 7u * rgb_bytes + 13u * sizeof(float);
+  require(storage.base_recs.size() == first.base() * first.stride() &&
+              storage.base_sss_nee_rgb.size() == 3u &&
+              warm.current == film + prefix_bytes(first.base(), first.stride(), false),
+          "GDPT replay prefixes and ordered per-lane results");
+  gdpt::Buffers serial;
+  const auto shape = gdpt::Shape::for_render(queued_request);
+  const auto budget = impl::plan_integrator_memory(queued_request);
+  require(!shape.staged && shape.base() == 13u &&
+              budget.peak() == film + prefix_bytes(13u, shape.stride(), false) &&
+              serial.reserve(device, shape) && serial.plan(shape).current == budget.peak(),
+          "GDPT serial walk must retain just one sample plane");
 
   cfg.gdpt_reconstruct_mode = gdpt::kGdptReconL1;
   const auto l1 = gdpt::Shape::for_render(a);
@@ -123,21 +190,20 @@ void check_gdpt(Device &device) {
   const RenderMemoryRequest b{device, cfg, 17u, staged, 4u, 6u, true};
   const auto large = gdpt::Shape::for_render(b);
   const auto grow = storage.plan(large);
-  require(large.base_shadows() == 136u && large.gradient_shadows() == 816u &&
+  require(large.base() == (large.staged ? 68u : 17u) &&
               grow.current == cold.retained + rgb_bytes && grow.additional &&
               grow.retained == impl::plan_integrator_memory(b).peak(), "GDPT growth budget");
   require(storage.reserve(device, large), "GDPT growth");
   require(storage.reconstruction.wp.size() == 17u &&
-              (large.scalar || (!storage.base_sss_items &&
-                                storage.shift_sss_items.size() == 272u &&
-                                storage.base_sss_nee_rgb.size() == 68u * 7u * 3u)),
+              storage.base_sss_nee_rgb.size() == large.base() * 7u * 3u &&
+              grow.retained == 17u * 25u * sizeof(float) + prefix_bytes(large.base(), 7u, true),
           "GDPT L1 and subsurface storage");
   const auto shrink = storage.plan(first);
   require(shrink.current == grow.retained && !shrink.additional &&
               shrink.current == shrink.retained && !storage.reserve(device, first),
           "GDPT shrink must keep existing capacity");
   const auto progressive = gdpt::Shape::for_render({device, cfg, 7u, staged});
-  require(progressive.base() == gdpt::Shape::lane_limit && progressive.depth == gdpt::kGdptMaxDepth,
+  require(progressive.base() == (progressive.staged ? gdpt::Shape::lane_limit : 7u) && progressive.depth == gdpt::kGdptMaxDepth,
           "unknown sample count or depth must cover a complete wave");
   std::cout << "GDPT cold=" << cold.peak() << " growth peak=" << grow.peak()
             << " retained=" << shrink.retained << '\n';
@@ -467,6 +533,7 @@ int main(int argc, char **argv) try {
   check_buffer_clear<float>(device);
   check_dispatch_bindings(device);
   check_gdpt(device);
+  check_gdpt_edges(device);
   check_restir(device);
   check_restir_ray(device);
   check_direct_light(device);

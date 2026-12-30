@@ -133,7 +133,6 @@ struct GdptBaseShadowItemGpu {
   luisa::uint skip_prim1{kInvalidId};
   luisa::uint base_lane{};
   luisa::uint depth{};
-  luisa::uint pixel_idx{};
   luisa::uint target_mode{}; // 0=replay NEE, 1=rc_nee at x_k, 2=deeper NEE
   luisa::uint2 history{};
   luisa::uint pad2{};
@@ -148,8 +147,6 @@ struct GdptShiftWalkGpu {
   luisa::uint skip_prim{kInvalidId};
   luisa::float3 prev_p{};
   luisa::uint base_lane{};
-  luisa::uint grad_idx{};
-  luisa::uint grad_axis_and_sign{}; // bit 0: 0=Gx, 1=Gy; bit 1: 0=+1, 1=-1
   luisa::uint prev_flags{};
   luisa::uint path_seed{};
   luisa::uint2 history{};
@@ -172,8 +169,6 @@ struct GdptGradShadowItemGpu {
   luisa::float3 C_off{};
   luisa::uint skip_inst1{kInvalidId};
   luisa::uint skip_prim1{kInvalidId};
-  luisa::uint grad_idx{};
-  luisa::uint grad_axis_and_sign{};
   float shift_w{};
   luisa::uint vis_mask{kGdptShadowVisibility};
   luisa::uint2 history{};
@@ -192,8 +187,6 @@ struct GdptRcVisItemGpu {
   luisa::uint skip_inst1{kInvalidId};
   luisa::uint skip_prim1{kInvalidId};
   luisa::uint base_lane{};
-  luisa::uint grad_idx{};
-  luisa::uint grad_axis_and_sign{};
   float r_prev{};
   float J_geom{};
   luisa::uint vis_mask{kGdptRoughScatterVisibility};
@@ -214,15 +207,12 @@ struct GdptSssWalkItemGpu {
   luisa::float3 bssrdf_normal{};
   luisa::uint bssrdf_method{0u};
   luisa::float3 beta{};
-  luisa::uint lane_idx{};
   luisa::float3 beta_sub{};
   luisa::uint base_lane{};
   luisa::uint pixel_idx{};
   luisa::uint depth{};
   luisa::uint path_seed{};
   luisa::uint rc_state{};
-  luisa::uint grad_idx{};
-  luisa::uint grad_axis_and_sign{};
   luisa::float3 entry_ns{};
   luisa::uint bssrdf_table{0u};
   luisa::uint2 history{};
@@ -256,29 +246,29 @@ LUISA_STRUCT(psycles::render::detail::gdpt::GdptReconnectRecGpu,
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseShadowItemGpu,
              origin, t_max, dir, skip_inst0, contrib_primal, skip_prim0,
              contrib_sub, skip_inst1, skip_prim1, base_lane, depth,
-             pixel_idx, target_mode, history, pad2){};
+             target_mode, history, pad2){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptShiftWalkGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
-             prev_p, base_lane, grad_idx, grad_axis_and_sign, prev_flags,
+             prev_p, base_lane, prev_flags,
              path_seed, history, packed_mis_ns, mis_origin_p, mis_receiver_obj,
              ray_dP, ray_dD, min_bsdf_pdf, pad1){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptGradShadowItemGpu,
              origin, t_max, dir, skip_inst0, C_base, skip_prim0,
-             C_off, skip_inst1, skip_prim1, grad_idx, grad_axis_and_sign,
+             C_off, skip_inst1, skip_prim1,
              shift_w, vis_mask, history, pad0, pad1){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptRcVisItemGpu,
              origin, t_max, dir, skip_inst0, y_prev_p, skip_prim0,
              y_prev_beta_f_over_pdf, skip_inst1, skip_prim1, base_lane,
-             grad_idx, grad_axis_and_sign, r_prev, J_geom, vis_mask, min_bsdf_pdf){};
+             r_prev, J_geom, vis_mask, min_bsdf_pdf){};
 
 LUISA_STRUCT(psycles::render::detail::gdpt::GdptSssWalkItemGpu,
              entry_p, entry_inst, entry_ng, entry_prim, wi, bssrdf_ior,
              bssrdf_albedo, bssrdf_roughness, bssrdf_radius, bssrdf_anisotropy,
-             bssrdf_normal, bssrdf_method, beta, lane_idx, beta_sub, base_lane,
-             pixel_idx, depth, path_seed, rc_state, grad_idx, grad_axis_and_sign,
+             bssrdf_normal, bssrdf_method, beta, beta_sub, base_lane,
+             pixel_idx, depth, path_seed, rc_state,
              entry_ns, bssrdf_table, history, backfacing, min_bsdf_pdf){};
 
 namespace psycles::render::detail::gdpt {
@@ -368,23 +358,6 @@ inline void gdpt_atomic_add_signed_rgb3(const BufferVar<float> &buf,
     $if(c.x != 0.0f) { static_cast<void>(buf.atomic(b + 0u).fetch_add(c.x)); };
     $if(c.y != 0.0f) { static_cast<void>(buf.atomic(b + 1u).fetch_add(c.y)); };
     $if(c.z != 0.0f) { static_cast<void>(buf.atomic(b + 2u).fetch_add(c.z)); };
-  };
-}
-
-// Accumulate signed gradient contribution into Gx or Gy.
-// axis_and_sign: bit 0 = 0(Gx)/1(Gy), bit 1 = 0(+1)/1(-1).
-inline void gdpt_accum_grad(const BufferVar<float> &gx_buf,
-                            const BufferVar<float> &gy_buf,
-                            UInt grad_idx,
-                            UInt axis_and_sign,
-                            Float3 delta_rgb) noexcept {
-  const Float sgn = select(1.0f, -1.0f, (axis_and_sign & 2u) != 0u);
-  const Float3 v = delta_rgb * sgn;
-  $if((axis_and_sign & 1u) == 0u) {
-    gdpt_atomic_add_signed_rgb3(gx_buf, grad_idx, v);
-  }
-  $else {
-    gdpt_atomic_add_signed_rgb3(gy_buf, grad_idx, v);
   };
 }
 

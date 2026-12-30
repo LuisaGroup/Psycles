@@ -1708,7 +1708,7 @@ int main(int argc, char **argv) try {
     else if (check == "restir_shadow_vt") { test_restir_shadow_vt(device); }
     else if (check == "restir_vt_only" || check == "bdpt_vt_only" ||
              check == "pssmlt_vt_only" || check == "mmlt_vt_only" ||
-             check == "veach_mlt_vt_only") {
+             check == "veach_mlt_vt_only" || check == "gdpt_vt_only") {
       const auto plugin = check == "restir_vt_only" ? std::string_view{"restir_pt"}
                                                     : check.substr(0u, check.rfind("_vt_only"));
       test_small_budget_multi_integrator_replay(device, is_cpu, plugin);
