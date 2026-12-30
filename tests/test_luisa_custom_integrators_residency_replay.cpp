@@ -385,13 +385,16 @@ void test_replay_policy_and_live_planning(Device &device, bool is_cpu) {
     const bool vt_async =
         replay_ds->data()->virtual_texture_cache != nullptr &&
         replay_ds->data()->virtual_texture_cache->async_worker_enabled();
+    // One cut uses two generations of the free and resume rings,
+    // an extension ring, scratch indices, ready flags and six control words.
+    constexpr auto cut_storage = (2ull * 1024ull + 3ull * 512ull + 6ull) * sizeof(luisa::uint);
     const std::uint64_t expected_cut_transient =
         vt_async ? (512ull * sizeof(luisa::uint)) : 0ull;
     require(replay_cut.uses_coro() == !is_cpu &&
                 replay_cut.uses_cut_runtime() == !is_cpu &&
                 (is_cpu ||
                  (cut_mem.frame_bytes > 0ull &&
-                  cut_mem.other_resident_bytes == 20ull * 512ull + 36ull &&
+                  cut_mem.other_resident_bytes == cut_storage &&
                   cut_mem.resident_bytes() == cut_mem.frame_bytes + cut_mem.other_resident_bytes &&
                   cut_mem.dispatch_transient_peak_bytes == expected_cut_transient)),
             "Cut-bearing replay ResidencyProgram1D must report exact fused frame, runtime, and async transient bytes");
