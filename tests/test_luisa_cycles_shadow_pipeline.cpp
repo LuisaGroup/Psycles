@@ -49,7 +49,7 @@ Var<DirectLightTaskCall> fixture_task(UInt id) {
   return task;
 }
 
-bool run(const char *program, const char *backend, bool no_cache) {
+bool run(const char *program, const char *backend, bool no_cache, bool shared_visibility) {
   // This is the independently produced Cycles HIP queue oracle used by the
   // shadow regression. An unblocked result must still reach resolution.
   // Only non-empty batches need to invoke the shadow surface shader.
@@ -136,7 +136,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
                                        Buffer<unsigned>, unsigned, unsigned>;
   Coroutine<void(Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<unsigned>,
                  unsigned, unsigned)>
-      program_body = [evaluator](BufferFloat4 combined, BufferFloat4 passes,
+      program_body = [evaluator, shared_visibility](BufferFloat4 combined, BufferFloat4 passes,
                                  BufferUInt main_visits, UInt holes, UInt rounds) {
         const UInt id = dispatch_x();
         UInt visits = 0u;
@@ -161,7 +161,9 @@ bool run(const char *program, const char *backend, bool no_cache) {
                     $suspend(path_transition::shade_light_nee);
                     active = evaluator.shade_light_nee(task, parameters);
                   };
-                  evaluator.trace_shadow_loop(task, parameters, active, visible, true);
+                  const auto cuts = shared_visibility ? ShadowQueryCuts::all :
+                                                        ShadowQueryCuts::followups;
+                  evaluator.trace_shadow_loop(task, parameters, active, visible, cuts);
                   $if(visible) {
                     const Float3 rgb = evaluator.contribution(
                         task, task.shadow_throughput, parameters);
@@ -218,7 +220,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
              << combined.copy_to(colors.data()) << passes.copy_to(light_passes.data())
              << main_visits.copy_to(visits.data()) << queries.copy_to(queries_by_path.data())
              << synchronize();
-      uint64_t emitted = 0, followups = 0, shaded = 0;
+      uint64_t emitted = 0, staged_queries = 0, shaded = 0;
       for (unsigned id = 0u; id < paths; ++id) {
         auto c = id % cases;
         const auto expected_visits = (id % 32u) < holes ? 0u : rounds;
@@ -227,7 +229,10 @@ bool run(const char *program, const char *backend, bool no_cache) {
           std::cerr << "Wrong query count on path " << id << '\n';
           passed = false;
         }
-        if (isects[c] > 1u) { followups += expected_visits * (isects[c] - 1u); }
+        // Grouped sources enter the common intersection stage even for
+        // the first query. A rejected emitter never launches one.
+        const auto local = unsigned(!shared_visibility && isects[c] != 0u);
+        staged_queries += expected_visits * (isects[c] - local);
         shaded += expected_visits * shades[c];
         if (visits[id] != expected_visits) { passed = false; }
         const auto expected = luisa::make_float3(2.0f, 4.0f, 8.0f) *
@@ -255,7 +260,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
         }
       };
       check(path_transition::shade_light_nee, emitted);
-      check(path_transition::intersect_shadow, followups);
+      check(path_transition::intersect_shadow, staged_queries);
       check(path_transition::shade_shadow, shaded);
     }
   }
@@ -264,8 +269,10 @@ bool run(const char *program, const char *backend, bool no_cache) {
 } // namespace
 
 int main(int argc, char **argv) {
-  auto passed = run(argv[0], argc > 1 ? argv[1] : "fallback",
-                    argc > 2 && std::string_view{argv[2]} == "--no-cache");
+  const char *backend = argc > 1 ? argv[1] : "fallback";
+  const bool no_cache = argc > 2 && std::string_view{argv[2]} == "--no-cache";
+  auto passed = run(argv[0], backend, no_cache, false) &&
+                run(argv[0], backend, no_cache, true);
   std::cout << "Joined Cycles shadow pipeline " << (passed ? "passed" : "FAILED")
             << '\n';
   return passed ? 0 : 1;

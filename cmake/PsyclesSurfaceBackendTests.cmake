@@ -1695,6 +1695,19 @@ if(PSYCLES_ENABLE_OPENIMAGEIO)
 endif()
 foreach(_backend IN LISTS _psycles_backends)
     set(_bssrdf_case "psycles.luisa_custom_integrators_bssrdf_${_backend}")
+    if(TEST "${_bssrdf_case}" AND _backend MATCHES "^(fallback|vk)$")
+        set(_joined_case "psycles.luisa_joined_surface_${_backend}")
+        add_test(NAME "${_joined_case}"
+            COMMAND psycles_luisa_custom_integrators_bssrdf_tests
+                "${_backend}" --joined-surface)
+        set_tests_properties("${_joined_case}" PROPERTIES
+            RUN_SERIAL TRUE TIMEOUT 360)
+        if(_backend STREQUAL "vk")
+            set_property(TEST "${_joined_case}" APPEND PROPERTY ENVIRONMENT
+                "LUISA_VULKAN_USE_XIR=1" "LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1"
+                "LUISA_VULKAN_DISABLE_DXC=1")
+        endif()
+    endif()
     if(TEST "${_bssrdf_case}" AND _backend MATCHES "^(simd|dx|cuda|vk|hip)$")
         set_tests_properties("${_bssrdf_case}" PROPERTIES TIMEOUT 3600 RUN_SERIAL TRUE)
     endif()

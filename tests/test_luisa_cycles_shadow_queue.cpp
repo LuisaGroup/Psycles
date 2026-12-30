@@ -159,7 +159,8 @@ bool run(const char *program, const char *backend, bool no_cache,
             params.transparent_max_bounces = 32u;
             Bool active = scenario != 11u; // No NEE proposal: no shadow work.
             Bool visible = false;
-            evaluator.trace_shadow_loop(task, params, active, visible, true);
+            evaluator.trace_shadow_loop(task, params, active, visible,
+                                        ShadowQueryCuts::followups);
             output.write(
                 id, make_float4(task.shadow_throughput, visible.cast<float>()));
             meta.write(id, make_uint4(task.transparent_depth.cast<unsigned>(), task.rng_offset,

@@ -116,6 +116,11 @@ struct DirectLightShadowStep {
     const SampledSpectrum &path_throughput, Bool secondary_terminated,
     Float light_terminate_sample, Float inverse_threshold) noexcept;
 
+// Host recording policy. The serial evaluator has no cuts, an isolated
+// producer handles its first query locally and converging producers enter
+// the same traversal continuation for every active query.
+enum class ShadowQueryCuts { none, followups, all };
+
 struct DirectLightTaskEvaluator {
   std::shared_ptr<const ShadowIntersectionComponent> intersect_shadow;
   EvaluateShadowSurfaceCallable shade_shadow_surface;
@@ -138,12 +143,12 @@ struct DirectLightTaskEvaluator {
   trace(const Var<DirectLightTaskCall> &task,
         const Var<RenderKernelParameters> &parameters,
         const PathSampleContext *sample = nullptr) const noexcept;
-  // Resolve the first batch in the producer. Preserve its hit record only
-  // when the ray actually needs a surface evaluation or residency wait.
+  // A shared visibility stage can group the first query with subsequent
+  // segments. Other producers issue their first query locally.
   void trace_shadow_loop(
       Var<DirectLightTaskCall> &task,
       const Var<RenderKernelParameters> &parameters, Bool &active,
-      Bool &visible, bool is_coro,
+      Bool &visible, ShadowQueryCuts cuts,
       const std::function<void(Expr<luisa::uint>)> &vt_wait_resident = {},
       DirectLightSpectrumExtension *spectral = nullptr,
       const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident = {},

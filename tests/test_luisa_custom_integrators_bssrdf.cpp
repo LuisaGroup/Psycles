@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cornell_scene.h"
+#include "volume_path_fixture.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/io/image.h>
@@ -630,6 +631,58 @@ void check_bumped_bssrdf_and_mlt_determinism(
   }
 }
 
+void check_joined_surface_continuation(Device &device, bool is_cpu) {
+  auto snap = make_backlit_slab_scene(make_classic_bssrdf_shader(
+      "RANDOM_WALK_SKIN", {0.88f, 0.52f, 0.32f}, {0.35f, 0.12f, 0.04f},
+      1.0f, 1.4f, 0.25f, 0.3f));
+  // The closed transparent medium sits between the camera and the slab.
+  // Its nonzero instance exercises the continuation's self-exclusion index.
+  // The skin entry separately consumes the original incoming direction.
+  for (std::uint32_t i = 4u; i <= 11u; ++i) {
+    const bool shell = i == 4u;
+    const c::MaterialId material{100u + i};
+    snap.materials.emplace(
+        material, c::MaterialDesc{
+                      .name = "Layer" + std::to_string(i),
+                      .shader = shell ? volume_path_fixture::volume_boundary_shader() :
+                                        cornell::diffuse_graph({0.06f * i, 0.45f, 0.35f}),
+                      .source_metadata = c::MaterialSourceMetadata{.shader_index = i}});
+    const c::GeometryId geometry{100u + i};
+    const auto x = shell ? 0.0f : 10.0f * i;
+    snap.geometries.emplace(
+        geometry, make_closed_box({x, 0.0f, 0.25f}, {1.25f, 1.25f, 0.05f}, material));
+    snap.instances.emplace(
+        c::InstanceId{100u + i},
+        c::InstanceDesc{.geometry = geometry,
+                        .source_metadata = c::InstanceSourceMetadata{.object_index = i - 1u}});
+  }
+  const auto run = [&](bool shared) {
+    b::Engine engine{Device{device.impl_shared()},
+                     {.scheduler = b::PathScheduler::wavefront_staged,
+                      .wavefront_frame_capacity = 256u,
+                      .parallel_surface_tasks = shared,
+                      .tuning = {.surface_bucket_mode = b::SurfaceBucketMode::large_only,
+                                 .surface_bucket_max_shaders = 8u,
+                                 .post_closure_order = true}}};
+    const auto compiled = engine.compile_scene(snap);
+    require(compiled.ok() && compiled.scene != nullptr,
+            "Could not compile the multi-material slab");
+    const auto &camera = snap.cameras.at(*snap.active_camera);
+    return render_stats(engine, *compiled.scene, camera, 17u, 13u,
+                        {.plugin_name = "path"}, 8u, 100u, 4u, is_cpu,
+                        shared ? "joined_surface" : "local_surface");
+  };
+  const auto local = run(false);
+  const auto joined = run(true);
+  require(local.mean_lum > 0.001, "Unlit subsurface entry reference");
+  for (std::size_t i = 0u; i < local.rgba.size(); ++i) {
+    const auto diff = std::abs(joined.rgba[i] - local.rgba[i]);
+    require(diff <= 2.0e-5f * std::max(1.0f, std::abs(local.rgba[i])),
+            "Joined surface differed at component " + std::to_string(i) +
+                " by " + std::to_string(diff));
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -638,6 +691,11 @@ int main(int argc, char **argv) {
     const std::string backend = argc > 1 ? argv[1] : "fallback";
     Device device = context.create_device(backend);
     const bool is_cpu = psycles::platform::execution_policy(device).is_scalar_cpu();
+    if (argc > 2 && std::string_view{argv[2]} == "--joined-surface") {
+      check_joined_surface_continuation(device, is_cpu);
+      std::cout << "[PASS] joined_surface (" << backend << ")\n";
+      return 0;
+    }
     b::Engine engine{std::move(device), b::EngineConfig{}};
     std::string failures;
     check_backlit_translucency(engine, is_cpu, failures);

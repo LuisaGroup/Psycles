@@ -41,6 +41,8 @@ struct PathSurfaceBucketPlan {
     return buckets.size() > 1u;
   }
 
+  [[nodiscard]] bool share_visibility(const PathKernelConfig &config) const noexcept;
+
   [[nodiscard]] bool any_may_have_bssrdf() const noexcept {
     for (const auto &b : buckets) {
       if (b.may_have_bssrdf) {

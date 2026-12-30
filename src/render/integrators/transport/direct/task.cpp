@@ -105,17 +105,23 @@ Var<ShadowTraceResultCall> DirectLightTaskEvaluator::trace(
 void DirectLightTaskEvaluator::trace_shadow_loop(
     Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters, Bool &active,
-    Bool &visible, bool is_coro,
+    Bool &visible, ShadowQueryCuts cuts,
     const std::function<void(Expr<luisa::uint>)> &vt_wait_resident,
     DirectLightSpectrumExtension *spectral,
     const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident,
     const std::function<void(Expr<luisa::uint>)> &part_wait_resident)
     const noexcept {
+  const bool is_coro = cuts != ShadowQueryCuts::none;
   luisa::compute::UInt4 part_tested_lo = luisa::compute::make_uint4(0u);
   luisa::compute::UInt4 part_tested_hi = luisa::compute::make_uint4(0u);
   Bool part_cleared = false;
   UInt2 previous_triangle = luisa::compute::make_uint2(~0u);
   $while(active) {
+    // Constant lights and surviving emitter evaluations enter the same
+    // traversal stage. Retries stay inside the active segment.
+    if (cuts == ShadowQueryCuts::all) {
+      $suspend(path_transition::intersect_shadow);
+    }
     const auto shadow_batch = intersect(task, parameters, previous_triangle, ooc_wait_resident);
     const auto shade_hits = [&]() noexcept {
       if (vt_wait_resident) {
@@ -190,9 +196,8 @@ void DirectLightTaskEvaluator::trace_shadow_loop(
     };
     $if(shadow_batch.blocked != 0u) { active = false; }
     $else { run_part_and_shade(); };
-    // The producer performs the first query. A blocked or empty segment
-    // completes here. Only a full hit batch can schedule another query.
-    if (is_coro) {
+    // Without fan-in the producer can perform the first query itself.
+    if (cuts == ShadowQueryCuts::followups) {
       $if(active) { $suspend(path_transition::intersect_shadow); };
     }
   };

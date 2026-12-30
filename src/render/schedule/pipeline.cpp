@@ -535,6 +535,8 @@ void PathKernelPipeline::emit(
       // Only a surviving shadow ray can justify a separate visibility task.
       const bool split_surface = is_coro && config.parallel_surface_tasks &&
           fast_post_closure && _impl->direct.transport;
+      const bool shared_visibility =
+          split_surface && bucket_plan.share_visibility(config);
       const auto prepare_vertex = [&](DirectLightingContext &lighting,
                                       bool with_subsurface,
                                       DirectLightTransportState &transport,
@@ -664,7 +666,8 @@ void PathKernelPipeline::emit(
             prof->enter(MegakernelStageProfileState::stage_shadow_trace);
           }
           _impl->direct.transport->emit(
-              bounce, std::move(*direct_light_preparation), cut_policy);
+              bounce, std::move(*direct_light_preparation), cut_policy,
+              shared_visibility);
         };
         if (split_surface && defer_direct_light) {
           $if(direct_light_preparation->valid) {
@@ -814,12 +817,13 @@ void PathKernelPipeline::emit(
         $else { self(self, bucket_idx, mid, hi, leaf); };
       };
 
-      if (use_post_substage) {
+      if (use_post_substage || shared_visibility) {
         const bool any_bssrdf = bucket_plan.any_may_have_bssrdf();
         Float3 merged_hit_position = make_float3(0.0f);
         Float3 merged_geometric_normal = make_float3(0.0f, 0.0f, 1.0f);
         Float3 merged_shadow_shading_normal = make_float3(0.0f, 0.0f, 1.0f);
         Float3 merged_shading_normal = make_float3(0.0f, 0.0f, 1.0f);
+        Float3 merged_incoming = make_float3(0.0f);
         Float merged_differential_radius = 0.0f;
         Float merged_shadow_terminator_offset = 0.0f;
         Float merged_point_time = 0.5f;
@@ -852,6 +856,7 @@ void PathKernelPipeline::emit(
           merged_geometric_normal = surface.geometric_normal;
           merged_shadow_shading_normal = surface.shadow_shading_normal;
           merged_shading_normal = shading.shading_normal;
+          if (any_bssrdf) { merged_incoming = surface.point.incoming; }
           merged_differential_radius = surface.differential_radius;
           merged_shadow_terminator_offset =
               surface.shadow_terminator_geometry_offset;
@@ -897,9 +902,19 @@ void PathKernelPipeline::emit(
           $if(vt_outer_continue) { $continue; };
         }
 
-        $suspend(path_transition::shade_surface_post);
+        // Merging control flow does not require spilling the vertex.
+        // Each material continuation reaches the same await site.
+        if (use_post_substage) {
+          $suspend(path_transition::shade_surface_post);
+        }
 
         SurfacePoint post_point{};
+        // Subsurface entry samples the original incident direction. With
+        // media, the next ray also needs the hit instance for self exclusion.
+        if (any_bssrdf) { post_point.incoming = merged_incoming; }
+        if (config.volume_state) {
+          post_point.instance_id = merged_volume_entry.instance_id;
+        }
         post_point.position = merged_hit_position;
         post_point.geometric_normal = merged_geometric_normal;
         post_point.shading_normal = merged_shading_normal;

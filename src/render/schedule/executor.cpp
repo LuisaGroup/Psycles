@@ -268,6 +268,7 @@ void validate_path_stage_partition(
     bool has_volume,
     bool has_subsurface,
     bool has_split_shadow_path,
+    bool shared_visibility,
     bool occlusion_only,
     bool has_partition_trace,
     bool has_shade_background) noexcept {
@@ -300,7 +301,8 @@ void validate_path_stage_partition(
     }
     require(path_transition::shade_surface_post,
             has_surfaces && surface_buckets.post_closure_substage);
-    require(path_transition::shade_light_nee, false);
+    require(path_transition::shade_light_nee,
+            shared_visibility && has_split_shadow_path && !occlusion_only);
     require(path_transition::intersect_shadow,
             has_split_shadow_path && !occlusion_only);
     require(path_transition::shade_shadow,
@@ -336,6 +338,7 @@ void validate_path_stage_partition(
           path.has_subsurface,
           (!path.path_trace_enabled || path.is_spectral() || path.photon_map) &&
               stage_plan.direct_lighting.transport_stage_count() != 0u,
+          surface_buckets.share_visibility(path),
           path.intersect_shadow && path.intersect_shadow->occlusion_only(),
           path.scene->ooc_instance_partition_cache &&
               path.scene->ooc_instance_partition_cache->split_partition_trace(),

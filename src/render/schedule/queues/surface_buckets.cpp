@@ -278,6 +278,19 @@ void finalize_bucket_metadata(const SceneData &scene,
 
 } // namespace
 
+bool PathSurfaceBucketPlan::share_visibility(const PathKernelConfig &config) const noexcept {
+  // Material-specific closures stay in the bucket. A common suffix uses
+  // the same geometry and scatter projection as the optional post stage.
+  if (!multi_bucket() || !config.staged_surface_sort_annotation ||
+      !config.parallel_surface_tasks || config.path_trace_enabled ||
+      !config.tuning.post_closure_order.value_or(true) ||
+      !config.surfaces.population || !config.scene->shader_runtime) {
+    return false;
+  }
+  const auto features = config.scene->shader_runtime->kernel_features;
+  return (features & shaders::kernel_feature_node_portal) == 0u;
+}
+
 std::vector<std::string_view>
 PathSurfaceBucketPlan::producer_continuations() const {
   std::vector<std::string_view> names;

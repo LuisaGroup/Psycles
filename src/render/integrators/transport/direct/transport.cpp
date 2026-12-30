@@ -442,7 +442,8 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
 
     void emit(PathBounceContext &bounce,
               DirectLightTransportPreparation preparation,
-              PathCoroutineCutPolicy cut_policy) const noexcept override {
+              PathCoroutineCutPolicy cut_policy,
+              bool shared_visibility) const noexcept override {
         auto &sample = bounce.sample;
         auto &invocation = sample.invocation;
         auto &task = preparation.task;
@@ -475,13 +476,16 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     task.shadow_throughput = task.unshadowed_contribution;
                 }
             }
-            // Shade the emitter and intersect its segment before spilling
-            // the task. A texture wait still retries the unfinished shader.
+            // Only actual emitter evaluations enter the optional shader
+            // stage. A texture wait retries the same uncommitted candidate.
             const bool terminal_query = _evaluator.intersect_shadow &&
                                         _evaluator.intersect_shadow->occlusion_only();
             const auto run_shade_light_nee =
                 [&](Bool &active, bool is_coro) noexcept {
                   $if(task.constant_light_shader == 0u) {
+                    if (shared_visibility && is_coro && !terminal_query) {
+                        $suspend(path_transition::shade_light_nee);
+                    }
                     if (sample.vt_wait_resident) {
                       $loop {
                         UInt vt_miss = vt_invalid_page;
@@ -534,8 +538,11 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 }
 
                 if (is_coro) {
+                    const auto cuts = terminal_query ? ShadowQueryCuts::none :
+                                      shared_visibility ? ShadowQueryCuts::all :
+                                                          ShadowQueryCuts::followups;
                     _evaluator.trace_shadow_loop(
-                        task, invocation.parameters, active, visible, !terminal_query,
+                        task, invocation.parameters, active, visible, cuts,
                         sample.vt_wait_resident, spectral_ptr,
                         sample.ooc_wait_resident, sample.part_wait_resident);
                 } else {
@@ -550,7 +557,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         // needs the same residency wait as a deferred ray.
                         _evaluator.trace_shadow_loop(
                             task, invocation.parameters, active, visible,
-                            false, sample.vt_wait_resident, spectral_ptr,
+                            ShadowQueryCuts::none, sample.vt_wait_resident, spectral_ptr,
                             sample.ooc_wait_resident, sample.part_wait_resident);
                     };
                 }

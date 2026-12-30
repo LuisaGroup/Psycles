@@ -101,15 +101,15 @@ class DirectLightTransportStage {
     prepare(DirectLightingContext &context,
             const DirectLightTransportState &transport) const noexcept = 0;
 
-    // True only when emit() records coroutine transitions. Megakernel and
-    // detached-queue construction stay before surface scattering to avoid
-    // lengthening their live ranges.
+    // Defer staged visibility until the material sample has been consumed.
+    // A serial query can run immediately with no extra live path state.
     [[nodiscard]] virtual bool defer_until_after_surface_scatter(
         PathCoroutineCutPolicy cut_policy) const noexcept = 0;
 
     virtual void emit(PathBounceContext &bounce,
                       DirectLightTransportPreparation preparation,
-                      PathCoroutineCutPolicy cut_policy) const noexcept = 0;
+                      PathCoroutineCutPolicy cut_policy,
+                      bool shared_visibility = false) const noexcept = 0;
 };
 
 class SurfaceScatterStage {
