@@ -1,3 +1,4 @@
+#include "aged_glaze_material.h"
 #include "ceramic_materials.h"
 #include "../common/device.h"
 
@@ -53,6 +54,8 @@ struct CliOptions {
     std::optional<std::array<std::uint32_t, 4u>> crop_tl; // top-left x,y,w,h
     std::optional<std::array<float, 2u>> pixel_shift_px;  // subpixel sensor shift dx,dy
     std::vector<float> turntable_angles_deg;              // optional batch turntable angles
+    std::vector<float> light_sweep_angles_deg;            // optional fixed-camera light-sweep angles
+    std::vector<float> focus_sweep_m;                     // optional rack-focus distances (m)
     std::optional<std::uint32_t> spp;
     std::optional<std::uint32_t> chunk_spp;
     std::optional<std::uint32_t> seed;
@@ -77,6 +80,26 @@ T parse_num(std::string_view str) {
 
 CliOptions parse_cli(int argc, char **argv) {
     CliOptions o;
+    auto parse_csv = [](std::string_view sv, std::vector<float> &dst) {
+        for (std::size_t pos = 0u; pos < sv.size();) {
+            const std::size_t next = sv.find(',', pos);
+            const auto tok = (next == std::string_view::npos) ? sv.substr(pos) : sv.substr(pos, next - pos);
+            if (!tok.empty()) { dst.push_back(std::stof(std::string{tok})); }
+            if (next == std::string_view::npos) { break; }
+            pos = next + 1u;
+        }
+    };
+    auto parse_range = [](std::string_view sv, std::vector<float> &dst, const char *flag) {
+        const std::size_t c1 = sv.find(',');
+        const std::size_t c2 = (c1 == std::string_view::npos) ? std::string_view::npos : sv.find(',', c1 + 1u);
+        if (c1 == std::string_view::npos || c2 == std::string_view::npos) {
+            throw std::runtime_error{std::string{flag} + " expects START,STEP,COUNT"};
+        }
+        const float s = std::stof(std::string{sv.substr(0u, c1)});
+        const float d = std::stof(std::string{sv.substr(c1 + 1u, c2 - c1 - 1u)});
+        const auto n = parse_num<std::uint32_t>(sv.substr(c2 + 1u));
+        for (std::uint32_t k = 0u; k < n; ++k) { dst.push_back(s + d * static_cast<float>(k)); }
+    };
     for (int i = 1; i < argc; ++i) {
         const auto dev = o.devices.parse(i, argc, argv);
         if (dev == apps::RenderDeviceOptions::Parse::handled) { continue; }
@@ -140,33 +163,11 @@ CliOptions parse_cli(int argc, char **argv) {
             const float dy = std::stof(std::string{sv.substr(comma + 1u)});
             o.pixel_shift_px = std::array<float, 2u>{dx, dy};
         }
-        else if (key == "--turntable-angles") {
-            const auto sv = arg();
-            std::size_t pos = 0u;
-            while (pos < sv.size()) {
-                const std::size_t next = sv.find(',', pos);
-                const auto tok = (next == std::string_view::npos) ? sv.substr(pos) : sv.substr(pos, next - pos);
-                if (!tok.empty()) {
-                    o.turntable_angles_deg.push_back(std::stof(std::string{tok}));
-                }
-                if (next == std::string_view::npos) { break; }
-                pos = next + 1u;
-            }
-        }
-        else if (key == "--turntable-range") {
-            const auto sv = arg();
-            const std::size_t c1 = sv.find(',');
-            const std::size_t c2 = (c1 == std::string_view::npos) ? std::string_view::npos : sv.find(',', c1 + 1u);
-            if (c1 == std::string_view::npos || c2 == std::string_view::npos) {
-                throw std::runtime_error{"--turntable-range expects START,STEP,COUNT"};
-            }
-            const float start = std::stof(std::string{sv.substr(0u, c1)});
-            const float step = std::stof(std::string{sv.substr(c1 + 1u, c2 - c1 - 1u)});
-            const std::uint32_t count = parse_num<std::uint32_t>(sv.substr(c2 + 1u));
-            for (std::uint32_t k = 0u; k < count; ++k) {
-                o.turntable_angles_deg.push_back(start + step * static_cast<float>(k));
-            }
-        }
+        else if (key == "--turntable-angles") { parse_csv(arg(), o.turntable_angles_deg); }
+        else if (key == "--turntable-range") { parse_range(arg(), o.turntable_angles_deg, "--turntable-range"); }
+        else if (key == "--light-sweep-angles") { parse_csv(arg(), o.light_sweep_angles_deg); }
+        else if (key == "--light-sweep-range") { parse_range(arg(), o.light_sweep_angles_deg, "--light-sweep-range"); }
+        else if (key == "--focus-sweep-m") { parse_csv(arg(), o.focus_sweep_m); }
         else if (key == "--minimal-passes") { o.minimal_passes = true; }
         else if (key == "--spp") { o.spp = parse_num<std::uint32_t>(arg()); }
         else if (key == "--chunk-spp") { o.chunk_spp = parse_num<std::uint32_t>(arg()); }
@@ -184,8 +185,9 @@ CliOptions parse_cli(int argc, char **argv) {
         throw std::runtime_error{"--scene FILE.hf_scene.json is required"};
     }
     if (o.mode != "beauty" && o.mode != "clay" &&
-        o.mode != "roughness" && o.mode != "fields_env" && o.mode != "fields_wear") {
-        throw std::runtime_error{"--mode must be beauty|clay|roughness|fields_env|fields_wear"};
+        o.mode != "roughness" && o.mode != "fields_env" && o.mode != "fields_wear" &&
+        o.mode != "glaze06_bsdf" && o.mode != "glaze06_zones") {
+        throw std::runtime_error{"--mode must be beauty|clay|roughness|fields_env|fields_wear|glaze06_bsdf|glaze06_zones"};
     }
     return o;
 }
@@ -230,6 +232,18 @@ CliOptions parse_cli(int argc, char **argv) {
     m.elements[0u] = 1.0f;
     m.elements[6u] = 1.0f;
     m.elements[9u] = -1.0f;
+    m.elements[15u] = 1.0f;
+    return m;
+}
+
+[[nodiscard]] Mat4f make_rot_z_mat4(float rad) noexcept {
+    const float c = std::cos(rad);
+    const float s = std::sin(rad);
+    Mat4f m{};
+    for (auto &e : m.elements) { e = 0.0f; }
+    m.elements[0u] = c;  m.elements[1u] = s;
+    m.elements[4u] = -s; m.elements[5u] = c;
+    m.elements[10u] = 1.0f;
     m.elements[15u] = 1.0f;
     return m;
 }
@@ -543,20 +557,47 @@ void read_vec3_into(yyjson_val *arr, float dst[3], float d0 = 0.0f, float d1 = 0
             op.p0[3] = opt_float(od, "r", opt_float(od, "radius", 0.05f));
             op.p1[3] = opt_float(od, "round", 0.0f);
             break;
+        case Op::spline_tube:
+            read_vec3_into(yyjson_obj_get(od, "a"), op.p0.data());
+            read_vec3_into(yyjson_obj_get(od, "b"), op.p1.data());
+            read_vec3_into(yyjson_obj_get(od, "c"), op.p2.data());
+            op.p0[3] = opt_float(od, "r0", opt_float(od, "r", 0.02f));
+            op.p1[3] = opt_float(od, "r1", 0.0f);
+            break;
+        case Op::spline_ribbon: {
+            read_vec3_into(yyjson_obj_get(od, "a"), op.p0.data());
+            read_vec3_into(yyjson_obj_get(od, "b"), op.p1.data());
+            read_vec3_into(yyjson_obj_get(od, "c"), op.p2.data());
+            const float w0 = opt_float(od, "w0", opt_float(od, "width", 0.045f));
+            op.p0[3] = w0;
+            op.p1[3] = opt_float(od, "t0", opt_float(od, "thickness", 0.012f));
+            const float w1_r = std::clamp(opt_float(od, "w1", w0) / std::max(w0, 0.002f), 0.05f, 2.0f);
+            const auto w1_q = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::round(w1_r * 127.5f)), 1, 255));
+            const float tw = yyjson_obj_get(od, "twist_deg") ? opt_float(od, "twist_deg", 0.0f) * kDeg2Rad : opt_float(od, "twist_rad", 0.0f);
+            const auto tw_q = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::round((tw / 6.2831853f + 0.5f) * 255.0f)), 1, 255));
+            op.aux = (op.aux & 0xFFFFu) | (w1_q << 16u) | (tw_q << 24u);
+        } break;
+        case Op::symmetry_mirror: {
+            read_vec3_into(yyjson_obj_get(od, "pivot") ? yyjson_obj_get(od, "pivot") : yyjson_obj_get(od, "pos"), op.p0.data());
+            yyjson_val *ax = yyjson_obj_get(od, "axes");
+            std::uint32_t m = 0u;
+            if (ax && yyjson_is_str(ax)) {
+                const auto s = upper_ascii(yyjson_get_str(ax));
+                if (s.find('X') != std::string::npos) { m |= 1u; }
+                if (s.find('Y') != std::string::npos) { m |= 2u; }
+                if (s.find('Z') != std::string::npos) { m |= 4u; }
+            } else if (ax) { m = static_cast<std::uint32_t>(std::max(opt_int(od, "axes", 0), 0)); }
+            op.aux = m;
+        } break;
         case Op::hollow_bell: {
             read_vec3_into(yyjson_obj_get(od, "pos"), op.p0.data());
             op.p0[3] = opt_float(od, "h", opt_float(od, "half_height", 0.35f));
-            op.p1[0] = opt_float(od, "r_bot", opt_float(od, "r1", 0.30f));
-            op.p1[1] = opt_float(od, "r_top", opt_float(od, "r2", 0.14f));
-            op.p1[2] = opt_float(od, "wall_t", opt_float(od, "thickness", 0.0f));
-            op.p1[3] = opt_float(od, "round", 0.012f);
+            op.p1 = {opt_float(od, "r_bot", opt_float(od, "r1", 0.30f)), opt_float(od, "r_top", opt_float(od, "r2", 0.14f)), opt_float(od, "wall_t", opt_float(od, "thickness", 0.0f)), opt_float(od, "round", 0.012f)};
             op.p2[0] = opt_float(od, "flare_pow", 1.75f);
             op.p2[1] = opt_float(od, "pleat_amp", 0.0f);
             op.p2[2] = opt_float(od, "pleat_freq", 5.0f);
-            const float ez = std::clamp(opt_float(od, "ellip_z", 1.0f), 0.35f, 2.0f);
-            const auto ez_q = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::round(ez * 127.5f)), 1, 255));
-            const float hw = std::clamp(opt_float(od, "hem_wave", 0.0f), 0.0f, 0.25f);
-            const auto hw_q = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::round(hw * 1000.0f)), 0, 255));
+            const auto ez_q = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::round(std::clamp(opt_float(od, "ellip_z", 1.0f), 0.35f, 2.0f) * 127.5f)), 1, 255));
+            const auto hw_q = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::round(std::clamp(opt_float(od, "hem_wave", 0.0f), 0.0f, 0.25f) * 1000.0f)), 0, 255));
             op.aux = (op.aux & 0xFFFFu) | (ez_q << 16u) | (hw_q << 24u);
         } break;
         case Op::pt_layered:
@@ -636,36 +677,18 @@ void read_vec3_into(yyjson_val *arr, float dst[3], float d0 = 0.0f, float d1 = 0
             float n[3]{0.0f, 1.0f, 0.0f};
             read_vec3_into(yyjson_obj_get(od, "normal"), n, 0.0f, 1.0f, 0.0f);
             const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-            if (nl > 1.0e-6f) {
-                op.p1[0] = n[0] / nl; op.p1[1] = n[1] / nl; op.p1[2] = n[2] / nl;
-            } else {
-                op.p1[0] = 0.0f; op.p1[1] = 1.0f; op.p1[2] = 0.0f;
-            }
-            op.p1[3] = std::max(opt_float(od, "depth", 0.001f), 0.0f);
-            op.p2[0] = opt_float(od, "h_flat", 0.018f);
-            op.p2[1] = opt_float(od, "h_fall", 0.012f);
-            op.p2[2] = opt_float(od, "rim_bulge", 0.0f);
-            op.p2[3] = opt_float(od, "aspect", 1.0f);
+            op.p1 = (nl > 1.0e-6f) ? std::array<float, 4>{n[0] / nl, n[1] / nl, n[2] / nl, std::max(opt_float(od, "depth", 0.001f), 0.0f)}
+                                   : std::array<float, 4>{0.0f, 1.0f, 0.0f, std::max(opt_float(od, "depth", 0.001f), 0.0f)};
+            op.p2 = {opt_float(od, "h_flat", 0.018f), opt_float(od, "h_fall", 0.012f), opt_float(od, "rim_bulge", 0.0f), opt_float(od, "aspect", 1.0f)};
         } break;
         case Op::sculpt_brim_gesture: {
             bool active = !opt_bool(od, "reset", false);
             if (yyjson_obj_get(od, "active")) { active = opt_bool(od, "active", true); }
             op.aux = active ? 1u : 0u;
-            op.p0[0] = opt_float(od, "r0", 0.2356f);
-            op.p0[1] = opt_float(od, "r_in", 0.1956f);
-            if (yyjson_obj_get(od, "theta0_rad")) {
-                op.p0[2] = opt_float(od, "theta0_rad", 0.0f);
-            } else {
-                op.p0[2] = opt_float(od, "theta0_deg", 0.0f) * kDeg2Rad;
-            }
-            op.p0[3] = opt_float(od, "arc_radius", opt_float(od, "r", 0.035f));
-            op.p1[0] = opt_float(od, "dip_y", 0.0f);
-            op.p1[1] = opt_float(od, "lift_y", 0.0f);
-            op.p1[2] = opt_float(od, "lift_center_u", 0.70f);
-            op.p1[3] = opt_float(od, "lift_half_u", 0.30f);
-            op.p2[0] = opt_float(od, "pinch_r", 0.0f);
-            op.p2[1] = opt_float(od, "sign_s", 1.0f);
-            op.p2[2] = opt_float(od, "lip_bound", 1.80f);
+            const float th = yyjson_obj_get(od, "theta0_rad") ? opt_float(od, "theta0_rad", 0.0f) : opt_float(od, "theta0_deg", 0.0f) * kDeg2Rad;
+            op.p0 = {opt_float(od, "r0", 0.2356f), opt_float(od, "r_in", 0.1956f), th, opt_float(od, "arc_radius", opt_float(od, "r", 0.035f))};
+            op.p1 = {opt_float(od, "dip_y", 0.0f), opt_float(od, "lift_y", 0.0f), opt_float(od, "lift_center_u", 0.70f), opt_float(od, "lift_half_u", 0.30f)};
+            op.p2 = {opt_float(od, "pinch_r", 0.0f), opt_float(od, "sign_s", 1.0f), opt_float(od, "lip_bound", 1.80f), 0.0f};
         } break;
         case Op::local_xform: {
             bool active = !opt_bool(od, "reset", false);
@@ -711,7 +734,8 @@ struct LoadedHfScene {
 };
 
 [[nodiscard]] LoadedHfScene load_hf_scene_ir(
-    const fs::path &path, const std::string &mode, const std::string &camera_override) {
+    const fs::path &path, const std::string &mode, const std::string &camera_override,
+    std::optional<std::uint32_t> height_override) {
     std::ifstream ifs{path, std::ios::binary};
     if (!ifs) {
         throw std::runtime_error{"Failed to open Scene IR file: " + path.string()};
@@ -767,9 +791,24 @@ struct LoadedHfScene {
         out.default_transmission_bounces = static_cast<std::uint32_t>(std::max(opt_int(rd, "transmission_bounces", 6), 0));
     }
 
+    // Resolve active camera vertical FOV early so pixel footprint (pixel_rad) is exact for Exp 06
+    yyjson_val *cam_val_early = req_obj(root, "camera", "root");
+    if (!camera_override.empty()) {
+        if (yyjson_val *cams = yyjson_obj_get(root, "cameras"); cams && yyjson_is_obj(cams)) {
+            if (yyjson_val *found = yyjson_obj_get(cams, camera_override.c_str()); found && yyjson_is_obj(found)) {
+                cam_val_early = found;
+            }
+        }
+    }
+    const float early_vfov_deg = req_float(cam_val_early, "vertical_fov_deg", "camera");
+    const std::uint32_t eff_h = std::max(height_override.value_or(out.default_height), 1u);
+    const float pixel_rad =
+        (2.0f * std::tan(0.5f * early_vfov_deg * kDeg2Rad)) / static_cast<float>(eff_h);
+
     // Parse materials
     yyjson_val *mats_obj = req_obj(root, "materials", "root");
     std::map<std::string, CeramicMaterialParams> mat_params;
+    std::map<std::string, AgedGlaze06Params> aged06_params;
     std::map<std::string, MaterialId> mat_ids;
     std::map<std::string, ImageId> craft_image_cache;
     std::uint64_t next_id = 1u;
@@ -890,8 +929,72 @@ struct LoadedHfScene {
             p.paint_scratch_strength = opt_float(craft, "paint_scratch_strength", p.paint_scratch_strength);
             p.paint_edge_wear = opt_float(craft, "paint_edge_wear", p.paint_edge_wear);
         }
+        AgedGlaze06Params a6{};
+        a6.name = p.name;
+        a6.archetype = p.archetype;
+        a6.base_color = p.base_color;
+        a6.roughness = p.roughness;
+        a6.metallic = p.metallic;
+        a6.ior = p.ior;
+        a6.specular_ior_level = p.specular_ior_level;
+        a6.coat_weight = p.coat_weight;
+        a6.coat_roughness = p.coat_roughness;
+        a6.coat_ior = p.coat_ior;
+        a6.pixel_rad = pixel_rad;
+        a6.a0_brush_scale = p.brush_scale;
+        a6.a0_edge_patina_width = p.edge_patina_width;
+        a6.a0_edge_patina_strength = p.edge_patina_strength;
+        if (yyjson_val *g6 = yyjson_obj_get(mv, "glaze06"); g6 && yyjson_is_obj(g6)) {
+            a6.coat_tint = opt_vec3(g6, "coat_tint", a6.coat_tint);
+            a6.body_rough_spread = opt_float(g6, "body_rough_spread", a6.body_rough_spread);
+            a6.coat_rough_lo_mul = opt_float(g6, "coat_rough_lo_mul", a6.coat_rough_lo_mul);
+            a6.coat_rough_hi_mul = opt_float(g6, "coat_rough_hi_mul", a6.coat_rough_hi_mul);
+            a6.kiln_mottle_strength = opt_float(g6, "kiln_mottle_strength", a6.kiln_mottle_strength);
+            a6.macro_body_bump_strength = opt_float(g6, "macro_body_bump_strength", a6.macro_body_bump_strength);
+            a6.macro_coat_bump_strength = opt_float(g6, "macro_coat_bump_strength", a6.macro_coat_bump_strength);
+            a6.macro_bump_distance = opt_float(g6, "macro_bump_distance", a6.macro_bump_distance);
+            a6.iron_scale = opt_float(g6, "iron_scale", a6.iron_scale);
+            a6.iron_strength = opt_float(g6, "iron_strength", a6.iron_strength);
+            a6.iron_feature_m = opt_float(g6, "iron_feature_m", a6.iron_feature_m);
+            a6.pinhole_scale = opt_float(g6, "pinhole_scale", a6.pinhole_scale);
+            a6.pinhole_strength = opt_float(g6, "pinhole_strength", a6.pinhole_strength);
+            a6.pinhole_bump_strength = opt_float(g6, "pinhole_bump_strength", a6.pinhole_bump_strength);
+            a6.pinhole_feature_m = opt_float(g6, "pinhole_feature_m", a6.pinhole_feature_m);
+            a6.peel_scale = opt_float(g6, "peel_scale", a6.peel_scale);
+            a6.peel_coat_bump = opt_float(g6, "peel_coat_bump", a6.peel_coat_bump);
+            a6.peel_body_bump = opt_float(g6, "peel_body_bump", a6.peel_body_bump);
+            a6.peel_rough_var = opt_float(g6, "peel_rough_var", a6.peel_rough_var);
+            a6.peel_feature_m = opt_float(g6, "peel_feature_m", a6.peel_feature_m);
+            a6.pit_scale = opt_float(g6, "pit_scale", a6.pit_scale);
+            a6.pit_cluster_scale = opt_float(g6, "pit_cluster_scale", a6.pit_cluster_scale);
+            a6.pit_strength = opt_float(g6, "pit_strength", a6.pit_strength);
+            a6.pit_coat_bump = opt_float(g6, "pit_coat_bump", a6.pit_coat_bump);
+            a6.pit_rough_boost = opt_float(g6, "pit_rough_boost", a6.pit_rough_boost);
+            a6.pit_feature_m = opt_float(g6, "pit_feature_m", a6.pit_feature_m);
+            a6.fog_scale = opt_float(g6, "fog_scale", a6.fog_scale);
+            a6.fog_strength = opt_float(g6, "fog_strength", a6.fog_strength);
+            a6.footprint_filter_scale = opt_float(g6, "footprint_filter_scale", a6.footprint_filter_scale);
+            a6.toksvig_peel_rough = opt_float(g6, "toksvig_peel_rough", a6.toksvig_peel_rough);
+            a6.toksvig_pit_rough = opt_float(g6, "toksvig_pit_rough", a6.toksvig_pit_rough);
+            a6.toksvig_pin_rough = opt_float(g6, "toksvig_pin_rough", a6.toksvig_pin_rough);
+            a6.zone_map_image_id = register_craft_png(opt_str(g6, "zone_map_path", ""));
+            a6.zone_u_bounds = opt_vec3(g6, "zone_u_bounds", a6.zone_u_bounds);
+            a6.zone_v_bounds = opt_vec3(g6, "zone_v_bounds", a6.zone_v_bounds);
+            a6.zone_exposure_strength = opt_float(g6, "zone_exposure_strength", a6.zone_exposure_strength);
+            a6.zone_grip_strength = opt_float(g6, "zone_grip_strength", a6.zone_grip_strength);
+            a6.zone_groove_strength = opt_float(g6, "zone_groove_strength", a6.zone_groove_strength);
+            a6.zone_leeward_strength = opt_float(g6, "zone_leeward_strength", a6.zone_leeward_strength);
+            a6.zone_grip_coat_rough = opt_float(g6, "zone_grip_coat_rough", a6.zone_grip_coat_rough);
+            a6.zone_grip_coat_weight = opt_float(g6, "zone_grip_coat_weight", a6.zone_grip_coat_weight);
+            a6.zone_groove_y_max = opt_float(g6, "zone_groove_y_max", a6.zone_groove_y_max);
+            a6.zone_groove_tau_rgb = opt_vec3(g6, "zone_groove_tau_rgb", a6.zone_groove_tau_rgb);
+            a6.hat07_runoff_strength = opt_float(g6, "hat07_runoff_strength", a6.hat07_runoff_strength);
+            a6.hat07_deposit_strength = opt_float(g6, "hat07_deposit_strength", a6.hat07_deposit_strength);
+            a6.hat07_rub_strength = opt_float(g6, "hat07_rub_strength", a6.hat07_rub_strength);
+        }
         const MaterialId mid{next_id++};
         mat_params.emplace(p.name, p);
+        aged06_params.emplace(p.name, a6);
         mat_ids.emplace(p.name, mid);
     }
 
@@ -905,9 +1008,18 @@ struct LoadedHfScene {
             throw std::runtime_error{"Scene IR references unknown material: " + mname};
         }
         if (!mat_emitted[mname]) {
-            ShaderGraph sg = is_weather_debug
-                ? build_weathering_debug_graph(mat_params.at(mname), mode)
-                : build_ceramic_material_graph(mat_params.at(mname));
+            const auto &mp = mat_params.at(mname);
+            const auto &a6 = aged06_params.at(mname);
+            const bool is_g06_07 = (mp.archetype == "MAT_AGED_GLAZE_06" || mp.archetype == "MAT_GOLDEN_GLAZE_07");
+            ShaderGraph sg = (mode == "glaze06_bsdf")
+                ? build_aged_glaze_06_bsdf_diag_graph(a6, !is_g06_07, &mp)
+                : (mode == "glaze06_zones")
+                    ? build_aged_glaze_06_zones_diag_graph(a6, &mp)
+                    : is_weather_debug
+                        ? build_weathering_debug_graph(mp, mode)
+                        : (is_g06_07
+                               ? build_aged_glaze_06_graph(a6, &mp)
+                               : build_ceramic_material_graph(mp));
             out.beauty_scene.materials.emplace(
                 mit->second,
                 MaterialDesc{.name = mname, .shader = std::move(sg)});
@@ -927,6 +1039,7 @@ struct LoadedHfScene {
         clay_p.roughness = 0.72f;
         clay_mat_id = MaterialId{next_id++};
         mat_params.emplace(clay_p.name, clay_p);
+        aged06_params.emplace(clay_p.name, AgedGlaze06Params{.name = clay_p.name, .archetype = clay_p.archetype});
         mat_ids.emplace(clay_p.name, clay_mat_id);
     }
     if (mode == "clay") {
@@ -1475,7 +1588,7 @@ int main(int argc, char **argv) try {
     if (!o.devices.prepare(argv[0])) { return 1; }
     if (o.devices.list_devices) { return 0; }
 
-    auto loaded = load_hf_scene_ir(o.scene_path, o.mode, o.camera_name);
+    auto loaded = load_hf_scene_ir(o.scene_path, o.mode, o.camera_name, o.height);
     const std::uint32_t width = o.width.value_or(loaded.default_width);
     const std::uint32_t height = o.height.value_or(loaded.default_height);
     const std::uint32_t spp = o.spp.value_or(loaded.default_spp);
@@ -1573,6 +1686,72 @@ int main(int argc, char **argv) try {
             {PassKind::glossy_direct, "glossy_direct", "", 3u},
             {PassKind::glossy_indirect, "glossy_indirect", "", 3u},
         };
+    }
+
+    // Batch focus-sweep mode: fixed camera & lights, pull thin-lens focus distance across frames!
+    if (!o.focus_sweep_m.empty()) {
+        double total_render_s = 0.0;
+        for (std::size_t fi = 0u; fi < o.focus_sweep_m.size(); ++fi) {
+            for (auto &[_, c] : loaded.beauty_scene.cameras) { c.focal_distance = o.focus_sweep_m[fi]; }
+            loaded.beauty_scene.revision += 1u;
+            std::ostringstream fstem;
+            fstem << o.stem << "_f" << std::setw(3) << std::setfill('0') << fi;
+            auto compiled = engine.compile_scene(loaded.beauty_scene);
+            if (!compiled.ok()) { return 1; }
+            auto session = engine.create_session(*compiled.scene, settings);
+            const auto tr0 = Clock::now();
+            io::MemoryOutputSink sink;
+            render_chunked(*session, sink);
+            total_render_s += std::chrono::duration<double>(Clock::now() - tr0).count();
+            write_pass_pfm(sink, PassKind::combined, o.out_dir / (fstem.str() + ".pfm"));
+        }
+        std::cout << "[psycles_render_hf_scene] FOCUS_SWEEP OK frames=" << o.focus_sweep_m.size()
+                  << " render=" << total_render_s << "s\n";
+        return 0;
+    }
+
+    // Batch light-sweep mode: fixed camera & object, rotate all studio lights around vertical axis!
+    if (!o.light_sweep_angles_deg.empty()) {
+        std::map<LightId, Mat4f> orig_light_xforms;
+        for (const auto &[lid, ldesc] : loaded.beauty_scene.lights) {
+            orig_light_xforms.emplace(lid, ldesc.transform);
+        }
+        double total_compile_s = 0.0;
+        double total_render_s = 0.0;
+        for (std::size_t fi = 0u; fi < o.light_sweep_angles_deg.size(); ++fi) {
+            const Mat4f rz = make_rot_z_mat4(o.light_sweep_angles_deg[fi] * kDeg2Rad);
+            for (auto &[lid, ldesc] : loaded.beauty_scene.lights) {
+                ldesc.transform = mul_mat4(rz, orig_light_xforms.at(lid));
+            }
+            loaded.beauty_scene.revision += 1u;
+            std::ostringstream fstem;
+            fstem << o.stem << "_f" << std::setw(3) << std::setfill('0') << fi;
+            const auto tc0 = Clock::now();
+            auto compiled = engine.compile_scene(loaded.beauty_scene);
+            if (!compiled.ok()) {
+                for (const auto &d : compiled.diagnostics) { std::cerr << "compile error: " << d.message << "\n"; }
+                return 1;
+            }
+            auto session = engine.create_session(*compiled.scene, settings);
+            total_compile_s += std::chrono::duration<double>(Clock::now() - tc0).count();
+            const auto tr0 = Clock::now();
+            io::MemoryOutputSink sink;
+            render_chunked(*session, sink);
+            total_render_s += std::chrono::duration<double>(Clock::now() - tr0).count();
+            write_pass_pfm(sink, PassKind::combined, o.out_dir / (fstem.str() + ".pfm"));
+        }
+        const double total_s = std::chrono::duration<double>(Clock::now() - t0).count();
+        std::ofstream rf{o.out_dir / (o.stem + ".light_sweep_receipt.json")};
+        rf << std::fixed << std::setprecision(4)
+           << "{\n  \"scene_id\": \"" << loaded.scene_id << "\",\n  \"frames\": "
+           << o.light_sweep_angles_deg.size() << ",\n  \"compile_s\": " << total_compile_s
+           << ",\n  \"render_s\": " << total_render_s << ",\n  \"total_s\": " << total_s << "\n}\n";
+        std::cout << "[psycles_render_hf_scene] LIGHT_SWEEP OK scene=" << loaded.scene_id
+                  << " frames=" << o.light_sweep_angles_deg.size()
+                  << " " << width << "x" << height << "@" << spp << "spp"
+                  << " compile=" << total_compile_s << "s render=" << total_render_s
+                  << "s total=" << total_s << "s\n";
+        return 0;
     }
 
     // Batch turntable mode: render all requested object-Y yaw angles in one warm Device/Engine!
