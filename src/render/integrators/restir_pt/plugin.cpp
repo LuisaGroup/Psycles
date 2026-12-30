@@ -119,9 +119,7 @@ public:
                  scene::IntegratorConfig int_cfg)
       : _scene{config.scene},
         _camera_projection{config.camera.projection},
-        _mode{scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler)},
         _enable_cache{exec_cfg.shader_option.enable_cache},
-        _exec_cfg{exec_cfg},
         _int_cfg{std::move(int_cfg)},
         _background_sampling{config.background_sampling},
         _use_light_tree{config.use_light_tree},
@@ -137,31 +135,20 @@ public:
   }
 
   [[nodiscard]] scheduler::ReplayStages bound_replay_stages() const noexcept override {
-    if (_mode != scheduler::SubpathMode::staged || !_candidates.program) {
-      return {};
-    }
-    const auto cand_geom = _candidates.program->bound_residency();
+    const auto cand_geom = _candidates.program.bound_residency();
+    if (!cand_geom.active()) { return {}; }
     const bool geom =
         cand_geom.geometry &&
-        _aux_kernels.trace_primary_k && _aux_kernels.trace_primary_k->bound_residency().geometry &&
-        _aux_kernels.init_di_vis_k && _aux_kernels.init_di_vis_k->bound_residency().geometry &&
-        _aux_kernels.init_deep_vis_k && _aux_kernels.init_deep_vis_k->bound_residency().geometry &&
         _shift_kernels.spatial_shift_lambert_k && _shift_kernels.spatial_shift_lambert_k->bound_residency().geometry &&
         _shift_kernels.trace_rc_vis_k && _shift_kernels.trace_rc_vis_k->bound_residency().geometry;
     const bool part =
         cand_geom.partitions &&
-        _aux_kernels.trace_primary_k && _aux_kernels.trace_primary_k->bound_residency().partitions &&
-        _aux_kernels.init_di_vis_k && _aux_kernels.init_di_vis_k->bound_residency().partitions &&
-        _aux_kernels.init_deep_vis_k && _aux_kernels.init_deep_vis_k->bound_residency().partitions &&
         _shift_kernels.spatial_shift_lambert_k && _shift_kernels.spatial_shift_lambert_k->bound_residency().partitions &&
         _shift_kernels.trace_rc_vis_k && _shift_kernels.trace_rc_vis_k->bound_residency().partitions;
     const bool tex =
         cand_geom.textures &&
-        _candidates.primary && _candidates.primary->bound_residency().textures &&
         (!_scene->has_transparent_shadow_materials ||
-         (_aux_kernels.init_di_vis_k && _aux_kernels.init_di_vis_k->bound_residency().textures &&
-          _aux_kernels.init_deep_vis_k && _aux_kernels.init_deep_vis_k->bound_residency().textures &&
-          _shift_kernels.spatial_shift_lambert_k &&
+         (_shift_kernels.spatial_shift_lambert_k &&
           _shift_kernels.spatial_shift_lambert_k->bound_residency().textures &&
           _shift_kernels.trace_rc_vis_k && _shift_kernels.trace_rc_vis_k->bound_residency().textures)) &&
         (!_has_non_lambertian ||
@@ -175,11 +162,7 @@ public:
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     auto plan = _buffers.plan(restir_pt::Shape::for_render(request));
     CoroSchedulerMemoryAccounting acc{plan};
-    if (_candidates.program) { acc.add_live(_candidates.program->device_memory_usage()); }
-    if (_candidates.primary) { acc.add_live(_candidates.primary->device_memory_usage()); }
-    if (_aux_kernels.trace_primary_k) { acc.add_live(_aux_kernels.trace_primary_k->device_memory_usage()); }
-    if (_aux_kernels.init_di_vis_k) { acc.add_live(_aux_kernels.init_di_vis_k->device_memory_usage()); }
-    if (_aux_kernels.init_deep_vis_k) { acc.add_live(_aux_kernels.init_deep_vis_k->device_memory_usage()); }
+    acc.add_live(_candidates.program.device_memory_usage());
     if (_shift_kernels.spatial_shift_lambert_k) {
       acc.add_live(_shift_kernels.spatial_shift_lambert_k->device_memory_usage());
     }
@@ -201,9 +184,7 @@ public:
     const std::uint32_t width = std::max(dispatch.width, 1u);
     const std::uint32_t height = std::max(dispatch.height, 1u);
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
-    const auto shape = restir_pt::Shape::for_render(
-        _int_cfg, pixel_count, dispatch.parameters.max_bounces, _mode,
-        bidir::bidir_scene_has_subsurface(*_scene));
+    const auto shape = restir_pt::Shape::for_render(_int_cfg, pixel_count);
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
 
@@ -246,7 +227,6 @@ public:
     restir_pt::CandidateWalk candidates{
         .shading = _candidates,
         .aux = _aux_kernels,
-        .clear_counts = _clear_counts,
         .parameters = dispatch.parameters,
         .filter_table = dispatch.filter_table,
         .has_filter = dispatch.has_pixel_filter(),
@@ -254,14 +234,7 @@ public:
         .cam_params = cam_params,
         .layout = layout,
         .tau_r = tau_r,
-        .d_min = d_min,
-        .is_cpu = is_cpu,
-        .has_non_lambertian = _has_non_lambertian,
-        .extra_steps =
-            (bidir::bidir_scene_may_have_transparent_surface(*_scene) ||
-             bidir::bidir_scene_may_have_ray_portal(*_scene))
-                ? std::min(dispatch.parameters.transparent_max_bounces, 256u) + 16u
-                : 0u};
+        .d_min = d_min};
 
     for (std::uint32_t s = 0u; s < total_samples; ++s) {
       const std::uint32_t pass_id = dispatch.sample_first + s;
@@ -277,45 +250,45 @@ public:
       if (do_temporal && _reuse_kernels.temporal_prep_k && _reuse_kernels.temporal_merge_k) {
         [[maybe_unused]] auto _hp_temporal = detail::host_profile_zone("psycles.restir_pt.temporal");
         batch.flush();
-        _clear_counts(stream, sample.counters, 3u);
+        _clear_counts(stream, b.reuse_counts, 3u);
         _reuse_kernels.temporal_prep_k->dispatch(
             batch, pixel_count,
             primary.ng_depth, primary.prefix, primary.ns_scale,
             primary.alb, primary.wi_bu, primary.ip_bv,
             b.previous.ng_depth, primary.fb, b.previous.fb,
             b.history.di_fw, b.history.di_geom, b.history.gi_fw, b.history.gi_geom,
-            b.shift_di, b.shift_gi, b.rc_vis_items, sample.counters,
+            b.shift_di, b.shift_gi, b.rc_vis_items, b.reuse_counts,
             vis_cap, pixel_count, 0u, dispatch.parameters, tau_r, d_min);
         _shift_kernels.trace_rc_vis_k->dispatch(
             batch, vis_gs,
-            b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+            b.rc_vis_items, b.reuse_counts, 0u, 1u, vis_cap, b.x2_svm_queue,
             b.history.di_geom, b.history.gi_geom, b.shift_di, b.shift_gi,
             primary.prefix, 2u, dispatch.parameters, vis_gs);
         if (_has_non_lambertian) {
           _shift_kernels.eval_x2_svm_k->dispatch(
               batch, x2_gs,
-              b.rc_vis_items, b.x2_svm_queue, sample.counters, 1u, vis_cap,
+              b.rc_vis_items, b.x2_svm_queue, b.reuse_counts, 1u, vis_cap,
               b.history.gi_geom, b.history.x2_nee, b.shift_gi, dispatch.parameters, tau_r, x2_gs);
         }
         batch.flush(); // order counter clear after first temporal direction
-        _clear_counts(stream, sample.counters, 3u);
+        _clear_counts(stream, b.reuse_counts, 3u);
         _reuse_kernels.temporal_prep_k->dispatch(
             batch, pixel_count,
             b.previous.ng_depth, b.previous.prefix, b.previous.ns_scale,
             b.previous.alb, b.previous.wi_bu, b.previous.ip_bv,
             primary.ng_depth, b.previous.fb, primary.fb,
             current.di_fw, current.di_geom, current.gi_fw, current.gi_geom,
-            b.shift_di, b.shift_gi, b.rc_vis_items, sample.counters,
+            b.shift_di, b.shift_gi, b.rc_vis_items, b.reuse_counts,
             vis_cap, pixel_count, 1u, dispatch.parameters, tau_r, d_min);
         _shift_kernels.trace_rc_vis_k->dispatch(
             batch, vis_gs,
-            b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+            b.rc_vis_items, b.reuse_counts, 0u, 1u, vis_cap, b.x2_svm_queue,
             current.di_geom, current.gi_geom, b.shift_di, b.shift_gi,
             b.previous.prefix, 2u, dispatch.parameters, vis_gs);
         if (_has_non_lambertian) {
           _shift_kernels.eval_x2_svm_k->dispatch(
               batch, x2_gs,
-              b.rc_vis_items, b.x2_svm_queue, sample.counters, 1u, vis_cap,
+              b.rc_vis_items, b.x2_svm_queue, b.reuse_counts, 1u, vis_cap,
               current.gi_geom, current.x2_nee, b.shift_gi, dispatch.parameters, tau_r, x2_gs);
         }
 
@@ -348,14 +321,14 @@ public:
 
         const double tl0 = _profile ? commands.stamp() : 0.0;
         batch.flush();
-        _clear_counts(stream, sample.counters, 3u);
+        _clear_counts(stream, b.reuse_counts, 3u);
         _shift_kernels.spatial_shift_lambert_k->dispatch(
             batch, pixel_count,
             primary.ng_depth, primary.prefix, primary.ns_scale,
             primary.alb, primary.ip_bv,
             current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, current.m_pair, primary.fb,
             b.shift_di, b.shift_gi, b.rc_vis_items, b.x2_svm_queue,
-            b.nonlamb_queue, sample.counters, vis_cap, dispatch.parameters, width, height, off, d_min,
+            b.nonlamb_queue, b.reuse_counts, vis_cap, dispatch.parameters, width, height, off, d_min,
             spatial_wdiv.mul, spatial_wdiv.shift);
         batch.flush();
         if (_profile) prof_sp_lam_ms += commands.stamp() - tl0;
@@ -367,7 +340,7 @@ public:
               b.nonlamb_queue, primary.ng_depth, primary.prefix,
               primary.wi_bu, primary.ip_bv,
               current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, primary.fb,
-              b.rc_vis_items, sample.counters, vis_cap, dispatch.parameters,
+              b.rc_vis_items, b.reuse_counts, vis_cap, dispatch.parameters,
               width, height, off, tau_r, d_min,
               spatial_wdiv.mul, spatial_wdiv.shift, pixel_gs);
           const double tn1 = _profile ? commands.stamp() : 0.0;
@@ -375,7 +348,7 @@ public:
 
           _shift_kernels.trace_rc_vis_k->dispatch(
               batch, vis_gs,
-              b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+              b.rc_vis_items, b.reuse_counts, 0u, 1u, vis_cap, b.x2_svm_queue,
               current.di_geom, current.gi_geom, b.shift_di, b.shift_gi,
               primary.prefix, spatial_k, dispatch.parameters, vis_gs);
           batch.flush();
@@ -384,7 +357,7 @@ public:
           const double tx0 = _profile ? commands.stamp() : 0.0;
           _shift_kernels.eval_x2_svm_k->dispatch(
               batch, x2_gs,
-              b.rc_vis_items, b.x2_svm_queue, sample.counters, 1u, vis_cap,
+              b.rc_vis_items, b.x2_svm_queue, b.reuse_counts, 1u, vis_cap,
               current.gi_geom, current.x2_nee, b.shift_gi, dispatch.parameters, tau_r, x2_gs);
           batch.flush();
           if (_profile) prof_sp_x2_ms += commands.stamp() - tx0;
@@ -426,17 +399,10 @@ public:
     if (_profile) {
       const auto &timings = candidates.timings;
       const double inv = 1.0 / static_cast<double>(total_samples);
-      std::cout << "[ReSTIR Profile v5] passes=" << total_samples
+      std::cout << "[ReSTIR Profile v6] passes=" << total_samples
                 << " non_lambertian=" << _has_non_lambertian
                 << " | init=" << timings.total * inv
-                << "ms (cam=" << timings.camera * inv
-                << " tr1=" << timings.primary_trace * inv
-                << " pr1=" << timings.primary_shade * inv
-                << " vis1=" << timings.primary_visibility * inv
-                << " walk=" << timings.walk * inv
-                << " trd=" << timings.indirect_trace * inv
-                << " indd=" << timings.indirect_shade * inv
-                << " visd=" << timings.indirect_visibility * inv
+                << "ms (walk=" << timings.walk * inv
                 << " fin=" << timings.finalize * inv
                 << ") acc=" << prof_acc_ms * inv
                 << "ms | sp_lam=" << prof_sp_lam_ms * inv
@@ -456,8 +422,7 @@ private:
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
 
-    restir_compile_init_aux_kernels(scene, is_cpu, _mode == scheduler::SubpathMode::queued,
-                                    execution, opt, _aux_kernels);
+    restir_compile_init_aux_kernels(scene, is_cpu, opt, _aux_kernels);
     restir_compile_shift_kernels(scene, proj, light_meta, is_cpu, _has_non_lambertian,
                                  execution, opt, _shift_kernels, _surf_opts.without_lod_telemetry());
     restir_compile_reuse_kernels(scene, proj, light_meta, is_cpu, _int_cfg.restir_temporal_reuse,
@@ -469,9 +434,7 @@ private:
 
   std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
-  scheduler::SubpathMode _mode;
   bool _enable_cache{true};
-  PathKernelExecutorConfig _exec_cfg{};
   scene::IntegratorConfig _int_cfg;
   std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;
   bool _use_light_tree{false};
@@ -496,7 +459,7 @@ class RestirPtPlugin final : public RunnerPlugin<RestirPtRunner>,
                              public AuxiliaryWavefrontProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(const RenderMemoryRequest &request) const noexcept override {
-    return restir_pt::Shape::for_render(request).mode == scheduler::SubpathMode::staged;
+    return scheduler::select_subpath_mode(request.device, request.scheduler) == scheduler::SubpathMode::staged;
   }
 
   [[nodiscard]] std::uint64_t auxiliary_wavefront_frames(
@@ -507,12 +470,12 @@ public:
     const bool shadow_coro = request.has_transparent_surfaces
                                  ? request.residency.active()
                                  : request.residency.rays();
-    const std::uint64_t ray_pools =
-        (request.residency.rays() ? 1ull : 0ull) +
-        (shadow_coro ? 4ull : 0ull);
+    // Only the two cross-pixel visibility programs need separate ray
+    // pools. All initial path work belongs to the candidate scheduler.
+    const std::uint64_t ray_pools = shadow_coro ? 2ull : 0ull;
     const std::uint64_t tex_pools =
         request.residency.textures
-            ? (1ull + (request.has_non_lambertian ? 2ull : 0ull) +
+            ? ((request.has_non_lambertian ? 2ull : 0ull) +
                (request.memory.integrator.restir_temporal_reuse ? 1ull : 0ull))
             : 0ull;
     return (ray_pools + tex_pools) * request.bounded_frames(65536u);

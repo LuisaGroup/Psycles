@@ -191,15 +191,15 @@ void test_auxiliary_wavefront_provider_and_dedup(Device &device, bool is_cpu) {
 
     c::IntegratorConfig ris_cfg{.plugin_name = "restir_pt", .restir_temporal_reuse = false};
     require(query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, ray_only, false, false) ==
-                5ull * kPrimaryCap * kFrameBytes &&
+                2ull * kPrimaryCap * kFrameBytes &&
                 query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, tex_only, false, false) ==
-                    1ull * kPrimaryCap * kFrameBytes &&
+                    0ull &&
                 query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, all_replay, false, true) ==
-                    (5ull + 3ull) * kPrimaryCap * kFrameBytes,
+                    (2ull + 2ull) * kPrimaryCap * kFrameBytes,
             "ReSTIR PT auxiliary pool mismatch (temporal=false)");
     ris_cfg.restir_temporal_reuse = true;
     require(query_aux(ris_cfg, b::PathScheduler::wavefront_staged, kPrimaryCap, all_replay, false, true) ==
-                9ull * kPrimaryCap * kFrameBytes,
+                5ull * kPrimaryCap * kFrameBytes,
             "ReSTIR PT auxiliary pool mismatch (temporal=true)");
   }
 

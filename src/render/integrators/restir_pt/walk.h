@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../../schedule/queues/buffer_clear.h"
 #include "../../schedule/queues/command_batch.h"
 #include "../../sensors/bidirectional.h"
 #include "../../sensors/raster_layout.h"
@@ -37,8 +36,7 @@ struct SampleCommands {
 };
 
 struct CandidateTimings {
-  double total{}, camera{}, primary_trace{}, primary_shade{}, primary_visibility{};
-  double indirect_trace{}, indirect_shade{}, indirect_visibility{}, walk{}, finalize{};
+  double total{}, walk{}, finalize{};
 };
 
 // Borrows one render batch. Only the current reservoirs and per-path
@@ -46,7 +44,6 @@ struct CandidateTimings {
 struct CandidateWalk {
   CandidateKernels &shading;
   ris::RestirInitAuxKernels &aux;
-  const scheduler::BufferClear<luisa::uint> &clear_counts;
   const RenderKernelParameters &parameters;
   luisa::compute::BufferView<float> filter_table;
   bool has_filter;
@@ -55,9 +52,6 @@ struct CandidateWalk {
   sensors::RasterLayout layout;
   float tau_r;
   float d_min;
-  bool is_cpu;
-  bool has_non_lambertian;
-  std::uint32_t extra_steps{0u};
   core::FastDivU32 cam_wdiv{core::make_fast_div_u32(cam_params.window_w)};
   CandidateTimings timings{};
 

@@ -2,6 +2,7 @@
 #include "independent_samples.h"
 #include "integrator_fixture.h"
 #include "subpath_output.h"
+#include "../src/render/integrators/transport/ris/types.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
@@ -63,6 +64,38 @@ bool check_sample_isolation(Device &device) {
 
 // The crop is wider than the frame pool and has an odd number of lanes.
 // The queued implementation stays independent of both recorder modes.
+// These full-raster addresses distinguish a separately rounded R2 offset
+// from a contracted multiply-add on both the film and light sample.
+bool check_r2(Device &device) {
+  namespace ris = psycles::render::detail::ris;
+  Kernel1D sample = [](BufferUInt4 out, Float2 offset) noexcept {
+    const UInt i = dispatch_x();
+    const UInt seed = select(42u, 523u, i != 0u);
+    const UInt raster = select(625u, 914u, i != 0u);
+    const Float2 film = ris::restir_r2_2d(seed, raster, offset, 0x13579bdfu);
+    const Float2 light = ris::restir_r2_2d(seed, raster, offset, 0x2468ace0u);
+    out.write(i, as<luisa::uint4>(make_float4(film, light)));
+  };
+  auto shader = device.compile(sample);
+  auto stream = device.create_stream();
+  auto result = device.create_buffer<luisa::uint4>(2u);
+  std::array<luisa::uint4, 2u> actual{};
+  stream << shader(result, ris::r2_offset(2u)).dispatch(2u)
+         << result.copy_to(actual.data()) << synchronize();
+  constexpr std::array<luisa::uint4, 2u> expected{
+      luisa::uint4{0x3f282814u, 0x3e6fd2d0u, 0x3f737954u, 0x3f5719b8u},
+      luisa::uint4{0x3e19ce40u, 0x3f026548u, 0x3f6e222cu, 0x3eff4d08u}};
+  for (std::size_t i = 0u; i < actual.size(); ++i) {
+    for (std::size_t c = 0u; c < 4u; ++c) {
+      if (actual[i][c] != expected[i][c]) {
+        std::cerr << "R2 sample changed at address " << i << " component " << c << '\n';
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 bool check_subpaths(Device &device) {
   using Scheduler = b::PathScheduler;
   constexpr unsigned spp = 3u, capacity = 64u;
@@ -124,6 +157,9 @@ int main(int argc, char **argv) {
     return check_sample_isolation(device) ? 0 : 13;
   }
 
+  if (argc > 2 && std::string{argv[2]} == "--r2") {
+    return check_r2(device) ? 0 : 15;
+  }
   if (argc > 2 && std::string{argv[2]} == "--subpaths") {
     return check_subpaths(device) ? 0 : 14;
   }

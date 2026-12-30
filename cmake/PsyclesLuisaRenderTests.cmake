@@ -376,6 +376,8 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_restir_pt_${_backend})
+        add_test(NAME psycles.restir_r2_${_backend}
+            COMMAND psycles_luisa_restir_pt_tests ${_backend} --r2)
         add_test(NAME psycles.restir_samples_${_backend}
             COMMAND psycles_luisa_restir_pt_tests ${_backend} --independent-samples)
         add_test(NAME psycles.restir_subpaths_${_backend}

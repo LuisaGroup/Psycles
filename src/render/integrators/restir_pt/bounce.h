@@ -21,9 +21,8 @@ using namespace ris;
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 
-// A recording-time view of one bounce. The estimator owns light selection,
-// path weights and reconnection. Its caller owns the successor and the one
-// smooth visibility task, including their storage and scheduling.
+// A continuation owns its pixel. Every visibility result is committed
+// before the next bounce can observe the reservoir or reconnection sums.
 struct IndirectBounce {
   BufferFloat4 &prim_ng_depth;
   BufferVar<RestirPrefixGpu> &prim_prefix;
@@ -45,14 +44,6 @@ struct IndirectBounce {
   BufferUInt &rc_meta_valid;
   BufferFloat &rc_sum_F;
   BufferFloat &rc_sum_Ltail;
-  BufferVar<RestirShadowRayGpu> &deep_nee_rays;
-  BufferVar<RestirDeepNeePayloadGpu> &deep_nee_payloads;
-  BufferVar<RestirShadowRayGpu> &delayed_di_rays;
-  BufferFloat4 &delayed_di_fw_pl;
-  BufferVar<RestirDiGeomGpu> &delayed_di_geom_pl;
-  BufferUInt &counters;
-  UInt &deep_cap;
-  UInt &di_cap;
   Var<RenderKernelParameters> &params;
   UInt &max_depth;
   UInt &pass_id;
@@ -64,7 +55,7 @@ struct IndirectBounce {
              const BidirLightMeta &light_meta,
              bool delayed_di, const auto &emit_di_nee_at_primary, UInt pix,
              UInt /*step_idx*/, const Var<WfTraceHitGpu> &hit, Var<RestirInitWalkGpu> &ws,
-             const auto &enqueue_smooth, const auto &resume,
+             const auto &commit_direct, const auto &commit_indirect, const auto &resume,
              const auto &resume_same) const noexcept {
     const std::uint32_t m_gi_cands = 1u;
     const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
@@ -489,8 +480,7 @@ struct IndirectBounce {
                         surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                         ws.beta_skip_prim.xyz(), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
                         eval_hist, pix, eval_hist.bounce(), path_seed, pass_id, params, tau_r,
-                        delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl,
-                        counters, 4u, di_cap);
+                        commit_direct);
                   }
 
                   ws.bounce_flags_pad.x =
@@ -630,11 +620,7 @@ struct IndirectBounce {
                         pl.F0_pdf = make_float4(sanitize_radiance(F_r + F_s, allow_signed), 0.0f);
                         pl.L_tail_mode = make_float4(lt, as<float>(kInitNeeToGiSum));
                         pl.wo_seed = make_float4(0.0f);
-                        const UInt nslot = counters.atomic(3u).fetch_add(1u);
-                        $if(nslot < deep_cap) {
-                          deep_nee_rays.write(nslot, sr);
-                          deep_nee_payloads.write(nslot, pl);
-                        };
+                        commit_indirect(sr, pl);
                       }
                       $elif(trigger_surf_rc) {
                         $if(ok_r) {
@@ -661,11 +647,7 @@ struct IndirectBounce {
                                               ((1u | select(0u, 2u, best_li.is_delta | !best_li.use_mis)) << 4u)));
                             pl.wo_seed = make_float4(best_li.wi, 0.0f);
                           };
-                          const UInt nslot = counters.atomic(3u).fetch_add(1u);
-                          $if(nslot < deep_cap) {
-                            deep_nee_rays.write(nslot, sr);
-                            deep_nee_payloads.write(nslot, pl);
-                          };
+                          commit_indirect(sr, pl);
                         };
                         $if(ok_s) {
                           Var<RestirDeepNeePayloadGpu> pl{};
@@ -676,7 +658,7 @@ struct IndirectBounce {
                           pl.wo_seed = make_float4(
                               make_float3(0.0f),
                               as<float>(restir_pack_meta(kRcPureReplay, 0u, depth)));
-                          enqueue_smooth(sr, pl);
+                          commit_indirect(sr, pl);
                         };
                       }
                       $else {
@@ -687,11 +669,7 @@ struct IndirectBounce {
                           pl.L_tail_mode = make_float4(
                               make_float3(0.0f), as<float>(kInitNeeToDirectEmit));
                           pl.wo_seed = make_float4(0.0f);
-                          const UInt nslot = counters.atomic(3u).fetch_add(1u);
-                          $if(nslot < deep_cap) {
-                            deep_nee_rays.write(nslot, sr);
-                            deep_nee_payloads.write(nslot, pl);
-                          };
+                          commit_indirect(sr, pl);
                         }
                         $else {
                           Var<RestirDeepNeePayloadGpu> pl{};
@@ -702,7 +680,7 @@ struct IndirectBounce {
                           pl.wo_seed = make_float4(
                               make_float3(0.0f),
                               as<float>(restir_pack_meta(kRcPureReplay, 0u, depth)));
-                          enqueue_smooth(sr, pl);
+                          commit_indirect(sr, pl);
                         };
                       };
                     };
@@ -990,11 +968,7 @@ struct IndirectBounce {
                         pl.L_tail_mode = make_float4(make_float3(0.0f), as<float>(kInitNeeToDirectEmit));
                         pl.wo_seed = make_float4(0.0f);
                       };
-                      const UInt nslot = counters.atomic(3u).fetch_add(1u);
-                      $if(nslot < deep_cap) {
-                        deep_nee_rays.write(nslot, sr);
-                        deep_nee_payloads.write(nslot, pl);
-                      };
+                      commit_indirect(sr, pl);
                     };
                   };
                 };

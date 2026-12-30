@@ -281,10 +281,9 @@ void check_restir(Device &device) {
   auto serial = a;
   serial.scheduler = PathScheduler::megakernel;
   require(!impl::uses_wavefront_frames(reference) && !impl::uses_wavefront_frames(serial),
-          "ReSTIR PT allocated a frame arena for an explicit queue or scalar path");
+          "ReSTIR PT reserved staged frames for a non-staged path");
   const auto cold = impl::plan_integrator_memory(a);
   require(!cold.current && cold.additional && cold.additional == cold.retained &&
-              first.direct() == 26u && first.deep() == 52u &&
               first.shifts() == 26u && first.visibility() == 52u,
           "ReSTIR PT initial budget and minimum queue limits");
   pt::Buffers storage;
@@ -298,35 +297,27 @@ void check_restir(Device &device) {
   require(initial.film && !initial.history &&
               warm.current == cold.peak() && !warm.additional &&
               !storage.previous.ng_depth && !storage.history.di_fw &&
-              sample.closest.trace_rays.size() == 13u && sample.closest.trace_hits.size() == 13u &&
-              sample.closest.active_b.size() == 13u && !sample.closest.active_a &&
-              sample.counters.size() == 5u && sample.init_walks.size() == 13u &&
-              sample.init_di_rays.size() == 26u && sample.init_delayed_di_rays.size() == 26u &&
-              !sample.init_smooth_rays && !sample.init_smooth_payloads &&
-              sample.init_deep_rays.size() == 52u &&
-              sample.init_deep_payloads.size() == 52u && storage.x2_svm_queue.size() == 52u,
+              sample.primary.prefix.size() == a.pixels && sample.gi_init_rng.size() == a.pixels &&
+              storage.reuse_counts.size() == 3u && storage.nonlamb_queue.size() == a.pixels &&
+              storage.rc_vis_items.size() == first.visibility() &&
+              storage.x2_svm_queue.size() == first.visibility(),
           "ReSTIR PT cold plan disagrees with allocations");
-  constexpr auto queue_bytes = sizeof(luisa::uint) + sizeof(impl::ris::RestirShadowRayGpu) +
-                               sizeof(impl::ris::RestirDeepNeePayloadGpu);
-  pt::Buffers queued;
-  const auto explicit_shape = pt::Shape::for_render(reference);
-  const auto explicit_plan = impl::plan_integrator_memory(reference);
-  const auto queued_growth = queued.reserve(device, explicit_shape);
-  require(queued_growth.film && !queued_growth.history &&
-              explicit_plan.peak() == cold.peak() + a.pixels * queue_bytes &&
-              queued.sample.closest.active_a.size() == a.pixels &&
-              queued.plan(explicit_shape).current == explicit_plan.peak() &&
-              queued.sample.init_smooth_rays.size() == a.pixels &&
-              queued.sample.init_smooth_payloads.size() == a.pixels &&
-              impl::plan_integrator_memory(serial).peak() == cold.peak(),
-          "ReSTIR PT explicit iteration and smooth visibility budget");
-  require(queued.plan(first).current == explicit_plan.peak() && !queued.plan(first).additional,
-          "ReSTIR PT lost retained queue storage");
-
+  auto deep = a;
+  deep.max_bounces = UINT32_MAX;
+  deep.has_subsurface = true;
+  for (const auto &request : {reference, serial, deep}) {
+    const auto layout = pt::Shape::for_render(request);
+    const auto plan = impl::plan_integrator_memory(request);
+    const auto retained = storage.plan(layout);
+    require(plan.peak() == cold.peak() && !retained.additional &&
+                retained.current == plan.peak() && retained.retained == plan.peak(),
+            "ReSTIR PT candidate continuations must not allocate per-bounce storage");
+  }
 
   cfg.restir_temporal_reuse = true;
   const auto temporal = pt::Shape::for_render(a);
-  constexpr auto primary = 6u * sizeof(luisa::float4) + sizeof(luisa::uint4) + sizeof(luisa::uint);
+  constexpr auto primary = 4u * sizeof(luisa::float4) + sizeof(impl::ris::RestirPrefixGpu) +
+                           sizeof(luisa::uint4) + sizeof(luisa::uint);
   constexpr auto reservoirs = 2u * sizeof(luisa::float4) + sizeof(impl::ris::RestirDiGeomGpu) +
                               sizeof(impl::ris::RestirGiGeomGpu) + sizeof(impl::ris::RestirX2NeeGpu) +
                               sizeof(luisa::float2);
@@ -346,19 +337,20 @@ void check_restir(Device &device) {
   const RenderMemoryRequest b{device, cfg, 29u, staged, 64u, 32u, true, 7u};
   const auto large = pt::Shape::for_render(b);
   const auto grow = storage.plan(large);
-  require(large.depth == impl::ris::kRestirMaxDepth && large.neighbors == impl::ris::kRestirMaxNeighbors &&
+  require(large.neighbors == impl::ris::kRestirMaxNeighbors &&
               grow.retained == impl::plan_integrator_memory(b).peak() &&
               grow.peak() > grow.retained, "ReSTIR PT growing budget");
   const auto replacement = storage.reserve(device, large);
   require(replacement.film && replacement.history &&
               storage.rc_vis_items.size() == 29u * impl::ris::kRestirMaxNeighbors * 2u &&
-              sample.init_deep_rays.size() == 29u * impl::ris::kRestirMaxDepth &&
+              storage.x2_svm_queue.size() == large.visibility() &&
+              storage.nonlamb_queue.size() == b.pixels &&
               storage.history.x2_nee.size() == 29u,
           "ReSTIR PT growing allocations");
   const auto shrink = storage.plan(first);
   require(shrink.current == grow.retained && !shrink.additional &&
               shrink.current == shrink.retained, "ReSTIR PT retained bytes on shrink");
-  const auto huge = pt::Shape::for_render(cfg, UINT32_MAX, 12u, first.mode);
+  const auto huge = pt::Shape::for_render(cfg, UINT32_MAX);
   require(!huge.addressable() && huge.visibility() > UINT32_MAX &&
               storage.plan(huge).peak() > UINT32_MAX, "ReSTIR PT queue index overflow");
   try {

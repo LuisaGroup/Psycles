@@ -1,10 +1,7 @@
 #pragma once
 
 #include "../transport/ris/types.h"
-#include "../transport/bidir/wavefront.h"
-#include "../../schedule/coro/subpath_mode.h"
 #include "../../schedule/memory/buffer_plan.h"
-#include "../../schedule/queues/subpath.h"
 
 #include <psycles/render/schedule/memory/render_memory.h>
 #include <psycles/scene/render.h>
@@ -19,25 +16,17 @@ using luisa::compute::Device;
 
 struct Shape {
   std::uint32_t pixels;
-  std::uint32_t depth;
   std::uint32_t neighbors;
   bool temporal;
-  scheduler::SubpathMode mode;
-  bool subsurface{true};
 
   [[nodiscard]] static Shape for_render(const scene::IntegratorConfig &cfg,
-                                        std::uint32_t pixels, std::uint32_t max_depth,
-                                        scheduler::SubpathMode mode,
-                                        bool subsurface = false) noexcept {
-    return {pixels, std::clamp(max_depth, 1u, ris::kRestirMaxDepth),
-            std::clamp(cfg.restir_spatial_neighbors, 1u, ris::kRestirMaxNeighbors),
-            cfg.restir_temporal_reuse, mode, subsurface};
+                                        std::uint32_t pixels) noexcept {
+    return {pixels, std::clamp(cfg.restir_spatial_neighbors, 1u, ris::kRestirMaxNeighbors),
+            cfg.restir_temporal_reuse};
   }
 
   [[nodiscard]] static Shape for_render(const RenderMemoryRequest &r) noexcept {
-    return for_render(r.integrator, r.pixels, r.max_bounces,
-                      scheduler::select_subpath_mode(r.device, r.scheduler),
-                      r.has_subsurface);
+    return for_render(r.integrator, r.pixels);
   }
 
   // Reuse always needs at least two candidate slots. A shift can issue two
@@ -46,14 +35,8 @@ struct Shape {
     return std::uint64_t{pixels} * std::max(neighbors, 2u);
   }
   [[nodiscard]] std::uint64_t visibility() const noexcept { return 2u * shifts(); }
-  [[nodiscard]] std::uint64_t direct() const noexcept {
-    return (subsurface ? 3ull : 2ull) * pixels;
-  }
-  [[nodiscard]] std::uint64_t deep() const noexcept {
-    return std::uint64_t{pixels} * std::max(depth, 4u);
-  }
   [[nodiscard]] bool addressable() const noexcept {
-    return visibility() <= UINT32_MAX && deep() <= UINT32_MAX;
+    return visibility() <= UINT32_MAX;
   }
 };
 
@@ -73,10 +56,9 @@ struct Reservoirs {
   Buffer<luisa::float2> m_pair;
 };
 
-// The candidate walk can mutate active rays and the current sample. It has
+// The candidate walk writes only the current sample. It has
 // no binding for history, the spatial destination or the accumulation film.
 struct CandidateBuffers {
-  Buffer<luisa::uint> counters;
   Buffer<float> direct_emit;
   Buffer<float> pass_transparency;
   Primary primary;
@@ -88,19 +70,11 @@ struct CandidateBuffers {
   Buffer<ris::RestirRcMetaGpu> rc_meta;
   Buffer<luisa::uint> rc_meta_valid;
   Buffer<float> rc_sum_F, rc_sum_Ltail;
-
-  Buffer<ris::RestirInitWalkGpu> init_walks;
-  Buffer<ris::RestirShadowRayGpu> init_di_rays, init_delayed_di_rays;
-  Buffer<luisa::float4> init_di_fw_pl, init_delayed_di_fw_pl;
-  Buffer<ris::RestirDiGeomGpu> init_di_geom_pl, init_delayed_di_geom_pl;
-  Buffer<ris::RestirShadowRayGpu> init_deep_rays, init_smooth_rays;
-  Buffer<ris::RestirDeepNeePayloadGpu> init_deep_payloads, init_smooth_payloads;
-
-  scheduler::SubpathQueues<bidir::WfTraceRayGpu, bidir::WfTraceHitGpu> closest;
 };
 
 struct Buffers {
   CandidateBuffers sample;
+  Buffer<luisa::uint> reuse_counts;
   Buffer<float> accum_rgb;
   Buffer<float> accum_transparency;
   Primary previous;
@@ -146,7 +120,7 @@ private:
       request(p.prefix, count);
       request(p.ns_scale, count);
       request(p.alb, count);
-        request(p.wi_bu, count);
+      request(p.wi_bu, count);
       request(p.ip_bv, count);
       request(p.fb, count);
     };
@@ -159,8 +133,7 @@ private:
       request(r.m_pair, count);
     };
     auto &sample = s.sample;
-    // Two active queues, direct or smooth visibility, deep visibility, delayed direct.
-    request(sample.counters, 5u);
+    request(s.reuse_counts, 3u);
     request(s.accum_rgb, n * 3u);
     request(s.accum_transparency, n);
     request(sample.direct_emit, n * 3u);
@@ -178,22 +151,7 @@ private:
     request(sample.rc_meta_valid, n);
     request(sample.rc_sum_F, n * 3u);
     request(sample.rc_sum_Ltail, n * 3u);
-    request(sample.init_walks, n);
-    const auto direct = shape.direct();
-    request(sample.init_di_rays, direct);
-    request(sample.init_di_fw_pl, direct);
-    request(sample.init_di_geom_pl, direct);
-    request(sample.init_delayed_di_rays, direct);
-    request(sample.init_delayed_di_fw_pl, direct);
-    request(sample.init_delayed_di_geom_pl, direct);
-    // Each scalar or staged path commits its own smooth visibility.
-    const auto queued = shape.mode == scheduler::SubpathMode::queued ? n : 0u;
-    request(sample.init_smooth_rays, queued);
-    request(sample.init_smooth_payloads, queued);
     request(s.nonlamb_queue, n);
-    scheduler::visit_subpath_queues(sample.closest, shape.pixels, request, queued != 0u);
-    request(sample.init_deep_rays, shape.deep());
-    request(sample.init_deep_payloads, shape.deep());
     request(s.shift_di, shape.shifts());
     request(s.shift_gi, shape.shifts());
     request(s.rc_vis_items, shape.visibility());

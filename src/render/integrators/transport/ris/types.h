@@ -311,12 +311,18 @@ inline constexpr std::uint32_t kRestirVisMaxSrcPix = 0x3fffffffu;
   return select(0.0f, sum / max(target, 1.0e-20f), (target > 0.0f) & (sum > 0.0f));
 }
 
-[[nodiscard]] inline Float2 restir_r2_2d(UInt base_seed, UInt pix, UInt pass_id, UInt salt) noexcept {
+// The R2 displacement is constant across a sample. Round it once, before
+// adding the pixel scramble, so fusion cannot contract the two operations.
+[[nodiscard]] inline luisa::float2 r2_offset(std::uint32_t pass_id) noexcept {
+  const float s = static_cast<float>(pass_id + 1u);
+  return luisa::float2{s * 0.7548776662466927f, s * 0.5698402909980532f};
+}
+
+[[nodiscard]] inline Float2 restir_r2_2d(UInt base_seed, UInt pix, Float2 offset, UInt salt) noexcept {
   const UInt h0 = restir_hash32(base_seed ^ (pix * 0x9e3779b9u) ^ salt);
   const UInt h1 = restir_hash32(h0 ^ 0x85ebca6bu);
-  const Float s = cast<float>(pass_id + 1u);
-  const Float u0 = fract(restir_u32_to_f01(h0) + s * 0.7548776662466927f);
-  const Float u1 = fract(restir_u32_to_f01(h1) + s * 0.5698402909980532f);
+  const Float u0 = fract(restir_u32_to_f01(h0) + offset.x);
+  const Float u1 = fract(restir_u32_to_f01(h1) + offset.y);
   return make_float2(min(u0, 0.99999994f), min(u1, 0.99999994f));
 }
 
