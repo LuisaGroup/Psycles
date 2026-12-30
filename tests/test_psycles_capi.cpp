@@ -91,7 +91,7 @@ int main(int, char **argv) {
     cfg.scheduler = PSYCLES_CORE_SCHEDULER_MEGAKERNEL;
     cfg.enable_fast_math = 1u;
     cfg.staged_surface_sorting = 1u;
-    cfg.staged_direct_light_queue = 1u;
+    cfg.parallel_surface_tasks = 1u;
     cfg.dynamic_material_parameters = 1u;
 
     auto *engine = psycles_core_engine_create(

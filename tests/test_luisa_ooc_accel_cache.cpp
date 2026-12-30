@@ -1289,7 +1289,7 @@ int main(int argc, char **argv) {
       verify_parity("Test 3 Memory Wavefront", ref_multi, mem, is_cpu_embree);
     }
 
-    // Test 4: Off-screen shadow blocker in DirectLightQueue (aux miss service).
+    // Test 4: Off-screen shadow blocker on a joined NEE ray.
     {
       const auto shadow_scene = make_offscreen_shadow_blocker_scene();
       const auto ref_shadow = run_render(
@@ -1308,9 +1308,13 @@ int main(int argc, char **argv) {
           32u, 8u, 1u, 0u);
       std::cout << "  [Test 4 Offscreen Shadow Stats] "
                 << ooc_shadow.stats.stats_json() << '\n';
-      require(ooc_shadow.stats.aux_service_passes > 0ull,
-              "Test 4: expected off-screen blocker to trigger DirectLightQueue "
-              "aux_service_passes > 0");
+      // At most one import per pass. The camera can see only the floor.
+      // Completing all three imports requires a shadow ray to page the wall.
+      require(ooc_shadow.stats.initial_resident_geometries == 0u &&
+                  ooc_shadow.stats.blas_imports == 3u &&
+                  ooc_shadow.stats.demand_service_passes >= 3u &&
+                  ooc_shadow.stats.evictions == 0u,
+              "Test 4: joined shadow must import the off-screen blocker");
       verify_parity("Test 4 Offscreen Shadow", ref_shadow, ooc_shadow,
                     is_cpu_embree);
     }
@@ -1483,13 +1487,13 @@ int main(int argc, char **argv) {
       opts.max_imports_per_step = 1u;
       opts.lru_pin_steps = 0u;
       const auto paged = run_render(device, scene, scheduler, opts, 32u, 1u, 1u, 0u, 1024u);
-      std::cout << "  [Test 8 queued shadow paging] " << paged.stats.stats_json() << std::endl;
+      std::cout << "  [Test 8 joined shadow paging] " << paged.stats.stats_json() << std::endl;
       require(paged.stats.required_resident_geometries == 1u && paged.stats.initial_resident_geometries == 1u &&
-                  paged.stats.aux_service_passes >= 6u && paged.stats.evictions > 0u &&
+                  paged.stats.demand_service_passes >= 6u && paged.stats.evictions > 0u &&
                   paged.stats.peak_resident_blas_bytes * 2u < paged.stats.total_charged_blas_bytes,
-              "Test 8: queued shadow failed to page and evict the sheets under a bounded working set");
+              "Test 8: joined shadow failed to page and evict the sheets under a bounded working set");
       check_regions(paged, "paged");
-      verify_parity("Test 8 queued transparent shadow", eager, paged, false);
+      verify_parity("Test 8 joined transparent shadow", eager, paged, false);
     }
 
     std::cout << "ALL OOC ACCEL TESTS PASSED on " << backend_name << '\n';

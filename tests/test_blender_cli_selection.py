@@ -22,7 +22,7 @@ if __name__ == "__main__":
           "--wavefront-counter-readback-pipeline-depth", "2", "--wavefront-graph-selective=1",
           "--wavefront-graph-worker-count=0", "--wavefront-graph-refill-threshold=0",
           "--wavefront-tail-megakernel-threshold", "auto", "--fast-math", "1",
-          "--staged-surface-sorting", "1", "--staged-direct-light-queue", "0")
+          "--staged-surface-sorting", "1", "--parallel-surface-tasks", "0")
     check("scene", "out.ppm", "--ooc-accel", "--ooc-accel-dir=blobs", "--ooc-accel-storage=memory",
           "--ooc-accel-budget-mb=1", "--ooc-accel-max-imports", "256", "--ooc-accel-initial-resident=0",
           "--vt-cache-mb=auto", "--vt-host-cache-mb=0", "--vt-async-slots", "8",

@@ -718,7 +718,7 @@ def Xform "World"
 
         // Test I: Forced-eviction max_resident_slots=1 wavefront-staged parity test
         // covering primary/multi-bounce self-exclusion, negative scale, glass refraction,
-        // DirectLightTaskQueue off-frustum shadow, VolumeDirectLight off-frustum shadow,
+        // joined NEE off-frustum shadow, VolumeDirectLight off-frustum shadow,
         // Texture Coordinate (Object), Object Info (Location & Random).
         const auto *portable = std::getenv("PSYCLES_TEST_PORTABLE_PARTITIONS");
         const bool has_static_tlas =

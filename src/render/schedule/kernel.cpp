@@ -509,7 +509,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto wavefront_capacity_plan =
         WavefrontFrameCapacityPlan::make(count, frames ? frames : requested_frames);
     // A zero frame request is permitted for schedulers that do not allocate
-    // coroutine frames. Keep their otherwise-unused ABI value valid without
+    // coroutine frames. Keep the signature valid without
     // weakening the nonzero validation of every wavefront scheduler.
     const auto wavefront_frame_capacity =
         wavefront_capacity_plan
@@ -544,9 +544,6 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         .portal_count = scene->portal_count,
         .ambient_occlusion_object_distance_count =
             scene->ambient_occlusion_object_distance_count,
-        .wavefront_frame_capacity = wavefront_frame_capacity,
-        .shadow_storage_capacity = 1u,
-        .shadow_storage_block_size = 1u,
         .ambient_occlusion_bounces = integrator.ambient_occlusion_bounces,
         .ambient_occlusion_factor = integrator.ambient_occlusion_factor,
         .ambient_occlusion_distance = integrator.ambient_occlusion_distance,
@@ -803,7 +800,7 @@ void DeviceSession::initialize_executor(
             _options.wavefront_counter_readback_pipeline_depth,
         .wavefront_tail_megakernel_threshold =
             _options.wavefront_tail_megakernel_threshold,
-        .staged_direct_light_queue = _options.staged_direct_light_queue,
+        .parallel_surface_tasks = _options.parallel_surface_tasks,
         .persistent_worker_count = _options.persistent_worker_count,
         .persistent_block_size = _options.persistent_block_size,
         .persistent_fetch_size = _options.persistent_fetch_size,
@@ -907,6 +904,21 @@ void DeviceSession::initialize_executor(
             _photon_map = signature.photon_provider->create_map(
                 kernel_config, executor_config, signature.sppm_pass, signature.sppm_volume_pass);
             kernel_config.photon_map = _photon_map;
+        }
+        if (_options.adaptive_wavefront_capacity &&
+            !platform::execution_policy(_scene->device).is_cpu() &&
+            (_options.scheduler == PathScheduler::wavefront ||
+             _options.scheduler == PathScheduler::wavefront_staged)) {
+            const auto &cache = _scene->ooc_accel_cache;
+            const auto telemetry = cache
+                ? query_planner_budget_telemetry(
+                      _scene->device, cache->peak_os_budget_bytes(),
+                      cache->stats().gpu_budget_bytes > 0u
+                          ? std::optional{cache->stats().gpu_budget_bytes}
+                          : std::nullopt)
+                : query_planner_budget_telemetry(_scene->device);
+            const auto steady = compute_steady_local_ceiling(telemetry);
+            executor_config.scheduler_budget = steady.live_headroom_bytes;
         }
         _render_executor = build_path_kernel_executor(
             _scene->device, kernel_config, executor_config);

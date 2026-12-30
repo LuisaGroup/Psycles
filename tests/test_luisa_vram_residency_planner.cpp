@@ -486,12 +486,11 @@ void test_global_vt_budget() {
         .enabled = true,
         .frame_capacity = 1024u,
         .known_coro_frame_bytes = 448ull,
-        .direct_light_and_shadow_queues = false,
         .surface_sort_scratch = false});
     require(custom_wf.frame_bytes == 512ull &&
                 custom_wf.steady_bytes == 1024ull * 512ull &&
                 custom_wf.transient_scratch_bytes == 0ull,
-            "Custom integrator wavefront estimator charged PathKernel queues or sort scratch");
+            "Unexpected per-lane memory or sort scratch for a custom integrator");
   }
 }
 
@@ -694,8 +693,6 @@ void test_historical_telemetry_replay() {
         .ptex_enabled = false,
         .subsurface_enabled = true,
         .caustics_active = false,
-        .has_fallback_light_shader = false,
-        .shadow_spatial_sort = true,
     });
     const auto ledger = bd::build_stage_lifetime_ledger(
         5779ull * mib,
@@ -800,8 +797,6 @@ void test_historical_telemetry_replay() {
         .ptex_enabled = true,
         .subsurface_enabled = false,
         .caustics_active = true,
-        .has_fallback_light_shader = false,
-        .shadow_spatial_sort = true,
     });
     const auto ledger = bd::build_stage_lifetime_ledger(
         5720ull * mib,

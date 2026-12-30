@@ -44,7 +44,6 @@ template <typename T> class Coroutine;
 
 namespace psycles::render::detail {
 
-class CausticsTaskSink;
 class SurfaceCache;
 struct CausticsTaskEvaluator;
 class DirectLightTraceRecorder;
@@ -112,12 +111,8 @@ struct PathKernelConfig {
     // Host wavefront uses the application's typed Extension/Handler instead.
     bool staged_surface_sort_annotation{};
     std::optional<RaySpatialGrid> staged_main_ray_order;
-  // Optional host/JIT execution policy. When present, the canonical direct-
-  // light transport stage publishes its reduced visibility task instead of
-  // evaluating it inline. The material/lighting algorithm remains the same
-  // PathKernelPipeline in both cases.
-  std::shared_ptr<const DirectLightTaskSink> direct_light_task_sink;
-  std::shared_ptr<const CausticsTaskSink> caustics_task_sink;
+    // Enabled only when the chosen scheduler can run sibling tasks.
+    bool parallel_surface_tasks{};
   std::shared_ptr<const SurfaceCache> surface_cache;
   std::shared_ptr<const PathSurfaceBucketPlan> cached_surface_buckets;
     std::uint32_t volume_stack_size{};
@@ -318,12 +313,9 @@ make_path_kernel_scene_stage_plan(
       scene.intersectable_light_count, ooc_accel_cache);
 }
 
-// Exact host-stage reachability predicate for the surface -> shadow side
-// queue. A registered producer must name a materialized continuation, and a
-// queue with no possible proposal is dead work. Diagnostic path tracing stays
-// inline because its ordered event schema observes the shadow synchronously.
+// Diagnostic path tracing observes events in order in the parent.
 [[nodiscard]] constexpr bool
-can_stage_direct_light_queue(bool requested, bool path_trace_enabled,
+can_split_surface_tasks(bool requested, bool path_trace_enabled,
                              const PathKernelSceneStagePlan &plan) noexcept {
   return requested && !path_trace_enabled &&
          !plan.traversal.primitives.empty() &&
@@ -346,8 +338,7 @@ enum class PathFilmAccumulation : std::uint8_t {
     }
     if (!platform::execution_policy(config.scene->device).is_vector_cpu() ||
         config.scene->device.compute_warp_size() != 8u ||
-        config.path_trace_enabled ||
-        config.direct_light_task_sink != nullptr) {
+        config.path_trace_enabled || config.parallel_surface_tasks) {
         return false;
     }
     if (config.tuning.simd_warp_width != 8u) {

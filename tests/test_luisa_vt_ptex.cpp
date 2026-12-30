@@ -1203,7 +1203,7 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
     run_forced_miss_case("10A_2D_forced_miss", s2d, TextureMipMode::isotropic, false);
   }
 
-  // 10B: Ptex forced-miss with transparent shadow DirectLightQueue NEE.
+  // 10B: Ptex forced-miss with transparent shadow NEE in a joined task.
   const std::filesystem::path fm_ptx = tmp_guard.dir / "forced_miss_ptex.ptx";
   {
     const auto rgba = fill_distinct_mip_rgba(256u, 256u);

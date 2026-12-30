@@ -319,10 +319,7 @@ struct WavefrontMemoryEstimateInput {
   bool ptex_enabled{false};
   bool subsurface_enabled{false};
   bool caustics_active{false};
-  bool has_fallback_light_shader{false};
-  bool shadow_spatial_sort{true};
   std::uint64_t known_coro_frame_bytes{0ull};
-  bool direct_light_and_shadow_queues{true};
   bool surface_sort_scratch{true};
 };
 
@@ -334,9 +331,15 @@ struct WavefrontMemoryEstimate {
 
 [[nodiscard]] constexpr std::uint64_t estimate_coro_frame_bytes(
     const WavefrontMemoryEstimateInput &in) noexcept {
+  // At scene upload the camera graph does not yet exist. Reserve a KiB
+  // per path for the base camera, visibility and indexing state, before
+  // adding feature storage. The geometry-only safety reserve would also
+  // charge space for work already counted in the scene ledger.
+  // Once recorded, the scheduler quotes the full layout at each capacity.
+  constexpr auto camera_budget = 1024ull;
   return in.known_coro_frame_bytes > 0ull
           ? (in.known_coro_frame_bytes + 64ull)
-          : (512ull +
+          : (camera_budget +
              (in.spectral_enabled ? 192ull : 0ull) +
              (in.volume_enabled ? 128ull : 0ull) +
              (in.ptex_enabled ? 48ull : 0ull) +
@@ -344,22 +347,14 @@ struct WavefrontMemoryEstimate {
              (in.caustics_active ? 128ull : 0ull));
 }
 
-/// Structural estimator for wavefront coroutine state, scheduler queues,
-/// DirectLightTaskQueue, and ShadowIntersectionBatchStorage per active frame.
+/// Early residency allowance before shader graphs and suspend sites exist.
+/// The bound program quotes its own frames, queues and scratch at preparation.
 [[nodiscard]] constexpr WavefrontMemoryEstimate estimate_wavefront_bytes(
     const WavefrontMemoryEstimateInput &in) noexcept {
   if (!in.enabled || in.frame_capacity == 0u) {
     return {};
   }
-  const auto coro_and_sched = estimate_coro_frame_bytes(in);
-  const std::uint64_t dl_and_shadow =
-      in.direct_light_and_shadow_queues
-          ? (192ull +
-             (in.has_fallback_light_shader ? 16ull : 0ull) +
-             (in.spectral_enabled ? 48ull : 0ull) +
-             (in.shadow_spatial_sort ? 128ull : 0ull))
-          : 0ull;
-  const std::uint64_t frame_bytes = coro_and_sched + dl_and_shadow;
+  const auto frame_bytes = estimate_coro_frame_bytes(in);
   return WavefrontMemoryEstimate{
       .frame_bytes = frame_bytes,
       .steady_bytes = static_cast<std::uint64_t>(in.frame_capacity) * frame_bytes,

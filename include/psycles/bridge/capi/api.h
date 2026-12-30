@@ -76,7 +76,7 @@ typedef struct PsyclesCoreEngineConfig {
     uint32_t wavefront_execution_block_size;
     uint8_t enable_fast_math;
     uint8_t staged_surface_sorting;
-    uint8_t staged_direct_light_queue;
+    uint8_t parallel_surface_tasks;
     uint8_t dynamic_material_parameters;
 } PsyclesCoreEngineConfig;
 

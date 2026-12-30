@@ -73,16 +73,6 @@ struct CausticTaskCall {
 static_assert(std::is_trivially_copyable_v<CausticTaskCall>);
 static_assert(sizeof(CausticTaskCall) % 16u == 0u);
 
-class CausticsTaskSink {
-public:
-  virtual ~CausticsTaskSink() noexcept = default;
-  virtual void emit(
-      Var<CausticTaskCall> task,
-      Expr<std::uint32_t> runtime_capacity,
-      const SampledSpectrum *ext_path_throughput = nullptr,
-      const SampledSpectrum *ext_light_shader = nullptr) const noexcept = 0;
-};
-
 struct CausticsTaskEvaluator {
   std::shared_ptr<SceneData> scene;
   ClampLightContributionCallable clamp_contribution;

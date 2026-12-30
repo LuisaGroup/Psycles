@@ -2,6 +2,7 @@
 #pragma once
 
 #include "residency.h"
+#include "residency_contract.h"
 
 #include <luisa/core/logging.h>
 #include <luisa/coro/coro_scheduler.h>
@@ -78,6 +79,7 @@ template<typename Scheduler>
 [[nodiscard]] std::unique_ptr<Scheduler> make_coro_scheduler(
     luisa::compute::Device &device, const typename Scheduler::Coro &program,
     const typename Scheduler::Config &config) {
+  validate_request_sites(program.graph());
   return std::make_unique<Scheduler>(device, program, config);
 }
 
@@ -88,6 +90,7 @@ quote_coro_scheduler_memory(const luisa::compute::Device &device,
                             const typename Scheduler::Config &config,
                             const ReplayBindings &replay = {}) noexcept {
   namespace coro = luisa::compute::coro;
+  validate_request_sites(program.graph());
   using Config = typename Scheduler::Config;
   if constexpr (std::is_same_v<Config, coro::FusedCoroSchedulerConfig>) {
     return Scheduler::quote_device_memory(program, config, replay.view());
@@ -98,6 +101,40 @@ quote_coro_scheduler_memory(const luisa::compute::Device &device,
   } else {
     return Scheduler::quote_device_memory(program, config);
   }
+}
+
+// Choose a capacity from complete scheduler plans. A child domain, sort
+// scratch or an async ticket can change the footprint in discrete steps.
+struct WavefrontPoolPlan {
+  std::uint32_t capacity;
+  luisa::compute::coro::CoroSchedulerDeviceMemoryUsage memory;
+};
+
+template<typename Quote>
+[[nodiscard]] WavefrontPoolPlan plan_wavefront_pool(
+    std::uint32_t requested, std::uint32_t minimum,
+    std::uint64_t available, Quote &&quote) noexcept {
+  LUISA_ASSERT(requested != 0u && minimum != 0u);
+  auto result = WavefrontPoolPlan{requested, quote(requested)};
+  if (result.memory.peak_bytes() <= available || requested <= minimum) {
+    return result;
+  }
+  // Keep the user-selected upper bound and the planner's minimum. The
+  // device can still report pressure at the minimum, which the caller
+  // must surface instead of treating it as a successful budget fit.
+  result = {minimum, quote(minimum)};
+  if (result.memory.peak_bytes() > available) { return result; }
+  auto high = requested;
+  while (high - result.capacity > 1u) {
+    const auto next = result.capacity + (high - result.capacity) / 2u;
+    const auto memory = quote(next);
+    if (memory.peak_bytes() <= available) {
+      result = {next, memory};
+    } else {
+      high = next;
+    }
+  }
+  return result;
 }
 
 // Materialize the same configuration for the cold quote and the live object.

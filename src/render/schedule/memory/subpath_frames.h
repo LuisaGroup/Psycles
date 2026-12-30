@@ -17,11 +17,13 @@ struct SubpathFrames {
       std::uint32_t limit, std::uint32_t lanes, bool volume) noexcept {
     const auto count = std::min(limit, lanes);
     if (!count) { return {}; }
-    const auto stride = estimate_coro_frame_bytes(
-        {.enabled = true, .frame_capacity = count, .volume_enabled = volume,
-         .caustics_active = true});
-    // One page minimum also covers an unusually wide single live frame.
-    return {count, std::max<std::uint64_t>(4096u, count * stride)};
+    // Keep the auxiliary arena's funding independent of the camera
+    // program. Preserve the surface quota and the optional volume share
+    // even if the camera records multiple tasks or changes its layout.
+    constexpr std::uint64_t surface_budget = 640u;
+    constexpr std::uint64_t volume_budget = 128u;
+    const auto per_lane = surface_budget + (volume ? volume_budget : 0u);
+    return {count, std::max<std::uint64_t>(4096u, count * per_lane)};
   }
 
   [[nodiscard]] static constexpr std::uint64_t live_bytes(

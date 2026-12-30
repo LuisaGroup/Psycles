@@ -6,6 +6,7 @@
 
 #include "../../../core/device/expression.h"
 
+#include <psycles/render/spectra/lut.h>
 #include <psycles/render/shaders/nodes/color_nodes.h>
 #include <psycles/render/shaders/context/shader.h>
 
@@ -18,6 +19,19 @@
 #include <luisa/dsl/local.h>
 
 namespace psycles::render::shaders::detail {
+
+// Shared upper bound for the SVM stack and the retained closure pool.
+// Direct code generation can prune individual shader cases further.
+[[nodiscard]] inline bool has_spectral_source(
+    const std::array<bool, compiler::svm::NODE_NUM> &nodes,
+    const SpectrumInstance *spectrum) noexcept {
+  using namespace compiler::svm;
+  return spectrum != nullptr && spectrum->is_spectral() &&
+         (nodes[NODE_BLACKBODY] || nodes[NODE_WAVELENGTH] ||
+          ((nodes[NODE_TEXTURE_MAPPING] ||
+            nodes[NODE_TEXTURE_MAPPING_DERIVATIVE]) &&
+           spectrum->lut() && spectrum->lut()->illuminants));
+}
 
 struct SpectralClosureWeight {
   SampledSpectrum spd;

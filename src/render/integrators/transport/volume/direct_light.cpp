@@ -1078,8 +1078,6 @@ class PathVolumeDirectLightingComponent final
                         light.light_object,
                         light.light_primitive,
                         invocation.parameters.transparent_max_bounces,
-                        invocation.parameters.shadow_storage_capacity,
-                        invocation.parameters.shadow_storage_block_size,
                         make_float3(1.0f),
                         make_shadow_shader_context(pack_shader_evaluation_state(
                             integrators::transport::state::shadow_shader_state(

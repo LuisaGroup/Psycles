@@ -250,53 +250,6 @@ public:
       const SampledSpectrum &substrate_extinction,
       luisa::compute::Expr<float> cosine_incoming,
       const SampledSpectrum &lambdas) const noexcept = 0;
-
-  // Detached queue sidecar layout & SoA/AoS packing.
-  [[nodiscard]] virtual std::uint32_t extra_direct_light_queue_bytes()
-      const noexcept = 0;
-  [[nodiscard]] virtual std::uint32_t extra_caustics_queue_bytes()
-      const noexcept = 0;
-
-  virtual void pack_direct_light_ext(
-      luisa::compute::Expr<luisa::compute::ByteBuffer> buf,
-      luisa::compute::Expr<std::uint32_t> runtime_capacity,
-      luisa::compute::Expr<std::uint32_t> slot,
-      std::uint32_t spectral_stripe_base,
-      const SampledSpectrum &shadow_or_unshadowed,
-      const SampledSpectrum *nee_path_throughput,
-      const SampledSpectrum *light_shader,
-      luisa::compute::Expr<float> u_lambda) const noexcept = 0;
-
-  virtual void unpack_direct_light_ext(
-      luisa::compute::Expr<luisa::compute::ByteBuffer> buf,
-      luisa::compute::Expr<std::uint32_t> runtime_capacity,
-      luisa::compute::Expr<std::uint32_t> slot,
-      std::uint32_t spectral_stripe_base,
-      luisa::compute::Expr<luisa::float3> base_shadow_xyz,
-      luisa::compute::Expr<luisa::float3> base_nee_xyz,
-      luisa::compute::Expr<float> base_nee_w,
-      luisa::compute::Expr<luisa::float3> base_light_xyz,
-      luisa::compute::Expr<float> base_light_w,
-      SampledSpectrum &out_shadow,
-      SampledSpectrum *out_nee_path,
-      SampledSpectrum *out_light_shader,
-      luisa::compute::Float &out_u_lambda) const noexcept = 0;
-
-  virtual void pack_caustics_ext(
-      luisa::compute::Expr<luisa::compute::ByteBuffer> buf,
-      luisa::compute::Expr<std::uint32_t> task_byte_base,
-      std::uint32_t base_struct_bytes,
-      const SampledSpectrum &path_throughput,
-      const SampledSpectrum &light_shader) const noexcept = 0;
-
-  virtual void unpack_caustics_ext(
-      luisa::compute::Expr<luisa::compute::ByteBuffer> buf,
-      luisa::compute::Expr<std::uint32_t> task_byte_base,
-      std::uint32_t base_struct_bytes,
-      luisa::compute::Expr<luisa::float4> base_throughput,
-      luisa::compute::Expr<luisa::float4> base_light_shader,
-      SampledSpectrum &out_throughput,
-      SampledSpectrum &out_light_shader) const noexcept = 0;
 };
 
 // Metadata for host planning. An unannotated spectral plugin receives

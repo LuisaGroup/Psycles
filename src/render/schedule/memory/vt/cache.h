@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../residency_keys.h"
+
 #include <psycles/compiler/svm/ir.h>
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/scene/scene.h>
@@ -40,9 +42,6 @@ inline constexpr std::uint32_t vt_invalid_page = ~std::uint32_t{0u};
 inline constexpr std::uint32_t vt_border_size = 2u;
 inline constexpr std::uint32_t vt_page_resident_bit = 0x80000000u;
 inline constexpr std::uint32_t vt_page_slot_mask = 0x7fffffffu;
-inline constexpr std::string_view vt_extension_schema =
-    "org.psycles.texture_cache";
-inline constexpr std::string_view vt_extension_binding = "page_id";
 
 inline constexpr std::uint32_t vt_desc_interp_mask = 0x3u;
 inline constexpr std::uint32_t vt_desc_ext_shift = 2u;
@@ -425,7 +424,6 @@ public:
       luisa::float2,
       luisa::float2,
       luisa::uint)>;
-
 
 private:
   std::unique_ptr<Impl> _impl;

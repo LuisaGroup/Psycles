@@ -180,7 +180,7 @@ Command::Parse Command::parse_render_option(int &index, int argc, char **argv) {
     if (name == "--persistent-block-size") return block_size(config.persistent_block_size);
     if (name == "--persistent-fetch-size") return number(config.persistent_fetch_size, 1u);
     if (name == "--staged-surface-sorting") return flag(config.staged_surface_sorting);
-    if (name == "--staged-direct-light-queue") return flag(config.staged_direct_light_queue);
+    if (name == "--parallel-surface-tasks") return flag(config.parallel_surface_tasks);
     if (name == "--wavefront-counter-readback-batch-size") {
         return number(config.wavefront_counter_readback_batch_size, 1u);
     }

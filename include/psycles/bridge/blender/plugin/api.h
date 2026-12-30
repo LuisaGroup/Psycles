@@ -95,7 +95,7 @@ struct PsyclesEngineConfig {
     std::uint32_t wavefront_execution_block_size;
     std::uint8_t enable_fast_math;
     std::uint8_t staged_surface_sorting;
-    std::uint8_t staged_direct_light_queue;
+    std::uint8_t parallel_surface_tasks;
     std::uint8_t vulkan_require_native_xir; // 0, 1, or PSYCLES_VULKAN_NATIVE_XIR_INHERIT
     std::int32_t hip_visible_device;
 };

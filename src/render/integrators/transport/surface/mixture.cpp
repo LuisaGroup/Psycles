@@ -125,7 +125,8 @@ excluded_by_light(Expr<std::uint32_t> type,
  * instead of maintaining two nearly-identical implementations. */
 [[nodiscard]] MixtureEvaluation evaluate_mixture_mis(
     const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
-    Expr<luisa::float3> wo, Expr<std::uint32_t> skip_index, Expr<bool> has_skip,
+    const SampledWavelengths *wavelengths, Expr<luisa::float3> wo,
+    Expr<std::uint32_t> skip_index, Expr<bool> has_skip,
     Expr<std::uint32_t> light_shader_flags, MixtureEvaluation result,
     Expr<float> sum_pdf, Expr<float> sum_sample_weight,
     Expr<float> sum_pdf_roughness_squared,
@@ -137,7 +138,7 @@ excluded_by_light(Expr<std::uint32_t> type,
   Float accumulated_pdf = sum_pdf;
   Float accumulated_sample_weight = sum_sample_weight;
   Float accumulated_pdf_roughness_squared = sum_pdf_roughness_squared;
-  const bool spectral = shader_data.spectral_active();
+  const bool spectral = wavelengths != nullptr;
   std::optional<SampledSpectrum> accumulated_lane_pdf;
   if (spectral && result.spectral_lane_pdf.has_value()) {
     accumulated_lane_pdf.emplace(
@@ -172,7 +173,7 @@ excluded_by_light(Expr<std::uint32_t> type,
       $if(continuous) {
         if (spectral) {
           const auto &spec = *shader_data.spectrum;
-          const auto &swl = *shader_data.wavelengths;
+          const auto &swl = *wavelengths;
           const auto evaluation = bsdf_eval_spectral(
               kernel_globals, shader_data, index, wo, spec, swl, closure_types, transport);
           if (transport.uses_reduced_radiance()) {
@@ -278,7 +279,8 @@ evaluate_mixture(const shaders::KernelGlobals &kernel_globals,
       spectral ? shader_data.spectrum->dimension() : 0u;
   const bool lane_pdf = spectral && kernel_globals.xyz3_rough_dispersion();
   auto result = evaluate_mixture_mis(
-      kernel_globals, shader_data, wo, 0u, false, light_shader_flags,
+      kernel_globals, shader_data, spectral ? &*shader_data.wavelengths : nullptr,
+      wo, 0u, false, light_shader_flags,
       zero_evaluation(spectral_dim, spectral, lane_pdf), 0.0f, 0.0f, 0.0f,
       closure_types, transport, false, std::nullopt, contributing_sides);
   result.pdf =
@@ -440,10 +442,11 @@ sample_selected_closure(const shaders::KernelGlobals &kernel_globals,
         }
       } else {
         $if(pool.count() > 1u) {
-          const auto saved_terminated =
-              shader_data.wavelengths->secondary_terminated;
-          shader_data.wavelengths->secondary_terminated =
-              saved_terminated | sampled.terminated_secondary;
+          // Evaluate the other lobes at the wavelengths of this sample.
+          // A sibling may be sampling the same incident closure for NEE.
+          auto evaluation_wavelengths = swl;
+          evaluation_wavelengths.secondary_terminated =
+              swl.secondary_terminated | sampled.terminated_secondary;
           const Bool is_atom = transport.uses_reduced_radiance() ? Bool{closure::is_scattering(common.type) &
             ((sampled.label & closure::label_singular) != 0u)} :
               Bool{(sampled.label & (closure::label_singular | closure::label_transparent)) != 0u};
@@ -457,11 +460,11 @@ sample_selected_closure(const shaders::KernelGlobals &kernel_globals,
                         common.sample_weight}
                   : std::nullopt;
           result.evaluation = evaluate_mixture_mis(
-              kernel_globals, shader_data, sampled.wo, pick.index, true, 0u,
+              kernel_globals, shader_data, &evaluation_wavelengths,
+              sampled.wo, pick.index, true, 0u,
               result.evaluation, weighted_pdf, common.sample_weight,
               weighted_pdf * roughness_squared, closure_types, transport, is_atom,
               initial_lane_pdf);
-          shader_data.wavelengths->secondary_terminated = saved_terminated;
           if (!spec.is_xyz3()) {
             $if(sampled.terminated_secondary) {
               result.evaluation.spectral_sum->terminate_secondary();
@@ -509,7 +512,7 @@ sample_selected_closure(const shaders::KernelGlobals &kernel_globals,
             Bool{(sampled.label & (closure::label_singular | closure::label_transparent)) != 0u};
         const auto weighted_pdf = sampled.pdf * common.sample_weight;
         result.evaluation = evaluate_mixture_mis(
-            kernel_globals, shader_data, sampled.wo, pick.index, true, 0u,
+            kernel_globals, shader_data, nullptr, sampled.wo, pick.index, true, 0u,
             result.evaluation, weighted_pdf, common.sample_weight,
             weighted_pdf * roughness_squared, closure_types, transport, is_atom);
       }

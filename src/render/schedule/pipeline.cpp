@@ -1,4 +1,5 @@
 #include <psycles/platform/device_execution.h>
+#include "../integrators/transport/surface/tasks.h"
 #include "../integrators/transport/lighting/links.h"
 #include "../integrators/transport/lighting/visibility.h"
 #include <psycles/render/shaders/nodes/noise.h>
@@ -169,8 +170,8 @@ public:
       }
       surface_scatter = make_surface_scatter_stage();
       direct = make_direct_lighting_stages(
-          stage_plan.direct_lighting, config, direct_light_trace, !config.direct_light_task_sink);
-      if (config.caustics_active() && !config.caustics_task_sink) {
+          stage_plan.direct_lighting, config, direct_light_trace);
+      if (config.caustics_active()) {
         caustics_evaluator.emplace(make_caustics_task_evaluator(config));
       }
       if (config.has_subsurface) {
@@ -447,13 +448,9 @@ void PathKernelPipeline::emit(
       const auto &config = sample.invocation.config;
       const auto &scene = config.scene;
       const auto &bucket_plan = _impl->surface_buckets;
-      const bool has_portal =
-          scene->shader_runtime != nullptr &&
-          (scene->shader_runtime->kernel_features &
-           shaders::kernel_feature_node_portal) != 0u;
       const bool fast_post_closure =
           config.tuning.post_closure_order.value_or(true) &&
-          !config.path_trace_enabled && !has_portal &&
+          !config.path_trace_enabled &&
           config.surfaces.population != nullptr;
       const bool cpu_post_closure_bssrdf = platform::execution_policy(scene->device).is_cpu();
       const bool force_post_closure_on_bssrdf =
@@ -534,8 +531,25 @@ void PathKernelPipeline::emit(
             _impl->direct_light_trace.get(), prof, /*allow_caustics=*/true);
       };
 
+      // Resolve both consumers of the closure pool in the shading continuation.
+      // Only a surviving shadow ray can justify a separate visibility task.
+      const bool split_surface = is_coro && config.parallel_surface_tasks &&
+          fast_post_closure && _impl->direct.transport;
+      const auto prepare_vertex = [&](DirectLightingContext &lighting,
+                                      bool with_subsurface,
+                                      DirectLightTransportState &transport,
+                                      PreparedSurfaceScatter &scatter) noexcept {
+        const auto native = lighting.shading.populated_surface->native_surface_state();
+        LUISA_ASSERT(native.has_value(), "Expected a populated surface.");
+        transport.accept(emit_nee_closure_eval(lighting));
+        if (prof) { prof->enter(MegakernelStageProfileState::stage_bsdf_scatter); }
+        scatter.accept(sample_surface_continuation(lighting, *native, with_subsurface),
+                       with_subsurface);
+        lighting.shading.populated_surface.reset();
+      };
+
       const auto emit_scatter_and_subsurface_exit =
-          [&](const SurfaceScatterStage::Result &scatter,
+          [&](Expr<bool> valid, Expr<bool> subsurface,
               const std::optional<SubsurfaceTransportPreparation>
                   &subsurface_preparation,
               bool may_have_bssrdf, bool outline_subsurface,
@@ -573,10 +587,10 @@ void PathKernelPipeline::emit(
           };
         };
         if (ctrl.sample_done != nullptr) {
-          $if(!scatter.valid) { *ctrl.sample_done = true; }
+          $if(!valid) { *ctrl.sample_done = true; }
           $else {
             if (has_subsurface) {
-              $if(scatter.subsurface) {
+              $if(subsurface) {
                 run_subsurface_body(/*suspend_subsurface=*/false,
                                     /*break_on_done=*/false);
               };
@@ -585,19 +599,19 @@ void PathKernelPipeline::emit(
           return;
         }
         if (ctrl.outer_break != nullptr) {
-          $if(!scatter.valid) { ctrl.emit_break(); }
+          $if(!valid) { ctrl.emit_break(); }
           $else {
             if (has_subsurface) {
-              $if(scatter.subsurface) {
+              $if(subsurface) {
                 run_subsurface_body(is_coro, /*break_on_done=*/true);
               };
             }
           };
           return;
         }
-        $if(!scatter.valid) { $break; };
+        $if(!valid) { $break; };
         if (has_subsurface) {
-          $if(scatter.subsurface) {
+          $if(subsurface) {
             run_subsurface_body(is_coro, /*break_on_done=*/true);
           };
         }
@@ -627,24 +641,47 @@ void PathKernelPipeline::emit(
         if (prof != nullptr) {
           prof->enter(MegakernelStageProfileState::stage_bsdf_scatter);
         }
-        const auto scatter = commit_surface_continuation(
-            lighting, prepared_scatter, may_have_bssrdf);
         std::optional<SubsurfaceTransportPreparation> subsurface_preparation;
         if (may_have_bssrdf && _impl->subsurface_transport != nullptr) {
           subsurface_preparation.emplace();
-          $if(scatter.valid & scatter.subsurface) {
-            *subsurface_preparation =
-                _impl->subsurface_transport->prepare(lighting, scatter.sample);
-          };
         }
-        if (_impl->direct.transport && defer_direct_light) {
+        Bool valid = false;
+        Bool subsurface = false;
+        const auto advance = [&] {
+          const auto scatter = commit_surface_continuation(
+              lighting, prepared_scatter, may_have_bssrdf);
+          valid = scatter.valid;
+          if (subsurface_preparation) {
+            subsurface = scatter.subsurface;
+            $if(valid & subsurface) {
+              *subsurface_preparation =
+                  _impl->subsurface_transport->prepare(lighting, scatter.sample);
+            };
+          }
+        };
+        const auto visibility = [&] {
           if (prof != nullptr) {
             prof->enter(MegakernelStageProfileState::stage_shadow_trace);
           }
           _impl->direct.transport->emit(
               bounce, std::move(*direct_light_preparation), cut_policy);
+        };
+        if (split_surface && defer_direct_light) {
+          $if(direct_light_preparation->valid) {
+            // Commit consumes the prepared scatter in this continuation.
+            // Its temporary state need not survive a separate admission cut.
+            await_surface_tasks(cut_policy, {.advance = scheduler::TaskPlacement::inline_parent},
+                                "material_commit", advance, visibility);
+          }
+          $else { advance(); };
+        } else if (defer_direct_light) {
+          // The serial control retains every visibility and residency cut.
+          await_surface_tasks(cut_policy, inline_surface_tasks,
+                              "material_commit", advance, visibility);
+        } else {
+          advance();
         }
-        emit_scatter_and_subsurface_exit(scatter, subsurface_preparation,
+        emit_scatter_and_subsurface_exit(valid, subsurface, subsurface_preparation,
                                          may_have_bssrdf, false, ctrl);
       };
 
@@ -808,14 +845,8 @@ void PathKernelPipeline::emit(
                                         const LoopControl &) noexcept {
           DirectLightingContext lighting{
               .bounce = bounce, .surface = surface, .shading = shading};
-          const auto local_transport = emit_nee_closure_eval(lighting);
-          const auto native_state =
-              shading.populated_surface->native_surface_state();
-          LUISA_ASSERT(native_state.has_value(),
-                       "Expected native Cycles SVM surface state.");
-          const auto local_scatter = sample_surface_continuation(
-              lighting, *native_state, bucket_plan.buckets[b].may_have_bssrdf);
-          shading.populated_surface.reset();
+          prepare_vertex(lighting, bucket_plan.buckets[b].may_have_bssrdf,
+                         merged_transport, merged_scatter);
 
           merged_hit_position = surface.hit_position;
           merged_geometric_normal = surface.geometric_normal;
@@ -835,8 +866,6 @@ void PathKernelPipeline::emit(
             merged_volume_entry = surface.volume_stack_entry;
             merged_surface_has_volume = surface.surface_has_volume;
           }
-          merged_transport.accept(local_transport);
-          merged_scatter.accept(local_scatter, any_bssrdf);
         };
 
         if (use_multi_bucket) {
@@ -914,18 +943,10 @@ void PathKernelPipeline::emit(
           DirectLightingContext lighting{
               .bounce = bounce, .surface = surface, .shading = shading};
           if (fast_post_closure &&
-              (!spec.may_have_bssrdf || force_post_closure_on_bssrdf)) {
-            const auto transport = emit_nee_closure_eval(lighting);
-            if (prof != nullptr) {
-              prof->enter(MegakernelStageProfileState::stage_bsdf_scatter);
-            }
-            const auto native_state =
-                shading.populated_surface->native_surface_state();
-            LUISA_ASSERT(native_state.has_value(),
-                         "Expected native Cycles SVM surface state.");
-            const auto prepared_scatter = sample_surface_continuation(
-                lighting, *native_state, spec.may_have_bssrdf);
-            shading.populated_surface.reset();
+              (split_surface || !spec.may_have_bssrdf || force_post_closure_on_bssrdf)) {
+            auto transport = DirectLightTransportState::empty(config.spectrum.get());
+            auto prepared_scatter = PreparedSurfaceScatter::empty(config);
+            prepare_vertex(lighting, spec.may_have_bssrdf, transport, prepared_scatter);
             emit_post_closure_tail(lighting, transport, prepared_scatter,
                                    spec.may_have_bssrdf, ctrl);
             return;
@@ -975,8 +996,8 @@ void PathKernelPipeline::emit(
           const bool outline_subsurface =
               !use_multi_bucket && scene != nullptr &&
               platform::execution_policy(scene->device).is_wide_cpu();
-          emit_scatter_and_subsurface_exit(scatter, subsurface_preparation,
-                                           spec.may_have_bssrdf,
+          emit_scatter_and_subsurface_exit(scatter.valid, scatter.subsurface,
+                                           subsurface_preparation, spec.may_have_bssrdf,
                                            outline_subsurface, ctrl);
         };
 

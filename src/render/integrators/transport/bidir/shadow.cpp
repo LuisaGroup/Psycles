@@ -63,7 +63,7 @@ Float3 connection_transmittance_with_visibility(
                             scene->ooc_accel_cache->has_ooc_geometries();
     if (enable_vt || enable_ooc) {
       const auto shadow = make_shadow_trace_callables(
-          scene, {}, enable_vt, enable_ooc, visibility_mask);
+          scene, enable_vt, enable_ooc, visibility_mask);
       std::function<void(Expr<luisa::uint>)> wait_geom;
       std::function<void(Expr<luisa::uint>)> wait_tex;
       if (enable_ooc) {
@@ -79,7 +79,7 @@ Float3 connection_transmittance_with_visibility(
         $while(vt_loop) {
           const auto result = emitter(
               ray, ray_dP, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
-              0u, 0u, make_float3(1.0f), context, params);
+              make_float3(1.0f), context, params);
           $if(result->vt_miss_page == vt_invalid_page) {
             out_transmittance = result.transmittance;
             vt_loop = false;
@@ -91,7 +91,7 @@ Float3 connection_transmittance_with_visibility(
       } else {
         const auto result = emitter(
             ray, ray_dP, 0.0f, source.x, source.y, target_obj, target_prim, params.transparent_max_bounces,
-            0u, 0u, make_float3(1.0f), context, params);
+            make_float3(1.0f), context, params);
         out_transmittance = result.transmittance;
       }
     } else {
@@ -101,10 +101,10 @@ Float3 connection_transmittance_with_visibility(
       // shadow SVM for rays that miss or hit an opaque blocker first.
       const auto run_full_transparent = [&]() noexcept {
         const auto shadow = make_shadow_trace_callables(
-            scene, {}, false, false, visibility_mask);
+            scene, false, false, visibility_mask);
         const auto result = shadow.trace(
             ray, ray_dP, 0.0f, source.x, source.y, target_obj, target_prim,
-            params.transparent_max_bounces, 0u, 0u, make_float3(1.0f), context, params);
+            params.transparent_max_bounces, make_float3(1.0f), context, params);
         out_transmittance = result.transmittance;
       };
       const bool has_ooc_geoms =

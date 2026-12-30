@@ -59,10 +59,9 @@ struct EngineConfig {
   // recording a key resolver, frame export, or sorting kernel, providing a
   // matched scheduler-only baseline.
   bool staged_surface_sorting{true};
-  // Host/JIT policy that splits reduced direct-light visibility work from
-  // shade_surface into an independent compact side-queue. Both modes use the
-  // same PathKernelPipeline and evaluator.
-  bool staged_direct_light_queue{true};
+  // Share the material evaluation between independent scatter and lighting
+  // work. The path advances once both tasks finish, including any retries.
+  bool parallel_surface_tasks{true};
   // Persistent workers are independent of the logical image size. The
   // scheduler rounds this count up to a complete block.
   // The paper's persistent configuration is 2^15 workers, 128 threads per

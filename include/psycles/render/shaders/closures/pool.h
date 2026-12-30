@@ -43,6 +43,9 @@ public:
     bool may_have_extra_fresnel{true};
     bool outline_transparent_merge{false};
     std::uint32_t spectral_dim{0u};
+    // A spectral renderer can evaluate RGB-only material graphs. Those
+    // graphs decode reflectance directly and never override it with an SPD.
+    bool may_have_spectral_weights{true};
     bool compact_64b_slots{false};
   };
 

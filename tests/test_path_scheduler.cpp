@@ -83,7 +83,7 @@ int main() {
       options.wavefront_tail_megakernel_threshold !=
           psycles::render::wavefront_auto_tail_threshold ||
       !options.staged_surface_sorting ||
-      !options.staged_direct_light_queue ||
+      !options.parallel_surface_tasks ||
       options.persistent_worker_count != (1u << 15u) ||
       options.persistent_block_size != 32u ||
       options.persistent_fetch_size != 1u ||

@@ -247,54 +247,6 @@ public:
         services, thickness, film_ior, substrate_ior.vec3(),
         substrate_extinction.vec3(), cosine_incoming));
   }
-
-  [[nodiscard]] std::uint32_t extra_direct_light_queue_bytes()
-      const noexcept override {
-    return 0u;
-  }
-  [[nodiscard]] std::uint32_t extra_caustics_queue_bytes()
-      const noexcept override {
-    return 0u;
-  }
-
-  void pack_direct_light_ext(
-      Expr<ByteBuffer>, Expr<std::uint32_t>, Expr<std::uint32_t>,
-      std::uint32_t, const SampledSpectrum &, const SampledSpectrum *,
-      const SampledSpectrum *, Expr<float>) const noexcept override {}
-
-  void unpack_direct_light_ext(
-      Expr<ByteBuffer>, Expr<std::uint32_t>, Expr<std::uint32_t>,
-      std::uint32_t, Expr<luisa::float3> base_shadow_xyz,
-      Expr<luisa::float3> base_nee_xyz, Expr<float>,
-      Expr<luisa::float3> base_light_xyz, Expr<float>,
-      SampledSpectrum &out_shadow, SampledSpectrum *out_nee_path,
-      SampledSpectrum *out_light_shader,
-      Float &out_u_lambda) const noexcept override {
-    out_shadow.assign_or_rebind(SampledSpectrum::from_vec3(base_shadow_xyz));
-    if (out_nee_path != nullptr) {
-      out_nee_path->assign_or_rebind(SampledSpectrum::from_vec3(base_nee_xyz));
-    }
-    if (out_light_shader != nullptr) {
-      out_light_shader->assign_or_rebind(
-          SampledSpectrum::from_vec3(base_light_xyz));
-    }
-    out_u_lambda = 0.0f;
-  }
-
-  void pack_caustics_ext(Expr<ByteBuffer>, Expr<std::uint32_t>,
-                         std::uint32_t, const SampledSpectrum &,
-                         const SampledSpectrum &) const noexcept override {}
-
-  void unpack_caustics_ext(
-      Expr<ByteBuffer>, Expr<std::uint32_t>, std::uint32_t,
-      Expr<luisa::float4> base_throughput, Expr<luisa::float4> base_light_shader,
-      SampledSpectrum &out_throughput,
-      SampledSpectrum &out_light_shader) const noexcept override {
-    out_throughput.assign_or_rebind(
-        SampledSpectrum::from_vec3(base_throughput.xyz()));
-    out_light_shader.assign_or_rebind(
-        SampledSpectrum::from_vec3(base_light_shader.xyz()));
-  }
 };
 
 class SrgbSpectrumPlugin final : public SpectrumPlugin {

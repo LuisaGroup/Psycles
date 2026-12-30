@@ -91,7 +91,7 @@ int main(int, char **argv) {
     cfg.scheduler = PSYCLES_SCHEDULER_MEGAKERNEL;
     cfg.enable_fast_math = 1u;
     cfg.staged_surface_sorting = 1u;
-    cfg.staged_direct_light_queue = 1u;
+    cfg.parallel_surface_tasks = 1u;
     cfg.vulkan_require_native_xir = 1u;
     cfg.hip_visible_device = -1;
 

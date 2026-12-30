@@ -288,10 +288,10 @@ def _arguments() -> argparse.Namespace:
         help="enable staged scheduler surface sorting",
     )
     parser.add_argument(
-        "--staged-direct-light-queue",
+        "--parallel-surface-tasks",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="enable the staged scheduler direct-light queue",
+        help="enable joined surface sampling and direct-light tasks",
     )
     parser.add_argument(
         "--wavefront-counter-readback-batch-size",
@@ -460,7 +460,7 @@ def _psycles_command(
     persistent_block_size: int = 32,
     persistent_fetch_size: int = 1,
     staged_surface_sorting: bool = True,
-    staged_direct_light_queue: bool = True,
+    parallel_surface_tasks: bool = True,
     wavefront_counter_readback_batch_size: int = 4,
     wavefront_counter_readback_pipeline_depth: int = 2,
     wavefront_tail_megakernel_threshold: int | str = "auto",
@@ -488,7 +488,7 @@ def _psycles_command(
             "--persistent-block-size", str(persistent_block_size),
             "--persistent-fetch-size", str(persistent_fetch_size),
             "--staged-surface-sorting", str(int(staged_surface_sorting)),
-            "--staged-direct-light-queue", str(int(staged_direct_light_queue)),
+            "--parallel-surface-tasks", str(int(parallel_surface_tasks)),
             "--wavefront-counter-readback-batch-size", str(wavefront_counter_readback_batch_size),
             "--wavefront-counter-readback-pipeline-depth", str(wavefront_counter_readback_pipeline_depth),
             "--wavefront-tail-megakernel-threshold", str(wavefront_tail_megakernel_threshold),
@@ -1101,8 +1101,8 @@ def _main() -> int:
                 "persistent_block_size": arguments.persistent_block_size,
                 "persistent_fetch_size": arguments.persistent_fetch_size,
                 "staged_surface_sorting": arguments.staged_surface_sorting,
-                "staged_direct_light_queue": (
-                    arguments.staged_direct_light_queue
+                "parallel_surface_tasks": (
+                    arguments.parallel_surface_tasks
                 ),
                 "wavefront_counter_readback_batch_size": (
                     arguments.wavefront_counter_readback_batch_size
@@ -1377,8 +1377,8 @@ def _main() -> int:
                 persistent_block_size=arguments.persistent_block_size,
                 persistent_fetch_size=arguments.persistent_fetch_size,
                 staged_surface_sorting=arguments.staged_surface_sorting,
-                staged_direct_light_queue=(
-                    arguments.staged_direct_light_queue
+                parallel_surface_tasks=(
+                    arguments.parallel_surface_tasks
                 ),
                 wavefront_counter_readback_batch_size=(
                     arguments.wavefront_counter_readback_batch_size

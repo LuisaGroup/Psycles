@@ -1,5 +1,8 @@
 #include "../src/render/schedule/builder.h"
-#include "../src/render/schedule/queues/direct_light_queue.h"
+#include "../src/render/integrators/transport/direct/task.h"
+
+#include "../src/render/integrators/transport/surface/tasks.h"
+#include "../src/render/schedule/coro/scheduler_factory.h"
 
 #include <algorithm>
 #include <array>
@@ -17,14 +20,13 @@
 namespace {
 
 using namespace luisa::compute;
-using psycles::render::detail::can_stage_direct_light_queue;
+using psycles::render::detail::can_split_surface_tasks;
 using psycles::render::detail::DirectLightSampleState;
 using psycles::render::detail::DirectLightingStagePlan;
 using psycles::render::detail::finalize_direct_light_sample;
 using psycles::render::detail::LightSampleRouletteCallable;
 using psycles::render::detail::make_direct_lighting_stage_plan;
 using psycles::render::detail::make_path_kernel_scene_stage_plan;
-using psycles::render::detail::make_runtime_direct_light_task_storage;
 using psycles::render::detail::SceneTraversalStagePlan;
 
 struct PlanCase {
@@ -137,18 +139,77 @@ static_assert(make_path_kernel_scene_stage_plan(false, false, 0u, 0u, 0u, 2u)
     "curve-only scenes must not record triangle stages");
 constexpr auto stageable_direct_light =
     make_path_kernel_scene_stage_plan(true, false, 0u, 1u, 1u, 0u);
-static_assert(can_stage_direct_light_queue(true, false,
+static_assert(can_split_surface_tasks(true, false,
                                            stageable_direct_light));
-static_assert(!can_stage_direct_light_queue(false, false,
+static_assert(!can_split_surface_tasks(false, false,
                                             stageable_direct_light));
-static_assert(!can_stage_direct_light_queue(true, true,
+static_assert(!can_split_surface_tasks(true, true,
                                             stageable_direct_light));
-static_assert(!can_stage_direct_light_queue(
+static_assert(!can_split_surface_tasks(
     true, false,
     make_path_kernel_scene_stage_plan(true, false, 0u, 1u, 0u, 0u)));
-static_assert(!can_stage_direct_light_queue(
+static_assert(!can_split_surface_tasks(
     true, false,
     make_path_kernel_scene_stage_plan(true, false, 0u, 0u, 1u, 0u)));
+
+// Exercise the same task group as PT with smaller child pools than the
+// dispatch. The payload must survive relocation without a queue-specific ABI.
+[[nodiscard]] bool check_task_capture(Device &device, Stream &stream) {
+  namespace detail = psycles::render::detail;
+  namespace sched = detail::scheduler;
+  Coroutine<void(Buffer<unsigned>)> program = [](BufferUInt values) noexcept {
+    const UInt x = dispatch_x();
+    auto task = def<detail::DirectLightTaskCall>();
+    task->pixel = x + 37u;
+    task->shadow_mis_weight = cast<float>(x + 1u) / 32.0f;
+    task->diffuse_depth = cast<std::uint16_t>(x + 2u);
+    task->glossy_depth = cast<std::uint16_t>(x + 3u);
+    task->volume_bounds_bounce = x + 11u;
+    task->portal_depth = cast<std::uint16_t>(x + 5u);
+    UInt scatter = 0u;
+    UInt lighting = 0u;
+    detail::await_surface_tasks(
+        detail::PathCoroutineCutPolicy::staged, {},
+        "material_commit",
+        [&] {
+          $suspend("prepare");
+          scatter = task->diffuse_depth.cast<unsigned>() +
+                    task->glossy_depth.cast<unsigned>();
+        },
+        [&] {
+          const UInt pixel = task->pixel;
+          $suspend("visibility");
+          lighting = pixel + cast<unsigned>(task->shadow_mis_weight * 32.0f) +
+                     task->volume_bounds_bounce + task->portal_depth.cast<unsigned>();
+        });
+    values.write(x, scatter + lighting);
+  };
+  constexpr unsigned count = 47u;
+  auto values = device.create_buffer<unsigned>(count);
+  for (auto capacity : {7u, 19u}) {
+    sched::SchedulerFactoryConfig cfg;
+    cfg.kind = sched::SchedulerKind::wavefront;
+    cfg.frame_capacity = capacity;
+    cfg.child_frame_capacity = 3u;
+    cfg.block_size = 32u;
+    auto quote = sched::quote_coro_scheduler_memory(device, program, cfg);
+    auto scheduler = sched::make_coro_scheduler(device, program, cfg);
+    if (quote != scheduler->planned_device_memory_usage()) { return false; }
+    scheduler->finalize();
+    std::array<unsigned, count> actual{};
+    stream << values.copy_from(actual.data()) << synchronize();
+    stream << (*scheduler)(values).dispatch(count)
+           << values.copy_to(actual.data()) << synchronize();
+    for (unsigned x = 0; x < count; ++x) {
+      if (actual[x] != 6u * x + 59u) {
+        std::cerr << "Surface task capture failed at " << x << " capacity "
+                  << capacity << " result " << actual[x] << '\n';
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 }// namespace
 
@@ -320,18 +381,10 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    // Differently sized allocations must produce one shader structure. The
-    // runtime capacity controls every SoA member offset and is not embedded as
-    // a host literal in the AST.
     using DirectLightTaskCall =
         psycles::render::detail::DirectLightTaskCall;
-    // The queue payload contains only state invariant across the shadow path.
-    // ShadowIntersectionBatchCall is a transition-local value and must not be
-    // reintroduced into this aggregate: a fused auxiliary consumer never
-    // reads it, and a split coroutine needs it on exactly one edge.
-    // Deferred shadow MIS must survive a medium crossing. The packed
-    // diffuse/glossy and transparent/portal depth pairs keep the ABI at
-    // 224 bytes including the MIS weight and volume boundary counter.
+    // The shadow task carries path state. Hit batches live in the traversal
+    // continuation, separate from both the input and the parent path.
     static_assert(offsetof(DirectLightTaskCall, volume_bounds_bounce) == 220u);
     const auto *task_type = luisa::compute::Type::of<DirectLightTaskCall>();
     const auto task_members = task_type->members();
@@ -352,59 +405,6 @@ int main(int argc, char **argv) {
                 << backend << '\n';
       return EXIT_FAILURE;
     }
-    auto small_tasks = device.create_soa<DirectLightTaskCall>(7u);
-    auto large_tasks = device.create_soa<DirectLightTaskCall>(19u);
-    const auto make_runtime_soa_kernel = [](auto *tasks) {
-      return Kernel1D{[tasks](UInt capacity, BufferUInt values) noexcept {
-        const auto x = dispatch_x();
-        const auto runtime_tasks =
-            make_runtime_direct_light_task_storage(*tasks, capacity);
-        runtime_tasks.pixel.write(x, x + 37u);
-        runtime_tasks.shadow_mis_weight.write(x, cast<float>(x + 1u) / 32.0f);
-        runtime_tasks.diffuse_depth.write(x, cast<std::uint16_t>(x + 2u));
-        runtime_tasks.glossy_depth.write(x, cast<std::uint16_t>(x + 3u));
-        runtime_tasks.volume_bounds_bounce.write(x, x + 11u);
-        runtime_tasks.portal_depth.write(x, cast<std::uint16_t>(x + 5u));
-        values.write(x, runtime_tasks.pixel.read(x) +
-                            cast<unsigned>(runtime_tasks.shadow_mis_weight.read(x) * 32.0f) +
-                            runtime_tasks.diffuse_depth.read(x).template cast<unsigned>() +
-                            runtime_tasks.glossy_depth.read(x).template cast<unsigned>() +
-                            runtime_tasks.volume_bounds_bounce.read(x) +
-                            runtime_tasks.portal_depth.read(x).template cast<unsigned>());
-      }};
-    };
-    auto small_kernel = make_runtime_soa_kernel(&small_tasks);
-    auto large_kernel = make_runtime_soa_kernel(&large_tasks);
-    if (small_kernel.function()->function().hash() !=
-        large_kernel.function()->function().hash()) {
-      std::cerr << "Direct-light runtime SoA hashed host capacity on "
-                << backend << '\n';
-      return EXIT_FAILURE;
-    }
-    auto small_values = device.create_buffer<std::uint32_t>(7u);
-    auto large_values = device.create_buffer<std::uint32_t>(19u);
-    auto small_shader = device.compile(small_kernel);
-    auto large_shader = device.compile(large_kernel);
-    std::array<std::uint32_t, 7u> small_actual{};
-    std::array<std::uint32_t, 19u> large_actual{};
-    stream << small_shader(7u, small_values).dispatch(7u)
-           << large_shader(19u, large_values).dispatch(19u)
-           << small_values.copy_to(luisa::span{small_actual})
-           << large_values.copy_to(luisa::span{large_actual})
-           << synchronize();
-    for (auto index = std::size_t{0u}; index < small_actual.size(); ++index) {
-      if (small_actual[index] != 6u * index + 59u) {
-        std::cerr << "Small direct-light runtime SoA failed at " << index
-                  << " on " << backend << '\n';
-        return EXIT_FAILURE;
-      }
-    }
-    for (auto index = std::size_t{0u}; index < large_actual.size(); ++index) {
-      if (large_actual[index] != 6u * index + 59u) {
-        std::cerr << "Large direct-light runtime SoA failed at " << index
-                  << " on " << backend << '\n';
-        return EXIT_FAILURE;
-      }
-    }
+    if (!check_task_capture(device, stream)) { return EXIT_FAILURE; }
     return EXIT_SUCCESS;
 }

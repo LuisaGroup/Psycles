@@ -36,13 +36,8 @@ void eval_nodes_impl(
   LUISA_ASSERT(stack_size != 0u && stack_size <= SVM_STACK_SIZE,
                "Cycles SVM stack extent must be in [1, {}], got {}.",
                SVM_STACK_SIZE, stack_size);
-  const bool has_spectral =
-      shader_data.spectral_active() &&
-      (node_types_used[NODE_BLACKBODY] || node_types_used[NODE_WAVELENGTH] ||
-       ((node_types_used[NODE_TEXTURE_MAPPING] ||
-         node_types_used[NODE_TEXTURE_MAPPING_DERIVATIVE]) &&
-        shader_data.spectrum->lut() &&
-        shader_data.spectrum->lut()->illuminants));
+  const bool has_spectral = shader_data.spectral_active() &&
+      detail::has_spectral_source(node_types_used, shader_data.spectrum);
   const std::uint32_t spectral_dim =
       has_spectral ? shader_data.spectrum->dimension() : 0u;
   detail::Stack stack{stack_size, spectral_dim};

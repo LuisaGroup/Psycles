@@ -9,7 +9,6 @@
 #include "../../../world/geometry/triangle_self_map.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../surface/geometry/curve_primitive.h"
-#include "../../../schedule/queues/shadow_storage.h"
 #include "../../../schedule/transitions.h"
 
 #include <psycles/render/integrators/transport/surface/ray.h>
@@ -26,28 +25,14 @@ inline void initialize_shadow_intersection(Var<ShadowIntersectionCall> &hit,
   hit->barycentric = make_float2(0.0f);
 }
 
-// Host-side virtual dispatch selects the storage policy while recording the
-// shader AST. No virtual call or weakly typed payload survives on the device.
+// The partial batch belongs to the ray across suspension and relocation.
 class ShadowHitStorage {
-
-public:
-  virtual ~ShadowHitStorage() noexcept = default;
-  [[nodiscard]] virtual Var<ShadowIntersectionCall>
-  read(Expr<std::uint32_t> index) const noexcept = 0;
-  virtual void write(Expr<std::uint32_t> index,
-                     const Var<ShadowIntersectionCall> &hit) noexcept = 0;
-  virtual void materialize(Var<ShadowIntersectionBatchCall> &batch,
-                           Expr<std::uint32_t> count,
-                           Expr<float> miss_distance) const noexcept = 0;
-};
-
-class LocalShadowHitStorage final : public ShadowHitStorage {
 
 private:
   Var<ShadowIntersectionBatchCall> _batch;
 
 public:
-  explicit LocalShadowHitStorage(Expr<float> miss_distance) noexcept {
+  explicit ShadowHitStorage(Expr<float> miss_distance) noexcept {
     for (auto index = std::size_t{0u};
          index < shadow_intersection_batch_capacity; ++index) {
       initialize_shadow_intersection(
@@ -55,26 +40,24 @@ public:
     }
   }
 
-  LocalShadowHitStorage(const Var<ShadowIntersectionBatchCall> &prior,
-                        Expr<float> miss_distance) noexcept : LocalShadowHitStorage{miss_distance} {
+  ShadowHitStorage(const Var<ShadowIntersectionBatchCall> &prior,
+                        Expr<float> miss_distance) noexcept : ShadowHitStorage{miss_distance} {
     for (std::uint32_t i = 0; i < shadow_intersection_batch_capacity; ++i) {
       $if(i < prior->count) { _batch->hits[i] = prior->hits[i]; };
     }
   }
 
   [[nodiscard]] Var<ShadowIntersectionCall>
-  read(Expr<std::uint32_t> index) const noexcept override {
+  read(Expr<std::uint32_t> index) const noexcept {
     return _batch->hits[index];
   }
 
   void write(Expr<std::uint32_t> index,
-             const Var<ShadowIntersectionCall> &hit) noexcept override {
+             const Var<ShadowIntersectionCall> &hit) noexcept {
     _batch->hits[index] = hit;
   }
 
-  void materialize(Var<ShadowIntersectionBatchCall> &batch,
-                   Expr<std::uint32_t>,
-                   Expr<float>) const noexcept override {
+  void materialize(Var<ShadowIntersectionBatchCall> &batch) const noexcept {
     for (auto index = std::size_t{0u};
          index < shadow_intersection_batch_capacity; ++index) {
       batch->hits[static_cast<luisa::uint>(index)] =
@@ -83,44 +66,6 @@ public:
   }
 };
 
-class SoAShadowHitStorage final : public ShadowHitStorage {
-
-private:
-  const ShadowIntersectionBatchStorage *_storage;
-  UInt _invocation;
-  UInt _runtime_capacity;
-
-public:
-  SoAShadowHitStorage(const ShadowIntersectionBatchStorage *storage,
-                      Expr<std::uint32_t> invocation,
-                      Expr<std::uint32_t> runtime_capacity) noexcept
-      : _storage{storage},
-        _invocation{invocation},
-        _runtime_capacity{runtime_capacity} {}
-
-  [[nodiscard]] Var<ShadowIntersectionCall>
-  read(Expr<std::uint32_t> index) const noexcept override {
-    return _storage->read(_invocation, index, _runtime_capacity);
-  }
-
-  void write(Expr<std::uint32_t> index,
-             const Var<ShadowIntersectionCall> &hit) noexcept override {
-    _storage->write(_invocation, index, hit, _runtime_capacity);
-  }
-
-  void materialize(Var<ShadowIntersectionBatchCall> &batch,
-                   Expr<std::uint32_t> count,
-                   Expr<float> miss_distance) const noexcept override {
-    for (auto index = std::size_t{0u};
-         index < shadow_intersection_batch_capacity; ++index) {
-      auto &hit = batch->hits[static_cast<luisa::uint>(index)];
-      initialize_shadow_intersection(hit, miss_distance);
-      $if(static_cast<std::uint32_t>(index) < count) {
-        hit = read(static_cast<std::uint32_t>(index));
-      };
-    }
-  }
-};
 
 // A reduction over a candidate prefix is modeled by
 // (R, n, m, i): R is the retained set, n the number of accepted candidates,
@@ -235,16 +180,6 @@ public:
   }
 
   [[nodiscard]] Bool blocked() const noexcept { return _blocked != 0u; }
-
-  [[nodiscard]] Var<ShadowIntersectionBatchCall>
-  materialize(Expr<float> miss_distance) const noexcept {
-    Var<ShadowIntersectionBatchCall> batch;
-    _hits.materialize(batch, _count, miss_distance);
-    batch->count = _count;
-    batch->total = _total;
-    batch->blocked = _blocked;
-    return batch;
-  }
 
   [[nodiscard]] Var<ShadowIntersectionSummaryCall> summary() const noexcept {
     Var<ShadowIntersectionSummaryCall> result;

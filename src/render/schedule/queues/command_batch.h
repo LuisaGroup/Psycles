@@ -31,14 +31,6 @@ public:
   void flush() {
     if (!_commands.empty()) { _stream << _commands.commit(); }
   }
-
-  // In particular a counter clear and its producer belong to one submission.
-  template<typename... Commands>
-  void submit(Commands &&...commands) {
-    if (_batched) { _commands.reserve(sizeof...(Commands), 0u); }
-    (push(std::forward<Commands>(commands)), ...);
-    flush();
-  }
 };
 
 } // namespace psycles::render::detail::scheduler

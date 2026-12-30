@@ -1,6 +1,9 @@
 #include <psycles/render/path_flags.h>
 #include "cycles_shadow_queue_fixture.h"
-#include "../src/render/schedule/queues/direct_light_queue.h"
+#include "../src/render/schedule/coro/scheduler_factory.h"
+#include "../src/render/integrators/transport/surface/tasks.h"
+#include "../src/render/integrators/transport/direct/task.h"
+#include "../src/render/sensors/film/light_pass.h"
 #include "../src/render/schedule/transitions.h"
 
 #include <luisa/coro/schedulers/wavefront.h>
@@ -20,17 +23,22 @@ using namespace luisa::compute::coro;
 using namespace psycles::render::detail;
 using namespace psycles::test_support;
 
+constexpr auto cases = 10u;
+
 Var<DirectLightTaskCall> fixture_task(UInt id) {
-  auto scenario = id % 8u;
-  Var<DirectLightTaskCall> task;
+  auto scenario = id % cases;
+  auto task = def<DirectLightTaskCall>();
   task.ray_direction = make_float3(0.0f, 0.0f, 1.0f);
   task.ray_maximum = 100.0f;
   task.source_object = scenario;
+  task.source_primitive = id;
   task.pixel = id;
   task.path_flags = psycles::render::path_flag::surface_pass;
   task.diffuse_weight = make_float3(1.0f);
   task.sample_index = id;
   task.transparent_depth = 3u;
+  task.volume_bounds_bounce = select(
+      0u, shadow_volume_bounds_max + (scenario == 9u).cast<unsigned>(), scenario >= 8u);
   task.rng_offset = 72u;
   task.unshadowed_contribution = make_float3(2.0f, 4.0f, 8.0f);
   task.shadow_throughput = task.unshadowed_contribution;
@@ -43,7 +51,8 @@ Var<DirectLightTaskCall> fixture_task(UInt id) {
 
 bool run(const char *program, const char *backend, bool no_cache) {
   // This is the independently produced Cycles HIP queue oracle used by the
-  // coroutine shadow regression, now applied to the actual side-work pool.
+  // shadow regression. An unblocked result must still reach resolution.
+  // Only non-empty batches need to invoke the shadow surface shader.
   std::array<unsigned, 4u> oracle_shade{};
   std::ifstream oracle{PSYCLES_SHADOW_QUEUE_ORACLE};
   std::string tag;
@@ -74,7 +83,6 @@ bool run(const char *program, const char *backend, bool no_cache) {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   constexpr auto paths = 67u;
-  constexpr auto cases = 8u;
   std::array<ShadowIntersectionBatchCall, cases * 2u> inputs{};
   for (auto &b : inputs) {
     for (auto &hit : b.hits) {
@@ -98,9 +106,13 @@ bool run(const char *program, const char *backend, bool no_cache) {
   inputs[14u].hits[0].primitive = 1u;
   auto batches = device.create_buffer<ShadowIntersectionBatchCall>(inputs.size());
   stream << batches.copy_from(inputs.data()) << synchronize();
+  // Count real queries by logical path, including those that do not suspend.
+  auto queries = device.create_buffer<unsigned>(paths);
   LocalShadowIntersectionCallable collect =
-      [batches = batches.view()](Var<luisa::compute::Ray> ray, UInt source, UInt, UInt,
-                                 UInt, luisa::compute::UInt2, UInt) {
+      [batches = batches.view(), counts = queries.view()](
+          Var<luisa::compute::Ray> ray, UInt source, UInt id, UInt, UInt,
+          luisa::compute::UInt2, UInt) {
+        counts->atomic(id).fetch_add(1u);
         return batches->read(source * 2u + (ray->t_min() > 0.0f).cast<unsigned>());
       };
   EvaluateShadowSurfaceCallable surface =
@@ -118,253 +130,133 @@ bool run(const char *program, const char *backend, bool no_cache) {
       .light_sample_roulette = [](Float3, Float sample,
                                   Float) { return select(1.0f, 0.0f, sample == 1.0f); },
       .clamp_contribution = [](Float3 value, UInt, Float, Float) { return value; }};
-  ShaderOption options;
-  options.enable_cache = !no_cache;
-  bool passed = true;
-  for (auto capacity : {19u, 32u}) {
-    auto binding =
-        make_direct_light_task_queue(device, evaluator, capacity, 32u, options);
-    if (binding.work->stage_count() != 3u) {
-      std::cerr << "Shadow pool must expose three independently scheduled stages\n";
+  // Vary the number of ready and terminated parents while the two child
+  // pools wrap and refill. No physical slot may survive as a path identity.
+  using Runner = WavefrontCoroScheduler<Buffer<luisa::float4>, Buffer<luisa::float4>,
+                                       Buffer<unsigned>, unsigned, unsigned>;
+  Coroutine<void(Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<unsigned>,
+                 unsigned, unsigned)>
+      program_body = [evaluator](BufferFloat4 combined, BufferFloat4 passes,
+                                 BufferUInt main_visits, UInt holes, UInt rounds) {
+        const UInt id = dispatch_x();
+        UInt visits = 0u;
+        UInt iteration = 0u;
+        Var<RenderKernelParameters> parameters;
+        parameters.transparent_max_bounces = 32u;
+        $while(iteration < rounds) {
+          $suspend(path_transition::shade_surface);
+          $if((id % 32u) >= holes) {
+            auto task = fixture_task(id);
+            await_surface_tasks(
+                PathCoroutineCutPolicy::staged, {},
+                "material_commit",
+                [&]() noexcept {
+                  $suspend("commit_sample");
+                  visits += 1u;
+                },
+                [&]() noexcept {
+                  Bool active = true;
+                  Bool visible = false;
+                  $if(task.constant_light_shader == 0u) {
+                    $suspend(path_transition::shade_light_nee);
+                    active = evaluator.shade_light_nee(task, parameters);
+                  };
+                  evaluator.trace_shadow_loop(task, parameters, active, visible, true);
+                  $if(visible) {
+                    const Float3 rgb = evaluator.contribution(
+                        task, task.shadow_throughput, parameters);
+                    combined.atomic(id).x.fetch_add(rgb.x);
+                    combined.atomic(id).y.fetch_add(rgb.y);
+                    combined.atomic(id).z.fetch_add(rgb.z);
+                    evaluator.accumulate_passes_atomic(
+                        passes, id * light_pass_buffer_count, task, rgb);
+                  };
+                });
+          };
+          iteration += 1u;
+        };
+        main_visits.write(id, visits);
+      };
+  auto combined = device.create_buffer<luisa::float4>(paths);
+  auto passes = device.create_buffer<luisa::float4>(paths * light_pass_buffer_count);
+  auto main_visits = device.create_buffer<unsigned>(paths);
+  const std::array<unsigned, cases> isects{1, 1, 1, 1, 2, 0, 2, 1, 1, 1};
+  // Cases 4 and 6 complete a full transparent batch with a second, empty
+  // intersection. Cases 8 and 9 finish at and beyond the volume limit.
+  std::array<unsigned, cases> shades{0, 0, 0, 0, 1, 0, 1, 1, 0, 0};
+  for (auto row = 0u; row < oracle_shade.size(); ++row) {
+    if (oracle_shade[row] != unsigned(!shadow_queue_inputs[row].blocked)) {
       return false;
     }
-    RenderCoroutine coroutine{
-        [sink = binding.sink](BufferFloat4, BufferFloat4, BufferFloat4, BufferFloat4,
-                              BufferUInt main_visits, BufferFloat4, BufferUInt,
-                              BufferFloat4, BufferFloat4, UInt, UInt, BufferFloat,
-                              Var<RenderKernelParameters> parameters) {
-          auto id = dispatch_x();
-          UInt iteration = 0u;
-          $while(iteration < 2u) {
-            $suspend(path_transition::shade_surface);
-            sink->emit(fixture_task(id), parameters.wavefront_frame_capacity);
-            iteration += 1u;
-            $suspend(path_transition::intersect_closest);
-            main_visits.atomic(id).fetch_add(1u);
-          };
-        }};
-    using Scheduler = WavefrontCoroScheduler<
-        Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
-        Buffer<luisa::float4>, Buffer<unsigned>, Buffer<luisa::float4>, Buffer<unsigned>,
-        Buffer<luisa::float4>, Buffer<luisa::float4>, unsigned, unsigned, Buffer<float>,
-        RenderKernelParameters>;
-    Scheduler scheduler{device,
-                        coroutine,
-                        {.thread_count = capacity,
-                         .gather_by_sorting = false,
-                         .frame_buffer_compaction = true,
-                         .report_stats = true,
-                         .shader_option = options,
-                         .execution_block_size = 32u,
-                         .largest_continuation_first = true,
-                         .incremental_continuation_counts = true}};
-    scheduler.register_auxiliary_work(binding.work);
-    auto combined = device.create_buffer<luisa::float4>(paths);
-    auto passes = device.create_buffer<luisa::float4>(paths * light_pass_buffer_count);
-    auto main_visits = device.create_buffer<unsigned>(paths);
-    auto diagnostic_aovs = device.create_buffer<luisa::float4>(1u);
-    auto dummy = device.create_buffer<float>(1u);
-    RenderKernelParameters parameters{};
-    parameters.wavefront_frame_capacity = capacity;
-    parameters.transparent_max_bounces = 32u;
-    for (auto repeat = 0u; repeat < 2u; ++repeat) {
-      std::vector<luisa::float4> colors(paths),
-          light_passes(paths * light_pass_buffer_count);
-      std::vector<unsigned> visits(paths);
-      stream << combined.copy_from(colors.data()) << passes.copy_from(light_passes.data())
-             << main_visits.copy_from(visits.data());
-      stream << scheduler(combined, combined, combined, passes, main_visits, combined,
-                          main_visits, combined, diagnostic_aovs, 0u, 0u, dummy, parameters)
-                    .dispatch(paths);
-      stream << combined.copy_to(colors.data()) << passes.copy_to(light_passes.data())
-             << main_visits.copy_to(visits.data()) << synchronize();
-      std::array<uint64_t, 3u> expected_counts{};
-      const std::array<unsigned, cases> isects{1, 1, 1, 1, 2, 0, 2, 1};
-      const std::array<unsigned, cases> shades{
-          oracle_shade[0], oracle_shade[1], oracle_shade[2], oracle_shade[3], 2, 0, 2, 1};
-      const std::array<float, cases> factors{0, 1, 0, .25f, .0625f, 0, .03125f, 0};
-      for (auto i = 0u; i < paths; ++i) {
-        auto c = i % cases;
-        expected_counts[0] += 2u * unsigned(c == 5u || c == 6u);
-        expected_counts[1] += 2u * isects[c];
-        expected_counts[2] += 2u * shades[c];
-        auto expected = luisa::make_float3(4.0f, 8.0f, 16.0f) * factors[c];
-        auto pass = light_passes[i * light_pass_buffer_count +
-                                 light_pass_index(LightPassBuffer::diffuse_direct)];
-        for (auto lane = 0u; lane < 3u; ++lane) {
-          passed &= std::isfinite(colors[i][lane]) && colors[i][lane] == expected[lane];
-          passed &= pass[lane] == expected[lane];
-        }
-        passed &= visits[i] == 2u;
-      }
-      auto &&stats = scheduler.last_dispatch_stats();
-      for (auto stage = 0u; stage < 3u; ++stage) {
-        if (stats.auxiliary_work[stage].executed_count != expected_counts[stage]) {
-          std::cerr << "stage=" << stage
-                    << " actual=" << stats.auxiliary_work[stage].executed_count
-                    << " expected=" << expected_counts[stage] << '\n';
+    shades[row] = oracle_shade[row] * unsigned(shadow_queue_inputs[row].count != 0u);
+  }
+  const std::array<float, cases> factors{0, 1, 0, .25f, .0625f, 0, .03125f, 0, 1, 0};
+  bool passed = true;
+  for (auto capacity : {19u, 32u}) {
+    WavefrontCoroSchedulerConfig config;
+    config.thread_count = capacity;
+    config.child_frame_capacity = 7u;
+    config.execution_block_size = 32u;
+    config.report_stats = true;
+    config.shader_option.enable_cache = !no_cache;
+    auto quote = scheduler::quote_coro_scheduler_memory<Runner>(
+        device, program_body, config);
+    auto runner = scheduler::make_coro_scheduler<Runner>(device, program_body, config);
+    runner->finalize();
+    if (quote != runner->device_memory_usage()) {
+      std::cerr << "Shadow task memory mismatch\n";
+      return false;
+    }
+    for (auto holes : {0u, 3u, 8u, 16u, 24u, 31u, 32u, 0u}) {
+      constexpr auto rounds = 2u;
+      std::vector<luisa::float4> colors(paths), light_passes(paths * light_pass_buffer_count);
+      std::vector<unsigned> visits(paths, ~0u), queries_by_path(paths, 0u);
+      stream << queries.copy_from(queries_by_path.data())
+             << combined.copy_from(colors.data()) << passes.copy_from(light_passes.data())
+             << main_visits.copy_from(visits.data()) << synchronize();
+      stream << (*runner)(combined, passes, main_visits, holes, rounds).dispatch(paths)
+             << combined.copy_to(colors.data()) << passes.copy_to(light_passes.data())
+             << main_visits.copy_to(visits.data()) << queries.copy_to(queries_by_path.data())
+             << synchronize();
+      uint64_t emitted = 0, followups = 0, shaded = 0;
+      for (unsigned id = 0u; id < paths; ++id) {
+        auto c = id % cases;
+        const auto expected_visits = (id % 32u) < holes ? 0u : rounds;
+        emitted += expected_visits * unsigned(c == 5u || c == 6u);
+        if (queries_by_path[id] != expected_visits * isects[c]) {
+          std::cerr << "Wrong query count on path " << id << '\n';
           passed = false;
         }
-      }
-      passed &= binding.work->host_count() == 0u;
-    }
-    {
-      // Exercise both sides of Cycles' host compaction policy. At extent 19,
-      // dead holes must not bypass the minimum-32 rule: drain before append.
-      // At extent 32, 20 opaque terminals leave four NEE payloads and eight
-      // shade-owned traversal batches. Compact those 12 live slots, then
-      // append 20 items. Moving only invariant state would lose film output.
-      const auto compact_case = capacity == 32u;
-      const auto append_count = compact_case ? 20u : 6u;
-      Kernel1D publish = [sink = binding.sink, compact_case](
-                             Var<RenderKernelParameters> params, UInt first, UInt count) {
-        $if(dispatch_x() < count) {
-          const auto id = first + dispatch_x();
-          auto task = fixture_task(id);
-          if (compact_case) {
-            $if(id < 16u) {
-              task.source_object = 0u;
-              task.constant_light_shader = 1u;
-            };
-          }
-          sink->emit(task, params.wavefront_frame_capacity);
-        };
-      };
-      auto publisher = device.compile(publish, options);
-      std::vector<luisa::float4> colors(paths),
-          light_passes(paths * light_pass_buffer_count);
-      stream << combined.copy_from(colors.data())
-             << passes.copy_from(light_passes.data());
-      binding.work->reset(stream);
-      auto read_counts = [&] {
-        binding.work->enqueue_count_readback(stream);
-        stream << synchronize();
-      };
-      auto dispatch_stage = [&](unsigned stage) {
-        binding.work->dispatch_stage(stage, stream, combined, combined, combined, passes,
-                                     main_visits, combined, main_visits, combined,
-                                     diagnostic_aovs, 0u, 0u, dummy, parameters);
-        read_counts();
-      };
-      stream << publisher(parameters, 0u, capacity).dispatch(capacity);
-      read_counts();
-      dispatch_stage(1u);
-      passed &= binding.work->host_count() == (compact_case ? 12u : 13u);
-      passed &= binding.work->stage_host_count(0u) == 4u;
-      passed &= binding.work->stage_host_count(2u) == (compact_case ? 8u : 9u);
-      passed &= binding.work->host_available_slots() == 0u;
-      binding.work->prepare_for_admission(stream);
-      if (compact_case) {
-        passed &= binding.work->host_available_slots() == 20u;
-        passed &= binding.work->host_count() == 12u;
-        passed &= binding.work->stage_host_count(0u) == 4u;
-        passed &= binding.work->stage_host_count(2u) == 8u;
-      } else {
-        passed &= binding.work->host_available_slots() == 0u;
-        auto drains = 0u;
-        while (binding.work->host_available_slots() < append_count && drains++ < 12u) {
-          dispatch_stage(binding.work->admission_stage());
-          binding.work->prepare_for_admission(stream);
-        }
-        passed &= binding.work->host_count() == 0u;
-        passed &= binding.work->host_available_slots() == capacity;
-      }
-      binding.work->prepare_for_producer(stream, append_count);
-      stream << publisher(parameters, capacity, append_count).dispatch(append_count);
-      read_counts();
-      passed &= binding.work->host_count() == (compact_case ? 32u : 6u);
-      auto steps = 0u;
-      while (binding.work->host_count() != 0u && steps++ < 12u) {
-        dispatch_stage(binding.work->admission_stage());
-      }
-      passed &= binding.work->host_count() == 0u;
-      stream << combined.copy_to(colors.data()) << passes.copy_to(light_passes.data())
-             << synchronize();
-      const std::array<float, cases> factors{0, 1, 0, .25f, .0625f, 0, .03125f, 0};
-      for (auto i = 0u; i < paths; ++i) {
-        const auto contributes =
-            i < capacity + append_count && (!compact_case || i >= 16u);
-        auto expected = luisa::make_float3(2.0f, 4.0f, 8.0f) *
-                        (contributes ? factors[i % cases] : 0.0f);
-        auto pass = light_passes[i * light_pass_buffer_count +
+        if (isects[c] > 1u) { followups += expected_visits * (isects[c] - 1u); }
+        shaded += expected_visits * shades[c];
+        if (visits[id] != expected_visits) { passed = false; }
+        const auto expected = luisa::make_float3(2.0f, 4.0f, 8.0f) *
+                              (float(expected_visits) * factors[c]);
+        auto pass = light_passes[id * light_pass_buffer_count +
                                  light_pass_index(LightPassBuffer::diffuse_direct)];
         for (auto lane = 0u; lane < 3u; ++lane) {
-          passed &= colors[i][lane] == expected[lane] && pass[lane] == expected[lane];
-        }
-      }
-    }
-    if (capacity == 32u) {
-      // E=32, L=8. Force H=0, 4, or 8 holes below L, with exactly H
-      // live sources above L. Publishing one item per dispatch fixes slot
-      // order independently of atomic scheduling. All live tasks own a
-      // two-hit traversal batch, so relocation must preserve that payload.
-      Kernel1D publish = [sink = binding.sink](Var<RenderKernelParameters> params,
-                                              UInt id, UInt holes) {
-        auto task = fixture_task(id);
-        const auto live = (id < 8u - holes) | (id >= 32u - holes);
-        task.source_object = select(0u, 3u, live);
-        task.constant_light_shader = 1u;
-        sink->emit(task, params.wavefront_frame_capacity);
-      };
-      auto publisher = device.compile(publish, options);
-      for (auto holes : {0u, 4u, 8u}) {
-        std::vector<luisa::float4> colors(paths),
-            light_passes(paths * light_pass_buffer_count);
-        stream << combined.copy_from(colors.data())
-               << passes.copy_from(light_passes.data());
-        binding.work->reset(stream);
-        auto read_counts = [&] {
-          binding.work->enqueue_count_readback(stream);
-          stream << synchronize();
-        };
-        auto dispatch_stage = [&](unsigned stage) {
-          binding.work->dispatch_stage(stage, stream, combined, combined, combined,
-                                       passes, main_visits, combined, main_visits,
-                                       combined, diagnostic_aovs, 0u, 0u, dummy, parameters);
-          read_counts();
-        };
-        for (auto id = 0u; id < capacity; ++id) {
-          stream << publisher(parameters, id, holes).dispatch(1u);
-        }
-        read_counts();
-        passed &= binding.work->stage_host_count(1u) == 32u;
-        dispatch_stage(1u);
-        passed &= binding.work->host_count() == 8u;
-        passed &= binding.work->stage_host_count(2u) == 8u;
-        binding.work->prepare_for_admission(stream);
-        passed &= binding.work->host_count() == 8u;
-        passed &= binding.work->host_available_slots() == 24u;
-        binding.work->prepare_for_producer(stream, 24u);
-        for (auto id = capacity; id < 56u; ++id) {
-          stream << publisher(parameters, id, holes).dispatch(1u);
-        }
-        read_counts();
-        passed &= binding.work->host_count() == 32u;
-        passed &= binding.work->stage_host_count(1u) == 24u;
-        passed &= binding.work->stage_host_count(2u) == 8u;
-        auto steps = 0u;
-        while (binding.work->host_count() != 0u && steps++ < 12u) {
-          dispatch_stage(binding.work->admission_stage());
-        }
-        passed &= binding.work->host_count() == 0u;
-        stream << combined.copy_to(colors.data()) << passes.copy_to(light_passes.data())
-               << synchronize();
-        for (auto id = 0u; id < paths; ++id) {
-          const auto live = id < 56u && (id < 8u - holes || id >= 32u - holes);
-          const auto expected = luisa::make_float3(0.5f, 1.0f, 2.0f) * float(live);
-          const auto pass = light_passes[id * light_pass_buffer_count +
-                                         light_pass_index(LightPassBuffer::diffuse_direct)];
-          for (auto lane = 0u; lane < 3u; ++lane) {
-            if (colors[id][lane] != expected[lane] || pass[lane] != expected[lane]) {
-              std::cerr << "Shadow relocation H=" << holes << " pixel=" << id
-                        << " lane=" << lane << " combined=" << colors[id][lane]
-                        << " pass=" << pass[lane] << " expected=" << expected[lane]
-                        << '\n';
-              passed = false;
-            }
+          if (colors[id][lane] != expected[lane] || pass[lane] != expected[lane]) {
+            std::cerr << "Shadow group capacity=" << capacity << " holes=" << holes
+                      << " pixel=" << id << " lane=" << lane << " combined=" << colors[id][lane]
+                      << " pass=" << pass[lane] << " expected=" << expected[lane] << '\n';
+            return false;
           }
         }
       }
+      const auto &stats = runner->last_dispatch_stats();
+      auto check = [&](const char *name, uint64_t expected) {
+        const auto *node = program_body.graph().node_by_name(name);
+        if (!node || stats.continuations.at(node->index).executed_count != expected) {
+          std::cerr << "Shadow continuation " << name << " capacity=" << capacity
+                    << " holes=" << holes << " expected=" << expected
+                    << " actual=" << (node ? stats.continuations.at(node->index).executed_count : ~0ull)
+                    << '\n';
+          passed = false;
+        }
+      };
+      check(path_transition::shade_light_nee, emitted);
+      check(path_transition::intersect_shadow, followups);
+      check(path_transition::shade_shadow, shaded);
     }
   }
   return passed;
@@ -374,7 +266,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
 int main(int argc, char **argv) {
   auto passed = run(argv[0], argc > 1 ? argv[1] : "fallback",
                     argc > 2 && std::string_view{argv[2]} == "--no-cache");
-  std::cout << "Independent Cycles shadow pipeline " << (passed ? "passed" : "FAILED")
+  std::cout << "Joined Cycles shadow pipeline " << (passed ? "passed" : "FAILED")
             << '\n';
   return passed ? 0 : 1;
 }

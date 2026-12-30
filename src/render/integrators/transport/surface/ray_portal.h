@@ -20,6 +20,22 @@ struct RayPortalState {
   state::State path;
 };
 
+// Resolve the selected closure while the input pool is still live. The
+// parent only needs the resulting ray and selection weight at commit.
+struct RayPortalSample {
+  luisa::compute::Float3 origin;
+  luisa::compute::Float3 direction;
+  luisa::compute::Float3 weight;
+  luisa::compute::UInt object;
+  luisa::compute::Bool valid;
+};
+
+[[nodiscard]] RayPortalSample sample_ray_portal(
+    const shaders::KernelGlobals &kg, const shaders::ShaderData &sd,
+    luisa::compute::Expr<std::uint32_t> closure_index,
+    luisa::compute::Expr<luisa::float4x4> object_inverse_transform,
+    luisa::compute::Expr<std::uint32_t> source_object) noexcept;
+
 // Geometry provides the effective inverse at the hit, including motion.
 [[nodiscard]] luisa::compute::UInt continue_ray_portal(
     const shaders::KernelGlobals &kg, const shaders::ShaderData &sd,

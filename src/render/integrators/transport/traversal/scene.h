@@ -9,7 +9,9 @@
 
 namespace psycles::render::detail {
 
-class ShadowIntersectionBatchStorage;
+
+[[nodiscard]] bool can_use_fast_triangle_shadow(
+    const SceneData &scene, ScenePrimitiveStagePlan primitives) noexcept;
 
 struct ScenePrimitiveIdentity {
   UInt object;
@@ -80,34 +82,6 @@ public:
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum) const noexcept = 0;
-
-  // Same order-independent reduction, but the callback writes retained hits
-  // directly to external SoA and returns only its compact private summary.
-  // Keeping this a distinct virtual operation makes returning the full batch
-  // from the RayQuery callable a type error rather than a performance
-  // convention that a later refactor can accidentally violate.
-  [[nodiscard]] virtual Var<ShadowIntersectionSummaryCall>
-  collect_shadow_summary(
-      const std::shared_ptr<SceneData> &scene,
-      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
-      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
-      const ShadowIntersectionBatchStorage &storage,
-      Expr<std::uint32_t> storage_invocation,
-      Expr<std::uint32_t> storage_capacity,
-      std::uint32_t max_transparent_bounces = ~0u) const noexcept = 0;
-
-  // Append one resident geometry interval to the queue slot's retained hits.
-  // Returns count, total, blocked/missing status, and the first unresolved ID.
-  [[nodiscard]] virtual luisa::compute::UInt4 collect_shadow_prefix(
-      const std::shared_ptr<SceneData> &scene,
-      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
-      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
-      const ShadowIntersectionBatchStorage &storage,
-      Expr<std::uint32_t> invocation, Expr<std::uint32_t> capacity,
-      Expr<std::uint32_t> first_geometry, Expr<std::uint32_t> count,
-      Expr<std::uint32_t> total) const noexcept = 0;
 
   // Inline coroutine rays own their partial batch across scheduler relocation.
   [[nodiscard]] virtual UInt collect_local_shadow_prefix(

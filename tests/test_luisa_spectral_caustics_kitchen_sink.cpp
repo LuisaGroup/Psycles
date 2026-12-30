@@ -786,25 +786,12 @@ struct ConfigSpec {
       {"sms_hero_4_wavefront_staged", b::PathScheduler::wavefront_staged,
        "sms", "hero_4", "path_wavefront_staged"},
   }};
-  constexpr std::size_t kCausticQueueConfig = 5u; // mnee_hero_4_wavefront_staged
-  struct AliasSpec {
-    const char *name;
-    std::size_t config;
-  };
-  constexpr std::array<AliasSpec, 3u> kQueueAliases{{
-      {"caustics_queue_consumer", kCausticQueueConfig},
-      {"caustics_queue_clear_count", kCausticQueueConfig},
-      {"caustics_queue_clear_count_slot", kCausticQueueConfig},
-  }};
-
   auto stream = device.create_stream();
   const auto spp = bench_opt.scale != 0u ? bench_opt.scale : kDefaultSpp;
   const auto scene = std::make_shared<c::SceneSnapshot>(make_bench_scene());
-  std::array<std::optional<psycles_bench::BenchCaseResult>, kConfigs.size()> cache;
   bool all_ok = true;
 
-  const auto measure_config = [&](std::size_t idx) -> const psycles_bench::BenchCaseResult & {
-    if (cache[idx].has_value()) { return *cache[idx]; }
+  const auto measure_config = [&](std::size_t idx) {
     const auto &cfg = kConfigs[idx];
     b::EngineConfig options{
         .next_event_estimation = true,
@@ -816,18 +803,16 @@ struct ConfigSpec {
     if (!compiled.ok()) {
       for (const auto &d : compiled.diagnostics) { std::cerr << d.message << '\n'; }
       all_ok = false;
-      cache[idx] = psycles_bench::BenchCaseResult{.kernel = cfg.label,
+      return psycles_bench::BenchCaseResult{.kernel = cfg.label,
                                                   .correctness = "FAIL"};
-      return *cache[idx];
     }
     const auto settings = make_bench_settings(cfg.caustics, cfg.spectral);
     auto session = renderer.create_session(*compiled.scene, settings);
     if (!session) {
       std::cerr << "Failed to create kitchen-sink session for " << cfg.label << '\n';
       all_ok = false;
-      cache[idx] = psycles_bench::BenchCaseResult{.kernel = cfg.label,
+      return psycles_bench::BenchCaseResult{.kernel = cfg.label,
                                                   .correctness = "FAIL"};
-      return *cache[idx];
     }
 
     psycles::io::MemoryOutputSink sink;
@@ -922,8 +907,7 @@ struct ConfigSpec {
     r.verified = !bench_opt.skip_verify && verified_ok;
     r.correctness = (bench_opt.skip_verify || verified_ok) ? "PASS" : "FAIL";
     r.cost_model_path = psycles_bench::bench_cost_model_path(device, cfg.cost_root);
-    cache[idx] = std::move(r);
-    return *cache[idx];
+    return r;
   };
 
   std::vector<psycles_bench::BenchCaseResult> results;
@@ -931,14 +915,6 @@ struct ConfigSpec {
     if (!psycles_bench::bench_kernel_selected(bench_opt, kConfigs[i].label)) { continue; }
     results.push_back(measure_config(i));
   }
-  for (const auto &alias : kQueueAliases) {
-    if (!psycles_bench::bench_kernel_selected(bench_opt, alias.name)) { continue; }
-    auto r = measure_config(alias.config);
-    r.kernel = alias.name;
-    r.cost_model_path = psycles_bench::bench_cost_model_path(device, alias.name);
-    results.push_back(std::move(r));
-  }
-
   psycles_bench::print_bench_summary(results);
   bool json_ok = true;
   if (!bench_opt.json_path.empty()) {
@@ -965,9 +941,7 @@ int main(int argc, char **argv) {
     std::cout << "mnee_srgb_megakernel\nmnee_hero_4_megakernel\n"
                  "sms_srgb_megakernel\nsms_hero_4_megakernel\n"
                  "mnee_srgb_wavefront_staged\nmnee_hero_4_wavefront_staged\n"
-                 "sms_srgb_wavefront_staged\nsms_hero_4_wavefront_staged\n"
-                 "caustics_queue_consumer\ncaustics_queue_clear_count\n"
-                 "caustics_queue_clear_count_slot\n";
+                 "sms_srgb_wavefront_staged\nsms_hero_4_wavefront_staged\n";
     return EXIT_SUCCESS;
   }
   if (bench_opt.enabled) {

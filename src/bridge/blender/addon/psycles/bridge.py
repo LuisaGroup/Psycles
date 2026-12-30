@@ -135,7 +135,7 @@ class PsyclesEngineConfig(ctypes.Structure):
         ("wavefront_execution_block_size", ctypes.c_uint32),
         ("enable_fast_math", ctypes.c_uint8),
         ("staged_surface_sorting", ctypes.c_uint8),
-        ("staged_direct_light_queue", ctypes.c_uint8),
+        ("parallel_surface_tasks", ctypes.c_uint8),
         ("vulkan_require_native_xir", ctypes.c_uint8),
         ("hip_visible_device", ctypes.c_int32),
     ]
@@ -1079,7 +1079,7 @@ def get_or_create_engine(
     scheduler: str = "AUTO",
     enable_fast_math: bool = True,
     staged_surface_sorting: bool = True,
-    staged_direct_light_queue: bool = True,
+    parallel_surface_tasks: bool = True,
     hip_visible_device: int = -1,
 ) -> PsyclesEngine:
     runtime_dir = resolve_runtime_dir(prefs_dir)
@@ -1093,7 +1093,7 @@ def get_or_create_engine(
         str(cache_dir),
         bool(enable_fast_math),
         bool(staged_surface_sorting),
-        bool(staged_direct_light_queue),
+        bool(parallel_surface_tasks),
         int(hip_visible_device),
     )
     with _LIB_LOCK:
@@ -1107,7 +1107,7 @@ def get_or_create_engine(
             wavefront_execution_block_size=0,
             enable_fast_math=1 if enable_fast_math else 0,
             staged_surface_sorting=1 if staged_surface_sorting else 0,
-            staged_direct_light_queue=1 if staged_direct_light_queue else 0,
+            parallel_surface_tasks=1 if parallel_surface_tasks else 0,
             vulkan_require_native_xir=PSYCLES_VULKAN_NATIVE_XIR_INHERIT,
             hip_visible_device=int(hip_visible_device),
         )

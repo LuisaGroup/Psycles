@@ -1,4 +1,5 @@
 #include "traversal_xir_shape.h"
+#include "../src/render/schedule/coro/scheduler_factory.h"
 #include "../src/render/integrators/transport/surface/occlusion.h"
 #include <cmath>
 #include <psycles/core/device/pack.h>
@@ -451,14 +452,14 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
   const auto backend = std::string_view{argc > 1 ? argv[1] : "fallback"};
-  const auto local_shadow_hits =
-      argc > 2 && std::string_view{argv[2]} == "local";
+  const auto refill =
+      argc > 2 && std::string_view{argv[2]} == "refill";
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   if (!check_triangle_self_traversal(device, stream, false) ||
       !check_triangle_self_traversal(device, stream, true)) { return EXIT_FAILURE; }
-  if (backend == "vk" && !local_shadow_hits &&
+  if (backend == "vk" && !refill &&
       (!check_bspline_shadows(device, stream, "bezier") ||
        !check_bspline_shadows(device, stream, "guarded"))) {
     return EXIT_FAILURE;
@@ -1197,18 +1198,8 @@ int main(int argc, char **argv) {
       shadow_batch_lane_count * shadow_batch_record_count;
   auto shadow_batch_output =
       device.create_buffer<luisa::float4>(shadow_batch_output_count);
-  auto shadow_batch_storage =
-      std::make_shared<ShadowIntersectionBatchStorage>(
-          device, static_cast<std::uint32_t>(shadow_batch_lane_count));
-  Kernel1D evaluate_shadow_batches =
-      [scene, traversal, shadow_batch_storage](
-          BufferFloat4 records, UInt runtime_capacity,
-          UInt runtime_block_size) noexcept {
+  Kernel1D evaluate_shadow_batches = [scene, traversal](BufferFloat4 records) noexcept {
     set_block_size(shadow_test_block_size);
-    // Match the production coroutine mapping. Raw hardware lane registers are
-    // continuation-local, unlike dispatch_id after coroutine splitting.
-    const auto storage_invocation =
-        shadow_storage_invocation(runtime_block_size);
     const auto record_base =
         dispatch_x() * static_cast<std::uint32_t>(shadow_batch_record_count);
     const auto collect =
@@ -1218,13 +1209,9 @@ int main(int argc, char **argv) {
             const ScenePrimitiveIdentity &light,
             Expr<std::uint32_t> transparent_maximum,
             Expr<luisa::uint2> previous_triangle = luisa::make_uint2(~0u)) noexcept {
-          const auto summary = traversal->collect_shadow_summary(
+          return traversal->collect_shadow(
               scene, query_ray, visibility, source, light, previous_triangle,
-              transparent_maximum, *shadow_batch_storage,
-              storage_invocation, runtime_capacity);
-          return shadow_batch_storage->materialize(
-              storage_invocation, summary, query_ray->t_max(),
-              runtime_capacity);
+              transparent_maximum);
         };
     const auto ray = make_ray(make_float3(10.0f, 0.0f, 0.0f),
                               make_float3(0.0f, 0.0f, 1.0f), 0.0f, 10.0f);
@@ -1289,98 +1276,32 @@ int main(int argc, char **argv) {
       device.compile(evaluate_shadow_batches,
                      luisa::compute::ShaderOption{.enable_cache = false});
 
-  // The ownership map must remain injective across block boundaries. Split
-  // the unique write and read into separate dispatches so the old
-  // thread_x-only alias is observed deterministically rather than as a race.
-  auto shadow_storage_identity_output =
-      device.create_buffer<luisa::float4>(shadow_batch_lane_count);
-  Kernel1D write_shadow_storage_identity =
-      [shadow_batch_storage](UInt runtime_capacity,
-                             UInt runtime_block_size) noexcept {
-        set_block_size(shadow_test_block_size);
-        const auto logical = dispatch_x();
-        Var<ShadowIntersectionCall> hit;
-        hit->instance = logical;
-        hit->primitive = logical * 3u + 1u;
-        hit->hit_type = logical * 5u + 2u;
-        hit->distance = cast<float>(logical) + 0.25f;
-        hit->barycentric =
-            make_float2(cast<float>(logical) + 0.5f,
-                        cast<float>(logical) + 0.75f);
-        shadow_batch_storage->write(
-            shadow_storage_invocation(runtime_block_size), 0u, hit,
-            runtime_capacity);
-      };
-  Kernel1D read_shadow_storage_identity =
-      [shadow_batch_storage](BufferFloat4 output, UInt runtime_capacity,
-                             UInt runtime_block_size) noexcept {
-        set_block_size(shadow_test_block_size);
-        const auto hit = shadow_batch_storage->read(
-            shadow_storage_invocation(runtime_block_size), 0u,
-            runtime_capacity);
-        output.write(dispatch_x(),
-                     make_float4(cast<float>(hit->instance),
-                                 cast<float>(hit->primitive),
-                                 hit->distance, hit->barycentric.x));
-      };
-  auto shadow_storage_identity_writer = device.compile(
-      write_shadow_storage_identity,
-      luisa::compute::ShaderOption{.enable_cache = false});
-  auto shadow_storage_identity_reader = device.compile(
-      read_shadow_storage_identity,
-      luisa::compute::ShaderOption{.enable_cache = false});
-
-  // Exercise the production ownership boundary, not merely the raw SoA:
-  // candidate records are transient to one resumed physical kernel, while
-  // the fully materialized batch crosses the following coroutine edge. Even
-  // and odd logical instances first enter distinct queues, so the common
-  // consumer cannot rely on physical-lane identity or queue order.
-  constexpr auto shadow_coro_record_count = std::size_t{7u};
+  // Exercise the actual shadow collector. Even and odd paths enter
+  // different queues. The owner and batch must follow the logical ray.
+  constexpr auto shadow_coro_record_count = std::size_t{8u};
   constexpr auto shadow_coro_output_count =
       shadow_batch_lane_count * shadow_coro_record_count;
   auto shadow_coro_output =
       device.create_buffer<luisa::float4>(shadow_coro_output_count);
   // Use the same production INTERSECT_SHADOW factory, without constructing
   // a material evaluator: this fixture intentionally owns traversal only.
-  const auto shadow_intersection = make_shadow_intersection_component(
-      scene, local_shadow_hits ? nullptr : shadow_batch_storage);
+  const auto shadow_intersection = make_shadow_intersection_component(scene);
   if (!shadow_intersection) {
     std::cerr << "split shadow traversal has no local intersection component on "
               << backend << '\n';
     return EXIT_FAILURE;
   }
-  if (!local_shadow_hits) {
-    const auto summary_function =
-        shadow_intersection->summary_callable().function();
-    const auto summary_has_batch_local = std::any_of(
-        summary_function.local_variables().begin(),
-        summary_function.local_variables().end(),
-        [](const auto &variable) noexcept {
-          return variable.type() == Type::of<ShadowIntersectionBatchCall>();
-        });
-    if (summary_function.return_type() !=
-            Type::of<ShadowIntersectionSummaryCall>() ||
-        summary_has_batch_local) {
-      std::cerr << "stored shadow traversal leaked the four-hit batch into "
-                   "its callable ABI on "
-                << backend << '\n';
-      return EXIT_FAILURE;
-    }
-  }
   auto shadow_callable_output =
       device.create_buffer<luisa::float4>(shadow_batch_lane_count);
   Kernel1D evaluate_shadow_callable =
-      [stored_intersection = shadow_intersection](
-          BufferFloat4 records, UInt runtime_capacity,
-          UInt runtime_block_size) noexcept {
+      [shadow_intersection](BufferFloat4 records) noexcept {
         set_block_size(shadow_test_block_size);
         const auto ray = make_ray(make_float3(10.0f, 0.0f, 0.0f),
                                   make_float3(0.0f, 0.0f, 1.0f),
                                   0.0f, 10.0f);
-        const auto batch = stored_intersection->collect(
+        const auto batch = shadow_intersection->collect(
             ray, invalid_primitive, invalid_primitive,
-            invalid_primitive, invalid_primitive, luisa::make_uint2(~0u), 8u, runtime_capacity,
-            runtime_block_size);
+            invalid_primitive, invalid_primitive, luisa::make_uint2(~0u), 8u);
         records.write(dispatch_x(),
                       make_float4(cast<float>(batch->count),
                                   cast<float>(batch->total),
@@ -1391,10 +1312,8 @@ int main(int argc, char **argv) {
       device.compile(evaluate_shadow_callable,
                      luisa::compute::ShaderOption{.enable_cache = false});
   auto shadow_coro =
-      Coroutine<void(Buffer<luisa::float4>, std::uint32_t, std::uint32_t)>{
-      [stored_intersection = shadow_intersection](
-          BufferFloat4 records, UInt runtime_capacity,
-          UInt runtime_block_size) noexcept {
+      Coroutine<void(Buffer<luisa::float4>)>{
+      [shadow_intersection](BufferFloat4 records) noexcept {
         $if((dispatch_x() & 1u) == 0u) {
           $suspend("shadow-query-even");
         }
@@ -1408,10 +1327,9 @@ int main(int argc, char **argv) {
         const auto ray = make_ray(make_float3(10.0f, 0.0f, 0.0f),
                                   make_float3(0.0f, 0.0f, 1.0f),
                                   cast<float>(skipped) + 0.125f, 10.0f);
-        auto batch = stored_intersection->collect(
+        auto batch = shadow_intersection->collect(
             ray, invalid_primitive, invalid_primitive,
-            invalid_primitive, invalid_primitive, luisa::make_uint2(~0u), 8u, runtime_capacity,
-            runtime_block_size);
+            invalid_primitive, invalid_primitive, luisa::make_uint2(~0u), 8u);
         const auto record_base =
             dispatch_x() *
             static_cast<std::uint32_t>(shadow_coro_record_count);
@@ -1420,7 +1338,17 @@ int main(int argc, char **argv) {
                                   cast<float>(batch->total),
                                   cast<float>(batch->blocked),
                                   batch->hits[0u]->distance));
+        // Keep a unique hit identity live with the batch so that even
+        // equal rays on different blocks cannot alias undetected.
+        Var<ShadowIntersectionCall> owner;
+        owner.instance = dispatch_x();
+        owner.primitive = dispatch_x() * 3u + 1u;
+        owner.barycentric = make_float2(cast<float>(dispatch_x()) + 0.25f,
+                                        cast<float>(dispatch_x()) + 0.5f);
         $suspend("after-intersect-shadow");
+        records.write(record_base + 7u,
+                      make_float4(cast<float>(owner.instance), cast<float>(owner.primitive),
+                                  owner.barycentric.x, owner.barycentric.y));
         sort_shadow_intersection_batch(batch);
         for (auto index = std::size_t{0u};
              index < shadow_intersection_batch_capacity; ++index) {
@@ -1443,20 +1371,19 @@ int main(int argc, char **argv) {
       }};
   luisa::compute::coro::WavefrontCoroSchedulerConfig shadow_coro_config;
   shadow_coro_config.thread_count =
-      static_cast<std::uint32_t>(shadow_batch_lane_count);
+      refill ? 19u : static_cast<std::uint32_t>(shadow_batch_lane_count);
   shadow_coro_config.execution_block_size = shadow_test_block_size;
   shadow_coro_config.largest_continuation_first = true;
   shadow_coro_config.incremental_continuation_counts = true;
   shadow_coro_config.shader_option.enable_cache = false;
-  luisa::compute::coro::WavefrontCoroScheduler shadow_coro_scheduler{
-      device, shadow_coro, shadow_coro_config};
+  using ShadowRunner = luisa::compute::coro::WavefrontCoroScheduler<Buffer<luisa::float4>>;
+  auto shadow_coro_scheduler = scheduler::make_coro_scheduler<ShadowRunner>(
+      device, shadow_coro, shadow_coro_config);
 
   std::array<luisa::float4, record_count> actual{};
   std::array<std::uint32_t, ambient_occlusion_record_count>
       ambient_occlusion_actual{};
   std::vector<luisa::float4> shadow_batch_actual(shadow_batch_output_count);
-  std::vector<luisa::float4> shadow_storage_identity_actual(
-      shadow_batch_lane_count);
   std::vector<luisa::float4> shadow_callable_actual(shadow_batch_lane_count);
   std::vector<luisa::float4> shadow_coro_actual(shadow_coro_output_count);
   stream << scene->geometry_buffer.copy_from(luisa::span{geometries})
@@ -1492,36 +1419,16 @@ int main(int argc, char **argv) {
          << ambient_occlusion_shader(ambient_occlusion_output)
                 .dispatch(static_cast<std::uint32_t>(
                     ambient_occlusion_record_count))
-         << shadow_batch_shader(
-                shadow_batch_output,
-                static_cast<std::uint32_t>(shadow_batch_lane_count),
-                shadow_test_block_size)
+         << shadow_batch_shader(shadow_batch_output)
                 .dispatch(static_cast<std::uint32_t>(shadow_batch_lane_count))
-         << shadow_storage_identity_writer(
-                static_cast<std::uint32_t>(shadow_batch_lane_count),
-                shadow_test_block_size)
-                .dispatch(static_cast<std::uint32_t>(shadow_batch_lane_count))
-         << shadow_storage_identity_reader(
-                shadow_storage_identity_output,
-                static_cast<std::uint32_t>(shadow_batch_lane_count),
-                shadow_test_block_size)
-                .dispatch(static_cast<std::uint32_t>(shadow_batch_lane_count))
-         << shadow_callable_shader(
-                shadow_callable_output,
-                static_cast<std::uint32_t>(shadow_batch_lane_count),
-                shadow_test_block_size)
+         << shadow_callable_shader(shadow_callable_output)
                 .dispatch(static_cast<std::uint32_t>(shadow_batch_lane_count));
-  stream << shadow_coro_scheduler(
-      shadow_coro_output,
-      static_cast<std::uint32_t>(shadow_batch_lane_count),
-      shadow_test_block_size)
-      .dispatch(static_cast<std::uint32_t>(shadow_batch_lane_count));
+  stream << (*shadow_coro_scheduler)(shadow_coro_output)
+                .dispatch(static_cast<std::uint32_t>(shadow_batch_lane_count));
   stream << output.copy_to(luisa::span{actual})
          << ambient_occlusion_output.copy_to(
                 luisa::span{ambient_occlusion_actual})
          << shadow_batch_output.copy_to(luisa::span{shadow_batch_actual})
-         << shadow_storage_identity_output.copy_to(
-                luisa::span{shadow_storage_identity_actual})
          << shadow_callable_output.copy_to(
                 luisa::span{shadow_callable_actual})
          << shadow_coro_output.copy_to(luisa::span{shadow_coro_actual})
@@ -1609,12 +1516,12 @@ int main(int argc, char **argv) {
   }
   for (auto lane = std::size_t{0u}; lane < shadow_batch_lane_count; ++lane) {
     const auto logical = static_cast<float>(lane);
-    const auto identity = shadow_storage_identity_actual[lane];
+    const auto identity = shadow_coro_actual[lane * shadow_coro_record_count + 7u];
     const auto expected_identity =
         make_float4(logical, logical * 3.0f + 1.0f,
                     logical + 0.25f, logical + 0.5f);
     if (!equal_record(identity, expected_identity)) {
-      std::cerr << "shadow storage ownership failed on " << backend
+      std::cerr << "shadow coroutine hit ownership failed on " << backend
                 << " at lane " << lane << ": got {" << identity.x << ", "
                 << identity.y << ", " << identity.z << ", " << identity.w
                 << "}, expected {" << expected_identity.x << ", "

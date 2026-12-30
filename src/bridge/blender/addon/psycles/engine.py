@@ -384,8 +384,8 @@ def _engine_settings_from_scene(scene: Any) -> dict[str, Any]:
         "staged_surface_sorting": (
             bool(ps.staged_surface_sorting) if ps is not None else True
         ),
-        "staged_direct_light_queue": (
-            bool(ps.staged_direct_light_queue) if ps is not None else True
+        "parallel_surface_tasks": (
+            bool(ps.parallel_surface_tasks) if ps is not None else True
         ),
         "hip_visible_device": int(ps.hip_visible_device) if ps is not None else -1,
     }

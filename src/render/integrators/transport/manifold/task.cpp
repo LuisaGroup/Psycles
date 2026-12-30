@@ -80,8 +80,34 @@ void CausticsTaskEvaluator::evaluate_and_accumulate_sample(
     const SampledSpectrum *ext_path_throughput,
     const SampledSpectrum *ext_light_shader) const noexcept {
   const LocalRegisterFilmAccumulator acc{sample};
-  evaluate_and_accumulate(acc, task, parameters, ext_path_throughput,
-                          ext_light_shader);
+  const bool vt = static_cast<bool>(sample.vt_wait_resident);
+  const bool ooc = static_cast<bool>(sample.ooc_wait_resident);
+  if (!vt && !ooc) {
+    evaluate_and_accumulate(acc, task, parameters, ext_path_throughput,
+                            ext_light_shader);
+    return;
+  }
+  // The solver writes only completed samples. A miss reuses the same
+  // light, receiver, dimensions and path throughput on resumption.
+  $loop {
+    UInt page = vt_invalid_page;
+    UInt geometry = ooc_invalid_geometry;
+    evaluate_and_accumulate(acc, task, parameters, ext_path_throughput,
+                            ext_light_shader, vt ? &page : nullptr, ooc ? &geometry : nullptr);
+    if (vt) {
+      $if(page != vt_invalid_page) {
+        sample.vt_wait_resident(page);
+        $continue;
+      };
+    }
+    if (ooc) {
+      $if(geometry != ooc_invalid_geometry) {
+        sample.ooc_wait_resident(geometry);
+        $continue;
+      };
+    }
+    $break;
+  };
 }
 
 CausticsTaskEvaluator

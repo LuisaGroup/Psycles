@@ -8,6 +8,7 @@
 #include "../transport/events/primary_closest.h"
 #include "../transport/lighting/links.h"
 #include "../transport/surface/scatter.h"
+#include "../transport/surface/tasks.h"
 
 #include <psycles/render/integrators/transport/lighting/limits.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
@@ -27,7 +28,7 @@ public:
 
   [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
     auto stages = independent_stages();
-    stages.supports_direct_light_queue = true;
+    stages.supports_surface_tasks = true;
     stages.supports_geometry_replay = true;
     return stages;
   }
@@ -50,7 +51,7 @@ public:
     if (primary.has_surface()) {
       direct_light_trace = make_direct_light_trace_recorder(config.path_trace_enabled);
       direct = make_direct_lighting_stages(primary.plan().direct_lighting, config,
-                                           direct_light_trace, !config.direct_light_task_sink);
+                                           direct_light_trace);
     }
     const bool has_undistributed_env =
         primary.has_surface() && config.scene != nullptr &&
@@ -70,7 +71,7 @@ public:
       env_eval.nee_ris_table = {};
       undistributed_env_transport = make_direct_light_transport_stage(
           make_direct_light_trace_recorder(false), std::move(env_eval),
-          /*task_sink=*/nullptr, /*path_trace_enabled=*/false);
+          /*path_trace_enabled=*/false);
     }
 
     primary.emit_with_continuation(
@@ -98,13 +99,17 @@ public:
                     auto &bounce = event.bounce;
                     DirectLightingContext lighting{
                         .bounce = bounce, .surface = surface, .shading = shading};
+                    const auto native = shading.populated_surface
+                                            ? shading.populated_surface->native_surface_state()
+                                            : std::nullopt;
+                    const bool through = native && has_transparent_continuation(*native);
+                    std::optional<DirectLightTransportPreparation> prep;
+                    bool defer_direct_light = false;
                     const auto transport = emit_direct_light_nee(
                         lighting, *bounce_random, direct.components,
                         direct.transport.get(), nullptr,
                         direct_light_trace.get(), nullptr,
                         /*allow_caustics=*/false, /*allow_bsdf_mis=*/false);
-                    std::optional<DirectLightTransportPreparation> prep;
-                    bool defer_direct_light = false;
                     if (direct.transport) {
                       defer_direct_light =
                           direct.transport->defer_until_after_surface_scatter(cut_policy);
@@ -113,10 +118,19 @@ public:
                         direct.transport->emit(bounce, std::move(*prep), cut_policy);
                       }
                     }
-                    std::optional<DirectLightTransportPreparation> env_prep;
+
+                    std::optional<TransparentSelection> selection;
+                    if (through) { selection.emplace(); }
+                    std::optional<DirectLightTransportState> environment;
                     if (undistributed_env_transport) {
-                      auto env_transport =
-                          DirectLightTransportState::empty(config.spectrum.get());
+                      environment.emplace(DirectLightTransportState::empty(config.spectrum.get()));
+                    }
+                    const auto material = [&] {
+                      if (selection) {
+                        select_transparent_continuation(lighting, *native, *selection);
+                      }
+                      if (!environment) { return; }
+                      auto &env_transport = *environment;
                       const auto bsdf_u = config.path_trace_enabled
                                               ? shading.bsdf_sample
                                               : sample.surface_bsdf_sample();
@@ -214,25 +228,46 @@ public:
                           };
                         }
                       };
-                      env_prep =
-                          undistributed_env_transport->prepare(lighting, env_transport);
+                    };
+                    material();
+
+                    std::optional<DirectLightTransportPreparation> env_prep;
+                    if (environment) {
+                      env_prep = undistributed_env_transport->prepare(lighting, *environment);
                     }
-                    if (const auto native = shading.populated_surface
-                                                ? shading.populated_surface->native_surface_state()
-                                                : std::nullopt) {
-                      step_continues =
-                          emit_transparent_surface_continuation(lighting, *native);
+                    if (selection) {
+                      step_continues = commit_transparent_continuation(lighting, *native, *selection);
                     }
                     if (env_prep.has_value()) {
                       env_prep->valid &= !step_continues;
                     }
                     shading.populated_surface.reset();
-                    if (direct.transport && defer_direct_light) {
-                      direct.transport->emit(bounce, std::move(*prep), cut_policy);
-                    }
-                    if (undistributed_env_transport && env_prep.has_value()) {
-                      undistributed_env_transport->emit(bounce, std::move(*env_prep),
-                                                        cut_policy);
+                    const auto visibility = [&] {
+                      direct.transport->emit(bounce, *prep, cut_policy);
+                    };
+                    const auto environment_visibility = [&] {
+                      undistributed_env_transport->emit(bounce, *env_prep, cut_policy);
+                    };
+                    // Transparent and portal continuation still need the closure
+                    // pool. Only the two independent shadow segments can fork.
+                    if (defer_direct_light && env_prep && is_coro &&
+                        config.parallel_surface_tasks) {
+                      $if(prep->valid & env_prep->valid) {
+                        await_surface_tasks(cut_policy, {},
+                                            "environment_visibility", environment_visibility,
+                                            visibility);
+                      }
+                      $else {
+                        $if(prep->valid) { visibility(); };
+                        $if(env_prep->valid) { environment_visibility(); };
+                      };
+                    } else if (defer_direct_light && env_prep) {
+                      await_surface_tasks(cut_policy, inline_surface_tasks,
+                                          "environment_visibility", environment_visibility,
+                                          visibility);
+                    } else {
+                      if (defer_direct_light) { visibility(); }
+                      if (env_prep) { environment_visibility(); }
                     }
                   });
                 };

@@ -71,10 +71,10 @@ the host. A disabled feature contributes no device dispatch.
 
 ## Scheduling and transport
 
-The scheduler specializes the path recorder into a scalar megakernel or a
-supported Coro execution mode. The shared bidirectional walks also have
-explicit queued references. The scheduler controls dispatch, queue
-compaction, sorting, frame capacity, internal tiles and residency replay.
+The scheduler records the same transport as a scalar megakernel or a
+supported Coro program. It owns dispatch, frame capacity, compaction,
+sorting, internal tiles and residency replay. The bidirectional estimators
+share subpath traversal and connection code.
 A client window remains a crop in full-raster coordinates. Each sample keeps
 its absolute random address across suspension, compaction and retry.
 

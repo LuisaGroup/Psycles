@@ -108,11 +108,60 @@ void log_frame_domain(const char *label, const luisa::compute::CoroFrameDesc &fr
     if (site.parent_domain_id != domain) { continue; }
     LUISA_INFO("Psycles Coro spawn '{}' site={} parent={} takeover={} jobs={}.",
                label, site.site_index, domain, site.has_stolen_job, site.jobs.size());
+    std::vector<bool> to_child(frame.frame_field_count());
     for (const auto &job : site.jobs) {
+      // A borrowed input may feed multiple children. Count its physical
+      // carrier in the parent once, including widened or packed scalars.
+      const auto mark_inputs = [&](const auto &mappings) {
+        for (const auto &mapping : mappings) {
+          to_child.at(mapping.parent_field_index) = true;
+        }
+      };
+      mark_inputs(job.shared_read_mappings);
+      mark_inputs(job.seed_mappings);
+      // Compare the two entry read sets in the parent's coordinate space.
+      // A shared-read mapping alone says nothing about the parent's own use.
+      std::vector<std::size_t> common;
+      if (site.stolen_entry_node_index) {
+        const auto resident = plan.input(*site.stolen_entry_node_index);
+        const auto child = luisa::compute::coro::coro_frame_collect_input_fields(
+            graph, job.child_entry_node_index);
+        const auto collect = [&](const auto &mappings) {
+          for (const auto &m : mappings) {
+            if (std::find(resident.begin(), resident.end(), m.parent_field_index) != resident.end() &&
+                std::find(child.begin(), child.end(), m.child_field_index) != child.end()) {
+              common.push_back(m.parent_field_index);
+            }
+          }
+        };
+        collect(job.shared_read_mappings);
+        collect(job.seed_mappings);
+        std::sort(common.begin(), common.end());
+        common.erase(std::unique(common.begin(), common.end()), common.end());
+      }
+      const Slots overlap{frame, common};
       LUISA_INFO("Psycles Coro job '{}' site={} child={} name='{}' "
-                 "seed_bytes={} shared_read_bytes={}.",
+                 "seed_bytes={} shared_read_bytes={} entry_overlap={} [{}].",
                  label, site.site_index, job.child_domain_id, job.name,
-                 mapping_bytes(job.seed_mappings), mapping_bytes(job.shared_read_mappings));
+                 mapping_bytes(job.seed_mappings), mapping_bytes(job.shared_read_mappings),
+                 overlap.bytes, overlap.indices);
+    }
+    // Multiple control paths may reach the same admission. Report each
+    // source separately. Previously resident inputs need no new store.
+    const auto admission = site.stolen_entry_node_index.value_or(site.after_spawn_node_index);
+    for (const auto &edge : edges) {
+      if (edge.to_index != admission || !local_edge(edge)) { continue; }
+      const auto written = plan.output(edge.from_index, edge.to_index);
+      const Slots all{frame, written};
+      std::vector<std::size_t> transferred;
+      for (auto slot : written) {
+        if (to_child[slot]) { transferred.push_back(slot); }
+      }
+      const Slots inputs{frame, transferred};
+      LUISA_INFO("Psycles Coro admission '{}' site={} from={} to={} write={} "
+                 "child_inputs={} [{}] other={} scheduler={}.",
+                 label, site.site_index, edge.from_index, edge.to_index, all.bytes,
+                 inputs.bytes, inputs.indices, all.bytes - inputs.bytes, all.scheduler_bytes);
     }
   }
   for (const auto &join : graph.join_edges()) {

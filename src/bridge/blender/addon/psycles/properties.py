@@ -126,9 +126,9 @@ class PsyclesSceneSettings(bpy.types.PropertyGroup):
         description="Sort rays by Cycles shader ID inside wavefront-staged evaluation",
         default=True,
     )
-    staged_direct_light_queue: BoolProperty(
-        name="Staged Direct Light Queue",
-        description="Evaluate shadow/NEE rays in a dedicated staged queue",
+    parallel_surface_tasks: BoolProperty(
+        name="Parallel Surface Tasks",
+        description="Run material sampling and direct lighting as sibling tasks before continuing the path",
         default=True,
     )
     spectrum_model: EnumProperty(

@@ -1343,8 +1343,7 @@ bool check_recoverable_non_replay_budget_host_survival(Device &device) {
       return _config;
     }
     [[nodiscard]] b::IntegratorCapabilities capabilities() const noexcept override {
-      return {.supports_direct_light_queue = false,
-              .supports_caustics_queue = false,
+      return {.supports_surface_tasks = false,
               .supports_surface_sorting = false,
               .supports_volume_guiding = false,
               .uses_path_stage_partition = false};

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "../residency_keys.h"
+
 #include <psycles/render/schedule/memory/options.h>
 #include "../vram_residency_planner.h"
 
@@ -32,8 +34,6 @@ struct SceneData;
 
 inline constexpr std::uint32_t ooc_invalid_geometry = ~std::uint32_t{0u};
 inline constexpr std::uint32_t shadow_result_ooc_miss = 2u;
-inline constexpr std::string_view ooc_accel_extension_schema = "psycles.ooc_accel";
-inline constexpr std::string_view ooc_accel_extension_binding = "geometry_index";
 
 struct OocAccelGeometryInit {
   std::uint32_t geometry_index{};

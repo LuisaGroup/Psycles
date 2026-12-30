@@ -181,7 +181,7 @@ int psycles::apps::blender::Command::run() {
                "  --wavefront-tail-megakernel-threshold <auto|n> --wavefront-graph-worker-count <n>\n"
                "  --wavefront-graph-selective <0|1> --wavefront-graph-refill-threshold <n>\n"
                "  --persistent-worker-count <n> --persistent-block-size <n> --persistent-fetch-size <n>\n"
-               "  --staged-surface-sorting <0|1> --staged-direct-light-queue <0|1> --fast-math <0|1>\n"
+               "  --staged-surface-sorting <0|1> --parallel-surface-tasks <0|1> --fast-math <0|1>\n"
                "  --spectrum <name> --sampler <name> --integrator <name> (default path)\n"
                "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
                "  --combined-only           Omit default auxiliary passes\n"

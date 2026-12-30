@@ -194,9 +194,6 @@ if(PSYCLES_BUILD_TESTS)
     target_compile_features(psycles_ris_tests PRIVATE cxx_std_20)
     add_test(NAME psycles.ris COMMAND psycles_ris_tests)
 
-    add_executable(psycles_wavefront_step_tests tests/test_wavefront_step.cpp)
-    target_compile_features(psycles_wavefront_step_tests PRIVATE cxx_std_20)
-    add_test(NAME psycles_wavefront_step COMMAND psycles_wavefront_step_tests)
 
     add_executable(psycles_nrc_transport_tests tests/test_nrc_transport.cpp)
     target_compile_features(psycles_nrc_transport_tests PRIVATE cxx_std_20)
@@ -223,7 +220,7 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(psycles_mlt_batch_tests PRIVATE psycles_host_headers)
     add_test(NAME psycles.mlt_batch COMMAND psycles_mlt_batch_tests)
 
-    foreach(_policy IN ITEMS sample_waves sample_dispatch_partition persistent_mesh_budget
+    foreach(_policy IN ITEMS command_batch sample_waves sample_dispatch_partition persistent_mesh_budget
             cycles_integrator_limits cycles_filter_glossy)
         add_executable(psycles_${_policy}_tests tests/test_${_policy}.cpp)
         target_compile_features(psycles_${_policy}_tests PRIVATE cxx_std_20)

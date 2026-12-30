@@ -42,7 +42,7 @@ class CoreEngineConfig(ctypes.Structure):
         ("wavefront_execution_block_size", ctypes.c_uint32),
         ("enable_fast_math", ctypes.c_uint8),
         ("staged_surface_sorting", ctypes.c_uint8),
-        ("staged_direct_light_queue", ctypes.c_uint8),
+        ("parallel_surface_tasks", ctypes.c_uint8),
         ("dynamic_material_parameters", ctypes.c_uint8),
     ]
 
@@ -453,7 +453,7 @@ class CoreEngine:
             wavefront_execution_block_size=0,
             enable_fast_math=1,
             staged_surface_sorting=1,
-            staged_direct_light_queue=1,
+            parallel_surface_tasks=1,
             dynamic_material_parameters=1,
         )
         err = ctypes.create_string_buffer(1024)

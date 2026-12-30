@@ -4,6 +4,11 @@
 
 namespace psycles::render::detail {
 
+struct PortalExit {
+  Float3 origin;
+  UInt object;
+};
+
 struct PreparedSurfaceScatter {
   Float3 wo;
   SampledSpectrum throughput_weight;
@@ -22,17 +27,19 @@ struct PreparedSurfaceScatter {
   std::optional<Bool> spectral_terminated_secondary{};
   std::optional<Bool> sms_caster_eligible{};
   std::optional<Float3> xyz3_next_pdf_ratio{};
+  std::optional<PortalExit> portal{};
+  // Inline consumers apply the entry weight after the closure weight.
+  // accept() folds it into the deferred multiplier before capturing it.
+  std::optional<Float> entry_weight{};
 
   [[nodiscard]] static PreparedSurfaceScatter
   empty(const PathKernelConfig &config) noexcept;
-  [[nodiscard]] Bool needs_triangle_ray_origin() const noexcept;
   void accept(const PreparedSurfaceScatter &other,
               bool include_bssrdf) noexcept;
 };
 
-// Samples the continuation closure from ShaderData/ClosurePool without mutating
-// PathSampleContext so ClosurePool can die before NEE ray-offset / queue stores
-// and continuation ray-offset geometry loads.
+// Sample once from the live closure pool. Applying the result never reads
+// the closures, including for portals and subsurface entry.
 [[nodiscard]] PreparedSurfaceScatter
 sample_surface_continuation(
     DirectLightingContext &context,
@@ -45,16 +52,20 @@ commit_surface_continuation(
     const PreparedSurfaceScatter &prepared,
     bool may_have_bssrdf) noexcept;
 
-// Direct consumer of the one retained native ShaderData/closure population.
-// Native labels stay native through continuation; SurfaceSample is populated
-// only for the existing BSSRDF entry-parameter handoff.
-[[nodiscard]] SurfaceScatterStage::Result emit_surface_scatter(
-    DirectLightingContext &context, const SurfaceState &native) noexcept;
+// Direct estimators continue only transparent or portal events.
+// Selecting the lobe is read-only. The parent owns every path update.
+struct TransparentSelection {
+  UInt index{0u};
+  Float3 random{luisa::make_float3(0.f)};
+};
 
-// Transparent/ray-portal pass-through continuation for primary-only
-// estimators such as direct_lighting (path_depth stays 0, stops on any
-// non-transparent BSDF or exceeded transparent bounce budget).
-[[nodiscard]] Bool emit_transparent_surface_continuation(
-    DirectLightingContext &context, const SurfaceState &native) noexcept;
+[[nodiscard]] bool has_transparent_continuation(
+    const SurfaceState &native) noexcept;
+void select_transparent_continuation(
+    DirectLightingContext &context, const SurfaceState &native,
+    TransparentSelection &selection) noexcept;
+[[nodiscard]] Bool commit_transparent_continuation(
+    DirectLightingContext &context, const SurfaceState &native,
+    const TransparentSelection &selection) noexcept;
 
 } // namespace psycles::render::detail

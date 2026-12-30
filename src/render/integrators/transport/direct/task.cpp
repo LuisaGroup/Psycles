@@ -90,8 +90,6 @@ Var<ShadowTraceResultCall> DirectLightTaskEvaluator::trace(
       shadow_ray, task.ray_dP, task.ray_dD, task.source_object,
       task.source_primitive, task.light_object, task.light_primitive,
       parameters.transparent_max_bounces,
-      parameters.shadow_storage_capacity,
-      parameters.shadow_storage_block_size,
       task.shadow_throughput,
       make_shadow_shader_context(
           pack_shader_evaluation_state(integrators::transport::state::shadow_shader_state(
@@ -118,9 +116,8 @@ void DirectLightTaskEvaluator::trace_shadow_loop(
   Bool part_cleared = false;
   UInt2 previous_triangle = luisa::compute::make_uint2(~0u);
   $while(active) {
-    maybe_suspend(is_coro, path_transition::intersect_shadow);
     const auto shadow_batch = intersect(task, parameters, previous_triangle, ooc_wait_resident);
-    const auto run_shade = [&]() noexcept {
+    const auto shade_hits = [&]() noexcept {
       if (vt_wait_resident) {
         $loop {
           maybe_suspend(is_coro, path_transition::shade_shadow);
@@ -141,6 +138,20 @@ void DirectLightTaskEvaluator::trace_shadow_loop(
             shade_shadow(task, shadow_batch, parameters, nullptr, spectral, &previous_triangle);
         active = step.continue_shadow;
         visible |= step.visible;
+      }
+    };
+    const auto run_shade = [&]() noexcept {
+      // No shadow surface means no shader state to advance. Resolve only after
+      // all resident and partition tests, respecting the volume boundary limit.
+      const auto finish_clear = [&]() noexcept {
+        visible |= task.volume_bounds_bounce <= shadow_volume_bounds_max;
+        active = false;
+      };
+      if (intersect_shadow->occlusion_only()) {
+        finish_clear();
+      } else {
+        $if(shadow_batch.count == 0u) { finish_clear(); }
+        $else { shade_hits(); };
       }
     };
     const auto run_part_and_shade = [&]() noexcept {
@@ -177,34 +188,14 @@ void DirectLightTaskEvaluator::trace_shadow_loop(
         run_shade();
       }
     };
-    // Cycles integrator_intersect_shadow terminates opaque paths here. An
-    // empty, unblocked batch still needs SHADE_SHADOW for film output.
     $if(shadow_batch.blocked != 0u) { active = false; }
     $else { run_part_and_shade(); };
+    // The producer performs the first query. A blocked or empty segment
+    // completes here. Only a full hit batch can schedule another query.
+    if (is_coro) {
+      $if(active) { $suspend(path_transition::intersect_shadow); };
+    }
   };
-}
-
-void DirectLightTaskEvaluator::trace_spectral(
-    Var<DirectLightTaskCall> &task, DirectLightSpectrumExtension &spectral,
-    const Var<RenderKernelParameters> &parameters, Bool &visible,
-    const std::function<void(Expr<luisa::uint>)> &vt_wait_resident)
-    const noexcept {
-  Bool active = true;
-  trace_shadow_loop(task, parameters, active, visible, false, vt_wait_resident,
-                    &spectral);
-}
-
-void DirectLightTaskEvaluator::trace_staged(
-    Var<DirectLightTaskCall> &task,
-    const Var<RenderKernelParameters> &parameters, Bool &active,
-    Bool &visible,
-    const std::function<void(Expr<luisa::uint>)> &vt_wait_resident,
-    DirectLightSpectrumExtension *spectral,
-    const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident,
-    const std::function<void(Expr<luisa::uint>)> &part_wait_resident)
-    const noexcept {
-  trace_shadow_loop(task, parameters, active, visible, true, vt_wait_resident,
-                    spectral, ooc_wait_resident, part_wait_resident);
 }
 
 Bool DirectLightTaskEvaluator::shade_light_nee(
@@ -213,23 +204,24 @@ Bool DirectLightTaskEvaluator::shade_light_nee(
     UInt *vt_miss_page,
     DirectLightSpectrumExtension *spectral) const noexcept {
   const bool use_spectral = spectral != nullptr && is_spectral();
-  Float3 evaluated_shader = task.light_shader;
+  Float3 evaluated_shader = make_float3(0.0f);
   std::optional<SampledSpectrum> evaluated_spec;
   std::optional<SampledWavelengths> swl;
   if (use_spectral) {
     swl.emplace(spectrum->reconstruct_wavelengths_from_u(spectral->u_lambda,
                                                          task.path_flags));
-    evaluated_spec.emplace(spectral->light_shader);
     if (light_emission) {
-      *evaluated_spec = spectrum->from_eval_order(
+      evaluated_spec.emplace(spectrum->from_eval_order(
           light_emission->evaluate_spectral(task, parameters, *spectrum, *swl,
                                             vt_miss_page),
-          *swl);
+          *swl));
+    } else {
+      evaluated_spec.emplace(spectral->light_shader);
     }
+  } else if (light_emission) {
+    evaluated_shader = light_emission->evaluate(task, parameters, vt_miss_page);
   } else {
-    if (light_emission) {
-      evaluated_shader = light_emission->evaluate(task, parameters, vt_miss_page);
-    }
+    evaluated_shader = task.light_shader;
   }
   const auto commit_nee = [&]() noexcept {
     if (use_spectral) {
@@ -287,8 +279,7 @@ Var<ShadowIntersectionBatchCall> DirectLightTaskEvaluator::intersect(
   }
   return intersect_shadow->collect(
       ray, task.source_object, task.source_primitive, task.light_object,
-      task.light_primitive, previous_triangle, remaining, parameters.shadow_storage_capacity,
-      parameters.shadow_storage_block_size);
+      task.light_primitive, previous_triangle, remaining);
 }
 
 DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(

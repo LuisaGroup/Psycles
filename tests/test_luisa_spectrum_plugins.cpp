@@ -264,55 +264,6 @@ public:
         services, thickness, film_ior, substrate_ior, substrate_extinction,
         cosine_incoming, lambdas);
   }
-  [[nodiscard]] std::uint32_t extra_direct_light_queue_bytes()
-      const noexcept override {
-    return _inner->extra_direct_light_queue_bytes();
-  }
-  [[nodiscard]] std::uint32_t extra_caustics_queue_bytes()
-      const noexcept override {
-    return _inner->extra_caustics_queue_bytes();
-  }
-  void pack_direct_light_ext(
-      Expr<ByteBuffer> buf, Expr<std::uint32_t> runtime_capacity,
-      Expr<std::uint32_t> slot, std::uint32_t spectral_stripe_base,
-      const b::SampledSpectrum &shadow_or_unshadowed,
-      const b::SampledSpectrum *nee_path_throughput,
-      const b::SampledSpectrum *light_shader,
-      Expr<float> u_lambda) const noexcept override {
-    _inner->pack_direct_light_ext(buf, runtime_capacity, slot,
-                                  spectral_stripe_base, shadow_or_unshadowed,
-                                  nee_path_throughput, light_shader, u_lambda);
-  }
-  void unpack_direct_light_ext(
-      Expr<ByteBuffer> buf, Expr<std::uint32_t> runtime_capacity,
-      Expr<std::uint32_t> slot, std::uint32_t spectral_stripe_base,
-      Expr<luisa::float3> base_shadow_xyz, Expr<luisa::float3> base_nee_xyz,
-      Expr<float> base_nee_w, Expr<luisa::float3> base_light_xyz,
-      Expr<float> base_light_w, b::SampledSpectrum &out_shadow,
-      b::SampledSpectrum *out_nee_path, b::SampledSpectrum *out_light_shader,
-      Float &out_u_lambda) const noexcept override {
-    _inner->unpack_direct_light_ext(
-        buf, runtime_capacity, slot, spectral_stripe_base, base_shadow_xyz,
-        base_nee_xyz, base_nee_w, base_light_xyz, base_light_w, out_shadow,
-        out_nee_path, out_light_shader, out_u_lambda);
-  }
-  void pack_caustics_ext(
-      Expr<ByteBuffer> buf, Expr<std::uint32_t> task_byte_base,
-      std::uint32_t base_struct_bytes, const b::SampledSpectrum &path_throughput,
-      const b::SampledSpectrum &light_shader) const noexcept override {
-    _inner->pack_caustics_ext(buf, task_byte_base, base_struct_bytes,
-                                path_throughput, light_shader);
-  }
-  void unpack_caustics_ext(
-      Expr<ByteBuffer> buf, Expr<std::uint32_t> task_byte_base,
-      std::uint32_t base_struct_bytes, Expr<luisa::float4> base_throughput,
-      Expr<luisa::float4> base_light_shader,
-      b::SampledSpectrum &out_throughput,
-      b::SampledSpectrum &out_light_shader) const noexcept override {
-    _inner->unpack_caustics_ext(buf, task_byte_base, base_struct_bytes,
-                                  base_throughput, base_light_shader,
-                                  out_throughput, out_light_shader);
-  }
 };
 
 class ForwardingCustomSpectrumPlugin final : public b::SpectrumPlugin {
@@ -411,8 +362,6 @@ public:
     if (srgb->dimension() != 3u || !srgb->is_fixed() || srgb->is_spectral() ||
         srgb->supports_dispersion() || srgb->has_wavelength_state() ||
         srgb->is_xyz3() || srgb->allows_negative_rgb() ||
-        srgb->extra_direct_light_queue_bytes() != 0u ||
-        srgb->extra_caustics_queue_bytes() != 0u ||
         srgb_cache.has_device_lut() || srgb_cache.has_xyz3_lut()) {
       std::cerr << "srgb invariant violation on " << backend << '\n';
       return false;
@@ -429,8 +378,6 @@ public:
       !xyz3->needs_wavefront_pdf_ratio(true) ||
       xyz3->needs_rough_dispersion_lane_pdf(false) ||
       !xyz3->needs_rough_dispersion_lane_pdf(true) ||
-      xyz3->extra_direct_light_queue_bytes() != 4u ||
-      xyz3->extra_caustics_queue_bytes() != 0u ||
       !cache.has_xyz3_lut()) {
     std::cerr << "xyz3 invariant violation on " << backend << '\n';
     return false;
@@ -444,14 +391,8 @@ public:
       cache.get_or_create({.plugin_name = "one"}, &stream);
   const auto custom = cache.get_or_create(custom_cfg, &stream);
   if (hero4->dimension() != 4u ||
-      hero4->extra_direct_light_queue_bytes() != 16u ||
-      hero4->extra_caustics_queue_bytes() != 0u ||
       hero8->dimension() != 8u || hero8->allows_negative_rgb() ||
-      hero8->extra_direct_light_queue_bytes() != 64u ||
-      hero8->extra_caustics_queue_bytes() != 32u ||
       one->dimension() != 1u || !one->is_spectral() ||
-      one->extra_direct_light_queue_bytes() != 4u ||
-      one->extra_caustics_queue_bytes() != 0u ||
       custom->name() != "test_custom_spectrum" || custom->dimension() != 4u) {
     std::cerr << "hero4/hero8/one/custom invariant violation on " << backend
               << '\n';

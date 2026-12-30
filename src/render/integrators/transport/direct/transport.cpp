@@ -225,17 +225,14 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
   private:
     std::shared_ptr<const DirectLightTraceRecorder> _trace;
     DirectLightTaskEvaluator _evaluator;
-    std::shared_ptr<const DirectLightTaskSink> _task_sink;
     bool _path_trace_enabled{};
 
   public:
     explicit CommonDirectLightTransportStage(
         std::shared_ptr<const DirectLightTraceRecorder> trace,
         DirectLightTaskEvaluator evaluator,
-        std::shared_ptr<const DirectLightTaskSink> task_sink,
         bool path_trace_enabled)
         : _trace{std::move(trace)}, _evaluator{std::move(evaluator)},
-          _task_sink{std::move(task_sink)},
           _path_trace_enabled{path_trace_enabled} {}
 
     DirectLightTransportPreparation
@@ -360,15 +357,12 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     task.nee_path_throughput =
                         preparation.spectral->nee_path_throughput.chunk_at(0u).xyz();
                     task.light_shader = light_shader_spec->chunk_at(0u).xyz();
-                    task.shadow_throughput = task.unshadowed_contribution;
                     preparation.spectral->unshadowed_contribution = *initial_spec;
                     preparation.spectral->light_shader = *light_shader_spec;
-                    preparation.spectral->shadow_throughput = *initial_spec;
                 } else {
                     task.unshadowed_contribution = initial_rgb;
                     task.nee_path_throughput = sample.throughput.vec3();
                     task.light_shader = transport.light_shader;
-                    task.shadow_throughput = initial_rgb;
                 }
                 if (sample.volume.enabled()) {
                     // Before scattering or suspension the path still has its
@@ -387,14 +381,15 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     }
                     if (spectral) {
                         auto &ext = *preparation.spectral;
-                        ext.shadow_throughput *= tr;
+                        ext.shadow_throughput = ext.unshadowed_contribution * tr;
                         ext.nee_path_throughput *= tr;
                         task.shadow_throughput =
                             ext.shadow_throughput.chunk_at(0u).xyz();
                         task.nee_path_throughput =
                             ext.nee_path_throughput.chunk_at(0u).xyz();
                     } else {
-                        task.shadow_throughput *= tr.vec3();
+                        task.shadow_throughput =
+                            task.unshadowed_contribution * tr.vec3();
                         task.nee_path_throughput *= tr.vec3();
                     }
                 }
@@ -408,7 +403,6 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         task.path_flags &= ~path_flag::photon_visible_point;
                     };
                 }
-                task.ray_minimum = 0.0f;
                 task.ray_maximum = shadow_maximum;
                 task.ray_dP = shadow_differential.position;
                 task.ray_dD = shadow_differential.direction;
@@ -443,7 +437,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
     bool defer_until_after_surface_scatter(
         PathCoroutineCutPolicy cut_policy) const noexcept override {
         return cut_policy == PathCoroutineCutPolicy::staged &&
-               !_path_trace_enabled && _task_sink == nullptr;
+               !_path_trace_enabled;
     }
 
     void emit(PathBounceContext &bounce,
@@ -468,13 +462,28 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
             DirectLightSpectrumExtension *spectral_ptr =
                 preparation.spectral.has_value() ? &*preparation.spectral
                                                  : nullptr;
+            // Without a medium the running shadow weight starts at the
+            // unshadowed contribution. Materialize the copy in the consumer
+            // so a fork never has to carry two identical spectra.
+            task.ray_minimum = 0.0f;
+            if (!sample.volume.enabled()) {
+                if (spectral_ptr) {
+                    spectral_ptr->shadow_throughput = spectral_ptr->unshadowed_contribution;
+                    task.shadow_throughput =
+                        spectral_ptr->shadow_throughput.chunk_at(0u).xyz();
+                } else {
+                    task.shadow_throughput = task.unshadowed_contribution;
+                }
+            }
+            // Shade the emitter and intersect its segment before spilling
+            // the task. A texture wait still retries the unfinished shader.
+            const bool terminal_query = _evaluator.intersect_shadow &&
+                                        _evaluator.intersect_shadow->occlusion_only();
             const auto run_shade_light_nee =
                 [&](Bool &active, bool is_coro) noexcept {
                   $if(task.constant_light_shader == 0u) {
                     if (sample.vt_wait_resident) {
                       $loop {
-                        maybe_suspend(is_coro,
-                                      path_transition::shade_light_nee);
                         UInt vt_miss = vt_invalid_page;
                         active = _evaluator.shade_light_nee(
                             task, invocation.parameters, &vt_miss,
@@ -486,7 +495,6 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         $break;
                       };
                     } else {
-                      maybe_suspend(is_coro, path_transition::shade_light_nee);
                       active = _evaluator.shade_light_nee(
                           task, invocation.parameters, nullptr, spectral_ptr);
                     }
@@ -500,13 +508,23 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                   };
                 };
 
-            if (_task_sink) {
+            const bool deferred = defer_until_after_surface_scatter(cut_policy);
+            if (deferred || spectral_ptr != nullptr || _evaluator.photon_scene) {
+                const bool is_coro =
+                    cut_policy == PathCoroutineCutPolicy::staged;
+                Bool active = true;
+                Bool visible = false;
+                run_shade_light_nee(active, is_coro);
+                if (_path_trace_enabled) {
+                    _trace->record_transport(
+                        bounce, {.light_shader = task.light_shader,
+                                 .unshadowed = task.unshadowed_contribution});
+                }
                 if (_evaluator.nee_ris_table.enabled()) {
-                    $if((invocation.parameters.nee_ris_probe_active != 0u) &
-                        (task.constant_light_shader != 0u)) {
+                    $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
                         const auto prop_rgb = _evaluator.contribution(
-                            task, task.shadow_throughput, invocation.parameters,
-                            spectral_ptr);
+                            task, task.shadow_throughput,
+                            invocation.parameters, spectral_ptr);
                         $if(any(prop_rgb != 0.0f)) {
                             _evaluator.nee_ris_table.record_shadow_proposed_pixel(
                                 task.pixel, task.path_depth, prop_rgb,
@@ -514,68 +532,132 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         };
                     };
                 }
-                _task_sink->emit(
-                    task, invocation.parameters.wavefront_frame_capacity,
-                    spectral_ptr);
+
+                if (is_coro) {
+                    _evaluator.trace_shadow_loop(
+                        task, invocation.parameters, active, visible, !terminal_query,
+                        sample.vt_wait_resident, spectral_ptr,
+                        sample.ooc_wait_resident, sample.part_wait_resident);
+                } else {
+                    $if(active) {
+                        if (cut_policy == PathCoroutineCutPolicy::none &&
+                            invocation.stage_profile != nullptr) {
+                            invocation.stage_profile->enter(
+                                MegakernelStageProfileState::stage_shadow_trace);
+                        }
+                        // Keeping a traced contribution in order disables
+                        // deferred shading, but a cold shadow proxy still
+                        // needs the same residency wait as a deferred ray.
+                        _evaluator.trace_shadow_loop(
+                            task, invocation.parameters, active, visible,
+                            false, sample.vt_wait_resident, spectral_ptr,
+                            sample.ooc_wait_resident, sample.part_wait_resident);
+                    };
+                }
+
+                $if(visible) {
+                    const auto unclamped_contribution =
+                        task.shadow_throughput;
+                    if (deferred) {
+                        _trace->record_contribution(
+                            bounce, unclamped_contribution);
+                    }
+                    const auto contribution = _evaluator.contribution(
+                        task, unclamped_contribution, invocation.parameters,
+                        spectral_ptr);
+                    if (_evaluator.nee_ris_table.enabled()) {
+                        $if(invocation.parameters.nee_ris_probe_active != 0u) {
+                            _evaluator.nee_ris_table.record_shadow_survived_pixel(
+                                task.pixel, task.path_depth, contribution,
+                                invocation.parameters);
+                        };
+                    }
+                    if (!deferred) {
+                        _trace->record_contribution(bounce, contribution);
+                    }
+                    const LocalRegisterFilmAccumulator film_acc{sample};
+                    accumulate_direct_light_to_film(
+                        film_acc, task, contribution);
+                };
             } else {
-                // Ordering a traced contribution before surface scatter
-                // does not prohibit suspending the same path. Keep the
-                // existing light and shadow continuations around VT waits.
-                const bool deferred = defer_until_after_surface_scatter(cut_policy);
-                if (deferred || spectral_ptr != nullptr || _evaluator.photon_scene) {
-                    const bool is_coro =
-                        cut_policy == PathCoroutineCutPolicy::staged;
-                    Bool active = true;
-                    Bool visible = false;
-                    run_shade_light_nee(active, is_coro);
+                Bool active = true;
+                run_shade_light_nee(active, false);
+                if (_path_trace_enabled) {
                     _trace->record_transport(
                         bounce, {.light_shader = task.light_shader,
                                  .unshadowed = task.unshadowed_contribution});
-                    if (_evaluator.nee_ris_table.enabled()) {
-                        $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
-                            const auto prop_rgb = _evaluator.contribution(
-                                task, task.shadow_throughput,
-                                invocation.parameters, spectral_ptr);
-                            $if(any(prop_rgb != 0.0f)) {
-                                _evaluator.nee_ris_table.record_shadow_proposed_pixel(
-                                    task.pixel, task.path_depth, prop_rgb,
-                                    invocation.parameters);
-                            };
+                }
+                if (_evaluator.nee_ris_table.enabled()) {
+                    $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
+                        const auto prop_rgb = _evaluator.contribution(
+                            task, task.shadow_throughput,
+                            invocation.parameters, spectral_ptr);
+                        $if(any(prop_rgb != 0.0f)) {
+                            _evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                                task.pixel, task.path_depth, prop_rgb,
+                                invocation.parameters);
+                        };
+                    };
+                }
+                $if(active) {
+                    if (cut_policy == PathCoroutineCutPolicy::none &&
+                        invocation.stage_profile != nullptr) {
+                        invocation.stage_profile->enter(
+                            MegakernelStageProfileState::stage_shadow_trace);
+                    }
+                    Bool part_occluded = false;
+                    if (_evaluator.ooc_part_cache) {
+                        const auto part_shadow_ray = make_ray(
+                            task.ray_origin, task.ray_direction,
+                            task.ray_minimum, task.ray_maximum);
+                        _evaluator.ooc_part_cache
+                            ->emit_trace_shadow_any_blocking(
+                                part_shadow_ray,
+                                shadow_visibility,
+                                task.source_object, task.source_primitive,
+                                part_occluded, sample.part_wait_resident, task.light_object);
+                    }
+                    $if(!part_occluded) {
+                    const auto shadow_result =
+                        _evaluator.trace(task, invocation.parameters, &sample);
+                    const auto transmittance = shadow_result->transmittance;
+                    if (_evaluator.defer_mis) {
+                        $if(shadow_result->shadow_only_skip != 0u) {
+                            task.shadow_mis_weight = 1.f;
                         };
                     }
-
-                    if (is_coro) {
-                        _evaluator.trace_shadow_loop(
-                            task, invocation.parameters, active, visible, true,
-                            sample.vt_wait_resident, spectral_ptr,
-                            sample.ooc_wait_resident, sample.part_wait_resident);
-                    } else {
-                        $if(active) {
-                            if (cut_policy == PathCoroutineCutPolicy::none &&
-                                invocation.stage_profile != nullptr) {
-                                invocation.stage_profile->enter(
-                                    MegakernelStageProfileState::stage_shadow_trace);
-                            }
-                            // Keeping a traced contribution in order disables
-                            // deferred shading, but a cold shadow proxy still
-                            // needs the same residency wait as a deferred ray.
-                            _evaluator.trace_shadow_loop(
-                                task, invocation.parameters, active, visible,
-                                false, sample.vt_wait_resident, spectral_ptr,
-                                sample.ooc_wait_resident, sample.part_wait_resident);
-                        };
-                    }
-
-                    $if(visible) {
+                    _trace->record_shadow(
+                        bounce,
+                        {.origin = task.ray_origin,
+                         .direction = task.ray_direction,
+                         .minimum = task.ray_minimum,
+                         .maximum = task.ray_maximum,
+                         .cast_shadow =
+                             (task.shader_flags &
+                              shaders::identity::cast_shadow) != 0u,
+                         .source_object = task.source_object,
+                         .source_primitive = task.source_primitive,
+                         .skip_self =
+                             task.source_object !=
+                             surface_ray::invalid_primitive,
+                         .light_object = task.light_object,
+                         .light_primitive = task.light_primitive,
+                         .first_hit = shadow_result->first_hit != 0u,
+                         .first_object = shadow_result->first_object,
+                         .first_primitive = shadow_result->first_primitive,
+                         .first_kind = shadow_result->first_kind,
+                         .first_distance = shadow_result->first_distance,
+                         .first_barycentric =
+                             shadow_result->first_barycentric,
+                         .transmittance = transmittance});
+                    $if(any(shadow_result->throughput != 0.0f)) {
                         const auto unclamped_contribution =
-                            task.shadow_throughput;
-                        if (deferred) {
-                            _trace->record_contribution(
-                                bounce, unclamped_contribution);
-                        }
+                            shadow_result->throughput;
+                        _trace->record_contribution(
+                            bounce, unclamped_contribution);
                         const auto contribution = _evaluator.contribution(
-                            task, unclamped_contribution, invocation.parameters,
-                            spectral_ptr);
+                            task, unclamped_contribution,
+                            invocation.parameters);
                         if (_evaluator.nee_ris_table.enabled()) {
                             $if(invocation.parameters.nee_ris_probe_active != 0u) {
                                 _evaluator.nee_ris_table.record_shadow_survived_pixel(
@@ -583,104 +665,12 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                                     invocation.parameters);
                             };
                         }
-                        if (!deferred) {
-                            _trace->record_contribution(bounce, contribution);
-                        }
                         const LocalRegisterFilmAccumulator film_acc{sample};
                         accumulate_direct_light_to_film(
                             film_acc, task, contribution);
                     };
-                } else {
-                    Bool active = true;
-                    run_shade_light_nee(active, false);
-                    _trace->record_transport(
-                        bounce, {.light_shader = task.light_shader,
-                                 .unshadowed = task.unshadowed_contribution});
-                    if (_evaluator.nee_ris_table.enabled()) {
-                        $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
-                            const auto prop_rgb = _evaluator.contribution(
-                                task, task.shadow_throughput,
-                                invocation.parameters, spectral_ptr);
-                            $if(any(prop_rgb != 0.0f)) {
-                                _evaluator.nee_ris_table.record_shadow_proposed_pixel(
-                                    task.pixel, task.path_depth, prop_rgb,
-                                    invocation.parameters);
-                            };
-                        };
-                    }
-                    $if(active) {
-                        if (cut_policy == PathCoroutineCutPolicy::none &&
-                            invocation.stage_profile != nullptr) {
-                            invocation.stage_profile->enter(
-                                MegakernelStageProfileState::stage_shadow_trace);
-                        }
-                        Bool part_occluded = false;
-                        if (_evaluator.ooc_part_cache) {
-                            const auto part_shadow_ray = make_ray(
-                                task.ray_origin, task.ray_direction,
-                                task.ray_minimum, task.ray_maximum);
-                            _evaluator.ooc_part_cache
-                                ->emit_trace_shadow_any_blocking(
-                                    part_shadow_ray,
-                                    shadow_visibility,
-                                    task.source_object, task.source_primitive,
-                                    part_occluded, sample.part_wait_resident, task.light_object);
-                        }
-                        $if(!part_occluded) {
-                        const auto shadow_result =
-                            _evaluator.trace(task, invocation.parameters, &sample);
-                        const auto transmittance = shadow_result->transmittance;
-                        if (_evaluator.defer_mis) {
-                            $if(shadow_result->shadow_only_skip != 0u) {
-                                task.shadow_mis_weight = 1.f;
-                            };
-                        }
-                        _trace->record_shadow(
-                            bounce,
-                            {.origin = task.ray_origin,
-                             .direction = task.ray_direction,
-                             .minimum = task.ray_minimum,
-                             .maximum = task.ray_maximum,
-                             .cast_shadow =
-                                 (task.shader_flags &
-                                  shaders::identity::cast_shadow) != 0u,
-                             .source_object = task.source_object,
-                             .source_primitive = task.source_primitive,
-                             .skip_self =
-                                 task.source_object !=
-                                 surface_ray::invalid_primitive,
-                             .light_object = task.light_object,
-                             .light_primitive = task.light_primitive,
-                             .first_hit = shadow_result->first_hit != 0u,
-                             .first_object = shadow_result->first_object,
-                             .first_primitive = shadow_result->first_primitive,
-                             .first_kind = shadow_result->first_kind,
-                             .first_distance = shadow_result->first_distance,
-                             .first_barycentric =
-                                 shadow_result->first_barycentric,
-                             .transmittance = transmittance});
-                        $if(any(shadow_result->throughput != 0.0f)) {
-                            const auto unclamped_contribution =
-                                shadow_result->throughput;
-                            _trace->record_contribution(
-                                bounce, unclamped_contribution);
-                            const auto contribution = _evaluator.contribution(
-                                task, unclamped_contribution,
-                                invocation.parameters);
-                            if (_evaluator.nee_ris_table.enabled()) {
-                                $if(invocation.parameters.nee_ris_probe_active != 0u) {
-                                    _evaluator.nee_ris_table.record_shadow_survived_pixel(
-                                        task.pixel, task.path_depth, contribution,
-                                        invocation.parameters);
-                                };
-                            }
-                            const LocalRegisterFilmAccumulator film_acc{sample};
-                            accumulate_direct_light_to_film(
-                                film_acc, task, contribution);
-                        };
-                        };
                     };
-                }
+                };
             }
         };
     }
@@ -690,7 +680,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
 
 DirectLightingStages make_direct_lighting_stages(
     DirectLightingStagePlan plan, const PathKernelConfig &config,
-    const std::shared_ptr<const DirectLightTraceRecorder> &trace, bool include_light_emission) {
+    const std::shared_ptr<const DirectLightTraceRecorder> &trace) {
   DirectLightingStages stages;
   stages.components.reserve(plan.size());
   if (plan.environment) {
@@ -704,8 +694,7 @@ DirectLightingStages make_direct_lighting_stages(
   }
   if (plan.transport_stage_count() != 0u) {
     stages.transport = make_direct_light_transport_stage(
-        trace, make_direct_light_task_evaluator(config, include_light_emission),
-        config.direct_light_task_sink, config.path_trace_enabled);
+        trace, make_direct_light_task_evaluator(config), config.path_trace_enabled);
   }
   return stages;
 }
@@ -713,11 +702,9 @@ DirectLightingStages make_direct_lighting_stages(
 std::unique_ptr<DirectLightTransportStage> make_direct_light_transport_stage(
     std::shared_ptr<const DirectLightTraceRecorder> trace,
     DirectLightTaskEvaluator evaluator,
-    std::shared_ptr<const DirectLightTaskSink> task_sink,
     bool path_trace_enabled) {
     return std::make_unique<CommonDirectLightTransportStage>(
-        std::move(trace), std::move(evaluator), std::move(task_sink),
-        path_trace_enabled);
+        std::move(trace), std::move(evaluator), path_trace_enabled);
 }
 
 }// namespace psycles::render::detail

@@ -68,7 +68,7 @@ class PSYCLES_RENDER_PT_device(_PsyclesPanelBase, bpy.types.Panel):
         col = layout.column(heading="Compiler & Execution")
         col.prop(ps, "enable_fast_math")
         col.prop(ps, "staged_surface_sorting")
-        col.prop(ps, "staged_direct_light_queue")
+        col.prop(ps, "parallel_surface_tasks")
 
         prefs = get_preferences(context)
         prefs_dir = prefs.runtime_library_dir if prefs is not None else ""

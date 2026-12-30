@@ -54,6 +54,7 @@ void print_usage(const char *argv0) {
         << "  --lossless-pi-partition --pi-partition-threshold <n> --pi-partition-max-cells <n> --pi-partition-max-insts-per-cell <n> --pi-partition-page-records <n> --pi-partition-slots <n>\n"
         << "  --load-only  Import and report geometry before device creation\n"
         << "  --reconcile-json <path> --verify-reconcile <path>\n"
+        << "  --parallel-surface-tasks <0|1>\n"
         << "  --wavefront-frame-capacity <auto|n>\n"
         << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n>\n"
         << "  --texture-footprint <pixel|sample>  Camera differentials for mip filtering (default: pixel)\n"
@@ -440,6 +441,13 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.ooc_disk_dir = *v;
+        } else if (a == "--parallel-surface-tasks") {
+            const auto v = next_val(a);
+            if (!v || (*v != "0" && *v != "1")) {
+                std::cerr << "Expected 0 or 1 for --parallel-surface-tasks\n";
+                return false;
+            }
+            args.parallel_surface_tasks = *v == "1";
         } else if (a == "--wavefront-frame-capacity") {
             const auto v = next_val(a);
             if (!v) return false;

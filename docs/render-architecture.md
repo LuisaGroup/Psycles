@@ -55,12 +55,12 @@ shares the main camera path.
 
 | Estimator | Current independent work | Phase boundary |
 | --- | --- | --- |
-| BDPT | Paired camera and light walks with staged Coro and scalar or queued comparison paths | Connections, MIS and splats |
-| PSSMLT | Scalar or Coro camera walk and single-output visibility, plus an explicit queue reference | Bootstrap, primary-sample replay, mutation and acceptance |
-| MMLT | Scalar or Coro camera and light walks, plus an explicit queue reference and a separate connection phase | Depth and strategy selection, bootstrap and chain update |
-| Veach MLT | Coro for direct, bootstrap and full-path proposal walks. Perturbation kernels stay separate | Selection and acceptance |
-| GDPT | Scalar megakernel, staged base and four neighbor walks, or explicit queues | Publish base replay records, accumulate gradients and reconstruct with Poisson |
-| ReSTIR PT | Batched primary pass and scalar or Coro indirect candidates, with an explicit queue reference | Finalize visibility, apply temporal and spatial reuse and accumulate |
+| BDPT | Camera and light tasks meet at the same sample's join | Enumerate strategies, connect, evaluate visibility and splat |
+| PSSMLT | A camera walk with subsurface and shadow continuations | Bootstrap, primary-sample replay, mutation and acceptance |
+| MMLT | Paired bootstrap walks and ordered mutation walks | Choose strategy, complete connections and update chains |
+| Veach MLT | One selected proposal per chain with suspendable retracing and connection | Selection, normalization and acceptance |
+| GDPT | Base path followed by four independent neighbor tasks | Publish replay inputs, reduce gradients and reconstruct with Poisson |
+| ReSTIR PT | Candidate walk and visibility with separate reuse programs | Finalize reservoirs, apply temporal and spatial reuse and accumulate |
 | NRC | Serial or staged camera prefix, model inference and delayed resolve | Suffix targets, optimization and EMA publication |
 | SPPM | Photon segments and the shared camera path, with staged fault replay | Build photon maps, gather and update radii |
 
@@ -69,22 +69,13 @@ same typed visitor measures and allocates private buffers for each layout.
 
 ReSTIR PT prepares its [candidate shaders](../src/render/integrators/restir_pt/candidates.cpp)
 during executor construction. The [candidate walk](../src/render/integrators/restir_pt/walk.cpp)
-borrows the current sample, filter and camera inputs. The primary pass
-compacts the pixel IDs of surviving paths. Each indirect walk uses its
-logical index in that list to recover the original pixel. The outgoing
-ray lives in the pixel's walk record. The intersection step [reads it](../src/render/integrators/transport/ris/candidate.h)
-after resumption, including both self-intersection IDs. Only the explicit
-queue walk needs a second list for the next compaction.
-All modes [shade the same bounce](../src/render/integrators/restir_pt/bounce.h)
-and resolve smooth visibility before the next bounce reads the GI reservoir.
-Only the explicit queue mode allocates a smooth shadow queue. The walk drains
-deep and delayed direct visibility after the last bounce, then finalizes
-both reservoirs. The [integrator](../src/render/integrators/restir_pt/plugin.cpp)
+retains the original pixel and sample address. The [bounce](../src/render/integrators/restir_pt/bounce.h)
+resolves visibility before a dependent update to the live reservoir.
+The [candidate storage](../src/render/integrators/restir_pt/buffers.h) has
+no access to history or film. The [integrator](../src/render/integrators/restir_pt/plugin.cpp)
 owns temporal and spatial reuse, the film write and the history swap.
-The candidate buffers have no access to history or film.
-Run `psycles.restir_subpaths_vk` to compare explicit, serial and staged
-walks on a nonzero crop, with and without reuse. The fallback backend
-uses the serial recorder for staged requests.
+Run `psycles.restir_subpaths_vk` to compare scalar and staged walks on
+a nonzero crop, with and without reuse.
 
 SPPM uses the camera pipeline with a photon phase. Each estimator declares
 its own support for materials, sensors and traversal.
@@ -93,8 +84,8 @@ its own support for materials, sensors and traversal.
 
 1. Keep host compilation independent of LuisaCompute. Put shared bidirectional
    operations and NRC model internals under `integrators/transport`.
-2. Share queue parity and trace/clear ordering first. Preserve BDPT command
-   batching and ReSTIR fused clears. Keep the original branch as the oracle.
+2. Keep estimator-wide phases separate from individual path steps. Complete
+   visibility and writeback before consuming a path's proposal or reservoir.
 3. Introduce typed camera/light continuations and shadow requests carrying
    logical sample, dimension, bounce, medium, wavelengths, forward/reverse PDF,
    throughput and destination. Use host-selected scalar or suspendable recording.
@@ -212,13 +203,36 @@ and real OpenUSD reloads with `psycles.luisa_usd_import_fallback`.
 
 `SampleWaves` keeps the original plane order and caps BDPT at 131072 lanes
 and GDPT at 32768 base lanes. GDPT expands each base path into four shifts.
-In the explicit queue implementation of MMLT, PSSMLT and GDPT,
-`ImmediateWavefront::walk` restarts on A and traces before clearing the
-output counter. MMLT and PSSMLT drain one shadow destination. BDPT keeps
-paired command lists and two splat targets. ReSTIR keeps fused tracing.
-These host dispatch loops also provide a comparison for staged walks where
-both modes exist. Direct lighting and debug preview suspend at the primary
-closest hit when staged recording is selected.
+Record independent work through `scheduler::await_tasks`. It runs each
+task directly in the serial specialization and records a structured
+`$await` with named `$async` regions in a staged program. Each group waits
+for all its children, including nested work and retries, before the same
+parent resumes. Different samples can still make progress independently.
+PT and Direct Lighting share the [surface task group](../src/render/integrators/transport/surface/tasks.h).
+Resolve any geometry and texture misses and check the radiance cache
+before preparing a vertex. Evaluate the receiving BSDF, light selection,
+MIS and scatter sample while the closure pool is live. Only the prepared
+continuation and visibility inputs cross into the group.
+
+PT records `material_commit` with `$async_inline`. The compiler can finish
+that work in the current continuation before admitting `nee`. The next
+bounce waits for visibility, including any light shader and shadow retry.
+A rejected light sample only commits the scatter. Direct Lighting can
+have two independent visibility queries, one for an environment sample
+and one for a light sample. It issues a group when both are valid.
+
+The first shadow query runs with its emitter. A miss or an opaque blocker
+finishes there. A transparent hit suspends at `shade_shadow` and only a full
+batch with surviving throughput reaches `intersect_shadow` for another
+query. Texture, geometry and partition misses retain their own replay
+points. A zero dispatch count at `intersect_shadow` can therefore coexist
+with many visibility queries. The shadow tests count calls inside the
+collector separately from scheduler resumptions.
+
+Placement is a JIT decision. The compiler may retain a wide last task
+in the parent when no other task can run alongside it. Physical frame
+counts can therefore differ between specializations. An inline task
+still honors its own suspensions and the group still joins.
 
 `schedule/path_program.cpp` selects serial, per-sample and Coro entry
 points and binds film accumulation. The updated Luisa pin handles merge
@@ -247,14 +261,13 @@ Measure setup, the first sample range and subsequent ranges separately.
 A structural scene update or a sampler that first learns the total sample
 count can still rebuild the executor.
 
-[RunnerInstance](../src/render/integrators/registry/runner.h) calls
-`prepare_resident_subpath` before constructing an independent runner.
-BDPT, the MLT variants, GDPT, ReSTIR PT and standalone NRC require resident
-inputs. Enabling the optional NRC pass on PT also requires this preparation
-for the training suffix. Preparation waits for VT preflight and binds all
-textures and geometry. All required partition cells must fit. These walks
-cannot replay page faults. The regular PT and SPPM paths retain their own
-fault handling.
+[RunnerInstance](../src/render/integrators/registry/runner.h) and the PT
+cache pass call `prepare_resident_subpath` with the selected replay stages.
+After preflight, each resource class without a replay handler must fit
+in memory. Staged programs can bind texture, geometry and partition
+handlers. Validate every declared boundary in every frame domain before
+planning storage. A repeated name alone cannot establish a valid binding.
+Scalar recordings use eager residency for these subpath programs.
 
 The SPPM megakernel loads all geometry before the first photon launch.
 The staged path can replay geometry faults. Photons can replay texture
@@ -262,11 +275,15 @@ misses in either mode. The `psycles.sppm_replay_fallback` and
 `psycles.sppm_replay_vk` tests compare the combined, surface and volume
 layers, photon counts and cache activity against resident rendering.
 
-The `psycles.path_frame_fallback` and `psycles.path_frame_vk` tests run the
-same PT plate with resident inputs, VT, OOC and both caches. Each test checks
-the linear image and rejects a frame field read by a continuation but never
-written by any transition. This check is specific to a path with no external
-payload producer. A single edge may legitimately omit pass-through fields.
+The `psycles.path_frame_fallback` and `psycles.path_frame_vk` tests compare
+a textured plate with resident inputs, VT, OOC and both caches. They check
+each domain's continuation inputs against local stores and incoming mappings.
+A second fixture lights a diffuse floor through a secondary texture lookup
+on a nonzero crop. It checks each visibility admission against its join
+in a forced split, compares automatic placement with the all-inline
+control and covers ordered single-sample batches and a concurrent
+three-sample frame. Only the last comparison
+allows the measured FP32 atomic summation spread at high magnitudes.
 
 Run `psycles.resident_walks_fallback` and `psycles.resident_walks_vk` to
 compare ReSTIR PT and BDPT with VT, OOC and both enabled against fully
@@ -277,12 +294,11 @@ counts and each linear RGB channel.
 `schedule/coro/subpath_walk.h` accepts start, intersection and shade recorders.
 A step emits at most one successor. The caller supplies the depth interval.
 The scheduler preserves the logical lane through refill and compaction.
-For BDPT, `integrators/bdpt/walk.h` supplies the same vertex and RNG code for
-explicit ping-pong and Coro. The staged camera and light launches share one
-frame arena. The connection phase runs only after both walks, then drains
-two shadow destinations. Scalar CPU keeps its megakernel. The explicit
-wavefront path remains available for differential tests. Run
-`psycles.bdpt_subpaths_vk` for staged versus explicit on Vulkan.
+[BDPT](../src/render/integrators/bdpt/program.h) joins camera and light
+walks before enumerating connections. Each task keeps its own stream,
+vertices and count. The light walk returns its final RNG state for
+strategy sampling. Visibility uses the same scheduler as traversal.
+Run `psycles.bdpt_subpaths_vk` to compare staged and serial recording.
 
 [SurfaceStep](../src/render/integrators/transport/bidir/step.h) evaluates
 bidirectional scattering, forward and reverse PDFs and edge weights.
@@ -290,20 +306,19 @@ Check remaining depth before drawing the next BSDF sample. A rejected
 endpoint must leave the stream at the same dimension for replay.
 [ConnectionSurface](../src/render/integrators/transport/bidir/connection_surface.h)
 takes an optional target for a vertex connection. A splat obtains its
-camera PDF separately. The scalar and buffered walks use the stored
-position. The transposed queue reconstructs it from the triangle. Select
-this convention while recording to preserve the original interpolation.
+camera PDF separately. Vertex addressing and the position convention
+belong to the connection recorder and are fixed when recording.
 
 [PSSMLT](../src/render/integrators/pssmlt/program.h) can suspend once
 for a closest hit and again for that step's visibility test.
-[MMLT](../src/render/integrators/mmlt/program.h) completes camera strategy
-selection before replaying the light stream in the same arena. It drains
-connection shadows before chain updates. Both use a scalar recording on
-scalar CPUs for a staged request. The explicit queue mode is a separate
-reference. The shared [Metropolis step](../src/render/integrators/transport/mlt/metropolis.h)
-does the balance splats, acceptance draw, commit or rollback. Each
-estimator supplies the proposal weight. Run `psycles.pssmlt_subpaths_vk`
-and `psycles.mmlt_subpaths_vk` to exercise the two implementations.
+[MMLT](../src/render/integrators/mmlt/program.h) pairs independent camera
+and light dimensions during bootstrap. A mutation runs the camera walk
+first because the light walk consumes its strategy and chain state.
+Complete visibility before accepting a proposal. The shared
+[Metropolis step](../src/render/integrators/transport/mlt/metropolis.h)
+handles splats, acceptance, commit and rollback. Each estimator supplies
+the proposal weight. Run `psycles.pssmlt_subpaths_vk` and
+`psycles.mmlt_subpaths_vk` to check the two recorders.
 
 Use [ordered draws](../src/render/samplers/dimensions.h) for stateful
 two- and three-dimensional samples. C++ argument evaluation order cannot
@@ -328,20 +343,19 @@ During a staged Veach mutation, each chain selects a strategy locally.
 Lens, caustic and multichain proposals suspend at retrace and reconnection.
 The manifold proposal suspends before each directional solve so the Newton
 system stays local to that continuation. The full proposal cuts before
-endpoint visibility and the two-pass density calculation. No proposal
-queue, counter or strategy tag buffer is allocated in this mode. The
-reference uses five explicit queues. Both implementations drain before
-acceptance and global normalization.
+endpoint visibility and the two-pass density calculation. A chain executes
+one mutation strategy and waits for the result before acceptance and
+global normalization.
 
 Run `psycles.veach_proposals_vk`
 to force all 257 chains through the bidirectional proposal with 128 slots.
 
-[GDPT](../src/render/integrators/gdpt/program.h) reuses one frame pool for
-two launches. The base walk publishes its bounce, lighting and visibility
-records by logical lane. Four neighboring paths per base lane replay those
-records after the base phase drains. Subsurface work, shadow visibility
-and reconnection suspend within the walks. Keep the replay records outside
-recyclable frames. Run `psycles.gdpt_subpaths_vk` against the explicit queues.
+[GDPT](../src/render/integrators/gdpt/program.h) finishes the base walk
+and publishes its bounce, lighting and visibility records by logical lane.
+Four shift tasks read the prefix and return separate gradients. Subsurface
+work, shadow visibility and reconnection suspend inside the walks. Keep
+replay records outside recyclable frames. Run `psycles.gdpt_subpaths_vk`
+to compare the gradients and reconstruction.
 
 Keep MLT selection, reconstruction, spatial reuse and optimization outside
 individual ray programs. Drain queues before phase changes. Do not evict
@@ -408,8 +422,8 @@ program. Residency pressure can reduce the budget further. A change of
 integrator discards the previous plugin's limit. Declare a bound only if it
 covers every phase and any subsequent film extent or sample batch.
 
-- BDPT uses one frame arena for its successive camera and light walks, each
-  bounded by the logical sample wave.
+- BDPT bounds its paired camera and light tasks by the logical sample wave.
+  Include all active parent and child domains in the scheduler quote.
 - PSSMLT and MMLT reuse their slots across bootstrap, initialization and
   mutations. The larger of the bootstrap tile and maximum chain count bounds
   their frame storage. A smaller user budget causes Coro refill and leaves
@@ -422,28 +436,27 @@ An extent change re-enters the live audit even with a reusable kernel.
 The request carries the scheduler, pixel and sample counts, bounce limit,
 subsurface capability and shader count. A progressive request with no finite sample count must cover
 the capped batch. Use `MeasureBuffers` and `ReserveBuffers` from
-`schedule/memory/buffer_plan.h` on one list. BDPT and NRC show how to avoid
-charging for both a retired explicit queue and its Coro replacement.
+`schedule/memory/buffer_plan.h` on one list. Charge the actual scheduler
+plan once alongside the vertex, model and estimator buffers.
 
-[Direct-light storage](../src/render/schedule/queues/direct_light_storage.h)
-charges the payload, optional miss and continuation records, indices, fused
-chains and counters through one visitor. The queue log reports task, traversal,
-bookkeeping and radix sort bytes separately. A traversal batch can be shared
-with the path recorder. Count it once. The early scene budget is a conservative
-estimate before recording. The live queue report uses the allocated buffers.
+[Surface tasks](../src/render/integrators/transport/surface/tasks.h) release
+the closure pool before visibility. For a separate child, the admission
+record counts parent slots feeding that child once and reports the remaining
+continuation state separately. Visibility, manifold lighting and miss replay
+use scheduler frames.
+[Path execution](../src/render/schedule/executor.cpp) sizes the pool from the
+recorded graph and the bound residency handlers. It verifies the frame,
+queue and transient charges against the live scheduler before dispatch.
 The MLT splat film also uses its owner's reservation. Integrators must not
 issue private device buffer allocations outside the scheduler's visitors.
 
 [GDPT](../src/render/integrators/gdpt/buffers.h) counts reconstruction
-and gradient storage even on scalar CPU. Explicit queues add one shared
-intersection queue pair for both phases. Staged walks keep the successor
-in the frame and share the larger subsurface scratch allocation. Surface
-visibility and subsurface capacities depend on scene facts. [ReSTIR PT](../src/render/integrators/restir_pt/buffers.h)
-budgets current and next reservoirs, previous reservoirs and primary data
-when temporal reuse is enabled, and per-pixel emission records. Deep
-and delayed direct shadows have separate bounds. The explicit walk
-also needs one smooth ray and payload per pixel. Device queue sizes
-must fit 32-bit indices before any allocation.
+and gradient storage on every backend. A replay prefix belongs to its
+logical lane and stays live until the last shift finishes.
+[ReSTIR PT](../src/render/integrators/restir_pt/buffers.h) budgets primary
+data, candidate emission, reservoirs and optional temporal history.
+The scheduler accounts for transient path state. Device queue sizes and
+offsets must fit their index types before allocation.
 [The storage test](../tests/test_integrator_storage.cpp) exercises fresh
 reservations, growth, retained storage and history rotation on a real device.
 

@@ -40,12 +40,14 @@ Float3 portal_origin(const shaders::KernelGlobals &kg, const shaders::ShaderData
 
 } // namespace
 
-UInt continue_ray_portal(
+RayPortalSample sample_ray_portal(
     const shaders::KernelGlobals &kg, const shaders::ShaderData &sd,
     Expr<std::uint32_t> closure_index,
     Expr<luisa::float4x4> object_inverse_transform,
-    RayPortalState &portal, const state::Limits &limits) noexcept {
-  UInt label = shaders::closure::label_none;
+    Expr<std::uint32_t> source_object) noexcept {
+  RayPortalSample selected{
+      .origin = make_float3(0.0f), .direction = make_float3(0.0f),
+      .weight = make_float3(0.0f), .object = source_object, .valid = false};
   const auto &pool = *sd.closure;
   const auto pc = pool.ray_portal(closure_index);
   Float sum_sample_weight = 0.0f;
@@ -61,19 +63,37 @@ UInt continue_ray_portal(
   // weight guard or an epsilon test on the selected portal's signed weight.
   $if(!(sum_sample_weight <= 0.0f)) {
     $if(dot(sd.P - pc.param.P, sd.P - pc.param.P) > 1e-9f) {
-      portal.isect_object = ~0u;
-      portal.P = pc.param.P;
+      selected.object = ~0u;
+      selected.origin = pc.param.P;
     }
     $else {
-      portal.P = portal_origin(
+      selected.origin = portal_origin(
           kg, sd, object_inverse_transform, pc.param.P, pc.param.D);
     };
-    portal.D = pc.param.D;
+    selected.direction = pc.param.D;
+    const auto pick_pdf = pc.common.sample_weight / sum_sample_weight;
+    selected.weight = pc.common.weight / pick_pdf;
+    selected.valid = true;
+  };
+  return selected;
+}
+
+UInt continue_ray_portal(
+    const shaders::KernelGlobals &kg, const shaders::ShaderData &sd,
+    Expr<std::uint32_t> closure_index,
+    Expr<luisa::float4x4> object_inverse_transform,
+    RayPortalState &portal, const state::Limits &limits) noexcept {
+  UInt label = shaders::closure::label_none;
+  const auto selected = sample_ray_portal(
+      kg, sd, closure_index, object_inverse_transform, portal.isect_object);
+  $if(selected.valid) {
+    portal.isect_object = selected.object;
+    portal.P = selected.origin;
+    portal.D = selected.direction;
     portal.tmin = 0.0f;
     portal.tmax = std::numeric_limits<float>::max();
     portal.dP = sd.dP;
-    const auto pick_pdf = pc.common.sample_weight / sum_sample_weight;
-    portal.throughput *= pc.common.weight / pick_pdf;
+    portal.throughput *= selected.weight;
     label = shaders::closure::label_transmit | shaders::closure::label_ray_portal;
     portal.path = state::next_surface(
         portal.path, label,

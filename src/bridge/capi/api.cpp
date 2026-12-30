@@ -373,8 +373,8 @@ PsyclesCoreEngine *psycles_core_engine_create(
             options.enable_fast_math = cfg->enable_fast_math != 0u;
             options.staged_surface_sorting =
                 cfg->staged_surface_sorting != 0u;
-            options.staged_direct_light_queue =
-                cfg->staged_direct_light_queue != 0u;
+            options.parallel_surface_tasks =
+                cfg->parallel_surface_tasks != 0u;
             options.tuning.dynamic_material_parameters =
                 cfg->dynamic_material_parameters != 0u;
             if (cfg->wavefront_frame_capacity > 0u) {

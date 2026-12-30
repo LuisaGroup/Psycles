@@ -407,13 +407,8 @@ CompiledSceneDataResult compile_scene_data(
             .ptex_enabled = any_ptex,
             .subsurface_enabled = data->has_subsurface,
             .caustics_active = caustics_active,
-            .has_fallback_light_shader = false,
-            .shadow_spatial_sort = true,
             .known_coro_frame_bytes =
                 integrator_caps.uses_path_stage_partition ? 0ull : 448ull,
-            .direct_light_and_shadow_queues =
-                integrator_caps.uses_path_stage_partition &&
-                integrator_caps.supports_direct_light_queue,
             .surface_sort_scratch =
                 integrator_caps.uses_path_stage_partition &&
                 integrator_caps.supports_surface_sorting,

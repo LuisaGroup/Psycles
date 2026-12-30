@@ -55,6 +55,47 @@ public:
   }
 };
 
+[[nodiscard]] bool test_optional_spectral_weights(Device &device, Stream &stream) {
+  constexpr std::uint32_t count = 19u;
+  auto out = device.create_buffer<luisa::float4>(count);
+  for (std::uint32_t capacity : {1u, 6u}) {
+    for (bool native : {false, true}) {
+      Kernel1D<Buffer<luisa::float4>> populate = [&](BufferFloat4 values) {
+        const UInt lane = dispatch_id().x;
+        const UInt slot = lane % capacity;
+        shaders::ClosurePool pool{
+            capacity, {.spectral_dim = 3u, .may_have_spectral_weights = native}};
+        if (native) {
+          $if((lane % 3u) != 0u) {
+            pool.set_spectral_weight(
+                (slot + (lane & 1u)) % capacity,
+                b::SampledSpectrum::from_vec3(make_float3(0.25f, 0.5f, 0.75f)));
+          };
+        }
+        const auto weight = pool.spectral_weight(slot).chunk_at(0u);
+        values.write(lane, make_float4(weight.xyz(),
+            select(0.0f, 1.0f, pool.has_spectral_weight(slot))));
+      };
+      auto shader = device.compile(populate);
+      std::array<luisa::float4, count> host{};
+      stream << shader(out).dispatch(count) << out.copy_to(host.data()) << synchronize();
+      for (std::uint32_t lane = 0u; lane < count; ++lane) {
+        const bool assigned = native && lane % 3u != 0u &&
+                              (capacity == 1u || (lane & 1u) == 0u);
+        const float expected = assigned ? 1.0f : 0.0f;
+        const auto v = host[lane];
+        if (v.w != expected || v.x != 0.25f * expected ||
+            v.y != 0.5f * expected || v.z != 0.75f * expected) {
+          std::cerr << "FAIL spectral weight capacity=" << capacity
+                    << " native=" << native << " lane=" << lane << '\n';
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 [[nodiscard]] bool test_translator_parity(Device &device, Stream &stream,
                                           std::string_view backend) {
   const c::ShaderColorSpace cs{};
@@ -826,6 +867,9 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
     std::cout << "Running test_luisa_spectral_furnace on " << backend << "...\n";
+    if (!test_optional_spectral_weights(device, stream)) {
+      return EXIT_FAILURE;
+    }
     if (!test_translator_parity(device, stream, backend)) {
       return EXIT_FAILURE;
     }

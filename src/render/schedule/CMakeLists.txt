@@ -11,9 +11,6 @@ psycles_engine_component(ooc
 
 psycles_engine_component(queues
     queues/buffer_clear.cpp
-    queues/caustics_queue.cpp
-    queues/direct_light_queue.cpp
-    queues/shadow_storage.cpp
     queues/surface_buckets.cpp
     queues/surface_queue.cpp)
 

@@ -7,7 +7,6 @@
 #include "../../../world/geometry/triangle_self_map.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../surface/geometry/curve_primitive.h"
-#include "../../../schedule/queues/shadow_storage.h"
 #include "../../../schedule/transitions.h"
 
 #include <psycles/render/integrators/transport/surface/ray.h>
@@ -16,6 +15,14 @@
 #include "primitives.h"
 
 namespace psycles::render::detail {
+
+bool can_use_fast_triangle_shadow(
+    const SceneData &scene, ScenePrimitiveStagePlan primitives) noexcept {
+  return !scene.indexed_quads && !scene.has_shadow_links &&
+         primitives.triangles && !primitives.curves &&
+         scene.traversal_object_instance_buffer.has_value() &&
+         scene.traversal_shadow_opacity_buffer.has_value();
+}
 
 ScenePrimitiveIdentity ScenePrimitiveIdentity::invalid() noexcept {
   return {.object = surface_ray::invalid_primitive,
@@ -320,7 +327,7 @@ private:
       return reducer.summary();
     }
 
-    if (!interval && can_use_fast_triangle_shadow(scene)) {
+    if (!interval && can_use_fast_triangle_shadow(*scene, _plan.primitives)) {
       const auto src = resolve_excluded_triangle_identity(scene, source);
       const auto dst = resolve_excluded_triangle_identity(scene, light);
       if (!scene->has_transparent_shadow_materials) {
@@ -640,13 +647,6 @@ private:
       return false;
     }
     return platform::execution_policy(scene->device).is_cpu();
-  }
-
-  [[nodiscard]] bool can_use_fast_triangle_shadow(
-      const std::shared_ptr<SceneData> &scene) const noexcept {
-    return !scene->indexed_quads && !scene->has_shadow_links && _plan.primitives.triangles && !_plan.primitives.curves &&
-           scene->traversal_object_instance_buffer.has_value() &&
-           scene->traversal_shadow_opacity_buffer.has_value();
   }
 
   [[nodiscard]] bool can_use_fast_shadow_collect(
@@ -1585,12 +1585,12 @@ public:
       }
       return batch;
     }
-    LocalShadowHitStorage storage{ray->t_max()};
+    ShadowHitStorage storage{ray->t_max()};
     const auto summary = reduce_shadow_candidates(
         scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum,
         storage);
     Var<ShadowIntersectionBatchCall> batch;
-    storage.materialize(batch, summary->count, ray->t_max());
+    storage.materialize(batch);
     batch->count = summary->count;
     batch->total = summary->total;
     batch->blocked = summary->blocked;
@@ -1657,311 +1657,21 @@ public:
     return result;
   }
 
-  luisa::compute::UInt4 collect_shadow_prefix(
-      const std::shared_ptr<SceneData> &scene,
-      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
-      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, const ShadowIntersectionBatchStorage &storage,
-      Expr<std::uint32_t> invocation, Expr<std::uint32_t> capacity,
-      Expr<std::uint32_t> first_geometry, Expr<std::uint32_t> count,
-      Expr<std::uint32_t> total) const noexcept override {
-    SoAShadowHitStorage hits{&storage, invocation, capacity};
-    return append_shadow_prefix(scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum,
-                                hits, first_geometry, count, total);
-  }
-
   UInt collect_local_shadow_prefix(
       const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, Expr<std::uint32_t> first_geometry,
       Var<ShadowIntersectionBatchCall> &batch) const noexcept override {
-    LocalShadowHitStorage hits{batch, ray->t_max()};
+    ShadowHitStorage hits{batch, ray->t_max()};
     const auto progress = append_shadow_prefix(scene, ray, visibility_mask, source, light,
                                                previous_triangle, transparent_maximum, hits, first_geometry,
                                                batch->count, batch->total);
-    hits.materialize(batch, progress.x, ray->t_max());
+    hits.materialize(batch);
     batch->count = progress.x;
     batch->total = progress.y;
     batch->blocked = progress.z;
     return progress.w;
-  }
-
-  Var<ShadowIntersectionSummaryCall> collect_shadow_summary(
-      const std::shared_ptr<SceneData> &scene,
-      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
-      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
-      const ShadowIntersectionBatchStorage &storage,
-      Expr<std::uint32_t> storage_invocation,
-      Expr<std::uint32_t> storage_capacity,
-      std::uint32_t max_transparent_bounces = ~0u) const noexcept override {
-    if (can_use_fast_triangle_shadow(scene)) {
-      const bool has_ooc_proxies =
-          _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
-      std::optional<UInt> ooc_miss;
-      if (has_ooc_proxies) {
-        ooc_miss.emplace(ooc_invalid_geometry);
-      }
-      const auto apply_ooc_miss =
-          [&](Var<ShadowIntersectionSummaryCall> &result) noexcept {
-            if (ooc_miss) {
-              $if((result->blocked == 0u) &
-                  (*ooc_miss != ooc_invalid_geometry)) {
-                result->blocked = shadow_result_ooc_miss;
-                result->total = *ooc_miss;
-              };
-            }
-          };
-      if (!scene->has_transparent_shadow_materials) {
-        const auto state = reduce_triangle_shadow_fast(
-            scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum,
-            ooc_miss ? &*ooc_miss : nullptr);
-        Var<ShadowIntersectionSummaryCall> result;
-        result->count = 0u;
-        result->total = 0u;
-        result->blocked = (state->packed_state >> 5u) & 1u;
-        apply_ooc_miss(result);
-        return result;
-      }
-      const auto record_resident_hit =
-          [&](Expr<std::uint32_t> inst_idx) noexcept {
-            if (has_ooc_proxies) {
-              scene->ooc_accel_cache->record_resident_hit(
-                  scene->instance_buffer->read(inst_idx).geometry_index);
-            }
-          };
-      const auto handle_ooc_proxy =
-          [&](auto &candidate) noexcept {
-            if (!has_ooc_proxies) {
-              return;
-            }
-            const auto hit = candidate.hit();
-            const auto geom_idx =
-                scene->instance_buffer->read(hit->inst).geometry_index;
-            const auto slab = emit_ooc_proxy_aabb_test(
-                scene, candidate.object_ray(), geom_idx);
-            $if(slab.hit) {
-              *ooc_miss = select(*ooc_miss, geom_idx,
-                                 *ooc_miss == ooc_invalid_geometry);
-            };
-          };
-      constexpr auto capacity =
-          static_cast<std::uint32_t>(shadow_intersection_batch_capacity);
-      const bool bounded_by_capacity = max_transparent_bounces <= capacity;
-      const auto src = resolve_excluded_triangle_identity(scene, source);
-      const auto dst = resolve_excluded_triangle_identity(scene, light);
-      const UInt max_trans = transparent_maximum;
-      const UInt inv = storage_invocation;
-      const UInt cap = storage_capacity;
-      UInt packed_state = 0u;
-      // Commit only confirmed blockers before terminating traversal. Retain
-      // the decision separately: a terminated query need not expose its hit.
-      const auto commit_and_terminate_summary =
-          [&](auto &candidate) noexcept {
-            packed_state |= (1u << 5u);
-            candidate.commit();
-            candidate.terminate();
-          };
-      const auto collect = [&](const auto &handle) noexcept {
-        static_cast<void>(
-            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-                .on_surface_candidate(handle)
-                .on_procedural_candidate(handle_ooc_proxy)
-                .trace());
-        Var<ShadowIntersectionSummaryCall> result;
-        result->count = packed_state & 7u;
-        result->total = packed_state >> 6u;
-        result->blocked = (packed_state >> 5u) & 1u;
-        apply_ooc_miss(result);
-        return result;
-      };
-      const auto opacity_words =
-          Expr<Buffer<luisa::uint>>{*scene->traversal_shadow_opacity_buffer};
-      if (bounded_by_capacity) {
-        const auto handle_bounded_summary =
-            [&](auto &candidate) noexcept {
-              const auto hit = candidate.hit();
-              const auto excluded =
-                  src.matches(hit->inst, hit->prim) |
-                  dst.matches(hit->inst, hit->prim) |
-                  matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
-              $if(!excluded) {
-                record_resident_hit(hit->inst);
-                $if(max_trans == 0u) {
-                  commit_and_terminate_summary(candidate);
-                }
-                $else {
-                  const auto code = opacity_words.read(hit->inst);
-                  Bool has_transparent = code != 0u;
-                  if (scene->has_mixed_shadow_opacity_instances) {
-                    has_transparent = code == ~0u;
-                    $if((code != 0u) & (code != ~0u)) {
-                      const auto word =
-                          opacity_words.read(code + (hit->prim >> 5u));
-                      has_transparent =
-                          ((word >> (hit->prim & 31u)) & 1u) != 0u;
-                    };
-                  }
-                  $if(!has_transparent) {
-                    commit_and_terminate_summary(candidate);
-                  }
-                  $else {
-                    const auto cur_count = packed_state & 7u;
-                    Bool duplicate = false;
-                    $if(cur_count != 0u) {
-                      const auto id0 = storage.read_identity(inv, 0u, cap);
-                      duplicate = (id0.x == hit->inst) & (id0.y == hit->prim);
-                      $if(cur_count > 1u) {
-                        const auto id1 = storage.read_identity(inv, 1u, cap);
-                        duplicate |=
-                            (id1.x == hit->inst) & (id1.y == hit->prim);
-                        $if(cur_count > 2u) {
-                          const auto id2 = storage.read_identity(inv, 2u, cap);
-                          duplicate |=
-                              (id2.x == hit->inst) & (id2.y == hit->prim);
-                          $if(cur_count > 3u) {
-                            const auto id3 =
-                                storage.read_identity(inv, 3u, cap);
-                            duplicate |=
-                                (id3.x == hit->inst) & (id3.y == hit->prim);
-                          };
-                        };
-                      };
-                    };
-                    $if(!duplicate) {
-                      const auto next_total = (packed_state >> 6u) + 1u;
-                      $if(next_total > max_trans) {
-                        commit_and_terminate_summary(candidate);
-                      }
-                      $else {
-                        Var<ShadowIntersectionCall> candidate_rec;
-                        candidate_rec->instance = hit->inst;
-                        candidate_rec->primitive = hit->prim;
-                        candidate_rec->hit_type = static_cast<std::uint32_t>(
-                            luisa::compute::HitType::Surface);
-                        candidate_rec->distance = hit->committed_ray_t;
-                        candidate_rec->barycentric = hit->bary;
-                        storage.write(inv, cur_count, candidate_rec, cap);
-                        packed_state = (packed_state & 0x38u) |
-                                       (cur_count + 1u) | (next_total << 6u);
-                      };
-                    };
-                  };
-                };
-              };
-            };
-        return collect(handle_bounded_summary);
-      }
-
-      Float max_dist = ray->t_max();
-      const auto handle_transparent_summary =
-          [&](auto &candidate) noexcept {
-            const auto hit = candidate.hit();
-            const auto excluded =
-                src.matches(hit->inst, hit->prim) |
-                dst.matches(hit->inst, hit->prim) |
-                matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
-            $if(!excluded) {
-              record_resident_hit(hit->inst);
-              $if(max_trans == 0u) {
-                commit_and_terminate_summary(candidate);
-              }
-              $else {
-                const auto code = opacity_words.read(hit->inst);
-                Bool has_transparent = code != 0u;
-                if (scene->has_mixed_shadow_opacity_instances) {
-                  has_transparent = code == ~0u;
-                  $if((code != 0u) & (code != ~0u)) {
-                    const auto word =
-                        opacity_words.read(code + (hit->prim >> 5u));
-                    has_transparent =
-                        ((word >> (hit->prim & 31u)) & 1u) != 0u;
-                  };
-                }
-                $if(!has_transparent) {
-                  commit_and_terminate_summary(candidate);
-                }
-                $else {
-                  const auto cur_count = packed_state & 7u;
-                  Bool duplicate = false;
-                  $if(cur_count != 0u) {
-                    const auto id0 = storage.read_identity(inv, 0u, cap);
-                    duplicate = (id0.x == hit->inst) & (id0.y == hit->prim);
-                    $if(cur_count > 1u) {
-                      const auto id1 = storage.read_identity(inv, 1u, cap);
-                      duplicate |= (id1.x == hit->inst) & (id1.y == hit->prim);
-                      $if(cur_count > 2u) {
-                        const auto id2 = storage.read_identity(inv, 2u, cap);
-                        duplicate |=
-                            (id2.x == hit->inst) & (id2.y == hit->prim);
-                        $if(cur_count > 3u) {
-                          const auto id3 = storage.read_identity(inv, 3u, cap);
-                          duplicate |=
-                              (id3.x == hit->inst) & (id3.y == hit->prim);
-                        };
-                      };
-                    };
-                  };
-                  $if(!duplicate) {
-                    const auto next_total = (packed_state >> 6u) + 1u;
-                    $if(next_total > max_trans) {
-                      commit_and_terminate_summary(candidate);
-                    }
-                    $else {
-                      packed_state =
-                          (packed_state & 0x3fu) | (next_total << 6u);
-                      Var<ShadowIntersectionCall> candidate_rec;
-                      candidate_rec->instance = hit->inst;
-                      candidate_rec->primitive = hit->prim;
-                      candidate_rec->hit_type = static_cast<std::uint32_t>(
-                          luisa::compute::HitType::Surface);
-                      candidate_rec->distance = hit->committed_ray_t;
-                      candidate_rec->barycentric = hit->bary;
-                      Bool need_recompute = false;
-                      $if(cur_count < capacity) {
-                        storage.write(inv, cur_count, candidate_rec, cap);
-                        const auto next_count = cur_count + 1u;
-                        packed_state = (packed_state & ~7u) | next_count;
-                        need_recompute =
-                            (next_count == capacity) & (max_trans > capacity);
-                        $if(!need_recompute) {
-                          packed_state = (packed_state & ~(3u << 3u)) |
-                                         ((next_count & 3u) << 3u);
-                        };
-                      }
-                      $else {
-                        $if(hit->committed_ray_t < max_dist) {
-                          const auto rep = (packed_state >> 3u) & 3u;
-                          storage.write(inv, rep, candidate_rec, cap);
-                          need_recompute = true;
-                        };
-                      };
-                      $if(need_recompute) {
-                        UInt rep = 0u;
-                        Float farthest = storage.read_distance(inv, 0u, cap);
-                        for (auto i = std::size_t{1u}; i < capacity; ++i) {
-                          const auto d = storage.read_distance(
-                              inv, static_cast<std::uint32_t>(i), cap);
-                          const auto f = d > farthest;
-                          rep = select(rep, static_cast<std::uint32_t>(i), f);
-                          farthest = select(farthest, d, f);
-                        }
-                        max_dist = farthest;
-                        packed_state =
-                            (packed_state & ~(3u << 3u)) | (rep << 3u);
-                      };
-                    };
-                  };
-                };
-              };
-            };
-          };
-      return collect(handle_transparent_summary);
-    }
-    SoAShadowHitStorage hits{&storage, storage_invocation, storage_capacity};
-    return reduce_shadow_candidates(scene, ray, visibility_mask, source, light,
-                                    previous_triangle, transparent_maximum, hits);
   }
 };
 

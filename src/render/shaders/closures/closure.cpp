@@ -56,7 +56,7 @@ ClosurePool::ClosurePool(std::size_t capacity, Options options) noexcept
     for (std::size_t i = 0u; i < total_vec4s; ++i) {
       _ssa_storage.emplace_back(make_uint4(0u));
     }
-    if (is_spectral()) {
+    if (is_spectral() && _options.may_have_spectral_weights) {
       const auto chunk_count =
           static_cast<std::size_t>(spectral_chunk_count());
       const auto total_chunks = chunk_count * slots;
@@ -72,13 +72,22 @@ ClosurePool::ClosurePool(std::size_t capacity, Options options) noexcept
     return;
   }
   _storage.emplace(slots * _slot_vec4s);
-  if (is_spectral()) {
+  if (is_spectral() && _options.may_have_spectral_weights) {
     const std::uint32_t chunk_count = spectral_chunk_count();
     _spectral_weight_chunks.reserve(chunk_count);
     for (std::uint32_t c = 0u; c < chunk_count; ++c) {
-      _spectral_weight_chunks.emplace_back(slots);
+      // A mixed shader need not assign an SPD to every live closure.
+      // A read-only task can capture the complete, dynamically indexed
+      // array. Define its inactive lanes as in the SSA representation.
+      auto &chunk = _spectral_weight_chunks.emplace_back(slots);
+      for (std::size_t i = 0u; i < slots; ++i) {
+        chunk[static_cast<luisa::uint>(i)] = make_float4(0.0f);
+      }
     }
     _spectral_weight_valid.emplace(slots);
+    for (std::size_t i = 0u; i < slots; ++i) {
+      (*_spectral_weight_valid)[static_cast<luisa::uint>(i)] = 0u;
+    }
   }
 }
 
@@ -459,6 +468,8 @@ ClosurePool::allocate(Expr<std::uint32_t> closure_type,
 
 void ClosurePool::set_spectral_weight(Expr<std::uint32_t> index,
                                       const SampledSpectrum &weight) noexcept {
+  LUISA_ASSERT(!is_spectral() || _options.may_have_spectral_weights,
+               "Unexpected spectral weight in a graph without spectral sources.");
   if (!has_spectral_storage()) {
     return;
   }

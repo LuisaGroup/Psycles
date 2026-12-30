@@ -60,8 +60,7 @@ class SyntheticAuxPlugin final : public b::IntegratorPlugin,
     }
     [[nodiscard]] const c::IntegratorConfig &config() const noexcept override { return _cfg; }
     [[nodiscard]] b::IntegratorCapabilities capabilities() const noexcept override {
-      return {.supports_direct_light_queue = false,
-              .supports_caustics_queue = false,
+      return {.supports_surface_tasks = false,
               .supports_surface_sorting = false,
               .supports_volume_guiding = false,
               .uses_path_stage_partition = false};
@@ -708,7 +707,7 @@ void test_direct_lighting_xyz3_residency_replay(Device &device, bool is_cpu) {
   mk_opts.scheduler = b::PathScheduler::megakernel;
 
   b::EngineConfig tight_qoff = tight_small;
-  tight_qoff.staged_direct_light_queue = false;
+  tight_qoff.parallel_surface_tasks = false;
 
   auto run_custom_scene = [&](const c::SceneSnapshot &target_scene, const b::EngineConfig &opts,
                               c::RenderSettings settings, std::string_view tag, bool check_replay,
@@ -899,9 +898,9 @@ void test_direct_lighting_xyz3_residency_replay(Device &device, bool is_cpu) {
         .next_event_estimation = true,
         .scheduler = b::PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 2048u,
-        .staged_direct_light_queue = true};
+        .parallel_surface_tasks = true};
     b::EngineConfig qoff_opts = qon_opts;
-    qoff_opts.staged_direct_light_queue = false;
+    qoff_opts.parallel_surface_tasks = false;
     b::EngineConfig iso_mk_opts = qon_opts;
     iso_mk_opts.scheduler = b::PathScheduler::megakernel;
 
@@ -986,9 +985,9 @@ void test_direct_lighting_xyz3_residency_replay(Device &device, bool is_cpu) {
         .next_event_estimation = true,
         .scheduler = b::PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 2048u,
-        .staged_direct_light_queue = true};
+        .parallel_surface_tasks = true};
     b::EngineConfig qoff_opts = qon_opts;
-    qoff_opts.staged_direct_light_queue = false;
+    qoff_opts.parallel_surface_tasks = false;
 
     auto make_area_settings = [&](std::string_view plugin, c::DirectLightSampling dls) {
       auto s = make_render_settings(plugin, 0u, false, false, 0u, 0u);
@@ -1071,9 +1070,9 @@ void test_direct_lighting_xyz3_residency_replay(Device &device, bool is_cpu) {
         .next_event_estimation = true,
         .scheduler = b::PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 2048u,
-        .staged_direct_light_queue = true};
+        .parallel_surface_tasks = true};
     b::EngineConfig qoff_opts = qon_opts;
-    qoff_opts.staged_direct_light_queue = false;
+    qoff_opts.parallel_surface_tasks = false;
     b::EngineConfig env_mk_opts = qon_opts;
     env_mk_opts.scheduler = b::PathScheduler::megakernel;
 

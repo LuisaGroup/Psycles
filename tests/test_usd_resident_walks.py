@@ -11,7 +11,7 @@ import tempfile
 import numpy as np
 
 from test_usd_opaque_reflection import read_rgb
-from test_usd_texture_sampling import fixture
+from test_usd_texture_sampling import fixture, secondary_fixture
 
 
 def stats(log, key):
@@ -77,6 +77,31 @@ def check_frame(log, label):
         assert len(seen) == total_nodes and count_edges == total_edges, header.group()
 
 
+def check_surface_tasks(log):
+    # The marked commit has no real suspension. Require it to stay in
+    # shade_surface even when the independently scheduled child faults.
+    assert "name='material_commit'" not in log
+    assert re.search(r"Coro spawn 'path_staged' site=\d+ parent=0 takeover=false jobs=1", log)
+    assert re.search(r"Coro job 'path_staged' .*name='nee' .*entry_overlap=0 ", log)
+    charges = re.findall(r"Coro admission 'path_staged' site=\d+ from=\d+ to=\d+ write=(\d+) "
+                         r"child_inputs=(\d+) \[[0-9,]*\] other=(\d+) scheduler=(\d+)", log)
+    assert charges
+    for total, child, other, reserved in (map(int, entry) for entry in charges):
+        assert 0 < child < total and child + other == total and reserved <= other, charges
+    nodes = re.findall(r"Coro node 'path_staged' domain=(\d+) index=(\d+) "
+                       r"name='(spawn\d+\.join|nee)'", log)
+    assert nodes and all((int(domain) > 0) == (label == "nee") for domain, _, label in nodes)
+    valid = {(index, name) for _, index, name in nodes}
+    jobs = re.findall(r"Wavefront continuation: index=(\d+) token=\d+ "
+                      r"name='(spawn\d+\.join|nee)' dispatches=(\d+) executed=(\d+)", log)
+    totals = {"join": 0, "nee": 0}
+    for index, name, dispatches, executed in jobs:
+        assert (index, name) in valid and (not int(executed) or int(dispatches)), jobs
+        totals["nee" if name == "nee" else "join"] += int(executed)
+    assert totals["join"] == totals["nee"] > 0, totals
+    return totals
+
+
 def run(renderer, backend, root, kinds):
     renderer = renderer.resolve(strict=True)
     bundle = root / "plate"
@@ -87,18 +112,26 @@ def run(renderer, backend, root, kinds):
     vt = ("--vt-budget-mb", "3", "--vt-copy-queue", "direct", "--vt-preflight")
     ooc = ("--ooc-budget-mb", "32", "--ooc-storage", "memory")
 
-    def render(kind, label, flags):
+    tasks = {}
+
+    def render(kind, label, flags, *, secondary=False, force_split=False):
         dst = root / f"{kind}-{label}"
         dst.mkdir()
         output = dst / "combined.exr"
-        cmd = [renderer, "--usd", bundle / "entry.usda", "--camera", "/Camera",
+        scene = root / "secondary" if secondary else bundle
+        frame = ("--width", "59", "--height", "43", "--crop", "5,7,48,32", "--spectrum", "xyz3") if secondary else (
+            "--width", "48", "--height", "32")
+        cmd = [renderer, "--usd", scene / "entry.usda", "--camera", "/Camera",
                "--backend", backend, "--scheduler", "wavefront-staged",
-               "--width", "48", "--height", "32", "--spp", "3", "--seed", "7",
+               *frame, "--spp", "3", "--seed", "7",
                "--max-bounces", "3", "--pixel-filter", "center", "--integrator", kind,
                "--material-purpose", "full", "--texture-limit", "0", "--mip-mode", "mip0",
-               "--vt-compression", "off", "--wavefront-frame-capacity", "4096",
+               "--vt-compression", "off", "--wavefront-frame-capacity", "509" if secondary else "4096",
                "--out-exr", output, *flags]
         run_env = dict(env, PSYCLES_DUMP_COROUTINE_FRAME="1") if kind in ("path", "restir_pt") else env
+        if secondary:
+            run_env = dict(run_env, PSYCLES_OOC_QUEUE_TRACE="1",
+                           LUISA_CORO_DISABLE_TASK_FUSION="1" if force_split else "0")
         result = subprocess.run(cmd, cwd=dst, env=run_env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=300)
         (dst / "render.log").write_bytes(result.stdout)
@@ -107,6 +140,26 @@ def run(renderer, backend, root, kinds):
         assert "expected=3 pixels=1536 mismatched=0 missing=0 extra=0" in log, log[-1800:]
         if kind == "path":
             check_frame(log, "path_staged")
+            if secondary:
+                # Eager opaque intersections finish in the visibility region.
+                # In this fixture no ray crosses a full hit batch. The only
+                # traversal continuations should come from residency waits.
+                paged = "--ooc-budget-mb" in flags
+                for stage in ("intersect_shadow", "shade_light_nee", "shade_shadow"):
+                    node = rf"Coro node 'path_staged'.* name='{stage}'"
+                    expected = paged and (stage != "shade_light_nee")
+                    assert bool(re.search(node, log)) == expected, (stage, flags)
+                intersect = r"name='intersect_shadow' dispatches=\d+ executed=[1-9]"
+                assert not re.search(intersect, log), flags
+                assert not re.search(r"name='shade_shadow' dispatches=\d+ executed=[1-9]", log)
+                if "--parallel-surface-tasks" in flags:
+                    assert "parallel_surface_tasks=false" in log
+                    assert "Coro spawn 'path_staged'" not in log
+                elif force_split:
+                    tasks[label] = check_surface_tasks(log)
+                else:
+                    assert "parallel_surface_tasks=true" in log
+                    assert "Coro spawn 'path_staged'" not in log
         elif kind == "restir_pt":
             # This test pairs the scalar fallback with staged GPU backends.
             if backend == "fallback":
@@ -130,6 +183,40 @@ def run(renderer, backend, root, kinds):
             actual = render(kind, label, flags)
             print(kind, label, "max abs", np.abs(actual - reference).max(), flush=True)
             np.testing.assert_allclose(actual, reference, rtol=0, atol=1.e-6)
+
+    if "path" in kinds:
+        # The regular plate is emissive. This second scene lights a diffuse
+        # floor and reads a UDIM only after the first scattering event.
+        secondary_fixture(root / "secondary")
+        # Keep a physical child as a reference even when the compiled
+        # frame plan eliminates admission of the only remaining wide task.
+        eager = render("path", "lit", (), secondary=True, force_split=True)
+        paging = ("--vt-budget-mb", "3", "--vt-copy-queue", "direct", *ooc)
+        paged = render("path", "lit-paged", paging, secondary=True, force_split=True)
+        # Serialize absolute samples as a second control. A later sample can
+        # otherwise add its emission before an earlier shadow contribution.
+        ordered = ("--progress-spp", "1")
+        fixed = render("path", "lit-ordered", ordered, secondary=True, force_split=True)
+        fixed_paged = render("path", "lit-ordered-paged", ordered + paging, secondary=True, force_split=True)
+        for label, extra, reference in (("auto", (), fixed), ("auto-paged", paging, fixed_paged)):
+            actual = render("path", label, ordered + extra, secondary=True)
+            np.testing.assert_allclose(actual, reference, rtol=0, atol=1.e-6)
+        inline = ("--parallel-surface-tasks", "0")
+        for label, extra, reference in (("inline", (), fixed), ("inline-paged", paging, fixed_paged)):
+            actual = render("path", label, ordered + extra + inline, secondary=True)
+            np.testing.assert_allclose(actual, reference, rtol=0, atol=1.e-6)
+        assert np.ptp(eager) > 0 and np.min(eager) >= 0
+        assert all(counts == tasks["lit"] for counts in tasks.values()), tasks
+        print("accepted surface tasks", tasks, "max abs", np.abs(eager - paged).max(), flush=True)
+        np.testing.assert_allclose(fixed_paged, fixed, rtol=0, atol=1.e-6)
+        # Replaying each pixel's original FP32 atomic contributions in
+        # sample-preserving interleavings spans up to five ULPs on this
+        # bright fixture. Retain the absolute bound for low magnitudes.
+        for actual, reference in ((paged, eager), (paged, fixed_paged), (eager, fixed)):
+            assert np.isfinite(actual).all() and np.isfinite(reference).all()
+            bright = np.abs(actual - reference) > 1.e-6
+            if bright.any():
+                np.testing.assert_array_max_ulp(actual[bright], reference[bright], maxulp=5)
 
 
 if __name__ == "__main__":

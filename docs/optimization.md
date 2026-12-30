@@ -39,15 +39,15 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
 
 ---
 
-## 3. Wavefront Coroutine Scheduling, Surface Sorting & Shadow Queue
+## 3. Wavefront Coroutine Scheduling, Surface Sorting & Joined Visibility
 
 When running with `wavefront-staged` on GPU (`src/render/schedule/executor.cpp`, `src/render/schedule/pipeline.cpp`):
 
 - **Unified `is_coro` Staged Path Coroutine:** Persistent per-path state lives in pool-managed coroutine frames (`AtomicBufferFilmAccumulator`), while `megakernel` records the same pipeline without `$suspend` cuts (`LocalRegisterFilmAccumulator`).
 - **Session-Cached Surface Sorting:** `make_surface_sort_handler_factory()` shares a `SurfaceSortShaderCache` across compatible bucket boundaries, avoiding duplicate radix-sort kernel compilation.
-- **Fused staged direct-light shadow queue** ([`direct_light_queue.cpp`](../src/render/schedule/queues/direct_light_queue.cpp))
-  - Decouples `shade_light_nee` -> `intersect_shadow` -> `shade_shadow` with compact SoA buffers (`DirectLightTaskCall` 224 B base payload; `light_emission` component omitted when handled upstream).
-  - Uses `warp_active_count_bits` + leader atomics for 32-lane token counters and adaptive multi-round chaining (`chain_rounds`).
+- [Surface tasks](../src/render/integrators/transport/surface/tasks.h) prepare the scatter and direct-light inputs before the task group. PT keeps the scatter commit in the parent. Visibility can be a child or share the same frame. Both paths honor transport suspensions, retries and the final join.
+- To measure placement in a staged USD render, compare the default with `--parallel-surface-tasks 0` (mark both regions inline) and with `LUISA_CORO_DISABLE_TASK_FUSION=1` plus `--parallel-surface-tasks 1` (keep automatic tasks separate). The environment switch affects the whole compilation. Record frame domains, admissions, actual visibility counts and texture reloads alongside the timings. Admission bytes describe the logical live fields on that transition. Hardware traffic also depends on slot padding, cache reuse and generated loads.
+- [Scheduler planning](../src/render/schedule/coro/scheduler_factory.h) quotes the frame pools, scheduling buffers and transient peak together before choosing the frame capacity.
 
 ---
 

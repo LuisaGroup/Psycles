@@ -792,6 +792,7 @@ int main(int argc, char **argv) {
     if (args.lossless_pi_partition) {
         backend_opts.ooc_instance_partition.report_stats = true;
     }
+    backend_opts.parallel_surface_tasks = args.parallel_surface_tasks;
     if (args.wavefront_frame_capacity > 0u) {
         backend_opts.wavefront_frame_capacity = args.wavefront_frame_capacity;
     }

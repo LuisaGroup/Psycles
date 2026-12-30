@@ -34,7 +34,6 @@ psycles_engine_component(light_mis
     mis/light.cpp)
 
 psycles_engine_component(direct_lighting
-    direct/consumer.cpp
     direct/emission.cpp
     direct/nee.cpp
     direct/nee_analytic.cpp

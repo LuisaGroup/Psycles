@@ -15,9 +15,8 @@ namespace psycles::render::detail::bdpt {
 
 using namespace bidir;
 
-// Per-logical-lane BDPT state. Only the emitter knows whether the next
-// intersection lives in an explicit queue or in the suspended lane's frame.
-// The lane identifies storage across compaction. It never seeds the path.
+// A logical lane identifies the stored vertices across compaction. The
+// full raster address and absolute sample select the random stream.
 struct Walk {
   const std::shared_ptr<SceneData> &scene;
   CameraProjection proj;

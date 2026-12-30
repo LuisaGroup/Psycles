@@ -209,7 +209,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
                 "--persistent-block-size", "32",
                 "--persistent-fetch-size", "1",
                 "--staged-surface-sorting", "1",
-                "--staged-direct-light-queue", "1",
+                "--parallel-surface-tasks", "1",
                 "--wavefront-counter-readback-batch-size", "4",
                 "--wavefront-counter-readback-pipeline-depth", "2",
                 "--wavefront-tail-megakernel-threshold", "auto",

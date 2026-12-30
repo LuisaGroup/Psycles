@@ -1038,10 +1038,10 @@ void CausticPhotonMap::compile_emitter(
     auto eval = make_caustics_task_evaluator(path);
     eval.refractive_caustics = true;
     // This is an independent launch. Staged camera executors install their
-    // shadow callables later and their queue storage cannot be shared here.
+    // shadow callables later and use a separate binding here.
     auto shadow = make_direct_light_task_evaluator(path, false);
     auto local = make_shadow_trace_callables(
-        _scene, {},
+        _scene,
         path.enable_virtual_texture_cache && _scene->virtual_texture_cache &&
             _scene->virtual_texture_cache->has_virtual_images(),
         _scene->ooc_accel_cache && _scene->ooc_accel_cache->has_ooc_geometries());

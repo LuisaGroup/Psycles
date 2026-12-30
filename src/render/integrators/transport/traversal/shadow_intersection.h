@@ -3,63 +3,37 @@
 #include "../../../shaders/context/shadow.h"
 #include "../../../world/scene_data.h"
 
-#include <variant>
 #include <optional>
 #include <functional>
 
 namespace psycles::render::detail {
-
-class ShadowIntersectionBatchStorage;
-
-using IntersectShadowCallable = Callable<ShadowIntersectionSummaryCall(
-    luisa::compute::Ray,
-    // Exact Cycles source (object, primitive) identity.
-    luisa::uint, luisa::uint,
-    // Exact Cycles light (object, primitive) identity.
-    luisa::uint, luisa::uint,
-    // Last consumed hardware triangle (instance, primitive) on this ray.
-    luisa::uint2,
-    // Remaining transparent-bounce budget.
-    luisa::uint,
-    // Invocation-owned SoA slot computed by the enclosing kernel.
-    luisa::uint,
-    // Runtime SoA capacity; a value, never a shader specialization constant.
-    luisa::uint)>;
 
 using LocalShadowIntersectionCallable =
     Callable<ShadowIntersectionBatchCall(
         luisa::compute::Ray, luisa::uint, luisa::uint, luisa::uint,
         luisa::uint, luisa::uint2, luisa::uint)>;
 
-using ResumeShadowSummaryCallable = Callable<luisa::uint4(
-    luisa::compute::Ray, luisa::uint, luisa::uint, luisa::uint, luisa::uint,
-    luisa::uint2, luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint)>;
 using LocalShadowPrefixCallable = Callable<luisa::uint(
     luisa::compute::Ray, luisa::uint, luisa::uint, luisa::uint, luisa::uint,
     luisa::uint2, luisa::uint, luisa::uint, ShadowIntersectionBatchCall &)>;
 using ShadowCacheWait = std::function<void(Expr<luisa::uint>)>;
 
-// Host-side selection of the bounded traversal storage. Both paths return a
-// complete value before the caller may suspend; external invocation identity
-// never crosses a coroutine edge. No storage-policy dispatch survives in DSL.
+// Every live intersection travels with the shadow coroutine, including a
+// partial batch suspended while a geometry partition becomes resident.
 class ShadowIntersectionComponent {
 
 private:
-    std::shared_ptr<const ShadowIntersectionBatchStorage> _storage;
-    std::variant<LocalShadowIntersectionCallable, IntersectShadowCallable>
-        _intersect;
-    std::optional<ResumeShadowSummaryCallable> _resume_summary;
+    LocalShadowIntersectionCallable _intersect;
     std::optional<LocalShadowPrefixCallable> _local_prefix;
+    bool _occlusion_only;
 
 public:
     explicit ShadowIntersectionComponent(
         LocalShadowIntersectionCallable intersect,
-        std::optional<LocalShadowPrefixCallable> prefix = {}) noexcept;
-
-    ShadowIntersectionComponent(
-        std::shared_ptr<const ShadowIntersectionBatchStorage> storage,
-        IntersectShadowCallable intersect,
-        std::optional<ResumeShadowSummaryCallable> resume_summary = {}) noexcept;
+        std::optional<LocalShadowPrefixCallable> prefix = {},
+        bool occlusion_only = false) noexcept;
+    // A successful query in this specialization can never return hit records.
+    [[nodiscard]] bool occlusion_only() const noexcept { return _occlusion_only; }
 
     [[nodiscard]] Var<ShadowIntersectionBatchCall> collect(
         Var<luisa::compute::Ray> shadow_ray,
@@ -68,18 +42,8 @@ public:
         Expr<std::uint32_t> light_object,
         Expr<std::uint32_t> light_primitive,
         Expr<luisa::uint2> previous_triangle,
-        Expr<std::uint32_t> transparent_maximum,
-        Expr<std::uint32_t> storage_capacity,
-        Expr<std::uint32_t> storage_block_size) const noexcept;
+        Expr<std::uint32_t> transparent_maximum) const noexcept;
 
-    [[nodiscard]] bool has_summary_callable() const noexcept {
-        return _storage != nullptr;
-    }
-
-    [[nodiscard]] const IntersectShadowCallable &
-    summary_callable() const noexcept;
-    [[nodiscard]] const ResumeShadowSummaryCallable &
-    resume_summary_callable() const noexcept { return _resume_summary.value(); }
     [[nodiscard]] const LocalShadowPrefixCallable &
     local_prefix_callable() const noexcept { return _local_prefix.value(); }
     [[nodiscard]] Var<ShadowIntersectionBatchCall> collect_paged(
@@ -105,8 +69,6 @@ using TraceShadowCallable =
         luisa::uint,
         luisa::uint,
         luisa::uint,
-        luisa::uint,
-        luisa::uint,
         // Initial Cycles shadow_path.throughput (not just transparency).
         luisa::float3,
         ShadowShaderContextCall,
@@ -128,7 +90,7 @@ using TraceShadowCallable =
 inline constexpr luisa::uint shadow_volume_bounds_max = 1024u;
 
 using ShadowTraceEmitter = std::function<Var<ShadowTraceResultCall>(
-    Var<luisa::compute::Ray>, Float, Float, UInt, UInt, UInt, UInt, UInt, UInt, UInt,
+    Var<luisa::compute::Ray>, Float, Float, UInt, UInt, UInt, UInt, UInt,
     Float3, Var<ShadowShaderContextCall>, Var<RenderKernelParameters>)>;
 inline constexpr unsigned shadow_skip_caustic = 2u;
 [[nodiscard]] UInt shadow_skip_mask(const std::shared_ptr<const SceneData> &photons,
@@ -162,14 +124,11 @@ void sort_shadow_intersection_batch(
 [[nodiscard]] std::shared_ptr<const ShadowIntersectionComponent>
 make_shadow_intersection_component(
     const std::shared_ptr<SceneData> &scene,
-    std::shared_ptr<const ShadowIntersectionBatchStorage> storage = {},
-    std::uint32_t max_transparent_bounces = ~0u,
     bool enable_ooc_accel_cache = false,
     std::uint32_t visibility_mask = shadow_visibility) noexcept;
 
 [[nodiscard]] ShadowTraceCallables make_shadow_trace_callables(
     const std::shared_ptr<SceneData> &scene,
-    std::shared_ptr<const ShadowIntersectionBatchStorage> storage = {},
     bool enable_vt = false,
     bool enable_ooc_accel_cache = false,
     std::uint32_t visibility_mask = shadow_visibility) noexcept;

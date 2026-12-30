@@ -41,7 +41,7 @@ struct PathKernelExecutorConfig {
     std::uint32_t wavefront_counter_readback_pipeline_depth{2u};
     std::uint32_t wavefront_tail_megakernel_threshold{
         wavefront_auto_tail_threshold};
-    bool staged_direct_light_queue{true};
+    bool parallel_surface_tasks{true};
     std::uint32_t persistent_worker_count{1u << 15u};
     std::uint32_t persistent_block_size{32u};
     std::uint32_t persistent_fetch_size{1u};
@@ -49,6 +49,9 @@ struct PathKernelExecutorConfig {
     bool persistent_global_memory_extension{true};
     luisa::compute::ShaderOption shader_option{};
     RenderTuningConfig tuning{};
+    // A fixed pool keeps the requested capacity. Adaptive sessions supply
+    // their measured headroom after the rest of the executor is prepared.
+    std::uint64_t scheduler_budget{UINT64_MAX};
     std::function<void()> on_after_coroutine_build{};
     std::function<void()> on_before_register_extensions{};
 };

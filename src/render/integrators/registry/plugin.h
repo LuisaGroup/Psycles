@@ -39,8 +39,7 @@ public:
 // These features belong to the shared path executor. Debug and custom
 // estimators opt into the pieces they actually record.
 [[nodiscard]] constexpr IntegratorCapabilities independent_stages() noexcept {
-  return {.supports_direct_light_queue = false,
-          .supports_caustics_queue = false,
+  return {.supports_surface_tasks = false,
           .supports_surface_sorting = false,
           .supports_volume_guiding = false,
           .uses_path_stage_partition = false,

@@ -277,7 +277,7 @@ render_film(luisa::compute::Context &context, std::string_view backend,
        psycles::render::PathScheduler scheduler,
        std::uint32_t samples_per_dispatch, bool split_request,
        bool staged_surface_sorting = true, bool path_trace_enabled = true,
-       bool staged_direct_light_queue = false,
+       bool parallel_surface_tasks = false,
        std::uint32_t wavefront_tail_megakernel_threshold =
            psycles::render::wavefront_auto_tail_threshold,
        std::uint32_t wavefront_counter_readback_batch_size = 4u,
@@ -323,7 +323,7 @@ render_film(luisa::compute::Context &context, std::string_view backend,
        .wavefront_tail_megakernel_threshold =
            wavefront_tail_megakernel_threshold,
        .staged_surface_sorting = staged_surface_sorting,
-       .staged_direct_light_queue = staged_direct_light_queue,
+       .parallel_surface_tasks = parallel_surface_tasks,
        .persistent_worker_count = 128u,
        .persistent_block_size = 64u,
        .persistent_fetch_size = 4u,
@@ -1207,11 +1207,11 @@ int main(int argc, char **argv) {
       render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, false);
-  const auto staged_direct_queued =
+  const auto staged_direct_tasks =
       render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, true);
-  const auto staged_direct_queued_chunked =
+  const auto staged_direct_tasks_chunked =
       render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged, 3u,
              true, true, false, true);
@@ -1219,7 +1219,7 @@ int main(int argc, char **argv) {
   // refill and direct-light queue back-pressure across the 48 logical
   // (pixel, sample) instances. Runtime SoA offsets must preserve the same film
   // while the shader structure remains capacity-independent.
-  const auto staged_direct_queued_small_capacity =
+  const auto staged_direct_tasks_small_capacity =
       render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, true, 4096u, 4u, 2u, 3u);
@@ -1235,8 +1235,8 @@ int main(int argc, char **argv) {
       !per_sample_no_trace || !chunked || !wavefront || !graph_wavefront ||
       !graph_wavefront_tail || !staged_wavefront ||
       !staged_wavefront_unsorted || !staged_direct_inline ||
-      !staged_direct_queued || !staged_direct_queued_chunked ||
-      !staged_direct_queued_small_capacity || !persistent || !zero_nee ||
+      !staged_direct_tasks || !staged_direct_tasks_chunked ||
+      !staged_direct_tasks_small_capacity || !persistent || !zero_nee ||
       !validate_reference(*reference) ||
       !validate_zero_nee_trace(*zero_nee) ||
       !compare_outputs(*reference, *deterministic, true,
@@ -1259,12 +1259,12 @@ int main(int argc, char **argv) {
                        "staged wavefront dispatch") ||
       !compare_outputs(*reference, *staged_wavefront_unsorted, false,
                        "staged wavefront dispatch without surface sorting") ||
-      !compare_outputs(*staged_direct_inline, *staged_direct_queued, false,
+      !compare_outputs(*staged_direct_inline, *staged_direct_tasks, false,
                        "queued direct-light visibility") ||
-      !compare_outputs(*staged_direct_inline, *staged_direct_queued_chunked,
+      !compare_outputs(*staged_direct_inline, *staged_direct_tasks_chunked,
                        false, "chunked queued direct-light visibility") ||
       !compare_outputs(*staged_direct_inline,
-                       *staged_direct_queued_small_capacity, false,
+                       *staged_direct_tasks_small_capacity, false,
                        "small-capacity queued direct-light visibility") ||
       !compare_outputs(*reference, *persistent, false, "persistent dispatch")) {
     return EXIT_FAILURE;

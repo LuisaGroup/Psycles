@@ -460,7 +460,8 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
     PopulatedSurface(
         std::shared_ptr<SceneData> scene,
         const SurfacePopulationContext &context,
-        const SurfaceBucketSpecialization &bucket) noexcept
+        const SurfaceBucketSpecialization &bucket,
+        const compiler::svm::ShaderEntryUsage &usage) noexcept
         : _scene{std::move(scene)},
           _point{context.point},
           _kernel_globals{
@@ -513,6 +514,8 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
                          context.wavelengths.has_value())
                             ? context.spectrum->dimension()
                             : 0u,
+                    .may_have_spectral_weights = shaders::detail::has_spectral_source(
+                        usage.node_types_used, context.spectrum),
                     .compact_64b_slots = compact_64b});
           }()},
           _closure_types{
@@ -614,11 +617,6 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
       const Expr<Buffer<luisa::uint>> words{
           *_scene->shader_runtime->word_buffer};
       const auto evaluate_material = [&] {
-        const auto usage =
-            bucket.entry_usage.has_value()
-                ? *bucket.entry_usage
-                : domain_entry_usage(
-                      *_scene, PathShaderDomain::surface_only);
         const auto default_mask =
             bucket.active_shader_mask.empty()
                 ? domain_shader_mask(
@@ -914,8 +912,12 @@ class SceneSurfacePopulation final
 
     [[nodiscard]] std::shared_ptr<PopulatedSurfaceShader> populate(
         const SurfacePopulationContext &context) const noexcept override {
+      const auto usage = _bucket.entry_usage.has_value()
+                             ? *_bucket.entry_usage
+                             : domain_entry_usage(
+                                   *_scene, PathShaderDomain::surface_only);
       return std::make_shared<PopulatedSurface>(
-          _scene, context, _bucket);
+          _scene, context, _bucket, usage);
     }
 };
 

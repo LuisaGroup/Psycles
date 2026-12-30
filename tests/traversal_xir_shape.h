@@ -7,7 +7,6 @@
 #include "../src/render/integrators/transport/surface/geometry/curve.h"
 #include "../src/render/integrators/transport/surface/geometry/curve_primitive.h"
 #include "../src/render/integrators/transport/traversal/scene.h"
-#include "../src/render/schedule/queues/shadow_storage.h"
 #include "../src/render/integrators/transport/subsurface/intersection.h"
 #include "../src/render/world/curve.h"
 #include "../src/render/integrators/transport/traversal/shadow_intersection.h"

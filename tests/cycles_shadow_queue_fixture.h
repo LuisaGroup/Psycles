@@ -6,7 +6,7 @@ namespace psycles::test_support {
 
 // Prepared traversal inputs, not an alternate traversal or shading oracle.
 // The HIP probe feeds these into Cycles' original integrator_intersect_shadow
-// and observes the real shadow queue transition and its atomic counters.
+// and observes joined shadow transitions and per-lane commit counts.
 struct ShadowQueueInput {
   unsigned blocked;
   unsigned count;

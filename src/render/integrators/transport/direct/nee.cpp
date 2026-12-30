@@ -337,18 +337,7 @@ DirectLightTransportState emit_direct_light_nee(
                    direct_light.spectral_light_shader.has_value())
                       ? &*direct_light.spectral_light_shader
                       : nullptr;
-              if (config.caustics_task_sink) {
-                config.caustics_task_sink->emit(
-                    caustic_task,
-                    sample.invocation.parameters.wavefront_frame_capacity,
-                    ext_tp, ext_ls);
-              } else if (caustics_evaluator != nullptr) {
-                if (sample.vt_miss_page != nullptr) {
-                  LUISA_ERROR_WITH_LOCATION(
-                      "inline MNEE/SMS caustics do not support strict "
-                      "VirtualTextureCache replay; use the staged caustics "
-                      "queue");
-                }
+              if (caustics_evaluator != nullptr) {
                 caustics_evaluator->evaluate_and_accumulate_sample(
                     sample, caustic_task, sample.invocation.parameters, ext_tp,
                     ext_ls);

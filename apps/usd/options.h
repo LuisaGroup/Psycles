@@ -71,6 +71,7 @@ struct CliArgs {
     std::string vt_native_file, vt_warm_file, vt_bc_catalog;
     std::optional<std::uint64_t> vt_host_bytes;
     std::uint64_t ooc_budget_mb{0u};
+    bool parallel_surface_tasks{true};
     std::uint32_t wavefront_frame_capacity{0u};
     bool include_pi{false};
     bool include_curves{false};

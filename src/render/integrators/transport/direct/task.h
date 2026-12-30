@@ -138,6 +138,8 @@ struct DirectLightTaskEvaluator {
   trace(const Var<DirectLightTaskCall> &task,
         const Var<RenderKernelParameters> &parameters,
         const PathSampleContext *sample = nullptr) const noexcept;
+  // Resolve the first batch in the producer. Preserve its hit record only
+  // when the ray actually needs a surface evaluation or residency wait.
   void trace_shadow_loop(
       Var<DirectLightTaskCall> &task,
       const Var<RenderKernelParameters> &parameters, Bool &active,
@@ -147,25 +149,6 @@ struct DirectLightTaskEvaluator {
       const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident = {},
       const std::function<void(Expr<luisa::uint>)> &part_wait_resident = {})
       const noexcept;
-  void
-  trace_spectral(Var<DirectLightTaskCall> &task,
-                 DirectLightSpectrumExtension &spectral,
-                 const Var<RenderKernelParameters> &parameters, Bool &visible,
-                 const std::function<void(Expr<luisa::uint>)> &vt_wait_resident =
-                     {}) const noexcept;
-  // The production coroutine driver. The traversal batch is live only on
-  // the INTERSECT_SHADOW -> SHADE_SHADOW edge, never in the invariant task.
-  void
-  trace_staged(Var<DirectLightTaskCall> &task,
-               const Var<RenderKernelParameters> &parameters, Bool &active,
-               Bool &visible,
-               const std::function<void(Expr<luisa::uint>)> &vt_wait_resident =
-                   {},
-               DirectLightSpectrumExtension *spectral = nullptr,
-               const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident =
-                   {},
-               const std::function<void(Expr<luisa::uint>)> &part_wait_resident =
-                   {}) const noexcept;
   [[nodiscard]] Bool
   shade_light_nee(Var<DirectLightTaskCall> &task,
                   const Var<RenderKernelParameters> &parameters,
@@ -205,16 +188,6 @@ void prepare_surface_shadow_pass(Var<DirectLightTaskCall> &task,
 
 void accumulate_volume_light_film(PathSampleContext &sample,
                                   Float3 contribution, Bool direct) noexcept;
-
-class DirectLightTaskSink {
-
-public:
-  virtual ~DirectLightTaskSink() noexcept = default;
-  virtual void emit(
-      Var<DirectLightTaskCall> task,
-      Expr<std::uint32_t> runtime_capacity,
-      const DirectLightSpectrumExtension *spectral = nullptr) const noexcept = 0;
-};
 
 } // namespace psycles::render::detail
 

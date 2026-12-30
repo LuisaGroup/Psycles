@@ -28,13 +28,6 @@ namespace {
   return select(select(h2, h1, h == 1u), e, h == 0u);
 }
 
-[[nodiscard]] UInt direct_light_byte_offset(Expr<std::uint32_t> cap,
-                                            std::uint32_t stripe,
-                                            Expr<std::uint32_t> slot,
-                                            std::uint32_t elem_size) noexcept {
-  return cap * stripe + slot * elem_size;
-}
-
 class Xyz3SpectrumInstance final : public SpectrumInstance {
 private:
   scene::SpectrumConfig _config;
@@ -496,60 +489,6 @@ public:
             thickness, film_ior, substrate_ior.lane(2u),
             substrate_extinction.lane(2u), cosine_incoming,
             lambdas.lane(2u))));
-  }
-
-  [[nodiscard]] std::uint32_t extra_direct_light_queue_bytes()
-      const noexcept override {
-    return 4u;
-  }
-  [[nodiscard]] std::uint32_t extra_caustics_queue_bytes()
-      const noexcept override {
-    return 0u;
-  }
-
-  void pack_direct_light_ext(
-      Expr<ByteBuffer> buf, Expr<std::uint32_t> runtime_capacity,
-      Expr<std::uint32_t> slot, std::uint32_t spectral_stripe_base,
-      const SampledSpectrum &, const SampledSpectrum *,
-      const SampledSpectrum *, Expr<float> u_lambda) const noexcept override {
-    buf.write(direct_light_byte_offset(runtime_capacity, spectral_stripe_base,
-                                       slot, sizeof(float)),
-              def(Float{u_lambda}));
-  }
-
-  void unpack_direct_light_ext(
-      Expr<ByteBuffer> buf, Expr<std::uint32_t> runtime_capacity,
-      Expr<std::uint32_t> slot, std::uint32_t spectral_stripe_base,
-      Expr<luisa::float3> base_shadow_xyz, Expr<luisa::float3> base_nee_xyz,
-      Expr<float>, Expr<luisa::float3> base_light_xyz, Expr<float>,
-      SampledSpectrum &out_shadow, SampledSpectrum *out_nee_path,
-      SampledSpectrum *out_light_shader,
-      Float &out_u_lambda) const noexcept override {
-    out_shadow.assign_or_rebind(SampledSpectrum::from_vec3(base_shadow_xyz));
-    if (out_nee_path != nullptr) {
-      out_nee_path->assign_or_rebind(SampledSpectrum::from_vec3(base_nee_xyz));
-    }
-    if (out_light_shader != nullptr) {
-      out_light_shader->assign_or_rebind(
-          SampledSpectrum::from_vec3(base_light_xyz));
-    }
-    out_u_lambda = buf.read<float>(direct_light_byte_offset(
-        runtime_capacity, spectral_stripe_base, slot, sizeof(float)));
-  }
-
-  void pack_caustics_ext(Expr<ByteBuffer>, Expr<std::uint32_t>,
-                         std::uint32_t, const SampledSpectrum &,
-                         const SampledSpectrum &) const noexcept override {}
-
-  void unpack_caustics_ext(
-      Expr<ByteBuffer>, Expr<std::uint32_t>, std::uint32_t,
-      Expr<luisa::float4> base_throughput, Expr<luisa::float4> base_light_shader,
-      SampledSpectrum &out_throughput,
-      SampledSpectrum &out_light_shader) const noexcept override {
-    out_throughput.assign_or_rebind(
-        SampledSpectrum::from_vec3(base_throughput.xyz()));
-    out_light_shader.assign_or_rebind(
-        SampledSpectrum::from_vec3(base_light_shader.xyz()));
   }
 };
 

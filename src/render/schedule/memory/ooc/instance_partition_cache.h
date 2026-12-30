@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../residency_keys.h"
+
 #include <psycles/core/device/lookup3.h>
 #include "../../queues/ray_spatial_order.h"
 
@@ -22,10 +24,6 @@
 
 namespace psycles::render::detail {
 
-inline constexpr luisa::string_view ooc_part_extension_schema =
-    "psycles.ooc_part";
-inline constexpr luisa::string_view ooc_part_extension_binding =
-    "cell_index";
 inline constexpr std::uint32_t ooc_part_max_cells = 256u;
 inline constexpr std::uint32_t ooc_part_max_slots = 16u;
 inline constexpr std::uint32_t ooc_part_invalid_id = ~0u;

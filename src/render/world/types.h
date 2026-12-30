@@ -478,12 +478,7 @@ struct ShadowIntersectionCall {
 // slots were filled, including an exactly-full final batch.
 inline constexpr std::size_t shadow_intersection_batch_capacity = 4u;
 
-// Private reduction state returned by an externally stored shadow traversal.
-// The retained intersections are deliberately absent: candidate callbacks
-// write them directly to the invocation-owned SoA, exactly as Cycles writes
-// shadow intersections to IntegratorShadowState. This type boundary prevents
-// a RayQuery callable from silently rematerializing the four-hit array in its
-// return ABI and extending that private live range across traversal.
+// Scalar progress returned by the local bounded-hit reducer.
 struct ShadowIntersectionSummaryCall {
   luisa::uint count{};
   luisa::uint total{};
@@ -564,18 +559,6 @@ struct RenderKernelParameters {
     // Dense table indexed by Cycles object identity. A zero authored entry
     // inherits ambient_occlusion_distance exactly as Cycles does.
     luisa::uint ambient_occlusion_object_distance_count{};
-    // Runtime allocation bound for coroutine-owned auxiliary queues. This is
-    // deliberately a kernel argument: resolution and frame-pool capacity must
-    // not specialize the shader AST or its cache identity.
-    luisa::uint wavefront_frame_capacity{};
-    // Runtime extent for an explicitly selected transient shadow-hit SoA.
-    // Production local-batch traversal does not read either storage argument;
-    // its cross-stage hit lifetime is owned by the coroutine frame alone.
-    luisa::uint shadow_storage_capacity{};
-    // Physical launch stride used to derive an injective transient-storage
-    // owner from (block_id.x, thread_id.x). A callable has no block size of
-    // its own, so the enclosing kernel must provide this value explicitly.
-    luisa::uint shadow_storage_block_size{};
     luisa::uint ambient_occlusion_bounces{};
     float ambient_occlusion_factor{};
     float ambient_occlusion_distance{};
@@ -825,9 +808,6 @@ LUISA_STRUCT(
     analytic_light_count,
     portal_count,
     ambient_occlusion_object_distance_count,
-    wavefront_frame_capacity,
-    shadow_storage_capacity,
-    shadow_storage_block_size,
     ambient_occlusion_bounces,
     ambient_occlusion_factor,
     ambient_occlusion_distance,

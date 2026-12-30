@@ -124,6 +124,28 @@ bool check_memory(const coro::CoroScheduler<Buffer<uint>> &scheduler,
 } // namespace
 
 int main(int argc, char **argv) {
+  // The exact peak includes child frame tiles, queue metadata and the maximum
+  // live batch of temporary work. A partially filled tile still costs a page.
+  const auto quote = [](std::uint32_t count) {
+    return coro::CoroSchedulerDeviceMemoryUsage{
+        .frame_bytes = 16ull * count + 64ull * ((count + 7u) / 8u),
+        .other_resident_bytes = 4ull * count,
+        .dispatch_transient_peak_bytes = 48ull};
+  };
+  const auto limit = quote(17u).peak_bytes();
+  for (const auto [requested, minimum, available, expected] :
+       std::array<std::array<std::uint64_t, 4>, 5>{{
+           {47u, 3u, limit, 17u}, {47u, 3u, limit - 1u, 16u},
+           {47u, 3u, 1u, 3u}, {2u, 3u, 1u, 2u}, {47u, 3u, UINT64_MAX, 47u}}}) {
+    const auto plan = sched::plan_wavefront_pool(
+        static_cast<unsigned>(requested), static_cast<unsigned>(minimum),
+        available, quote);
+    if (plan.capacity != expected ||
+        plan.memory != quote(static_cast<unsigned>(expected))) {
+      std::cerr << "Wavefront pool admission mismatch at " << available << '\n';
+      return 1;
+    }
+  }
   Context context{argv[0]};
   auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
   auto stream = device.create_stream();

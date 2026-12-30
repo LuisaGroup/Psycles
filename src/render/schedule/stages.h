@@ -197,7 +197,7 @@ struct DirectLightingStages {
 
 [[nodiscard]] DirectLightingStages make_direct_lighting_stages(
     DirectLightingStagePlan plan, const PathKernelConfig &config,
-    const std::shared_ptr<const DirectLightTraceRecorder> &trace, bool include_light_emission);
+    const std::shared_ptr<const DirectLightTraceRecorder> &trace);
 
 [[nodiscard]] std::unique_ptr<DirectLightingComponent>
 make_environment_lighting_component(
@@ -212,7 +212,6 @@ make_analytic_lighting_component(
 make_direct_light_transport_stage(
     std::shared_ptr<const DirectLightTraceRecorder> trace,
     DirectLightTaskEvaluator evaluator,
-    std::shared_ptr<const DirectLightTaskSink> task_sink,
     bool path_trace_enabled);
 [[nodiscard]] std::unique_ptr<SurfaceScatterStage> make_surface_scatter_stage();
 [[nodiscard]] std::unique_ptr<SubsurfaceTransportStage>

@@ -37,12 +37,12 @@ psycles_add_luisa_backend_test(
         luisa_scene_traversal
     LIBRARIES Psycles::engine)
 
-# Run the same traversal and reordered coroutine-edge assertions with local
-# hit storage as well as the invocation-indexed SoA used by the default case.
+# Repeat the reordered coroutine checks with a pool smaller than the
+# dispatch so retained hit batches survive both compaction and refills.
 foreach(_backend IN LISTS _psycles_backends)
     add_test(
-        NAME psycles.luisa_scene_traversal_local_${_backend}
-        COMMAND psycles_luisa_scene_traversal_tests ${_backend} local)
+        NAME psycles.luisa_scene_traversal_refill_${_backend}
+        COMMAND psycles_luisa_scene_traversal_tests ${_backend} refill)
 endforeach()
 
 psycles_add_luisa_backend_test(

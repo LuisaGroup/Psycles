@@ -4,9 +4,8 @@
 #include "executor.h"
 
 #include "builder.h"
+#include "../integrators/transport/traversal/shadow_intersection.h"
 #include "subpath_policy.h"
-#include "queues/caustics_queue.h"
-#include "queues/direct_light_queue.h"
 #include "../sensors/film/film.h"
 #include "queues/surface_buckets.h"
 #include "queues/surface_queue.h"
@@ -81,120 +80,12 @@ void log_coroutine_frame_if_requested(
     // The traversal returns a complete bounded batch. Coro lowering owns its
     // cross-stage lifetime; no second invocation-indexed hit buffer is needed.
     auto shadow = make_shadow_trace_callables(
-        scheduled_path.scene, {},
+        scheduled_path.scene,
         enable_vt, enable_ooc);
     scheduled_path.intersect_shadow = std::move(shadow.intersect);
     scheduled_path.shade_shadow_surface = std::move(shadow.shade_surface);
     scheduled_path.trace_shadow = std::move(shadow.trace);
     return scheduled_path;
-}
-
-void validate_ooc_extension_abi(const RenderCoroutine &coroutine) noexcept {
-    const auto *ooc_node =
-        coroutine.graph().node_by_name(path_transition::accel_cache);
-    if (ooc_node == nullptr) {
-        return;
-    }
-    bool matched = false;
-    for (const auto &boundary : coroutine.graph().boundaries()) {
-        if (boundary.to_index != ooc_node->index) {
-            continue;
-        }
-        for (const auto &ext : boundary.extensions) {
-            if (!ext || ext->schema() != ooc_accel_extension_schema) {
-                continue;
-            }
-            for (const auto &desc : ext->bindings()) {
-                if (desc.name == ooc_accel_extension_binding &&
-                    desc.index < boundary.bindings.size()) {
-                    const auto &binding = boundary.bindings[desc.index];
-                    LUISA_ASSERT(
-                        binding.type() ==
-                                luisa::compute::Type::of<luisa::uint>() &&
-                            binding.readable(),
-                        "Invalid OOC accel extension '{}' binding '{}'.",
-                        ooc_accel_extension_schema,
-                        ooc_accel_extension_binding);
-                    matched = true;
-                }
-            }
-        }
-    }
-    LUISA_ASSERT(matched,
-                 "OOC accel_cache continuation did not bind '{}' '{}'.",
-                 ooc_accel_extension_schema, ooc_accel_extension_binding);
-}
-
-void validate_ooc_partition_extension_abi(
-    const RenderCoroutine &coroutine) noexcept {
-    const auto *part_node =
-        coroutine.graph().node_by_name(path_transition::accel_part_cache);
-    if (part_node == nullptr) {
-        return;
-    }
-    bool matched = false;
-    for (const auto &boundary : coroutine.graph().boundaries()) {
-        if (boundary.to_index != part_node->index) {
-            continue;
-        }
-        for (const auto &ext : boundary.extensions) {
-            if (!ext || ext->schema() != ooc_part_extension_schema) {
-                continue;
-            }
-            for (const auto &desc : ext->bindings()) {
-                if (desc.name == ooc_part_extension_binding &&
-                    desc.index < boundary.bindings.size()) {
-                    const auto &binding = boundary.bindings[desc.index];
-                    LUISA_ASSERT(
-                        binding.type() ==
-                                luisa::compute::Type::of<luisa::uint>() &&
-                            binding.readable(),
-                        "Invalid OOC partition extension '{}' binding '{}'.",
-                        ooc_part_extension_schema,
-                        ooc_part_extension_binding);
-                    matched = true;
-                }
-            }
-        }
-    }
-    LUISA_ASSERT(matched,
-                 "OOC accel_part_cache continuation did not bind '{}' '{}'.",
-                 ooc_part_extension_schema, ooc_part_extension_binding);
-}
-
-void validate_vt_extension_abi(const RenderCoroutine &coroutine) noexcept {
-    const auto *tex_node =
-        coroutine.graph().node_by_name(path_transition::texture_cache);
-    if (tex_node == nullptr) {
-        return;
-    }
-    bool matched = false;
-    for (const auto &boundary : coroutine.graph().boundaries()) {
-        if (boundary.to_index != tex_node->index) {
-            continue;
-        }
-        for (const auto &ext : boundary.extensions) {
-            if (!ext || ext->schema() != vt_extension_schema) {
-                continue;
-            }
-            for (const auto &desc : ext->bindings()) {
-                if (desc.name == vt_extension_binding &&
-                    desc.index < boundary.bindings.size()) {
-                    const auto &binding = boundary.bindings[desc.index];
-                    LUISA_ASSERT(
-                        binding.type() ==
-                                luisa::compute::Type::of<luisa::uint>() &&
-                            binding.readable(),
-                        "Invalid VT cache extension '{}' binding '{}'.",
-                        vt_extension_schema, vt_extension_binding);
-                    matched = true;
-                }
-            }
-        }
-    }
-    LUISA_ASSERT(matched,
-                 "VT texture_cache continuation did not bind '{}' '{}'.",
-                 vt_extension_schema, vt_extension_binding);
 }
 
 template<typename Program>
@@ -287,6 +178,53 @@ void populate_common_wavefront_scheduler_config(
   }
 }
 
+[[nodiscard]] scheduler::WavefrontPoolPlan plan_path_wavefront(
+    const luisa::compute::Device &device, const RenderCoroutine &coroutine,
+    luisa::compute::coro::WavefrontCoroSchedulerConfig &config,
+    const PathKernelExecutorConfig &execution,
+    const scheduler::ReplayBindings &bindings) noexcept {
+  const auto requested = config.thread_count;
+  auto configure = [&](std::uint32_t capacity) {
+    config.thread_count = capacity;
+    if (execution.scheduler == PathScheduler::wavefront_staged) {
+      scheduler::configure_staged_frames(config, execution);
+    }
+    if (config.hint_range != 0u) {
+      config.hint_partition_size = surface_sort_partition_size(capacity, config.hint_range);
+    }
+  };
+  auto plan = scheduler::plan_wavefront_pool(
+      requested, 1u << 15u, execution.scheduler_budget, [&](std::uint32_t capacity) {
+        configure(capacity);
+        return scheduler::quote_coro_scheduler_memory<RenderSchedulers::Wavefront>(
+            device, coroutine, config, bindings);
+      });
+  configure(plan.capacity);
+  LUISA_INFO("Psycles wavefront allocation: requested={} capacity={} frames={} "
+             "queues_and_indices={} transient_peak={} peak={}.",
+             requested, plan.capacity, plan.memory.frame_bytes,
+             plan.memory.other_resident_bytes,
+             plan.memory.dispatch_transient_peak_bytes, plan.memory.peak_bytes());
+  if (plan.memory.peak_bytes() > execution.scheduler_budget) {
+    LUISA_WARNING("Wavefront allocation at minimum capacity needs {} bytes, "
+                  "device budget reports {} bytes available.",
+                  plan.memory.peak_bytes(), execution.scheduler_budget);
+  }
+  return plan;
+}
+
+void verify_path_wavefront(
+    const RenderSchedulers::Wavefront &scheduler,
+    const scheduler::WavefrontPoolPlan &plan) noexcept {
+  const auto live = scheduler.device_memory_usage();
+  LUISA_ASSERT(live == plan.memory,
+               "Wavefront pre-allocation mismatch: planned=({}, {}, {}), "
+               "live=({}, {}, {}).",
+               plan.memory.frame_bytes, plan.memory.other_resident_bytes,
+               plan.memory.dispatch_transient_peak_bytes, live.frame_bytes,
+               live.other_resident_bytes, live.dispatch_transient_peak_bytes);
+}
+
 void validate_surface_queue_hint_abi(
     const RenderCoroutine &coroutine) noexcept {
     const auto *surface_node =
@@ -330,6 +268,7 @@ void validate_path_stage_partition(
     bool has_volume,
     bool has_subsurface,
     bool has_split_shadow_path,
+    bool occlusion_only,
     bool has_partition_trace,
     bool has_shade_background) noexcept {
     const auto require = [&](luisa::string_view name,
@@ -361,12 +300,11 @@ void validate_path_stage_partition(
     }
     require(path_transition::shade_surface_post,
             has_surfaces && surface_buckets.post_closure_substage);
-    require(path_transition::shade_light_nee,
-            has_split_shadow_path);
+    require(path_transition::shade_light_nee, false);
     require(path_transition::intersect_shadow,
-            has_split_shadow_path);
+            has_split_shadow_path && !occlusion_only);
     require(path_transition::shade_shadow,
-            has_split_shadow_path);
+            has_split_shadow_path && !occlusion_only);
     require(path_transition::intersect_subsurface,
             has_subsurface && has_surfaces &&
                 (!surface_buckets.native_specialized ||
@@ -397,8 +335,8 @@ void validate_path_stage_partition(
           coroutine, stage_plan, surface_buckets, path.volume_state != nullptr,
           path.has_subsurface,
           (!path.path_trace_enabled || path.is_spectral() || path.photon_map) &&
-              path.direct_light_task_sink == nullptr &&
               stage_plan.direct_lighting.transport_stage_count() != 0u,
+          path.intersect_shadow && path.intersect_shadow->occlusion_only(),
           path.scene->ooc_instance_partition_cache &&
               path.scene->ooc_instance_partition_cache->split_partition_trace(),
           !path.inline_constant_background());
@@ -623,83 +561,11 @@ public:
 // Luisa updates the per-stage counters on the dispatch thread. Sample them
 // alongside the already-read shadow counts, including during an idle scheduler
 // loop. The dispatch-wide totals only become available after the tile finishes.
-class WavefrontQueueTrace {
-private:
-  using Clock = std::chrono::steady_clock;
-  struct StageCounts {
-    std::uint64_t dispatches{};
-    std::uint64_t frames{};
-  };
-  const luisa::compute::coro::WavefrontCoroDispatchStats &_stats;
-  Clock::time_point _last = Clock::now();
-  std::vector<StageCounts> _previous;
-  DirectLightQueueCounts _last_counts{};
-  std::array<std::uint64_t, direct_light_queue_count_words> _event_totals{};
-
-public:
-  explicit WavefrontQueueTrace(
-      const luisa::compute::coro::WavefrontCoroDispatchStats &stats) noexcept
-      : _stats{stats} {}
-
-  void sample(const DirectLightQueueCounts &shadow, bool final = false) {
-    const auto now = Clock::now();
-    const auto elapsed = now - _last;
-    if (!final && elapsed < std::chrono::seconds{30}) { return; }
-    _last = now;
-    for (std::size_t i = shadow_cursor_advances; i < shadow.size(); ++i) {
-      _event_totals[i] += static_cast<std::uint32_t>(shadow[i] - _last_counts[i]);
-    }
-    _last_counts = shadow;
-    _previous.resize(_stats.continuations.size() + _stats.extensions.size() +
-                     _stats.auxiliary_work.size());
-    std::ostringstream deltas;
-    std::size_t i = 0;
-    auto append = [&](const char *kind, std::size_t index, const char *name,
-                      const auto &row) {
-      auto &previous = _previous[i++];
-      const auto dispatches = row.dispatch_count - previous.dispatches;
-      const auto frames = row.executed_count - previous.frames;
-      previous = {row.dispatch_count, row.executed_count};
-      if (dispatches || frames) {
-        deltas << ' ' << kind << '[' << index << "]=" << name
-               << "(dispatches=" << dispatches << ",frames=" << frames
-               << ",peak_queued=" << row.peak_queued_count << ')';
-      }
-    };
-    for (const auto &row : _stats.continuations) {
-      append("continuation", row.index, row.name.c_str(), row);
-    }
-    for (const auto &row : _stats.extensions) {
-      append("extension", row.queue_index, row.schema.c_str(), row);
-    }
-    for (std::size_t stage = 0; stage < _stats.auxiliary_work.size(); ++stage) {
-      const auto &row = _stats.auxiliary_work[stage];
-      append("auxiliary", stage, row.name.c_str(), row);
-    }
-    const auto stages = deltas.str();
-    LUISA_INFO("PSYCLES_OOC_QUEUE_TRACE interval_ms={} "
-               "shade_light_nee={} intersect_shadow={} shade_shadow={} "
-               "shadow_extent={} vt_miss={} blas_miss={} partition_miss={} "
-               "cursor_advances={} regular_batch_reuses={} "
-               "partition_blocks_on_blas_miss={} retained_batch_relocations={} "
-               "regular_miss_requests={} final={} stage_deltas={}",
-               std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(),
-               shadow[0], shadow[1], shadow[2], shadow[3], shadow[4], shadow[5],
-               shadow[6], _event_totals[shadow_cursor_advances],
-               _event_totals[shadow_regular_reuses],
-               _event_totals[shadow_partition_blocks_on_regular_miss],
-               _event_totals[shadow_retained_batch_relocations],
-               _event_totals[shadow_regular_miss_requests], final,
-               stages.empty() ? "none" : stages);
-  }
-};
-
 class CoroutineExecutor final : public PathKernelExecutorImpl {
 
 private:
     PathScheduler _scheduler_kind;
     std::unique_ptr<RenderSchedulers::Base> _scheduler;
-    std::shared_ptr<DirectLightQueueWork> _trace_queue;
     WavefrontPixelOrder _order;
     scheduler::ReplayStages _bound_residency{};
 
@@ -718,11 +584,10 @@ private:
 public:
   CoroutineExecutor(PathScheduler scheduler_kind,
                     std::unique_ptr<RenderSchedulers::Base> scheduler,
-                    std::shared_ptr<DirectLightQueueWork> trace_queue = {},
                     WavefrontPixelOrder order = {},
                     scheduler::ReplayStages bound_residency = {}) noexcept
       : _scheduler_kind{scheduler_kind},
-        _scheduler{std::move(scheduler)}, _trace_queue{std::move(trace_queue)},
+        _scheduler{std::move(scheduler)},
         _order{order}, _bound_residency{bound_residency} {}
 
   [[nodiscard]] PathScheduler scheduler() const noexcept override {
@@ -743,25 +608,9 @@ public:
         const PathKernelDispatch &dispatch) noexcept override {
         auto run = [&](const PathKernelDispatch &tile_dispatch) {
           [[maybe_unused]] auto zone = platform::host_profiler::zone(dispatch_zone());
-          std::optional<WavefrontQueueTrace> trace;
-          bool final_snapshot = false;
-          if (_trace_queue) {
-            const auto &staged = static_cast<const RenderSchedulers::Wavefront &>(
-                *_scheduler);
-            trace.emplace(staged.last_dispatch_stats());
-            _trace_queue->observe_counts = [&](const DirectLightQueueCounts &counts) {
-              trace->sample(counts, final_snapshot);
-            };
-          }
           stream << bind_path_program(*_scheduler, tile_dispatch)
                         .dispatch(tile_dispatch.width, tile_dispatch.height,
                                   tile_dispatch.samples);
-          // The coroutine stream insertion drives the complete host loop inline.
-          if (_trace_queue) {
-            final_snapshot = true;
-            static_cast<void>(_trace_queue->host_count());
-            _trace_queue->observe_counts = {};
-          }
         };
         if (_order.edge) {
           const auto mode = _order.mode == WavefrontPixelOrder::drain_spp ? "drain-spp" : "drain";
@@ -1104,15 +953,6 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const auto pso_t0 = VtProfileRecorder::steady_ns();
     auto coroutine =
         build_stage_coroutine(shadow_path, config.scheduler, order);
-    if (vt_active) {
-        validate_vt_extension_abi(coroutine);
-    }
-    if (ooc_active) {
-        validate_ooc_extension_abi(coroutine);
-    }
-    if (ooc_part_active) {
-        validate_ooc_partition_extension_abi(coroutine);
-    }
     log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
     LUISA_INFO("Psycles wavefront path coroutine: subroutines={} "
                 "frame_fields={} frame_bytes={} capacity={}.",
@@ -1129,6 +969,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
     }
+    const auto plan = plan_path_wavefront(
+        device, coroutine, scheduler_config, config,
+        extensions.memory_bindings(*path.scene));
     auto scheduler = scheduler::make_coro_scheduler<RenderSchedulers::Wavefront>(
                     device, coroutine, scheduler_config);
     if (config.tuning.dump_coroutine_frame) {
@@ -1154,8 +997,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 ext_t0, ext_t1, "VT Extension Handler Compile");
         }
     }
+    verify_path_wavefront(*scheduler, plan);
     return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
-        config.scheduler, std::move(scheduler), nullptr, order, extensions)};
+        config.scheduler, std::move(scheduler), order, extensions)};
         }
         case PathScheduler::wavefront_graph: {
             LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
@@ -1239,43 +1083,16 @@ build_path_kernel_executor(luisa::compute::Device &device,
     staged_path.enable_ooc_instance_partition = ooc_part_active;
     staged_path.cached_surface_buckets = std::make_shared<PathSurfaceBucketPlan>(
         make_path_surface_bucket_plan(staged_path));
-    DirectLightTaskQueueBinding direct_light_queue;
-    CausticsTaskQueueBinding caustics_queue;
     const auto stage_plan = make_path_kernel_scene_stage_plan(
         *path.scene, path.next_event_estimation, staged_path.enable_ooc_accel_cache);
-    const auto can_publish_direct_light =
-        caps.supports_direct_light_queue &&
-        can_stage_direct_light_queue(config.staged_direct_light_queue,
-                                     path.path_trace_enabled, stage_plan);
+    staged_path.parallel_surface_tasks =
+        caps.supports_surface_tasks && can_split_surface_tasks(
+            config.parallel_surface_tasks, path.path_trace_enabled, stage_plan);
     const auto pso_t0 = VtProfileRecorder::steady_ns();
     const auto execution = platform::execution_policy(device);
     const auto effective_execution_block_size = scheduler::staged_block_size(config);
-    if (can_publish_direct_light) {
-      direct_light_queue = make_direct_light_task_queue(
-          device, staged_path, config.wavefront_frame_capacity,
-          effective_execution_block_size,
-          platform::with_cost_model_option(device, config.shader_option, "shadow_queue"));
-      staged_path.direct_light_task_sink = direct_light_queue.sink;
-    }
-    if (caps.supports_caustics_queue && staged_path.caustics_active() &&
-        !path.path_trace_enabled) {
-      caustics_queue = make_caustics_task_queue(
-          device, staged_path, config.wavefront_frame_capacity,
-          effective_execution_block_size,
-          platform::with_cost_model_option(device, config.shader_option, "caustics_queue"));
-      staged_path.caustics_task_sink = caustics_queue.sink;
-    }
-            auto coroutine =
+    auto coroutine =
                 build_stage_coroutine(staged_path, config.scheduler, order);
-            if (vt_active) {
-              validate_vt_extension_abi(coroutine);
-            }
-            if (ooc_active) {
-              validate_ooc_extension_abi(coroutine);
-            }
-            if (ooc_part_active) {
-              validate_ooc_partition_extension_abi(coroutine);
-            }
             log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
     LUISA_INFO("Psycles staged wavefront path coroutine: "
                 "subroutines={} frame_fields={} frame_bytes={} capacity={}.",
@@ -1315,9 +1132,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     }
     luisa::compute::coro::WavefrontCoroSchedulerConfig scheduler_config;
     const auto *queue_trace_env = std::getenv("PSYCLES_OOC_QUEUE_TRACE");
-    const auto trace_queue = direct_light_queue.work && queue_trace_env &&
-                             std::string_view{queue_trace_env} == "1";
-    scheduler_config.report_stats = trace_queue;
+    scheduler_config.report_stats = queue_trace_env && std::string_view{queue_trace_env} == "1";
     populate_common_wavefront_scheduler_config(
         scheduler_config, staged_path, config, effective_execution_block_size,
         vt_active);
@@ -1339,23 +1154,25 @@ build_path_kernel_executor(luisa::compute::Device &device,
              .execution_block_size = effective_execution_block_size});
       }
     }
-    scheduler::configure_staged_frames(scheduler_config, config);
-            if (coroutine.graph().node_by_name(
-                    path_transition::intersect_closest) != nullptr) {
-              scheduler_config.refill_continuations = {
-                  path_transition::intersect_closest};
-              const bool collect_intersect =
-                  config.tuning.wavefront_collect_intersect.value_or(
-                      caps.supports_surface_sorting &&
-                      surface_buckets.buckets.size() >= 3u);
-              if (collect_intersect) {
-                scheduler_config.collect_continuations = {
-                    path_transition::intersect_closest};
-              }
-            }
+    if (coroutine.graph().node_by_name(
+            path_transition::intersect_closest) != nullptr) {
+      scheduler_config.refill_continuations = {
+          path_transition::intersect_closest};
+      const bool collect_intersect =
+          config.tuning.wavefront_collect_intersect.value_or(
+              caps.supports_surface_sorting &&
+              surface_buckets.buckets.size() >= 3u);
+      if (collect_intersect) {
+        scheduler_config.collect_continuations = {
+            path_transition::intersect_closest};
+      }
+    }
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
     }
+    const auto plan = plan_path_wavefront(
+        device, coroutine, scheduler_config, config,
+        extensions.memory_bindings(*path.scene));
     auto scheduler = scheduler::make_coro_scheduler<RenderSchedulers::Wavefront>(
                     device, coroutine, scheduler_config);
     if (config.tuning.dump_coroutine_frame) {
@@ -1391,15 +1208,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
         staged_path.scene->virtual_texture_cache->record_pso_compile_event(
             ext_t0, ext_t1, "Extension Handlers Compile");
     }
-    if (direct_light_queue.work) {
-      scheduler->register_auxiliary_work(direct_light_queue.work);
-    }
-    if (caustics_queue.work) {
-      scheduler->register_auxiliary_work(caustics_queue.work);
-    }
     LUISA_INFO("Psycles staged surface queue: keys={} buckets={} "
                "bucket0_groups={} bucket0_jit_weight={} shade_block={} "
-               "requested={} typed_annotation={} direct_light_queue={}",
+               "requested={} typed_annotation={} parallel_surface_tasks={}",
                surface_queue_key_range(*path.scene),
                surface_buckets.buckets.size(),
                surface_buckets.buckets.empty() ? 0u : surface_buckets.buckets[0].unique_routine_groups,
@@ -1407,10 +1218,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
                shade_surface_block_size,
                path.staged_surface_sorting,
                staged_path.staged_surface_sort_annotation,
-               direct_light_queue.work != nullptr);
+               staged_path.parallel_surface_tasks);
+    verify_path_wavefront(*scheduler, plan);
     return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
-        config.scheduler, std::move(scheduler),
-        trace_queue ? direct_light_queue.work : nullptr, order, extensions)};
+        config.scheduler, std::move(scheduler), order, extensions)};
         }
         case PathScheduler::persistent: {
     LUISA_ASSERT(config.persistent_worker_count != 0u,

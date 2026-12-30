@@ -1,4 +1,5 @@
 #include "coro_replay_checks.h"
+#include "../src/render/schedule/coro/residency_contract.h"
 
 #include <luisa/coro/schedulers/fused.h>
 #include <luisa/coro/schedulers/persistent_threads.h>
@@ -23,6 +24,54 @@ namespace {
 using luisa::uint;
 using namespace luisa::compute;
 using namespace luisa::compute::coro;
+
+bool check_residency_sites() {
+  namespace schedule = psycles::render::detail::scheduler;
+  for (auto contract : schedule::request_contracts) {
+    for (bool child : {false, true}) {
+      for (uint mode = 0u; mode != 5u; ++mode) {
+        Coroutine<void(Buffer<uint>)> graph = [=](BufferUInt out) {
+          UInt tid = dispatch_id().x;
+          UInt key = tid + 1u;
+          auto wait = [&](uint failure) {
+            auto name = luisa::string{contract.continuation};
+            auto schema = luisa::string{contract.schema};
+            auto binding = luisa::string{contract.binding};
+            if (failure == 1u) { schema = "test.unrelated"; }
+            if (failure == 2u) { binding = "wrong_key"; }
+            const auto version = failure == 3u ? 2u : 1u;
+            if (failure == 4u) {
+              Float wrong_type = cast<float>(key);
+              $suspend(name.c_str(), coro_stage(schema, version).read(binding, wrong_type));
+            } else {
+              $suspend(name.c_str(), coro_stage(schema, version).read(binding, key));
+            }
+          };
+          wait(0u);
+          if (child) {
+            $await {
+              $async("first") { out.write(tid * 2u, key); };
+              $async("second") {
+                wait(mode);
+                out.write(tid * 2u + 1u, key);
+              };
+            };
+          } else {
+            wait(mode);
+            out.write(tid, key);
+          }
+        };
+        const auto &g = graph.graph();
+        const auto *error = schedule::invalid_request_site(g);
+        if ((error == nullptr) != (mode == 0u)) { return false; }
+        if (error && g.node(error->to_index).domain_id != static_cast<std::size_t>(child)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
 
 bool check_writeback(Device &device, bool spawn, bool suspend_inside) {
   // The two calls share a formal argument but write distinct parent captures.
@@ -373,6 +422,9 @@ bool check_schedulers(Device &device, AsyncCase scenario) {
 } // namespace
 
 void test_coro_spawn_writeback(Device &device) {
+  if (!check_residency_sites()) {
+    throw std::runtime_error{"Each residency suspension needs its own typed request"};
+  }
   bool ok = check_writeback(device, false, true);
   ok &= check_writeback(device, true, false);
   ok &= check_writeback(device, true, true);
