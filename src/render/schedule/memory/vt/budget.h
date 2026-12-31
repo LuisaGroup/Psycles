@@ -18,6 +18,54 @@ namespace psycles::render::detail {
   return std::min(1u << exponent, axis_limit);
 }
 
+// Ptex needs an exact normalized translation in both axes. A final group
+// of e.g. 11 rows can use 8 + 2 + 1 rows without allocating another texel.
+// The column count is already a power of two. Non-Ptex pools keep a single
+// rectangular tail. Both layouts have the same resident byte quote.
+struct VtAtlasLayout {
+  struct Address {
+    std::uint32_t atlas, x, y;
+  };
+
+  std::uint32_t columns{1u};
+  std::uint32_t full{};
+  std::uint32_t tail{};
+  bool split{};
+
+  [[nodiscard]] static constexpr VtAtlasLayout make(
+      std::uint32_t slots, std::uint32_t axis_limit, bool ptex) noexcept {
+    const auto width = vt_atlas_columns(slots, axis_limit);
+    const auto rows = slots / width + (slots % width != 0u);
+    const auto last = rows % width;
+    return {width, rows / width, last, ptex && last && !std::has_single_bit(last)};
+  }
+
+  [[nodiscard]] constexpr std::uint32_t count() const noexcept {
+    return full + (split ? std::popcount(tail) : (tail != 0u));
+  }
+
+  [[nodiscard]] constexpr std::uint32_t height(std::uint32_t atlas) const noexcept {
+    if (atlas < full) { return columns; }
+    auto rows = tail;
+    if (!split) { return rows; }
+    for (auto i = full; i < atlas; ++i) { rows -= std::bit_floor(rows); }
+    return std::bit_floor(rows);
+  }
+
+  [[nodiscard]] constexpr Address address(std::uint32_t slot) const noexcept {
+    const auto row = slot / columns;
+    Address p{row / columns, slot % columns, row % columns};
+    if (split && p.atlas == full) {
+      // The highest differing bit selects a band. Higher set bits count
+      // complete bands before this row. Lower bits give its local index.
+      const auto mask = std::bit_floor(p.y ^ tail) - 1u;
+      p.atlas += std::popcount(p.y & ~mask);
+      p.y &= mask;
+    }
+    return p;
+  }
+};
+
 struct VtPoolDemand {
   std::uint32_t pages;
   std::uint32_t tile_bytes;

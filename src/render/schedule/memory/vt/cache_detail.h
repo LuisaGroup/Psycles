@@ -3,6 +3,7 @@
 #include "../../coro/residency_request.h"
 #include "cache.h"
 #include "clear_dispatch.h"
+#include "budget.h"
 
 #include "cache_bc.h"
 #include "cache_formats.h"
@@ -224,21 +225,14 @@ struct VirtualTextureCache::Impl final {
     [[nodiscard]] std::uint32_t slot_bytes() const noexcept {
       return tile_bytes + (has_native_ranges ? vt_range_bytes : 0u);
     }
-    std::uint32_t atlas_tiles_x{};
-    std::uint32_t atlas_tiles_x_log2{};
-    std::uint32_t atlas_tiles_x_mask{};
-    std::uint32_t full_atlas_tiles_y{};
-    std::uint32_t last_atlas_tiles_y{};
-    std::uint32_t slots_per_atlas{};
-    std::uint32_t slots_per_atlas_log2{};
-    std::uint32_t slots_per_atlas_mask{};
+    VtAtlasLayout layout{};
+    bool has_ptex{};
     std::uint32_t bindless_base{};
     std::vector<luisa::compute::Image<float>> atlases;
     std::vector<std::uint32_t> atlas_widths;
     std::vector<std::uint32_t> atlas_heights;
-    float full_inv_w{};
-    float full_inv_h{};
-    float last_inv_h{};
+    float inv_width{};
+    float inv_tail_height{};
   };
 
   struct CollectShaderEntry {
@@ -1298,7 +1292,6 @@ struct DirectPtexStore::Impl final {
   std::vector<luisa::float4> _ptex_const_faces;
   std::vector<VirtualTextureCache::Impl::PoolConfig> _pools;
 
-  luisa::compute::Image<float> _linear_weights;
   luisa::compute::BindlessArray _atlas_heap;
   luisa::compute::Buffer<VtPoolConfigGpu> _pool_configs;
   luisa::compute::Buffer<VtImageDescGpu> _image_descs_buffer;

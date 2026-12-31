@@ -188,7 +188,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   }
 
   const auto need_weights = std::any_of(_descs.begin(), _descs.end(), [](const auto &desc) {
-    return (desc.flags & (vt_desc_flag_virtual | vt_desc_flag_ptex)) != 0u;
+    return (desc.flags & (vt_desc_flag_virtual | vt_desc_flag_ptex)) == vt_desc_flag_virtual;
   });
   std::uint32_t next_bindless_slot = need_weights ? vt_linear_weights_slot + 1u : 0u;
   const auto total_pages = std::max<std::size_t>(_pages.size(), 1u);
@@ -1438,11 +1438,12 @@ DirectPtexStore::Impl::Impl(
   _total_pages = ptex_pages.size();
   _total_const_faces = _ptex_const_faces.size();
 
-  std::uint32_t next_bindless_slot = vt_linear_weights_slot + 1u;
+  std::uint32_t next_bindless_slot = 0u;
   std::vector<luisa::uint> page_table_host(
       std::max<std::size_t>(page_cursor, 1u), 0u);
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
     auto &pc = _pools[p];
+    pc.has_ptex = true;
     vt_init_pool_geometry(_device, pc, _physical_tile_size, pc.virtual_pages,
                           pc.virtual_pages, next_bindless_slot);
     for (std::uint32_t pid = pc.page_begin; pid < pc.page_end; ++pid) {
@@ -1453,8 +1454,6 @@ DirectPtexStore::Impl::Impl(
 
   const auto heap_slots = std::max<std::uint32_t>(next_bindless_slot, 1u);
   _atlas_heap = _device.create_bindless_array(heap_slots);
-  _linear_weights = bind_filter_basis(_device, _atlas_heap);
-  _allocated_vram_bytes += 4u * sizeof(luisa::float4);
   for (const auto &pc : _pools) {
     for (std::size_t a = 0u; a < pc.atlases.size(); ++a) {
       const auto slot_base =
@@ -1499,7 +1498,6 @@ DirectPtexStore::Impl::Impl(
   _dummy_u32 = _device.create_buffer<luisa::uint>(1u);
   const luisa::uint zero_u32 = 0u;
 
-  upload_filter_basis(stream, _linear_weights);
   stream << _atlas_heap.update()
          << _pool_configs.copy_from(luisa::span{cfg_upload})
          << _image_descs_buffer.copy_from(luisa::span{desc_upload})
@@ -1630,14 +1628,9 @@ DirectPtexStore::Impl::Impl(
         std::vector<std::vector<luisa::uint4>> per_atlas_meta(num_atlases);
         for (std::uint32_t k = 0u; k < count; ++k) {
           const std::uint32_t slot = offset + k;
-          const std::uint32_t atlas_idx =
-              (num_atlases > 1u) ? (slot >> pc.slots_per_atlas_log2) : 0u;
-          const std::uint32_t in_atlas =
-              (num_atlases > 1u) ? (slot & pc.slots_per_atlas_mask) : slot;
-          const std::uint32_t stx = in_atlas & pc.atlas_tiles_x_mask;
-          const std::uint32_t sty = in_atlas >> pc.atlas_tiles_x_log2;
-          per_atlas_meta[atlas_idx].push_back(luisa::make_uint4(
-              k, stx * _physical_tile_size, sty * _physical_tile_size, 0u));
+          const auto dst = pc.layout.address(slot);
+          per_atlas_meta[dst.atlas].push_back(luisa::make_uint4(
+              k, dst.x * _physical_tile_size, dst.y * _physical_tile_size, 0u));
         }
         host_meta.clear();
         std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges(

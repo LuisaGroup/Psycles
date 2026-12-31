@@ -120,6 +120,32 @@ void test_source_block_pages() {
 }
 
 void test_pool_budget() {
+  // Check both upload paths against the actual charged rows, including
+  // multiple full atlases followed by every possible tail at each width.
+  for (auto side : {32u, 64u, 128u}) {
+    for (auto rows = 1u; rows <= side; ++rows) {
+      for (auto base : {0u, 2u * side * side}) {
+        for (auto ptex : {false, true}) {
+          const auto n = base + rows * side - 1u;
+          const auto layout = VtAtlasLayout::make(n, side, ptex);
+          std::uint32_t seen = 0u;
+          for (auto i = 0u; i < layout.count(); ++i) {
+            const auto h = layout.height(i);
+            require(h && (!ptex || std::has_single_bit(h)), "invalid Ptex atlas height");
+            for (auto y = 0u; y < h; ++y) {
+              for (auto x : {0u, layout.columns - 1u}) {
+                const auto p = layout.address(seen + x);
+                require(p.atlas == i && p.x == x && p.y == y, "VT atlas address mismatch");
+              }
+              seen += layout.columns;
+            }
+          }
+          const VtPoolDemand demand{n, 16u, 0u, side, 1u};
+          require(seen * 16u == demand.resident_bytes(n), "VT atlas row cost mismatch");
+        }
+      }
+    }
+  }
   constexpr VtPoolDemand partial{17, 16, 8, 8, 2};
   static_assert(partial.resident_bytes(16) == 16 * 24);
   static_assert(partial.resident_bytes(17) == 24 * 16 + 17 * 8);

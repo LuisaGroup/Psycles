@@ -1,6 +1,8 @@
 #include "../src/render/world/compiled_scene.h"
 #include "vt_cache_fixture.h"
 
+#include <iomanip>
+
 namespace psycles::test_support::vt_cache {
 
 #ifdef PSYCLES_HAS_PTEX
@@ -157,6 +159,12 @@ static bool ptex_slot_invariant(Device &device, const std::filesystem::path &pat
     const auto delta = std::max(std::abs(first[i].x - second[i].x),
                                 std::abs(first[i].y - second[i].y));
     peak = std::max(peak, delta);
+    if (delta && changed == 0u) {
+      std::cout << std::setprecision(10) << "Ptex moved sample " << i
+                << " uv=(" << uv[i].x << ", " << uv[i].y << ")"
+                << " first=(" << first[i].x << ", " << first[i].y << ")"
+                << " second=(" << second[i].x << ", " << second[i].y << ")\n";
+    }
     changed += delta != 0.0f;
   }
   std::cout << "Ptex slot changes=" << changed << " max=" << peak << " samples=" << n
@@ -166,10 +174,71 @@ static bool ptex_slot_invariant(Device &device, const std::filesystem::path &pat
   return changed == 0u;
 }
 
+// A 512 by 256 face takes 9 by 5 logical pages here, with 8 atlas
+// columns. Check the 4 + 2 row split all the way through upload and sample.
+static void test_ptex_atlas_tail(Device &device, const std::filesystem::path &path) {
+  using namespace compiler::svm;
+  constexpr auto w = 512u, h = 256u, count = w * h;
+  std::vector<std::uint8_t> pixels(count * 3u);
+  for (auto i = 0u; i < count; ++i) {
+    pixels[3u * i] = static_cast<std::uint8_t>(i & 255u);
+    pixels[3u * i + 1u] = static_cast<std::uint8_t>(i / w);
+    pixels[3u * i + 2u] = static_cast<std::uint8_t>((i >> 8u) & 1u ? 255u : 0u);
+  }
+  Ptex::String err;
+  auto *writer = Ptex::PtexWriter::open(
+      path.string().c_str(), Ptex::mt_quad, Ptex::dt_uint8, 3, -1, 1, err, true);
+  require(writer != nullptr, "cannot create Ptex atlas tail probe");
+  const Ptex::FaceInfo info(Ptex::Res(9, 8));
+  const bool ok = writer->writeFace(0, info, pixels.data()) && writer->close(err);
+  writer->release();
+  require(ok, "cannot write Ptex atlas tail probe");
+
+  auto stream = device.create_stream();
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "tail.ptx", .source_path = path.string(), .is_ptex = true}};
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::linear,
+       .extension = ImageExtension::repeat}};
+  std::vector<ImageBindingGpu> bindings{
+      make_image_binding(0u, handles[0].interpolation, handles[0].extension)};
+  bindings.front().sampler |= image_ptex_flag;
+  const VirtualTextureCacheOptions opts{
+      .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u,
+      .mip_mode = TextureMipMode::mip0};
+  const auto cache = VirtualTextureCache::create(device, stream, opts, images, handles, bindings);
+  require(cache && cache->has_ptex_images(), "missing Ptex tail atlas");
+  auto result = device.create_buffer<luisa::float4>(count);
+  auto sample = device.compile<1>([&](BufferVar<luisa::float4> output) noexcept {
+    const auto i = dispatch_x();
+    const auto uv = (make_float2(make_uint2(i % w, i / w)) + 0.5f) /
+                    make_float2(static_cast<float>(w), static_cast<float>(h));
+    const auto zero = make_float2(0.0f);
+    UInt page = vt_invalid_page;
+    const auto value = cache->sample_ptex_const(0, 0u, uv, zero, zero, &page, true);
+    output.write(i, make_float4(value.xyz(), ite(page != vt_invalid_page, 0.f, 1.f)));
+  });
+  std::vector<luisa::float4> out(count);
+  stream << sample(result).dispatch(count) << synchronize();
+  cache->service_bitset_misses(stream);
+  stream << sample(result).dispatch(count) << result.copy_to(out.data()) << synchronize();
+  require(cache->stats().tiles_loaded == 45u &&
+              cache->stats().gpu_allocated_atlas_bytes == 48u * 64u * 64u * 4u,
+          "Ptex atlas row split changed charged storage");
+  for (auto i = 0u; i < count; ++i) {
+    const auto &v = out[i];
+    require(v.w == 1.0f && std::abs(v.x - pixels[i * 3u] / 255.0f) < 1e-6f &&
+                std::abs(v.y - pixels[i * 3u + 1u] / 255.0f) < 1e-6f &&
+                std::abs(v.z - pixels[i * 3u + 2u] / 255.0f) < 1e-6f,
+            "Ptex atlas tail did not round-trip");
+  }
+}
+
 void test_ptex_native_parity_and_eviction(Device &device) {
   std::cout << "[VT Test 8] Native Ptex multi-face/seam/tiled/gamma/sRGB + eviction test...\n";
   const TempDirGuard tmp{"psycles_vt_ptex_test"};
   const auto ptx_path = tmp.dir / "synthetic_multi.ptx";
+  test_ptex_atlas_tail(device, tmp.dir / "tail.ptx");
 
   // 6 quad faces:
   //   0: 16x16 (right edge meets face 1 left edge; top edge meets face 2 right edge rotated 90 deg)

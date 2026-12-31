@@ -91,18 +91,16 @@ struct VtPoolConfigGpu {
   luisa::uint num_atlases{};
   luisa::uint atlas_tiles_x_log2{};
   luisa::uint atlas_tiles_x_mask{};
-  luisa::uint slots_per_atlas_log2{};
-  luisa::uint slots_per_atlas_mask{};
+  luisa::uint full_atlases{};
+  luisa::uint split_rows{};
   luisa::uint bindless_base{};
   luisa::uint epoch_offset{};
   luisa::uint channel_swizzle{};
-  float full_inv_w{};
-  float full_inv_h{};
-  float last_inv_h{};
-  luisa::uint pad1{};
+  float inv_width{};
+  float inv_tail_height{};
 };
 
-static_assert(sizeof(VtPoolConfigGpu) == 48u);
+static_assert(sizeof(VtPoolConfigGpu) == 40u);
 static_assert(alignof(VtPoolConfigGpu) == alignof(luisa::uint));
 
 struct VtPtexFaceGpu {
@@ -138,9 +136,8 @@ LUISA_STRUCT(psycles::render::detail::VtSampleResult,
              color, miss_page){};
 LUISA_STRUCT(psycles::render::detail::VtPoolConfigGpu,
              num_atlases, atlas_tiles_x_log2, atlas_tiles_x_mask,
-             slots_per_atlas_log2, slots_per_atlas_mask, bindless_base,
-             epoch_offset, channel_swizzle, full_inv_w, full_inv_h, last_inv_h,
-             pad1){};
+             full_atlases, split_rows, bindless_base,
+             epoch_offset, channel_swizzle, inv_width, inv_tail_height){};
 LUISA_STRUCT(psycles::render::detail::VtPtexFaceGpu,
              packed_res, mip_or_const_offset, mip_count, pad0){};
 LUISA_STRUCT(psycles::render::detail::VtPtexMipGpu,

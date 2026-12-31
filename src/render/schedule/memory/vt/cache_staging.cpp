@@ -760,19 +760,12 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     }
     gpu_state_dirty = true;
 
-    std::uint32_t atlas_idx = 0u;
-    std::uint32_t slot_in_atlas = victim;
-    if (num_atlases > 1u) {
-      atlas_idx = victim >> pool.slots_per_atlas_log2;
-      slot_in_atlas = victim & pool.slots_per_atlas_mask;
-    }
-    const std::uint32_t stx = slot_in_atlas & pool.atlas_tiles_x_mask;
-    const std::uint32_t sty = slot_in_atlas >> pool.atlas_tiles_x_log2;
+    const auto dst = pool.layout.address(victim);
     assigned.push_back(AssignedTile{
         .page = page_id,
-        .atlas_idx = atlas_idx,
-        .dst_ox = stx * _physical_tile_size,
-        .dst_oy = sty * _physical_tile_size,
+        .atlas_idx = dst.atlas,
+        .dst_ox = dst.x * _physical_tile_size,
+        .dst_oy = dst.y * _physical_tile_size,
         .staging_idx = static_cast<std::uint32_t>(k)});
   };
 

@@ -79,37 +79,9 @@ void vt_init_pool_geometry(
   if (capacity == 0u) {
     return;
   }
-  const auto max_tiles_axis = atlas_axis_limit(pool.is_high_precision, tile_size);
-  const std::uint32_t max_tiles_per_atlas = max_tiles_axis * max_tiles_axis;
-
-  const std::uint32_t num_atlases =
-      (capacity + max_tiles_per_atlas - 1u) / max_tiles_per_atlas;
-  if (num_atlases == 1u) {
-    const auto tiles_x = vt_atlas_columns(capacity, max_tiles_axis);
-    const auto tiles_y = (capacity + tiles_x - 1u) / tiles_x;
-    pool.atlas_tiles_x = tiles_x;
-    pool.atlas_tiles_x_log2 = static_cast<std::uint32_t>(std::countr_zero(tiles_x));
-    pool.atlas_tiles_x_mask = tiles_x - 1u;
-    pool.full_atlas_tiles_y = tiles_y;
-    pool.last_atlas_tiles_y = tiles_y;
-    pool.slots_per_atlas = tiles_x * tiles_y;
-    pool.slots_per_atlas_log2 = 31u;
-    pool.slots_per_atlas_mask = 0xffffffffu;
-  } else {
-    pool.atlas_tiles_x = max_tiles_axis;
-    pool.atlas_tiles_x_log2 =
-        static_cast<std::uint32_t>(std::countr_zero(max_tiles_axis));
-    pool.atlas_tiles_x_mask = max_tiles_axis - 1u;
-    pool.full_atlas_tiles_y = max_tiles_axis;
-    const auto rem_slots = capacity - (num_atlases - 1u) * max_tiles_per_atlas;
-    pool.last_atlas_tiles_y = std::clamp(
-        (rem_slots + max_tiles_axis - 1u) / max_tiles_axis, 1u, max_tiles_axis);
-    pool.slots_per_atlas = max_tiles_per_atlas;
-    pool.slots_per_atlas_log2 =
-        static_cast<std::uint32_t>(std::countr_zero(max_tiles_per_atlas));
-    pool.slots_per_atlas_mask = max_tiles_per_atlas - 1u;
-  }
-
+  pool.layout = VtAtlasLayout::make(
+      capacity, atlas_axis_limit(pool.is_high_precision, tile_size), pool.has_ptex);
+  const auto num_atlases = pool.layout.count();
   pool.bindless_base = next_bindless_slot;
   next_bindless_slot += num_atlases * 2u;
   const auto storage = pool.atlas_storage;
@@ -117,19 +89,14 @@ void vt_init_pool_geometry(
   pool.atlas_widths.reserve(num_atlases);
   pool.atlas_heights.reserve(num_atlases);
   for (std::uint32_t a = 0u; a < num_atlases; ++a) {
-    const std::uint32_t ty = (a + 1u == num_atlases) ? pool.last_atlas_tiles_y
-                                                     : pool.full_atlas_tiles_y;
-    const std::uint32_t pw = pool.atlas_tiles_x * tile_size;
-    const std::uint32_t ph = ty * tile_size;
+    const auto pw = pool.layout.columns * tile_size;
+    const auto ph = pool.layout.height(a) * tile_size;
     pool.atlases.emplace_back(device.create_image<float>(storage, pw, ph));
     pool.atlas_widths.push_back(pw);
     pool.atlas_heights.push_back(ph);
   }
-  pool.full_inv_w = 1.0f / static_cast<float>(pool.atlas_tiles_x * tile_size);
-  pool.full_inv_h =
-      1.0f / static_cast<float>(pool.full_atlas_tiles_y * tile_size);
-  pool.last_inv_h =
-      1.0f / static_cast<float>(pool.last_atlas_tiles_y * tile_size);
+  pool.inv_width = 1.0f / static_cast<float>(pool.layout.columns * tile_size);
+  pool.inv_tail_height = 1.0f / static_cast<float>(pool.atlas_heights.back());
 
   pool.staging_capacity = std::min(capacity, max_staging_pages(pool.is_high_precision));
   pool.chunks_per_batch_slot = upload_chunks(capacity, pool.staging_capacity);
@@ -139,17 +106,15 @@ void vt_init_pool_geometry(
     const VirtualTextureCache::Impl::PoolConfig &pool) noexcept {
   return VtPoolConfigGpu{
       .num_atlases = static_cast<luisa::uint>(pool.atlases.size()),
-      .atlas_tiles_x_log2 = pool.atlas_tiles_x_log2,
-      .atlas_tiles_x_mask = pool.atlas_tiles_x_mask,
-      .slots_per_atlas_log2 = pool.slots_per_atlas_log2,
-      .slots_per_atlas_mask = pool.slots_per_atlas_mask,
+      .atlas_tiles_x_log2 = static_cast<luisa::uint>(std::countr_zero(pool.layout.columns)),
+      .atlas_tiles_x_mask = pool.layout.columns - 1u,
+      .full_atlases = pool.layout.full,
+      .split_rows = pool.layout.split ? pool.layout.tail : 0u,
       .bindless_base = pool.bindless_base,
       .epoch_offset = pool.epoch_offset,
       .channel_swizzle = static_cast<luisa::uint>(pool.swizzle),
-      .full_inv_w = pool.full_inv_w,
-      .full_inv_h = pool.full_inv_h,
-      .last_inv_h = pool.last_inv_h,
-      .pad1 = 0u};
+      .inv_width = pool.inv_width,
+      .inv_tail_height = pool.inv_tail_height};
 }
 
 std::set<scene::ImageId> world_surface_image_ids(const SceneData &scene) {
@@ -735,6 +700,7 @@ VirtualTextureCache::Impl::Impl(
       const auto &pr = ranges[r];
       auto &src = _sources[pr.source_index];
       if (pr.is_ptex) {
+        pool.has_ptex = true;
         const std::uint32_t ptex_src_idx =
             static_cast<std::uint32_t>(_ptex_source_paths.size());
         _ptex_source_paths.push_back(src.source_path);

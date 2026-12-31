@@ -124,13 +124,21 @@ void emit_vt_pool_hit_coords(
   if (stamp_epoch) {
     emit_vt_stamp_slot_epoch(cfg, slot_epoch, current_epoch, pool_idx, entry);
   }
-  const auto atlas_idx = slot >> cfg.slots_per_atlas_log2;
-  const auto slot_in_atlas = slot & cfg.slots_per_atlas_mask;
-  inv_w = cfg.full_inv_w;
-  inv_h = ite(atlas_idx + 1u == cfg.num_atlases, cfg.last_inv_h,
-              cfg.full_inv_h);
-  const auto slot_tx = slot_in_atlas & cfg.atlas_tiles_x_mask;
-  const auto slot_ty = slot_in_atlas >> cfg.atlas_tiles_x_log2;
+  const auto row = slot >> cfg.atlas_tiles_x_log2;
+  UInt atlas_idx = row >> cfg.atlas_tiles_x_log2;
+  const auto slot_tx = slot & cfg.atlas_tiles_x_mask;
+  UInt slot_ty = row & cfg.atlas_tiles_x_mask;
+  const auto is_tail = atlas_idx == cfg.full_atlases;
+  inv_w = cfg.inv_width;
+  inv_h = ite(is_tail, cfg.inv_tail_height, cfg.inv_width);
+  // Match VtAtlasLayout::address on the trailing power-of-two bands.
+  $if(is_tail & (cfg.split_rows != 0u)) {
+    const auto shift = 31u - clz(slot_ty ^ cfg.split_rows);
+    const auto mask = (1u << shift) - 1u;
+    inv_h = cfg.inv_width * cast<float>(1u << (cfg.atlas_tiles_x_log2 - shift));
+    atlas_idx += popcount(slot_ty & ~mask);
+    slot_ty &= mask;
+  };
   ox_f = cast<float>(slot_tx * physical_tile_size);
   oy_f = cast<float>(slot_ty * physical_tile_size);
   bindless_base = cfg.bindless_base + (atlas_idx << 1u);
@@ -1294,19 +1302,15 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                                               const Float &ox_f, const Float &oy_f,
                                               const Float &inv_w, const Float &inv_h,
                                               const Float &lx, const Float &ly) noexcept {
-              // The resolved coordinates already include the shelf offset
-              // or tile border. Compute weights before adding the physical
-              // page origin, just like regular virtual images.
-              Float4 raw = def(make_float4(0.0f));
-              $if(is_closest) {
-                const auto coord =
-                    make_float2((ox_f + lx) * inv_w, (oy_f + ly) * inv_h);
-                raw = atlas_heap.tex2d(bindless_base + 1u).sample(coord);
-              } $else {
-                raw = emit_vt_sample_linear(
-                    atlas_heap, bindless_base, ox_f, oy_f, lx, ly,
-                    UInt(0u), UInt(0u), UInt(physical_tile_size), UInt(physical_tile_size), 0u);
-              };
+              // Page and shelf borders supply the footprint. Preserve grid
+              // boundaries and map interior fractions to the nearest odd
+              // 1/2048 texel. Translation stays exact through 8192 texels
+              // and preserves sampler ties through 9 fractional bits.
+              const auto local = make_float2(lx, ly) * 1024.0f;
+              const auto aligned = (floor(local) + ceil(local)) * (1.0f / 2048.0f);
+              const auto uv = (make_float2(ox_f, oy_f) + aligned) * make_float2(inv_w, inv_h);
+              const auto slot = bindless_base + ite(is_closest, 1u, 0u);
+              const auto raw = atlas_heap.tex2d(slot).sample(uv);
               return apply_vt_pool_swizzle(raw, cfg.channel_swizzle);
             };
 
