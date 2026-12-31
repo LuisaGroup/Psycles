@@ -1299,7 +1299,7 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
         return out;
     }
 
-    const auto apply_res = _database.apply(delta);
+    const auto apply_res = _database.apply(std::move(delta));
     if (!apply_res.committed) {
         for (const auto &d : apply_res.diagnostics) {
             out.diagnostics.push_back(d.message);

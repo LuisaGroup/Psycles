@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1071,7 +1072,10 @@ using SceneCommand = std::variant<
 
 struct SceneDelta {
     std::uint64_t base_revision{};
-    std::vector<SceneCommand> commands;
+    // A command may own a whole mesh. Growing a vector can copy all prior
+    // payloads on libraries where a variant alternative has a throwing move.
+    // Append without relocating earlier commands. Preserve order and indexing.
+    std::deque<SceneCommand> commands;
 
     template<typename Command, typename... Args>
     void emplace(Args &&...args) {
@@ -1127,6 +1131,9 @@ public:
         : _snapshot{std::move(snapshot)}, _validated{false} {}
     [[nodiscard]] const SceneSnapshot &snapshot() const noexcept { return _snapshot; }
     [[nodiscard]] SceneApplyResult apply(const SceneDelta &delta);
+    // One-shot imports can transfer their buffers. Validation still commits
+    // atomically. Only a stale revision leaves the input untouched on failure.
+    [[nodiscard]] SceneApplyResult apply(SceneDelta &&delta);
 };
 
 }// namespace psycles::scene

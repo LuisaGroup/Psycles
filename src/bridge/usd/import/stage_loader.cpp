@@ -604,7 +604,7 @@ bool UsdSceneSession::StageImport::finish() {
     }
     light_links.bind(session._light_ids, lighting_dome);
     profile.finish("world_and_camera");
-    const auto apply_res = session._database.apply(delta);
+    const auto apply_res = session._database.apply(std::move(delta));
     const auto t_end = std::chrono::steady_clock::now();
     out.stats.parse_ms =
         std::chrono::duration<double, std::milli>(t_end - t_start).count();

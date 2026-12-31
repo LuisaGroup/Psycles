@@ -409,7 +409,7 @@ SmarayLoadResult SmaraySceneSession::load_sms_file(const std::filesystem::path &
             throw std::runtime_error{"strict SMS import rejected unsupported content"};
         }
         scene::SceneDatabase next;
-        const auto applied = next.apply(job.delta);
+        const auto applied = next.apply(std::move(job.delta));
         for (const auto &d : applied.diagnostics) { out.diagnostics.push_back(d.message); }
         if (!applied.committed) { return out; }
         _database = std::move(next);

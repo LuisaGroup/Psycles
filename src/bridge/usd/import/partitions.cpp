@@ -578,17 +578,6 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
         load.profile.finish("partition_bounds_and_audit");
     }
 
-    if (load.profile.fast && !staged_pi_instances.empty()) {
-        // Template commands are already present. Reserve the ordinary
-        // placements and at most four remaining world/camera commands
-        // together, before appending them in the original ID order.
-        const auto needed = load.delta.commands.size() + staged_pi_instances.size() + 4u;
-        if (needed > load.delta.commands.capacity()) {
-            load.delta.commands.reserve(needed);
-            ++load.profile.pi_command_reserves;
-            load.profile.pi_command_relocated_entries += load.delta.commands.size();
-        }
-    }
     for (const auto &si : staged_pi_instances) {
         scene::InstanceDesc inst;
         inst.name = "pi";

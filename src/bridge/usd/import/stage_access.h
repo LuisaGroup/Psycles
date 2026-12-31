@@ -276,7 +276,6 @@ struct UsdLoadProfile {
     std::uint64_t merge_reserves{}, merge_relocated_bytes{};
     std::uint64_t pi_hash_prefixes{}, pi_hash_reused_bytes{};
     std::uint64_t pi_chunk_reserves{}, pi_chunk_reserved_records{};
-    std::uint64_t pi_command_reserves{}, pi_command_relocated_entries{};
 
     explicit UsdLoadProfile(Time begin) : start{begin} {}
     [[nodiscard]] Scope measure(Metric &m) const {
@@ -363,8 +362,6 @@ struct UsdLoadProfile {
              << ",\"merge_reserve_relocated_bytes\":" << merge_relocated_bytes
              << ",\"pi_chunk_initial_reserves\":" << pi_chunk_reserves
              << ",\"pi_chunk_initial_capacity_records\":" << pi_chunk_reserved_records
-             << ",\"pi_command_reserves\":" << pi_command_reserves
-             << ",\"pi_command_reserve_relocated_entries\":" << pi_command_relocated_entries
              << ",\"placement_hash_prefixes\":" << pi_hash_prefixes
              << ",\"placement_hash_reused_canonical_bytes\":" << pi_hash_reused_bytes
              << ",\"placement_hash_evaluations\":" << placements * (fast ? 1u : 2u) << '}';

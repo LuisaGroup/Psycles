@@ -6,6 +6,7 @@
 #include <limits>
 #include <set>
 #include <type_traits>
+#include <utility>
 
 namespace psycles::scene {
 
@@ -21,7 +22,6 @@ template<typename Id>
 template<typename Map>
 class MapEdits {
     using Id = typename Map::key_type;
-    using Value = typename Map::mapped_type;
     Map &_base;
     Map _upserts;
     std::set<Id> _removed;
@@ -30,10 +30,11 @@ class MapEdits {
 public:
     explicit MapEdits(Map &base) noexcept : _base{base} {}
 
-    void insert_or_assign(Id id, const Value &value) {
+    template<typename Value>
+    void insert_or_assign(Id id, Value &&value) {
         _removed.erase(id);
         _added |= !_base.contains(id);
-        _upserts.insert_or_assign(id, value);
+        _upserts.insert_or_assign(id, std::forward<Value>(value));
     }
     void erase(Id id) {
         _upserts.erase(id);
@@ -811,43 +812,48 @@ struct SceneEdits {
     return diagnostics;
 }
 
-}// namespace
-
-SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
-    if (delta.base_revision != _snapshot.revision) {
+template<typename Delta>
+SceneApplyResult apply_delta(SceneSnapshot &snapshot, bool &validated, Delta &delta) {
+    if (delta.base_revision != snapshot.revision) {
         return {
             .committed = false,
-            .revision = _snapshot.revision,
+            .revision = snapshot.revision,
             .changes = 0u,
             .diagnostics = {{
                 .code = SceneDiagnosticCode::stale_revision,
                 .message = "scene delta base revision is stale"}}};
     }
 
-    SceneEdits candidate{_snapshot};
+    SceneEdits candidate{snapshot};
     std::uint64_t changes{};
 
-    for (const auto &command : delta.commands) {
+    // Owned commands are consumed into the candidate, never into the
+    // live tables. Callers retaining the delta still get an independent copy.
+    const auto payload = [](auto &value) -> decltype(auto) {
+        if constexpr (std::is_const_v<Delta>) { return (value); }
+        else { return std::move(value); }
+    };
+    for (auto &command : delta.commands) {
         std::visit(
-            [&](const auto &operation) {
+            [&](auto &operation) {
                 using T = std::decay_t<decltype(operation)>;
                 if constexpr (std::is_same_v<T, UpsertMaterial>) {
                     candidate.materials.insert_or_assign(
-                        operation.id, operation.value);
+                        operation.id, payload(operation.value));
                     changes |= change_bit(SceneChange::materials);
                 } else if constexpr (std::is_same_v<T, RemoveMaterial>) {
                     candidate.materials.erase(operation.id);
                     changes |= change_bit(SceneChange::materials);
                 } else if constexpr (std::is_same_v<T, UpsertImage>) {
                     candidate.images.insert_or_assign(
-                        operation.id, operation.value);
+                        operation.id, payload(operation.value));
                     changes |= change_bit(SceneChange::images);
                 } else if constexpr (std::is_same_v<T, RemoveImage>) {
                     candidate.images.erase(operation.id);
                     changes |= change_bit(SceneChange::images);
                 } else if constexpr (std::is_same_v<T, UpsertGeometry>) {
                     candidate.geometries.insert_or_assign(
-                        operation.id, operation.value);
+                        operation.id, payload(operation.value));
                     changes |= change_bit(SceneChange::geometry);
                 } else if constexpr (std::is_same_v<T, RemoveGeometry>) {
                     candidate.geometries.erase(operation.id);
@@ -855,7 +861,7 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                 } else if constexpr (
                     std::is_same_v<T, UpsertCurveGeometry>) {
                     candidate.curve_geometries.insert_or_assign(
-                        operation.id, operation.value);
+                        operation.id, payload(operation.value));
                     changes |= change_bit(SceneChange::geometry);
                 } else if constexpr (
                     std::is_same_v<T, RemoveCurveGeometry>) {
@@ -863,14 +869,14 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                     changes |= change_bit(SceneChange::geometry);
                 } else if constexpr (std::is_same_v<T, UpsertInstance>) {
                     candidate.instances.insert_or_assign(
-                        operation.id, operation.value);
+                        operation.id, payload(operation.value));
                     changes |= change_bit(SceneChange::instances);
                 } else if constexpr (std::is_same_v<T, RemoveInstance>) {
                     candidate.instances.erase(operation.id);
                     changes |= change_bit(SceneChange::instances);
                 } else if constexpr (std::is_same_v<T, UpsertCamera>) {
                     candidate.cameras.insert_or_assign(
-                        operation.id, operation.value);
+                        operation.id, payload(operation.value));
                     changes |= change_bit(SceneChange::cameras);
                 } else if constexpr (std::is_same_v<T, RemoveCamera>) {
                     candidate.cameras.erase(operation.id);
@@ -880,7 +886,7 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                     changes |= change_bit(SceneChange::cameras);
                 } else if constexpr (std::is_same_v<T, UpsertLight>) {
                     candidate.lights.insert_or_assign(
-                        operation.id, operation.value);
+                        operation.id, payload(operation.value));
                     changes |= change_bit(SceneChange::lights);
                 } else if constexpr (std::is_same_v<T, RemoveLight>) {
                     candidate.lights.erase(operation.id);
@@ -891,12 +897,12 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                     changes |= change_bit(SceneChange::world);
                 } else if constexpr (
                     std::is_same_v<T, SetEnvironment>) {
-                    candidate.environment = operation.value;
+                    candidate.environment = payload(operation.value);
                     candidate.environment_changed = true;
                     changes |= change_bit(SceneChange::world);
                 } else if constexpr (
                     std::is_same_v<T, SetPartitionedInstances>) {
-                    candidate.partitioned_instances = operation.value;
+                    candidate.partitioned_instances = payload(operation.value);
                     candidate.partitions_changed = true;
                     changes |= change_bit(SceneChange::instances);
                 }
@@ -904,22 +910,32 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
             command);
     }
 
-    auto diagnostics = validate_scene(candidate, !_validated);
+    auto diagnostics = validate_scene(candidate, !validated);
     if (!diagnostics.empty()) {
         return {
             .committed = false,
-            .revision = _snapshot.revision,
+            .revision = snapshot.revision,
             .changes = 0u,
             .diagnostics = std::move(diagnostics)};
     }
 
     candidate.commit();
-    _validated = true;
+    validated = true;
     return {
         .committed = true,
-        .revision = _snapshot.revision,
+        .revision = snapshot.revision,
         .changes = changes,
         .diagnostics = {}};
+}
+
+}// namespace
+
+SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
+    return apply_delta(_snapshot, _validated, delta);
+}
+
+SceneApplyResult SceneDatabase::apply(SceneDelta &&delta) {
+    return apply_delta(_snapshot, _validated, delta);
 }
 
 }// namespace psycles::scene
