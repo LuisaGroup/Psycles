@@ -30,6 +30,15 @@ Total time includes initialization and image output. VRAM shows the renderer’s
 | [![Watercolor](docs/images/watercolor.jpg)](docs/images/watercolor.jpg) | [![Camera at Dusk](docs/images/camera-at-dusk.jpg)](docs/images/camera-at-dusk.jpg) |
 | **Watercolor** · [Original scene](https://github.com/mmp/pbrt-v4-scenes/blob/30cf4a0346ae5a80a2d7a530a3ef7d0fa4f70572/watercolor/camera-1.pbrt)<br>4096 × 3072 · 1,024 spp · PBRT-v4 · Edge subdivision + displacement<br>9m 49s render · 12m 58s total · 8.35 GiB VRAM<br>Angelo Ferretti · [CC BY-ND 2.0](https://creativecommons.org/licenses/by-nd/2.0/) | **Camera at Dusk** · [Original scene](https://github.com/LuisaGroup/LuisaRenderScenes#camera)<br>3840 × 2560 · 65,536 spp · USD / MaterialX · Auto subdiv<br>2h 13m 25s render · 2h 13m 34s total · 9.77 GiB VRAM<br>[50 mm f/1.2 · Spectral dispersion](docs/render-gallery.md#camera-at-dusk) · [Poly Haven CC0 assets](https://polyhaven.com/license) |
 
+### Procedural scenes
+
+Self-contained Blender 5.3 scene generators included in this repository. [Generator scripts and render notes](tests/scenes/README.md)
+
+| | |
+| :---: | :---: |
+| [![Harmonia](docs/images/harmonia.jpg)](tests/scenes/harmonia.png) | [![Assam](docs/images/assam.jpg)](tests/scenes/assam.png) |
+| **Harmonia** · [Generator](tests/scenes/generate_harmonia_scene.py)<br>3000 × 2000 · 128 spp · Blender (procedural)<br>Stained-glass vault · MNEE caustics · Scattering haze · Alabaster<br>AgX High Contrast · Denoised · [MIT license](LICENSE) | **Assam** · [Generator](tests/scenes/generate_assam_scene.py)<br>3000 × 2000 · 2,048 spp · Blender + C++20 citrus packer<br>[Orchard50](tools/optics/lenses/Orchard50.lensx) 50 mm compound lens · Volumetric tea · [Teacup close-up](tests/scenes/assam_tea.png)<br>AgX Medium High Contrast · OIDN 3 · [MIT license](LICENSE) |
+
 [Architecture](docs/architecture.md) · [Cycles compatibility](docs/cycles-compatibility.md) · [Contributing](DEVELOP.md) · [MIT source license](LICENSE)
 
-Scene images have [separate terms](docs/render-gallery.md). No endorsement is implied.
+Third-party scene images have [separate terms](docs/render-gallery.md). No endorsement is implied.
