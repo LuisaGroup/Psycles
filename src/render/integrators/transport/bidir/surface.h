@@ -13,6 +13,7 @@
 
 namespace psycles::render::detail {
 struct PathKernelConfig;
+class EdgeMedium;
 class SceneTraversalComponent;
 } // namespace psycles::render::detail
 
@@ -93,6 +94,8 @@ struct ResolvedBidirInstance {
     const std::shared_ptr<SceneData> &scene,
     luisa::compute::Expr<luisa::uint> inst_id) noexcept;
 
+struct EdgeAddress;
+
 struct BidirSurfaceContextOptions {
   bool project_secondary_footprint{false};
   const luisa::compute::Buffer<luisa::float4> *texture_lod_pixel_buffer{nullptr};
@@ -104,6 +107,7 @@ struct BidirSurfaceContextOptions {
   bool ambient_occlusion_bounce_approximation{false};
   bool enable_raytrace_nodes{true};
   scheduler::ReplayStages residency{};
+  std::shared_ptr<const EdgeMedium> media;
 
   [[nodiscard]] BidirSurfaceContextOptions with_residency(
       scheduler::ReplayStages stages) const noexcept {
@@ -113,16 +117,10 @@ struct BidirSurfaceContextOptions {
   }
 
   [[nodiscard]] BidirSurfaceContextOptions without_lod_telemetry() const noexcept {
-    return {.project_secondary_footprint = project_secondary_footprint,
-            .texture_lod_pixel_buffer = nullptr,
-            .texture_lod_stat_buffer = nullptr,
-            .reflective_caustics = reflective_caustics,
-            .refractive_caustics = refractive_caustics,
-            .has_filter_glossy = has_filter_glossy,
-            .surface_reflection_limit = surface_reflection_limit,
-            .ambient_occlusion_bounce_approximation = ambient_occlusion_bounce_approximation,
-            .enable_raytrace_nodes = enable_raytrace_nodes,
-            .residency = residency};
+    auto copy = *this;
+    copy.texture_lod_pixel_buffer = nullptr;
+    copy.texture_lod_stat_buffer = nullptr;
+    return copy;
   }
 };
 
@@ -402,7 +400,7 @@ void bidir_ao_surface_decision(
     Float cam_dist,
     UInt target_inst,
     UInt target_prim,
-    SurfaceHistory &out_cam_history) noexcept;
+    SurfaceHistory &out_cam_history, EdgeAddress address) noexcept;
 
 // Apply holdout closures or object holdout flags along a camera-transparent chain.
 [[nodiscard]] BidirHoldoutResult bidir_apply_surface_holdout(

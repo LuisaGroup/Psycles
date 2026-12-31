@@ -4,6 +4,7 @@
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/vt/cache.h"
 #include "../../../schedule/stages.h"
+#include "../volume/path_event.h"
 
 #include <psycles/render/integrators/transport/surface/ray.h>
 
@@ -103,45 +104,62 @@ public:
   }
 
   template<typename Shade>
-  void shade(ClosestPathEvent &event, PathCoroutineCutPolicy policy, Shade &&consume) const noexcept {
+  void shade(ClosestPathEvent &event, PathCoroutineCutPolicy policy, Shade &&consume,
+             Bool *resume = nullptr) const noexcept {
     auto &sample = event.bounce.sample;
+    const auto shade_or_cross = [&](Bool *retry, auto &&shade_surface) {
+      maybe_suspend(policy, path_transition::shade_surface);
+      auto surface = _geometry->emit(event.bounce);
+      if (!resume || !sample.invocation.config.volume_state) {
+        shade_surface(surface);
+        return;
+      }
+      Bool crossed = false;
+      visit_volume_boundary(surface, [&](const auto &next, auto &&commit) {
+        crossed = true;
+        if (retry) { *retry = false; }
+        *resume = next.valid;
+        $if(next.valid) { commit(); };
+      });
+      $if(!crossed) { shade_surface(surface); };
+    };
     if (sample.vt_wait_resident || sample.ooc_wait_resident) {
       Bool shading_retry = true;
       $while(shading_retry) {
-        maybe_suspend(policy, path_transition::shade_surface);
-        auto surface = _geometry->emit(event.bounce);
-        Bool terminated = false;
-        UInt vt_miss = vt_invalid_page;
-        UInt ooc_miss = ooc_invalid_geometry;
-        sample.vt_miss_page = sample.vt_wait_resident ? &vt_miss : nullptr;
-        sample.ooc_miss_geometry = sample.ooc_wait_resident ? &ooc_miss : nullptr;
-        auto shading = _shading->emit(surface, &terminated);
-        sample.vt_miss_page = nullptr;
-        sample.ooc_miss_geometry = nullptr;
-        Bool handled_miss = false;
-        if (sample.vt_wait_resident) {
-          $if(vt_miss != vt_invalid_page) {
-            handled_miss = true;
-            sample.vt_wait_resident(vt_miss);
+        shade_or_cross(&shading_retry, [&](auto &surface) {
+          Bool terminated = false;
+          UInt vt_miss = vt_invalid_page;
+          UInt ooc_miss = ooc_invalid_geometry;
+          sample.vt_miss_page = sample.vt_wait_resident ? &vt_miss : nullptr;
+          sample.ooc_miss_geometry = sample.ooc_wait_resident ? &ooc_miss : nullptr;
+          auto shading = _shading->emit(surface, &terminated);
+          sample.vt_miss_page = nullptr;
+          sample.ooc_miss_geometry = nullptr;
+          Bool handled_miss = false;
+          if (sample.vt_wait_resident) {
+            $if(vt_miss != vt_invalid_page) {
+              handled_miss = true;
+              sample.vt_wait_resident(vt_miss);
+            };
+          }
+          if (sample.ooc_wait_resident) {
+            $if(!handled_miss & (ooc_miss != ooc_invalid_geometry)) {
+              handled_miss = true;
+              sample.ooc_wait_resident(ooc_miss);
+            };
+          }
+          $if(!handled_miss) {
+            shading_retry = false;
+            $if(!terminated) { consume(surface, shading); };
           };
-        }
-        if (sample.ooc_wait_resident) {
-          $if(!handled_miss & (ooc_miss != ooc_invalid_geometry)) {
-            handled_miss = true;
-            sample.ooc_wait_resident(ooc_miss);
-          };
-        }
-        $if(!handled_miss) {
-          shading_retry = false;
-          $if(!terminated) { consume(surface, shading); };
-        };
+        });
       };
     } else {
-      maybe_suspend(policy, path_transition::shade_surface);
-      auto surface = _geometry->emit(event.bounce);
-      Bool terminated = false;
-      auto shading = _shading->emit(surface, &terminated);
-      $if(!terminated) { consume(surface, shading); };
+      shade_or_cross(nullptr, [&](auto &surface) {
+        Bool terminated = false;
+        auto shading = _shading->emit(surface, &terminated);
+        $if(!terminated) { consume(surface, shading); };
+      });
     }
   }
 

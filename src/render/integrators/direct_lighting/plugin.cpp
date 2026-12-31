@@ -6,6 +6,7 @@
 #include "../transport/direct/trace.h"
 #include "../transport/events/environment_light.h"
 #include "../transport/events/primary_closest.h"
+#include "../transport/volume/path_event.h"
 #include "../transport/lighting/links.h"
 #include "../transport/surface/scatter.h"
 #include "../transport/surface/tasks.h"
@@ -41,6 +42,7 @@ public:
     const bool is_coro = cut_policy == PathCoroutineCutPolicy::staged;
     const PrimaryProgram primary{config, {.next_event_estimation = config.next_event_estimation}};
     const auto bounce_random = make_path_bounce_random_stage();
+    const auto volume_segment = config.volume_state ? make_path_volume_segment_stage(config) : nullptr;
     const auto forward_light = primary.plan().analytic_light_endpoints
                                    ? make_forward_light_stage()
                                    : nullptr;
@@ -78,6 +80,13 @@ public:
         sample, cut_policy, on_sample_complete,
         [&](ClosestPathEvent &event, UInt &previous_analytic_light) noexcept -> Bool {
           Bool step_continues = false;
+          if (volume_segment) {
+            // Single scattering includes direct illumination at the collision.
+            // Only unscattered rays can still reach this surface or light.
+            const auto volume = integrate_path_volume(
+                event, *volume_segment, *bounce_random, event.terminated, is_coro);
+            event.terminated |= volume.scattered | volume.terminated;
+          }
           const auto emit_surface_or_bg = [&]() noexcept {
             $if(!event.terminated & event.background) {
               if (config.inline_constant_background()) {
@@ -269,7 +278,7 @@ public:
                       if (defer_direct_light) { visibility(); }
                       if (env_prep) { environment_visibility(); }
                     }
-                  });
+                  }, &step_continues);
                 };
               }
             };

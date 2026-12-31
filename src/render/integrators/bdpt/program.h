@@ -41,10 +41,13 @@ inline auto record_paths(const std::shared_ptr<SceneData> &scene, CameraProjecti
       const auto walk = [&]<bool FromLight>(UInt index, UInt &count,
                                             UInt2 *stream = nullptr) noexcept {
         Var<BdptWalkStateGpu> state{};
+        const auto &media = surf_opts.media;
+        std::optional<MediumTrack> track;
+        if (media) { track.emplace(media->stack_size()); }
         const Walk path{scene, proj, light_meta, FromLight ? light_verts : cam_verts, count,
                         FromLight ? nullptr : &cam_transparency, state, params, cam, index,
                         num_lanes, max_v, FromLight ? nullptr : &cam_rgb, record_primary,
-                        surf_opts};
+                        surf_opts, track ? &*track : nullptr};
         const UInt extra =
             (scene->may_have_transparent_surfaces() || bidir::bidir_scene_may_have_ray_portal(*scene))
                 ? (params.transparent_max_bounces + 8u)
@@ -105,7 +108,7 @@ inline auto record_paths(const std::shared_ptr<SceneData> &scene, CameraProjecti
       const StridedVertices light{light_verts, lane, num_lanes};
       BidirSurfaceContext surface{scene, params, proj, surf_opts.without_lod_telemetry()};
       const ConnectionRecorder<StridedVertices, true> connect{
-          scene, surface, light_meta, params, cam, camera, light, !debug};
+          scene, surface, light_meta, params, cam, camera, light, !debug, {raster, sample_id}};
       samplers::pcg::Stream lrng{};
       lrng.state = light_stream.x;
       lrng.inc = light_stream.y;
@@ -113,7 +116,8 @@ inline auto record_paths(const std::shared_ptr<SceneData> &scene, CameraProjecti
       Callable<luisa::float3(VisibilityRay, luisa::float3, luisa::uint)> visibility =
           [&](Var<VisibilityRay> ray, Float3 rgb, UInt depth) {
             maybe_suspend(cuts, path_transition::intersect_shadow);
-            return resolve_visibility(scene, params, ray, rgb, depth, residency);
+            return resolve_visibility(scene, params, ray, rgb, depth, surf_opts,
+                                        connect.address);
           };
       const auto submit = [&](const ConnectionSegment &edge, const Contribution &value,
                               const UInt &target, bool splat) {

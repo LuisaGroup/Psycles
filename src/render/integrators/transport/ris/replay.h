@@ -31,7 +31,7 @@ private:
       Buffer<luisa::float4>, Buffer<luisa::float4>,
       RenderKernelParameters, RestirSpatialOffsetsGpu,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
-      std::uint32_t, float, float> _program;
+      std::uint32_t, std::uint32_t, float, float> _program;
 
 public:
   [[nodiscard]] scheduler::ReplayStages bound_residency() const noexcept {
@@ -47,13 +47,13 @@ public:
                 const Reservoirs &source, Buffer<luisa::float4> &di,
                 Buffer<luisa::float4> &gi, const RenderKernelParameters &params,
                 const RestirSpatialOffsetsGpu &offsets, std::uint32_t width,
-                std::uint32_t height, std::uint32_t direction, float tau_r, float d_min) {
+                std::uint32_t height, std::uint32_t direction, std::uint32_t pass_id, float tau_r, float d_min) {
     const auto div = core::make_fast_div_u32(width);
     _program.dispatch(stream, width * height, dst.ng_depth, dst.prefix, dst.ns_scale,
                       dst.alb, dst.wi_bu, dst.ip_bv, src.ng_depth, dst.fb, src.fb,
                       source.di_fw, source.di_geom, source.gi_fw, source.gi_geom,
                       source.x2_nee, di, gi, params, offsets, width, height,
-                      div.mul, div.shift, direction, tau_r, d_min);
+                      div.mul, div.shift, direction, pass_id, tau_r, d_min);
   }
 
   void compile(const std::shared_ptr<SceneData> &scene, CameraProjection proj,
@@ -74,7 +74,7 @@ public:
               BufferVar<RestirGiGeomGpu> gi_geom, BufferVar<RestirX2NeeGpu> x2_nee,
               BufferFloat4 shift_di, BufferFloat4 shift_gi, Var<RenderKernelParameters> params,
               Var<RestirSpatialOffsetsGpu> off, UInt width, UInt height, UInt w_mul,
-              UInt w_shift, UInt direction, Float tau_r, Float d_min) noexcept {
+              UInt w_shift, UInt direction, UInt pass_id, Float tau_r, Float d_min) noexcept {
             // Direct and indirect reconnections have different visibility
             // semantics. Only a sampled light segment can carry a filter.
             Callable<luisa::float4(luisa::uint, luisa::uint2, luisa::uint2, luisa::uint,
@@ -89,7 +89,8 @@ public:
                 tr = restir_shift_transmittance(
                     scene, params, ray, receiver.x, receiver.y, as<luisa::uint>(src.rc_ng_inst.w),
                     as<luisa::uint>(src.L_tail_prim.w), visibility,
-                    (src.flags_pad.x & kRcFlagIsNee) != 0u, [&] { return history; }, residency);
+                    (src.flags_pad.x & kRcFlagIsNee) != 0u, [&] { return history; }, options,
+                    {sensors::full_raster_pixel(params, src_pix), pass_id});
               };
               Float4 result = make_float4(0.f);
               $if(!bidir::is_black(tr)) {
@@ -98,18 +99,21 @@ public:
               };
               return result;
             };
-            Callable<luisa::float4(luisa::uint, luisa::uint2, luisa::uint, luisa::float3,
+            Callable<luisa::float4(luisa::uint, luisa::uint2, luisa::uint2, luisa::uint, luisa::float3,
                                    luisa::float3, float, luisa::float3, float)> indirect =
-                [&](UInt src_pix, UInt2 receiver, UInt visibility, Float3 origin,
+                [&](UInt src_pix, UInt2 receiver, UInt2 history, UInt visibility, Float3 origin,
                     Float3 rd, Float distance, Float3 factor, Float pdf) {
               maybe_suspend(cuts, "restir_gi_visibility");
               const auto src = gi_geom.read(src_pix);
               Bool visible = true;
               $if(distance > 0.f) {
                 const auto ray = make_ray(origin, rd, 0.f, distance);
-                visible = restir_traverse_any_visible(
-                    scene, ray, receiver.x, receiver.y, as<luisa::uint>(src.rc_ng_inst.w),
-                    as<luisa::uint>(src.rc_wo_prim.w), visibility, residency);
+                const Float3 tr = restir_scatter_transmittance(
+                    scene, params, ray, receiver.x, receiver.y, as<luisa::uint>(src.rc_ng_inst.w),
+                    as<luisa::uint>(src.rc_wo_prim.w), visibility, [&] { return history; }, options,
+                    {sensors::full_raster_pixel(params, src_pix), pass_id});
+                visible = !bidir::is_black(tr);
+                if (options.media) { factor *= tr; }
               };
               Float4 result = make_float4(0.f);
               $if(visible) {
@@ -278,7 +282,7 @@ public:
                     });
                     job("indirect", [&] {
                       $if(gi.valid) {
-                        out_gi = indirect(source, id.xy(), gi.visibility, gi.origin,
+                        out_gi = indirect(source, id.xy(), prefix.history, gi.visibility, gi.origin,
                                           gi.direction, gi.distance, gi.factor, gi.pdf);
                       };
                     });

@@ -14,6 +14,9 @@ inline constexpr std::uint32_t
     heterogeneous_shadow_scramble_seed =
         0x8647ace4u;
 
+inline constexpr std::uint32_t heterogeneous_emission_scramble_seed = 0x9927f859u;
+inline constexpr std::uint32_t heterogeneous_prefix_scramble_seed = 0xecc2e419u;
+
 // Production mapping from a copied Cycles path RNG state to the dimensions
 // consumed by heterogeneous camera and shadow transport. The object exists
 // only while the host traces the fused Luisa AST.

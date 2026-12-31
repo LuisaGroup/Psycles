@@ -4,7 +4,7 @@
 #include "../integrators/transport/lighting/visibility.h"
 #include <psycles/render/shaders/nodes/noise.h>
 #include "builder.h"
-#include "../integrators/transport/volume/boundary.h"
+#include "../integrators/transport/volume/path_event.h"
 #include "../integrators/transport/photon/map.h"
 #include "../integrators/transport/manifold/task.h"
 #include "coro/coro_transitions.h"
@@ -25,7 +25,6 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/render/integrators/transport/volume/boundary.h>
 #include <psycles/render/world/lights/distribution.h>
 #include <algorithm>
 #include <charconv>
@@ -346,22 +345,8 @@ void PathKernelPipeline::emit(
       }
       path_terminated = path_terminated | event.terminated;
       if (_impl->volume_segment) {
-        VolumeSegmentEvent volume{.scattered = false, .terminated = false};
-        $if(!path_terminated & !sample.volume.stack->empty()) {
-          maybe_suspend(is_coro, path_transition::shade_volume);
-          auto volume_random_state = _impl->bounce_random->emit(sample);
-          bounce.random_state = &volume_random_state;
-          // Keep the volume state in the continuation that owns it. Outlining
-          // a suspended segment can leave the next closest-hit resume stalled.
-          if (is_coro) {
-            volume = _impl->volume_segment->emit(event);
-          } else {
-            $outline_with_name("path_volume_segment") {
-              volume = _impl->volume_segment->emit(event);
-            };
-          }
-          bounce.random_state = nullptr;
-        };
+        const auto volume = integrate_path_volume(
+            event, *_impl->volume_segment, *_impl->bounce_random, path_terminated, is_coro);
         path_terminated = path_terminated | volume.terminated;
         volume_scattered = volume_scattered | volume.scattered;
         search_events = search_events & !volume.scattered & !volume.terminated;
@@ -460,46 +445,7 @@ void PathKernelPipeline::emit(
 
       const auto emit_volume_only_skip = [&](SurfaceGeometryContext &surface,
                                              const LoopControl &ctrl) noexcept {
-        if (!config.volume_state) {
-          return;
-        }
-        namespace abi = compiler::svm;
-        const UInt shader_flags =
-            surface.source_shader_flags
-                ? *surface.source_shader_flags
-                : (*scene->shader_runtime->kernel_shader_buffer)
-                      ->read(surface.packed_surface_shader &
-                             shaders::shader_mask)
-                      .flags.cast<unsigned>();
-        $if((shader_flags &
-             static_cast<unsigned>(abi::SD_HAS_ONLY_VOLUME)) != 0u) {
-          const auto next = volume::boundary::advance(
-              sample.throughput, sample.volume_bounds_bounce,
-              sample.path_rng_offset, sample.ray->t_min(),
-              max(sample.ray->t_min(), bounce.hit->committed_ray_t),
-              sample.continuation_probability, sample.path_flags);
-          sample.throughput = next.throughput;
-          sample.volume_bounds_bounce = next.bounds_bounce;
-          sample.path_rng_offset = next.rng_offset;
-          const auto commit_volume_continue = [&]() noexcept {
-            cross_coincident_volume_boundaries(
-                scene, *sample.volume.stack, sample.ray,
-                sample.traversal_ray_visibility(),
-                surface.volume_stack_entry.instance_id, bounce.hit->committed_ray_t);
-            sample.ray = make_ray(sample.ray->origin(), sample.ray->direction(),
-                                  next.ray_tmin, sample.ray->t_max());
-            sample.ray_source_object = surface.traversal_source_object();
-            sample.ray_source_primitive = surface.source_primitive_index;
-            if (scene->volume_metadata.outgoing_medium) {
-              assign_outgoing_medium(*sample.volume.stack, surface, sample.ray->direction());
-            } else {
-              config.volume_state->cross_surface(
-                  sample.volume, surface.volume_stack_entry,
-                  surface.point.back_facing, surface.surface_has_volume,
-                  shaders::closure::label_transmit |
-                      shaders::closure::label_transparent);
-            }
-          };
+        visit_volume_boundary(surface, [&](const auto &next, auto &&commit_volume_continue) {
           if (ctrl.sample_done != nullptr) {
             *ctrl.volume_only_skipped = true;
             $if(!next.valid) { *ctrl.sample_done = true; }
@@ -511,7 +457,7 @@ void PathKernelPipeline::emit(
               ctrl.emit_continue();
             };
           }
-        };
+        });
       };
 
       const auto emit_nee_closure_eval =

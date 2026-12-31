@@ -4,6 +4,7 @@
 #include "../../../samplers/pcg.h"
 #include "mis.h"
 #include "connection_surface.h"
+#include "medium.h"
 #include "contribution.h"
 #include "endpoints.h"
 #include "pdf.h"
@@ -64,6 +65,7 @@ struct ConnectionRecorder {
   const Vertices &cam_verts;
   const Vertices &light_verts;
   bool apply_mis;
+  EdgeAddress address;
   ConnectionSurface surface{scene, surf_ctx, params, apply_mis};
 
   template<typename Weight, typename Emit, typename... Args>
@@ -89,13 +91,22 @@ struct ConnectionRecorder {
                 UInt{scene::visibility_bit(scene::RayVisibility::camera)},
                 surf_ctx.options.residency);
             weight = select(make_float3(0.0f), make_float3(1.0f), vis);
+            if (surf_ctx.options.media) {
+              $if(vis) {
+                const auto from_lens = make_ray(edge.end, -ray->direction(), 0.0f, length(edge.end - v.p));
+                weight *= segment_attenuation(
+                    *surf_ctx.options.media, params, from_lens, kInvalidId, kInvalidId,
+                    SurfaceHistory::camera(params.max_bounces),
+                    UInt{scene::visibility_bit(scene::RayVisibility::camera)}, false, address);
+              };
+            }
           });
         }
         $else {
           weight = connection_transmittance(
               scene, params, v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
               edge.primitive, edge.infinite, SurfaceHistory{v.incident_history},
-              surf_ctx.options.residency);
+              surf_ctx.options, address);
         };
         $if(!is_black(weight)) {
           emit(Contribution{sanitize_radiance(weighted() * weight, allow_signed),
@@ -312,7 +323,7 @@ struct ConnectionRecorder {
           SurfaceHistory cam_hist = SurfaceHistory::camera(params.max_bounces);
           const Float3 seg_T = bidir_camera_segment_transmittance(
               scene, surf_ctx, light_meta, params, cw.cam_pos, cw.wi_from_cam,
-              cw.dist, qs.inst_id, qs.prim_id, cam_hist);
+              cw.dist, qs.inst_id, qs.prim_id, cam_hist, address);
           $if(!is_black(seg_T) & !cam_hist.terminate_on_next_surface()) {
             const auto at_qs = surface.evaluate_camera(
                 qs, qs_minus, wi_to_cam, dir_to_qsm, cw.dist, cam_hist);

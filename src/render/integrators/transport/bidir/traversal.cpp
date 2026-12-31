@@ -1,5 +1,8 @@
 #include "traversal.h"
 #include "surface.h"
+#include "../surface/geometry/binding.h"
+#include <psycles/compiler/svm/types.h>
+#include <psycles/render/shaders/context/shader.h>
 #include "../lighting/links.h"
 #include "../shift/visibility.h"
 #include "../traversal/primitives.h"
@@ -15,6 +18,42 @@
 
 namespace psycles::render::detail::bidir {
 namespace {
+
+// A medium boundary is an intersection for the volume stack, not a
+// scattering vertex. Keep the ray origin, interval and endpoint identities
+// unchanged for the nearest real surface and for the segment integrator.
+class SurfaceCandidates {
+  const std::shared_ptr<SceneData> &_scene;
+  bool _test_boundaries;
+public:
+  explicit SurfaceCandidates(const std::shared_ptr<SceneData> &scene) noexcept
+      : _scene{scene}, _test_boundaries{scene->primary_to_volume_local_buffer.has_value() &&
+          scene->shader_runtime && scene->shader_runtime->kernel_shader_buffer.has_value()} {}
+
+  [[nodiscard]] bool filters_boundaries() const noexcept { return _test_boundaries; }
+
+  [[nodiscard]] Bool accept(Bool geometric, Expr<luisa::uint> id, Expr<luisa::uint> prim,
+                            bool refined = false) const noexcept {
+    if (!_test_boundaries) { return geometric; }
+    Bool allowed = geometric;
+    $if(geometric & ((*_scene->primary_to_volume_local_buffer)->read(id) != kInvalidId)) {
+      const auto inst = _scene->instance_buffer->read(id);
+      UInt packed;
+      if (refined) {
+        packed = indexed::shader(*_scene, inst.source_primitive_offset + prim);
+      } else {
+        const auto geom = _scene->geometry_buffer->read(inst.geometry_index);
+        const UInt slot = primitive_material_slot(_scene, geom, prim);
+        const auto material = bind_primitive(_scene, id, inst, geom, slot, false);
+        packed = material.packed_surface_shader;
+      }
+      const auto flags = (*_scene->shader_runtime->kernel_shader_buffer)
+                             ->read(packed & shaders::shader_mask).flags.cast<unsigned>();
+      allowed = (flags & static_cast<unsigned>(compiler::svm::SD_HAS_ONLY_VOLUME)) == 0u;
+    };
+    return allowed;
+  }
+};
 
 template<typename Hit>
 [[nodiscard]] Bool accept_segment_hit(const Hit &hit, UInt inst0, UInt prim0,
@@ -90,6 +129,7 @@ Bool segment_visible(
     UInt skip_prim1,
     UInt visibility,
     scheduler::ReplayStages residency) noexcept {
+  const SurfaceCandidates candidates{scene};
   const bool check_shadow_links = scene->has_shadow_links;
   UInt light_obj = kInvalidId;
   if (check_shadow_links) {
@@ -144,8 +184,9 @@ Bool segment_visible(
           UInt missing_geom = ooc_invalid_geometry;
           const auto on_surface = [&](auto &candidate) noexcept {
             const auto h = candidate.hit();
-            $if(accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1) &
-                surface_allowed(h->inst)) {
+            const Bool allowed = accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1) &
+                                 surface_allowed(h->inst);
+            $if(candidates.accept(allowed, h->inst, h->prim)) {
               scene->ooc_accel_cache->record_resident_hit(
                   scene->instance_buffer->read(h->inst).geometry_index);
               occluded = true;
@@ -190,9 +231,9 @@ Bool segment_visible(
                 indexed::visit_block(
                     *scene, candidate.object_ray(), inst_gpu.source_primitive_offset, h->prim,
                     [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2>, Bool &stop) {
-                      $if(accept_triangle_hit(h->inst, tri, skip_inst0, skip_prim0,
-                                              skip_inst1, skip_prim1) &
-                          (t <= ray->t_max())) {
+                      const Bool allowed = accept_triangle_hit(
+                          h->inst, tri, skip_inst0, skip_prim0, skip_inst1, skip_prim1);
+                      $if(candidates.accept(allowed & (t <= ray->t_max()), h->inst, tri, true)) {
                         stop = true;
                         occluded = true;
                         candidate.commit(t);
@@ -224,8 +265,9 @@ Bool segment_visible(
     } else {
       const auto on_surface = [&](auto &candidate) noexcept {
         const auto h = candidate.hit();
-        $if(accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1) &
-            surface_allowed(h->inst)) {
+        const Bool allowed = accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1) &
+                             surface_allowed(h->inst);
+        $if(candidates.accept(allowed, h->inst, h->prim)) {
           candidate.commit();
         };
       };
@@ -241,9 +283,9 @@ Bool segment_visible(
               indexed::visit_block(
                   *scene, candidate.object_ray(), inst_gpu.source_primitive_offset, h->prim,
                   [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2>, Bool &stop) {
-                    $if(accept_triangle_hit(h->inst, tri, skip_inst0, skip_prim0,
-                                            skip_inst1, skip_prim1) &
-                        (t <= ray->t_max())) {
+                    const Bool allowed = accept_triangle_hit(
+                        h->inst, tri, skip_inst0, skip_prim0, skip_inst1, skip_prim1);
+                    $if(candidates.accept(allowed & (t <= ray->t_max()), h->inst, tri, true)) {
                       stop = true;
                       candidate.commit(t);
                       candidate.terminate();
@@ -298,6 +340,7 @@ Var<CommittedHit> bidir_trace_closest(
                         scene->ooc_accel_cache &&
                         scene->ooc_accel_cache->has_ooc_geometries();
 
+  const SurfaceCandidates candidates{scene};
   const auto trace_pass = [&](const Var<luisa::compute::Ray> &trace_ray,
                               UInt first_geom,
                               UInt *missing_geom_out) noexcept {
@@ -309,7 +352,7 @@ Var<CommittedHit> bidir_trace_closest(
     const auto on_surface = [&](auto &candidate) noexcept {
       const auto h = candidate.hit();
       const auto skipped = (h->inst == skip_inst) & (h->prim == skip_prim);
-      $if(!skipped) {
+      $if(candidates.accept(!skipped, h->inst, h->prim)) {
         candidate.commit();
       };
     };
@@ -353,7 +396,7 @@ Var<CommittedHit> bidir_trace_closest(
               *scene, candidate.object_ray(), inst_gpu.source_primitive_offset, h->prim,
               [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2> bary, Bool &) {
                 const Bool skipped = (h->inst == skip_inst) & (tri == skip_prim);
-                $if(!skipped & (t < refined->distance)) {
+                $if(candidates.accept(!skipped & (t < refined->distance), h->inst, tri, true)) {
                   refined->triangle = tri;
                   refined->bary = bary;
                   refined->distance = t;
@@ -376,7 +419,7 @@ Var<CommittedHit> bidir_trace_closest(
     };
 
     Var<CommittedHit> hit{};
-    if (has_curves || has_indexed || page_ooc) {
+    if (has_curves || has_indexed || page_ooc || candidates.filters_boundaries()) {
       hit = scene->accel->traverse(trace_ray, {.visibility_mask = visibility})
                 .on_surface_candidate(on_surface)
                 .on_procedural_candidate(on_procedural)

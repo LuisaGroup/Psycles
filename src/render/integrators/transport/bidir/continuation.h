@@ -3,6 +3,7 @@
 
 #include "history.h"
 
+#include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/shaders/closures/closure.h>
 
 namespace psycles::render::detail::bidir {
@@ -52,6 +53,28 @@ struct SurfaceContinuation {
 template<typename Sample>
 [[nodiscard]] inline Float3 continuation_origin(const Sample &bs, Float3 p, Float3 ng) noexcept {
   return select(offset_ray_origin_dir(p, ng, bs.wo), bs.portal_p, bs.is_portal);
+}
+
+// A straight, non-teleporting delta does not change the ray's support.
+// Continue at the next representable distance on that ray so the medium
+// stack and surface walk agree at grazing and coincident boundaries.
+[[nodiscard]] inline Float3 crossing_origin(
+    bool track_medium, const Float3 &surface_origin, const Bool &transparent,
+    const Bool &portal, const Float3 &incident, const Float3 &direction,
+    const Float &distance) noexcept {
+  if (!track_medium) { return surface_origin; }
+  return select(surface_origin, incident + direction * surface_ray::intersection_t_offset(distance),
+                transparent & !portal);
+}
+
+template<typename Sample>
+[[nodiscard]] inline Float3 continuation_origin(
+    const Sample &bs, Float3 p, Float3 ng, bool track_medium,
+    const Float3 &incident, const Float3 &direction, const Float &distance) noexcept {
+  auto origin = continuation_origin(bs, p, ng);
+  if (!track_medium) { return origin; }
+  return crossing_origin(true, origin, transparent_delta(bs), bs.is_portal,
+                         incident, direction, distance);
 }
 
 template<typename Sample>

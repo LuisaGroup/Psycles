@@ -45,10 +45,13 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
       UInt step = 0u;
       $while(step < steps) {
         const UInt sample_iter = select(offset + step, 0u, is_replay);
-        const auto walk = [&]<bool Camera>(UInt index, UInt &count) noexcept {
+        const auto walk = [&]<bool Camera>(UInt index, UInt &count,
+                                           Var<MediumTerms> *terms = nullptr) noexcept {
+          std::optional<MediumTrack> track;
+          if (surf_opts.media) { track.emplace(surf_opts.media->stack_size()); }
           Var<MmltWalkStateGpu> state{};
           const Walk path{pss, chains, Camera ? cam_verts : light_verts, count, state,
-                          index, lanes, sigma, surf_opts};
+                          index, lanes, sigma, surf_opts, track ? &*track : nullptr, terms};
           const UInt extra =
               (scene->may_have_transparent_surfaces() || bidir_scene_may_have_ray_portal(*scene))
                   ? (params.transparent_max_bounces + 8u)
@@ -80,39 +83,56 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
               },
               path_transition::intersect_closest, extra);
         };
-        Callable<void(luisa::uint, luisa::uint &)> camera_path = [&](UInt i, UInt &n) {
-          walk.template operator()<true>(i, n);
-        };
         Callable<void(luisa::uint, luisa::uint &)> light_path = [&](UInt i, UInt &n) {
           walk.template operator()<false>(i, n);
         };
         UInt cam_count = 0u;
         UInt light_count = 0u;
-        // Bootstrap replays independent primary dimensions without touching
-        // chain state. A mutation consumes the camera's strategy and RNG state.
-        $if(write_pss) {
-          camera_path(lane, cam_count);
-          light_path(lane, light_count);
-        }
-        $else {
-          scheduler::await_tasks(cuts, [&](auto &&task) noexcept {
-            task("camera_path", [&] { camera_path(lane, cam_count); });
-            task("light_path", [&] { light_path(lane, light_count); });
-          });
+        const auto launch = [&](auto &&camera_path) {
+          // Bootstrap replays independent primary dimensions without touching
+          // chain state. A mutation consumes the camera's strategy and RNG state.
+          $if(write_pss) {
+            camera_path(lane, cam_count);
+            light_path(lane, light_count);
+          }
+          $else {
+            scheduler::await_tasks(cuts, [&](auto &&task) noexcept {
+              task("camera_path", [&] { camera_path(lane, cam_count); });
+              task("light_path", [&] { light_path(lane, light_count); });
+            });
+          };
         };
+        // Bootstrap evaluates several path lengths in one walk. Emission
+        // between vertices belongs only to the camera strategy at that depth.
+        std::optional<Var<MediumTerms>> terms;
+        if (surf_opts.media) {
+          terms.emplace();
+          Callable<void(luisa::uint, luisa::uint &, MediumTerms &)> camera_path =
+              [&](UInt i, UInt &n, Var<MediumTerms> &values) {
+            for (auto d = 0u; d < kMaxSubpathVerts; ++d) { values[d] = make_float3(0.f); }
+            walk.template operator()<true>(i, n, &values);
+          };
+          launch([&](const UInt &i, UInt &n) { camera_path(i, n, *terms); });
+        } else {
+          Callable<void(luisa::uint, luisa::uint &)> camera_path = [&](UInt i, UInt &n) {
+            walk.template operator()<true>(i, n);
+          };
+          launch(camera_path);
+        }
 
         const StridedVertices camera{cam_verts, lane, lanes};
         const StridedVertices light{light_verts, lane, lanes};
         const UInt light_limit = connection_limit(lights, light_count);
         BidirSurfaceContext surface{scene, params, proj, surf_opts.without_lod_telemetry()};
+        Var<MmltChainStateGpu> chain{};
         const ConnectionRecorder<StridedVertices, true> connect{
-            scene, surface, lights, params, cam, camera, light, true};
+            scene, surface, lights, params, cam, camera, light, true, {chain.replay_seed, sample_iter}};
         Callable<luisa::float3(VisibilityRay, luisa::float3, luisa::uint)> visibility =
             [&](Var<VisibilityRay> ray, Float3 rgb, UInt depth) {
               maybe_suspend(cuts, path_transition::intersect_shadow);
-              return resolve_visibility(scene, params, ray, rgb, depth, residency);
+              return resolve_visibility(scene, params, ray, rgb, depth, surf_opts,
+                                          connect.address);
             };
-        Var<MmltChainStateGpu> chain{};
         Float strategy = 0.f;
         $if(write_pss) {
           chain = chains.read(lane);
@@ -185,6 +205,14 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
               chains.write(lane, chain);
             };
           };
+          if (terms) {
+            // A black or absent background does not produce a terminal vertex.
+            // The preceding segment may nevertheless have emitted light.
+            $if((s == 0u) & (t >= 2u) & (t <= kMaxSubpathVerts) &
+                (t <= cam_count + 1u) & (t <= params.max_bounces + 2u)) {
+              value += (*terms)[t - 1u];
+            };
+          }
           $if(write_pss) {
             finish_proposal(splat, pss, chains, cam, lane, lanes, phase, normalization,
                             value, sigma, allow_signed, [](const auto &state, const Float3 &raw) {

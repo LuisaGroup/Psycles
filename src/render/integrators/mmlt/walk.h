@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../transport/bidir/traversal.h"
+#include "../transport/bidir/medium_segment.h"
 
 #include "../../samplers/dimensions.h"
 #include "../../samplers/pcg.h"
@@ -17,6 +18,8 @@ using namespace bidir;
 // A camera walk chooses the strategy. The following light walk reads the
 // same chain and uses the complementary primary-sample stream. Never index
 // a vertex, primary sample or chain with the scheduler's physical frame.
+using MediumTerms = std::array<luisa::float3, kMaxSubpathVerts>;
+
 struct Walk {
   const BufferVar<PrimarySampleGpu> &pss;
   const BufferVar<MmltChainStateGpu> &chains;
@@ -27,6 +30,8 @@ struct Walk {
   const UInt &num_lanes;
   float sigma;
   BidirSurfaceContextOptions surf_opts{};
+  MediumTrack *track{nullptr};
+  Var<MediumTerms> *terms{nullptr};
 
   template<typename Emit>
   void start_camera(const BufferUInt &chain_seeds, const BufferUInt &chain_depths,
@@ -261,6 +266,14 @@ struct Walk {
       const Bool opaque_bg = params.transparent_background == 0u;
       Var<BidirVertexGpu> prev = verts.read((cur_idx - 1u) * num_lanes + lane);
       const Float tri_t = select(ray_tmax, hit.t, hit.hit != 0u);
+      MediumSegment medium{surf_opts.media, track, params, cur_hist, ray_o, ray_d,
+                           tri_t, ws.skip_inst, ws.skip_prim, ws.replay_seed, ws.sample_iter};
+      const auto camera_term = [&](const Float3 &radiance) {
+        if (terms) {
+          const auto value = Contribution::emission(sanitize_radiance(radiance, allow_signed), cur_hist);
+          (*terms)[cur_idx] += sanitize_radiance(value.resolve(params, allow_signed), allow_signed);
+        }
+      };
       Float distance = select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u);
       Bool handled = false;
       Bool ao_term_imm = false;
@@ -276,9 +289,14 @@ struct Walk {
           $if(is_primary) {
             const auto al = bidir_accumulate_forward_analytic_lights(
                 scene, light_meta, params, ray_o, ray_d, tri_t, cur_hist,
-                Bool{false}, &cam_rcvr->rcvr);
-            cam_primary_al = sanitize_radiance(al.radiance, allow_signed);
-            has_cam_primary_al = !is_zero_radiance(cam_primary_al, allow_signed);
+                Bool{false}, &cam_rcvr->rcvr, medium.input());
+            if (terms) {
+              medium.limit(al.opaque_t);
+              camera_term(ws.beta * al.radiance);
+            } else {
+              cam_primary_al = sanitize_radiance(al.radiance, allow_signed);
+              has_cam_primary_al = !is_zero_radiance(cam_primary_al, allow_signed);
+            }
             $if(al.terminated) {
               Var<BidirVertexGpu> vl{};
               vl.p = ray_o + ray_d * al.opaque_t;
@@ -309,6 +327,10 @@ struct Walk {
               const SubpathEdge al_edge{physical_radiance, cam.is_ortho != 0u,
                   cur_idx, prev, ray_o, ray_d, ws.beta, ws.pdf_fwd};
               auto vl = al_edge.analytic_light(al_hit);
+              if (const auto *incident = medium.input()) {
+                medium.limit(al_hit.t);
+                vl.beta *= incident->transmittance(make_ray(ray_o, ray_d, 0.f, al_hit.t));
+              }
               $if(crossed_portal) {
                 vl.packed_type_flags |= pack_type_flags(0u, kFlagPortalExit | kFlagCameraOnlyEmission);
                 vl.pdf_fwd = 0.0f;
@@ -332,6 +354,17 @@ struct Walk {
         }
       }
 
+      if (surf_opts.media) {
+        if (is_cam) { medium.advance(ws.beta, camera_term); }
+        else {
+          $if(hit.hit != 0u) {
+            ws.beta *= surf_opts.media->evaluate(
+                *track, params, make_ray(ray_o, ray_d, 0.f, hit.t), cur_hist.shader_state(),
+                cur_hist.traversal_visibility(), ws.skip_inst, ws.skip_prim, ws.replay_seed,
+                cur_hist.rng_offset(), 0u, false).transmittance;
+          };
+        }
+      }
       $if(!ao_term_imm) {
       prev.scattered_history =
           (is_cam && surf_opts.ambient_occlusion_bounce_approximation)

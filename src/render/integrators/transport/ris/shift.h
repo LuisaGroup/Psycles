@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../bidir/traversal.h"
+#include "../bidir/medium.h"
 #include "../shift/visibility.h"
 #include "../bidir/light.h"
 #include "../bidir/shadow.h"
@@ -167,7 +168,7 @@ inline void restir_xor_pair_pixel(
     UInt skip_prim1,
     UInt visibility = UInt{kRestirShadowVisibility},
     scheduler::ReplayStages residency = {}) noexcept {
-  if (!scene->curve_geometries.empty() ||
+  if (!scene->curve_geometries.empty() || scene->volume_metadata.has_volumes() ||
       scene->has_shadow_links ||
       platform::execution_policy(scene->device).is_scalar_cpu() ||
       (scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries()) ||
@@ -179,6 +180,25 @@ inline void restir_xor_pair_pixel(
   return !scene->accel->intersect_any(ray, {.visibility_mask = visibility});
 }
 
+template<typename History>
+[[nodiscard]] inline Float3 restir_scatter_transmittance(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<RenderKernelParameters> &params, const Var<luisa::compute::Ray> &ray,
+    UInt inst, UInt prim, UInt target_inst, UInt target_prim, UInt visibility,
+    History history, const bidir::BidirSurfaceContextOptions &options,
+    bidir::EdgeAddress address) noexcept {
+  const Bool clear = restir_traverse_any_visible(
+      scene, ray, inst, prim, target_inst, target_prim, visibility, options.residency);
+  Float3 result = select(make_float3(0.0f), make_float3(1.0f), clear);
+  if (options.media) {
+    $if(clear) {
+      result *= bidir::segment_attenuation(*options.media, params, ray, inst,
+          prim, bidir::SurfaceHistory{history()}, visibility, false, address);
+    };
+  }
+  return result;
+}
+
 // A reused NEE sample carries the source-independent light factor. Its
 // original visibility was applied to source F, never to the stored tail.
 // Evaluate the new segment with the destination history exactly once.
@@ -188,17 +208,18 @@ template<typename History>
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &params, const Var<luisa::compute::Ray> &ray,
     UInt inst, UInt prim, UInt target_inst, UInt target_prim, UInt visibility,
-    Bool nee, History history, scheduler::ReplayStages residency) noexcept {
+    Bool nee, History history, const bidir::BidirSurfaceContextOptions &options,
+    bidir::EdgeAddress address) noexcept {
   const auto visible = [&] {
-    return select(make_float3(0.0f), make_float3(1.0f), restir_traverse_any_visible(
-        scene, ray, inst, prim, target_inst, target_prim, visibility, residency));
+    return restir_scatter_transmittance(
+        scene, params, ray, inst, prim, target_inst, target_prim, visibility, history, options, address);
   };
-  if (!scene->has_transparent_shadow_materials) { return visible(); }
+  if (!scene->has_transparent_shadow_materials && !options.media) { return visible(); }
   Float3 tr = make_float3(0.0f);
   $if(nee) {
     tr = bidir::connection_transmittance(
         scene, params, ray, inst, prim, target_inst, target_prim,
-        bidir::SurfaceHistory{history()}, residency);
+        bidir::SurfaceHistory{history()}, options, address);
   }
   $else { tr = visible(); };
   return tr;

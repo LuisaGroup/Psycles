@@ -50,6 +50,12 @@ inline void compile_walks(
           const UInt base = dispatch_x();
           $if(base >= num_base) { $return(); };
           const UInt stride = max_d + 1u;
+          // The four shifts replay the same incident sample as the base path.
+          const auto edge_address = [&]() -> bidir::EdgeAddress {
+            if (!surf_opts.media) { return {0u, 0u}; }
+            return {sensors::full_raster_pixel(params, p_off + base % p_cnt),
+                    sample_first + base / p_cnt};
+          };
           const UInt runtime_extra =
               (bidir::bidir_scene_may_have_transparent_surface(*scene) ||
                bidir::bidir_scene_may_have_ray_portal(*scene))
@@ -60,13 +66,15 @@ inline void compile_walks(
               [&](Var<GdptBaseShadowItemGpu> segment) {
                 maybe_suspend(cuts, gdpt_base_shadow);
                 return resolve_base_shadow(scene, params, segment, primal, nee, sss_nee,
-                                           rc_vis, deeper, base_deeper, stride, residency);
+                                           rc_vis, deeper, base_deeper, stride, surf_opts, edge_address());
               };
           gdpt_write_rgb3(primal, base, make_float3(0.0f));
           transparency.write(base, 0.0f);
           rc_vis.write(base, 0u);
           gdpt_write_rgb3(deeper, base, make_float3(0.0f));
           gdpt_write_rgb3(base_deeper, base, make_float3(0.0f));
+          std::optional<MediumTrack> base_track;
+          if (surf_opts.media) { base_track.emplace(surf_opts.media->stack_size()); }
           Var<GdptBaseWalkGpu> camera{};
           Float t_max = bidir::kInfDist;
           scheduler::record_subpath_walk(
@@ -103,7 +111,7 @@ inline void compile_walks(
                                    },
                                    shadow, surf_opts);
                     },
-                    surf_opts);
+                    base_track ? &*base_track : nullptr, sample_first + base / p_cnt, surf_opts);
               },
               gdpt_base_closest, runtime_extra);
 
@@ -112,10 +120,16 @@ inline void compile_walks(
           Callable<void(GdptGradShadowItemGpu, luisa::float3 &)> gradient_shadow =
               [&](Var<GdptGradShadowItemGpu> segment, Float3 &sum) {
                 maybe_suspend(cuts, gdpt_shift_shadow);
-                resolve_shift_shadow(scene, params, segment, sum, residency);
+                resolve_shift_shadow(scene, params, segment, sum, shift_surf_opts, edge_address());
               };
           Callable<void(luisa::uint, luisa::float3 &)> shift_path =
               [&](UInt direction, Float3 &edge) {
+                std::optional<MediumTrack> shift_track;
+                std::optional<Float3> pending;
+                if (shift_surf_opts.media) {
+                  shift_track.emplace(shift_surf_opts.media->stack_size());
+                  pending.emplace(make_float3(0.0f));
+                }
                 Var<GdptShiftWalkGpu> walk{};
                 Float next_tmax = bidir::kInfDist;
                 Float3 gradient = make_float3(0.0f);
@@ -154,15 +168,17 @@ inline void compile_walks(
                                           rc, rc_vis, base_deeper, gradient, entry, stride,
                                           advance, shadow, shift_surf_opts);
                           },
-                          [&](const auto &segment) {
+                          [&](auto &segment, const auto &history) {
                             maybe_suspend(cuts, gdpt_reconnect_visibility);
-                            check_reconnection(scene, segment, rc, rc_vis, base_deeper, gradient, [&] {
+                            check_reconnection(scene, params, segment, history, rc, rc_vis,
+                                               base_deeper, gradient, [&] {
                               maybe_suspend(cuts, gdpt_reconnect_surface);
                               evaluate_reconnection(scene, proj, params, segment, rc, rc_vis, deeper,
                                                     base_deeper, gradient, tau_r, shift_surf_opts);
-                            }, residency);
+                            }, shift_surf_opts, edge_address());
                           },
-                          shift_surf_opts);
+                          shift_track ? &*shift_track : nullptr, sample_first + base / p_cnt,
+                          pending ? &*pending : nullptr, shift_surf_opts);
                     },
                     gdpt_shift_closest, runtime_extra);
                 // Invalidating the complete directional sample preserves the

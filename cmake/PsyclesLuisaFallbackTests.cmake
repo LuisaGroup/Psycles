@@ -51,6 +51,20 @@ psycles_add_luisa_backend_test(
     TEST_STEM luisa_emissive_triangle_forward_pdf
     LIBRARIES Psycles::engine)
 
+add_executable(psycles_luisa_medium_edges_tests tests/test_luisa_medium_edges.cpp)
+target_link_libraries(psycles_luisa_medium_edges_tests PRIVATE Psycles::engine)
+target_compile_features(psycles_luisa_medium_edges_tests PRIVATE cxx_std_20)
+set_target_properties(psycles_luisa_medium_edges_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+foreach(_backend IN LISTS _psycles_backends)
+    add_dependencies(psycles_luisa_medium_edges_tests luisa-compute-backend-${_backend})
+    foreach(_integrator IN ITEMS path direct_lighting bdpt pssmlt mmlt veach_mlt gdpt restir_pt nrc)
+        set(_case "psycles.medium_edges_${_integrator}_${_backend}")
+        add_test(NAME "${_case}" COMMAND psycles_luisa_medium_edges_tests ${_backend} ${_integrator})
+        set_tests_properties("${_case}" PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
+    endforeach()
+endforeach()
+
 add_executable(psycles_luisa_volume_path_tests tests/test_luisa_volume_path.cpp)
 target_link_libraries(psycles_luisa_volume_path_tests PRIVATE Psycles::engine)
 target_compile_features(psycles_luisa_volume_path_tests PRIVATE cxx_std_20)

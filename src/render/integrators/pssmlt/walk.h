@@ -11,6 +11,7 @@
 #include "../../schedule/coro/residency.h"
 #include "../transport/bidir/pdf.h"
 #include "../transport/bidir/visibility.h"
+#include "../transport/bidir/medium_segment.h"
 #include "../../schedule/stage_policy.h"
 #include "../transport/bidir/subsurface.h"
 
@@ -29,6 +30,7 @@ struct Walk {
   const UInt &count;
   float sigma;
   BidirSurfaceContextOptions surf_opts{};
+  MediumTrack *track{nullptr};
 
   template<typename Emit>
   void start(float large_prob, const BufferUInt &chain_seeds, const Var<BidirCameraParams> &cam,
@@ -138,7 +140,7 @@ struct Walk {
     const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
     const Float3 ray_o = ws.ray_o;
     const Float3 ray_d = ws.ray_d;
-    const Float3 beta = ws.beta;
+    Float3 beta = ws.beta;
     const Bool spec_bounce = ws.spec_bounce != 0u;
     const SurfaceHistory history{ws.history};
     const Bool is_primary_cam =
@@ -165,11 +167,15 @@ struct Walk {
     };
 
     const Float tri_t = select(ray_tmax, hit.t, hit.hit != 0u);
+    MediumSegment medium{surf_opts.media, track, params, history, ray_o, ray_d, tri_t,
+                         ws.skip_inst, ws.skip_prim, ws.replay_seed, ws.sample_iter};
     Bool terminated_by_analytic = false;
     $if(!ao_bounce) {
       $if(is_primary_cam) {
         const auto al = bidir_accumulate_forward_analytic_lights(
-            scene, light_meta, params, ray_o, ray_d, tri_t, history, Bool{false}, &fwd_rcvr);
+            scene, light_meta, params, ray_o, ray_d, tri_t, history, Bool{false}, &fwd_rcvr,
+          medium.input());
+        medium.limit(al.opaque_t);
         $if(!is_zero_radiance(al.radiance, allow_signed)) {
           hit_light(beta * al.radiance);
         };
@@ -188,11 +194,18 @@ struct Walk {
             const Float l_pdf_w = al_hit.pdf_pos * dist_sq / cos_l;
             mis_w = ws.prev_bsdf_pdf / max(ws.prev_bsdf_pdf + l_pdf_w, 1.0e-12f);
           };
-          hit_light(beta * al_hit.Le * mis_w);
+          if (const auto *incident = medium.input()) {
+            medium.limit(al_hit.t);
+            hit_light(beta * incident->transmittance(make_ray(ray_o, ray_d, 0.f, al_hit.t)) *
+                      al_hit.Le * mis_w);
+          } else {
+            hit_light(beta * al_hit.Le * mis_w);
+          }
           terminated_by_analytic = true;
         };
       };
     };
+    medium.advance(beta, hit_light);
     $if(!terminated_by_analytic) {
       $if(hit.hit == 0u) {
       Var<BidirDistantLightHit> dist_hit{};
@@ -363,7 +376,8 @@ struct Walk {
                     const auto step = SurfaceContinuation::scatter(
                         eval_hist, bs, sd.flag, limits, non_advancing_pass);
                     next_d = bs.wo;
-                    next_o = continuation_origin(bs, hit_p, dg.ng);
+                    next_o = continuation_origin(bs, hit_p, dg.ng, surf_opts.media != nullptr,
+                                                 ray_o, ray_d, hit.t);
                     continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                     next_beta = cb;
                     next_same_depth = non_advancing_pass;

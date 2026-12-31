@@ -123,7 +123,7 @@ inline void veach_sample_bdpt_path(
   };
 
   const ConnectionRecorder<Vertices> connect{
-      scene, surf_ctx, light_meta, params, cam, cam_verts, light_verts, true};
+      scene, surf_ctx, light_meta, params, cam, cam_verts, light_verts, true, {prop_hash, 0u}};
   const UInt max_total = min(max_depth + 2u, UInt{kVeachMaxVerts});
   UInt t = 1u;
   $while(t <= cam_cnt) {

@@ -33,50 +33,20 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
   return ray;
 }
 
-// Keep the same self-intersection policy for the camera, the queue
-// reference and each continuation of an indirect candidate.
+// Inactive camera samples have negative range. Active rays share the same
+// volume-boundary filtering, self-intersection and replay as all subpaths.
 [[nodiscard]] inline Var<bidir::SubpathHit> trace_candidate(
     const std::shared_ptr<SceneData> &scene, const Var<bidir::SubpathRay> &r,
-    bool is_cpu, scheduler::ReplayStages residency = {}) noexcept {
-  Var<bidir::SubpathHit> ho{};
-  ho.hit = 0u;
-  ho.t = kInfDist;
-  ho.inst = kInvalidId;
-  ho.prim = kInvalidId;
-  const bool use_raw_intersect =
-      scene->curve_geometries.empty() && !is_cpu &&
-      !(scene->ooc_accel_cache && scene->ooc_accel_cache->has_ooc_geometries()) &&
-      scene->ooc_instance_partition_cache == nullptr;
+    scheduler::ReplayStages residency = {}) noexcept {
+  Var<bidir::SubpathHit> hit{};
+  hit.hit = 0u;
+  hit.t = kInfDist;
+  hit.inst = kInvalidId;
+  hit.prim = kInvalidId;
   $if(r.t_max >= 0.0f) {
-    const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
-    const UInt vis = bidir::SurfaceHistory{r.history}.traversal_visibility();
-    if (use_raw_intersect) {
-      auto sh = scene->accel->intersect(ray, {.visibility_mask = vis});
-      $if(!sh->miss() & (r.skip_inst != kInvalidId) &
-          (sh.inst == r.skip_inst) & (sh.prim == r.skip_prim)) {
-        const auto ray2 = make_ray(r.origin, r.dir, sh.committed_ray_t + kRayEps, r.t_max);
-        sh = scene->accel->intersect(ray2, {.visibility_mask = vis});
-      };
-      $if(!sh->miss()) {
-        ho.hit = 1u;
-        ho.t = sh.committed_ray_t;
-        ho.bary = sh.bary;
-        ho.inst = sh.inst;
-        ho.prim = sh.prim;
-      };
-    } else {
-      const auto q =
-          bidir::bidir_trace_closest(scene, ray, r.skip_inst, r.skip_prim, vis, residency);
-      $if(!q->miss()) {
-        ho.hit = 1u;
-        ho.t = q->committed_ray_t;
-        ho.bary = q.bary;
-        ho.inst = q.inst;
-        ho.prim = q.prim;
-      };
-    }
+    hit = bidir::intersect_closest_task(scene, r, residency);
   };
-  return ho;
+  return hit;
 }
 
 [[nodiscard]] inline Bool candidate_visible(
@@ -96,16 +66,16 @@ inline void store_continuation(Var<RestirInitWalkGpu> &walk, const Float3 &origi
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &params,
     const Var<RestirShadowRayGpu> &sr,
-    scheduler::ReplayStages residency = {}) noexcept {
+    const bidir::BidirSurfaceContextOptions &options, bidir::EdgeAddress address) noexcept {
   Float3 tr = make_float3(1.0f);
   $if(sr.origin_tmax.w > 0.0f) {
-    if (scene->has_transparent_shadow_materials) {
+    if (scene->has_transparent_shadow_materials || options.media) {
       const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
       tr = bidir::connection_transmittance(
           scene, params, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w,
-          bidir::SurfaceHistory{sr.history_pad.xy()}, residency);
+          bidir::SurfaceHistory{sr.history_pad.xy()}, options, address);
     } else {
-      tr = select(make_float3(0.0f), make_float3(1.0f), candidate_visible(scene, sr, residency));
+      tr = select(make_float3(0.0f), make_float3(1.0f), candidate_visible(scene, sr, options.residency));
     }
   };
   return tr;

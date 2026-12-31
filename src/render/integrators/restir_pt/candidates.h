@@ -22,7 +22,7 @@ using luisa::compute::Buffer;
 // reservoirs after the walk and all of its visibility tasks complete.
 struct CandidateKernels {
   void compile(const std::shared_ptr<SceneData> &scene, scene::CameraProjection projection,
-               bool is_cpu, bool has_non_lambertian,
+               bool has_non_lambertian,
                const PathKernelExecutorConfig &execution,
                std::shared_ptr<const BackgroundSamplingDistribution> background_sampling = {},
                bool use_light_tree = false,

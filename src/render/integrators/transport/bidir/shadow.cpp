@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "shadow.h"
+#include "medium.h"
 #include "surface.h"
 #include "visibility.h"
 #include "../shift/visibility.h"
@@ -10,7 +11,7 @@
 
 namespace psycles::render::detail::bidir {
 
-Float3 connection_transmittance_with_visibility(
+static Float3 surface_transmittance(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
     UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
@@ -166,14 +167,33 @@ Float3 connection_transmittance_with_visibility(
   return out_transmittance;
 }
 
+Float3 connection_transmittance_with_visibility(
+    const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
+    const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
+    UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
+    std::uint32_t visibility_mask,
+    const BidirSurfaceContextOptions &options, EdgeAddress address) noexcept {
+  Float3 weight = surface_transmittance(
+      scene, params, ray, source_instance, source_primitive, target_instance,
+      target_primitive, history, visibility_mask, options.residency);
+  if (options.media) {
+    $if(!is_black(weight)) {
+      weight *= segment_attenuation(*options.media, params, ray, source_instance,
+                                    source_primitive, history, visibility_mask,
+                                    visibility_mask == shadow_visibility, address);
+    };
+  }
+  return weight;
+}
+
 Float3 connection_transmittance(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray, UInt source_instance, UInt source_primitive,
     UInt target_instance, UInt target_primitive, const SurfaceHistory &history,
-    scheduler::ReplayStages residency) noexcept {
+    const BidirSurfaceContextOptions &options, EdgeAddress address) noexcept {
   return connection_transmittance_with_visibility(
       scene, params, ray, source_instance, source_primitive, target_instance,
-      target_primitive, history, shadow_visibility, residency);
+      target_primitive, history, shadow_visibility, options, address);
 }
 
 Float3 connection_transmittance(
@@ -181,11 +201,11 @@ Float3 connection_transmittance(
     const Float3 &start, const Float3 &normal, UInt source_instance, UInt source_primitive,
     const Float3 &end, UInt target_instance, UInt target_primitive, Bool infinite,
     const SurfaceHistory &history,
-    scheduler::ReplayStages residency) noexcept {
+    const BidirSurfaceContextOptions &options, EdgeAddress address) noexcept {
   Float3 weight = make_float3(0.0f);
   shift::trace_connection(start, normal, end, infinite, [&](const auto &ray) {
     weight = connection_transmittance(scene, params, ray, source_instance, source_primitive,
-                                      target_instance, target_primitive, history, residency);
+                                      target_instance, target_primitive, history, options, address);
   });
   return weight;
 }
@@ -193,22 +213,22 @@ Float3 connection_transmittance(
 Float3 resolve_visibility(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<VisibilityRay> &item, Float3 rgb, UInt depth,
-    scheduler::ReplayStages residency) noexcept {
+    const BidirSurfaceContextOptions &options, EdgeAddress address) noexcept {
   const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
   $if(item.t_max > 0.0f) {
     const auto ray = make_ray(item.origin, item.dir, 0.0f, item.t_max);
     $if(item.camera) {
-      if (bidir_scene_may_have_transparent_surface(*scene) &&
-          bidir_can_defer_camera_segment_transparency(*scene)) {
+      if (options.media || (bidir_scene_may_have_transparent_surface(*scene) &&
+                            bidir_can_defer_camera_segment_transparency(*scene))) {
         // Camera segments always point from the lens to the surface.
         rgb *= connection_transmittance_with_visibility(
             scene, params, ray, item.skip_inst0, item.skip_prim0,
             item.skip_inst1, item.skip_prim1, SurfaceHistory::camera(params.max_bounces),
-            scene::visibility_bit(scene::RayVisibility::camera), residency);
+            scene::visibility_bit(scene::RayVisibility::camera), options, address);
       } else {
         const Bool visible = segment_visible(
             scene, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1, item.skip_prim1,
-            UInt{scene::visibility_bit(scene::RayVisibility::camera)}, residency);
+            UInt{scene::visibility_bit(scene::RayVisibility::camera)}, options.residency);
         $if(!visible) {
           rgb = make_float3(0.0f);
         };
@@ -217,7 +237,7 @@ Float3 resolve_visibility(
     $else {
       rgb *= connection_transmittance(
           scene, params, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1,
-          item.skip_prim1, SurfaceHistory{item.history}, residency);
+          item.skip_prim1, SurfaceHistory{item.history}, options, address);
     };
   };
   return Contribution{rgb, depth}.resolve(params, allow_signed);

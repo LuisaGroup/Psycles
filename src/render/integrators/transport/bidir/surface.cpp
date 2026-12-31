@@ -1,4 +1,5 @@
 #include "surface.h"
+#include "medium.h"
 #include "../lighting/links.h"
 #include "../../../shaders/closures/prepare.h"
 #include "../manifold/walk.h"
@@ -201,6 +202,7 @@ BidirSurfaceContextOptions make_bidir_surface_context_options(
       .ambient_occlusion_bounce_approximation =
           config.ambient_occlusion_bounce_approximation,
       .enable_raytrace_nodes = enable_raytrace_nodes,
+      .media = make_edge_medium(config),
   };
 }
 
@@ -1180,7 +1182,7 @@ Float3 bidir_camera_segment_transmittance(
     Float cam_dist,
     UInt target_inst,
     UInt target_prim,
-    SurfaceHistory &out_cam_history) noexcept {
+    SurfaceHistory &out_cam_history, EdgeAddress address) noexcept {
   out_cam_history = SurfaceHistory::camera(params.max_bounces);
   const auto cam_limits = bidir_state_limits(params, ctx.options.surface_reflection_limit);
   const Bool occluded = bidir_analytic_light_occludes_camera(
@@ -1261,6 +1263,15 @@ Float3 bidir_camera_segment_transmittance(
       };
     }
   };
+  if (ctx.options.media) {
+    $if(!is_black(throughput)) {
+      const auto ray = make_ray(cam_pos, wi_from_cam, 0.0f, cam_dist);
+      throughput *= segment_attenuation(
+          *ctx.options.media, params, ray, kInvalidId, kInvalidId,
+          SurfaceHistory::camera(params.max_bounces),
+          UInt{scene::visibility_bit(scene::RayVisibility::camera)}, false, address);
+    };
+  }
   return throughput;
 }
 

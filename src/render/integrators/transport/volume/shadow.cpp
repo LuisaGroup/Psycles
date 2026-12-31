@@ -1,4 +1,6 @@
 #include "shadow.h"
+#include "edge.h"
+#include <psycles/render/integrators/transport/volume/homogeneous/transport.h>
 
 #include "boundary.h"
 #include "../manifold/walk.h"
@@ -25,13 +27,28 @@
 namespace psycles::render::detail {
 namespace {
 
+struct EdgeInput {
+    struct Invocation {
+        struct { const std::shared_ptr<const SamplerInstance> &sampler; } config;
+        const Var<RenderKernelParameters> &parameters;
+    } invocation;
+    const shaders::PathState &state;
+    const UInt &visibility;
+    const UInt &rng_hash;
+    const UInt &path_rng_offset;
+    const UInt &sample_index;
+    Float3 *emission;
+    bool shadow;
+};
+
 class VolumeShadowComponentImpl final
-    : public VolumeShadowComponent {
+    : public VolumeShadowComponent, public EdgeMedium {
 
   private:
     std::shared_ptr<SceneData> _scene;
     std::shared_ptr<const VolumeMajorantRuntime> _majorants;
     std::size_t _stack_size;
+    std::shared_ptr<const SamplerInstance> _sampler;
     std::uint32_t _max_volume_shadow_steps;
     std::shared_ptr<
         const TriangleVolumeBoundaryComponent>
@@ -80,7 +97,7 @@ class VolumeShadowComponentImpl final
                   std::size_t{
                       config.volume_stack_size},
                   std::size_t{1u})},
-          _max_volume_shadow_steps{std::max(
+          _sampler{config.sampler}, _max_volume_shadow_steps{std::max(
               config.tuning.volume_shadow_max_steps.value_or(
                   config.max_volume_shadow_steps),
               1u)},
@@ -100,6 +117,11 @@ class VolumeShadowComponentImpl final
         UInt light_primitive,
         const SurfaceGeometryContext *source = nullptr,
         VolumeStack *end_stack = nullptr) const noexcept {
+        constexpr auto path_edge = std::is_same_v<Input, EdgeInput>;
+        const auto visibility = [&] {
+            if constexpr (path_edge) { return sample.visibility; }
+            else { return shadow_visibility; }
+        }();
         using ColorT = std::conditional_t<Spectral, Float4, Float3>;
         const auto make_color = [](float s) noexcept -> ColorT {
             if constexpr (Spectral) {
@@ -169,12 +191,12 @@ class VolumeShadowComponentImpl final
                 };
                 if (use_volume_boundary_accel) {
                     return (*_scene->volume_boundary_accel)
-                        ->traverse(shadow_ray, {.visibility_mask = shadow_visibility})
+                        ->traverse(shadow_ray, {.visibility_mask = visibility})
                         .on_surface_candidate(accept_surface)
                         .trace();
                 }
                 return _scene->accel
-                    ->traverse(shadow_ray, {.visibility_mask = shadow_visibility})
+                    ->traverse(shadow_ray, {.visibility_mask = visibility})
                     .on_surface_candidate(accept_surface)
                     .on_procedural_candidate([](auto &) noexcept {})
                     .trace();
@@ -186,22 +208,41 @@ class VolumeShadowComponentImpl final
             const auto segment_length =
                 max(segment_end - interval.minimum(), 0.0f);
             $if((!shadow_stack.empty()) & (segment_length > 0.0f)) {
-                const shaders::PathState shader_state{
-                    shaders::path_ray_visibility_shadow, 0u,
-                    sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
-                    sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
+                const auto shader_state = [&] {
+                    if constexpr (path_edge) { return sample.state; }
+                    else {
+                        return shaders::PathState{
+                            shaders::path_ray_visibility_shadow, 0u,
+                            sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
+                            sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
+                    }
+                }();
                 const PathVolumeShader volume_shader{
                     _scene, sample.invocation.parameters, ray_origin, ray_direction,
                     interval.minimum(), 0.5f, shadow_stack.entry(0u).object, shader_state,
                     core::device::lookup3::hash(sample.rng_hash ^ 0xd9111870u,
                                              shadow_rng_offset, sample.sample_index),
-                    true, false,
-                    Spectral ? &sample.spectrum() : nullptr,
-                    Spectral ? sample.sampled_wavelengths()
-                             : std::optional<SampledWavelengths>{}};
+                    [&] {
+                        if constexpr (path_edge) { return sample.shadow; }
+                        return true;
+                    }(), false,
+                    [&]() -> const SpectrumInstance * {
+                        if constexpr (Spectral) { return &sample.spectrum(); }
+                        return nullptr;
+                    }(),
+                    [&]() -> std::optional<SampledWavelengths> {
+                        if constexpr (Spectral) { return sample.sampled_wavelengths(); }
+                        return std::nullopt;
+                    }()};
                 const auto apply_homogeneous_transmittance = [&]() noexcept {
                     const auto coefficients = volume_shader.evaluate(
                         shadow_stack, ray_origin + ray_direction * interval.minimum());
+                    if constexpr (path_edge) {
+                        if (sample.emission) {
+                            *sample.emission += transmittance *
+                                HomogeneousVolumeTransport{}.emission_integral(coefficients, segment_length);
+                        }
+                    }
                     const auto sigma_t = [&]() noexcept -> ColorT {
                         if constexpr (Spectral) {
                             return coefficients.spectral_sigma_t.has_value()
@@ -234,27 +275,30 @@ class VolumeShadowComponentImpl final
                             sample.rng_hash};
                         auto majorant_provider =
                             make_scene_volume_majorant_entry_provider(volume_shader);
-                        Expr<Buffer<VolumeMajorantNodeGpu>> nodes{
-                            _majorants->node_buffer};
-                        Expr<Buffer<VolumeMajorantRootGpu>> roots{
-                            _majorants->root_buffer};
-                        Expr<Buffer<VolumeMajorantRootRangeGpu>> ranges{
-                            _majorants->range_buffer};
-                        VolumeMajorantOverlapTraversal traversal{
-                            std::move(nodes),
-                            std::move(roots),
-                            std::move(ranges),
-                            _majorants->node_count,
-                            _majorants->root_count,
-                            _majorants->range_count,
-                            _majorants->world_range,
-                            shadow_stack,
-                            *majorant_provider,
-                            ray_origin,
-                            ray_direction,
-                            interval.minimum(),
-                            segment_end,
-                            random.shade_offset(tracking_rng_offset)};
+                        const auto interval_to = [&](const Float &end, const UInt &offset) {
+                            Expr<Buffer<VolumeMajorantNodeGpu>> nodes{
+                                _majorants->node_buffer};
+                            Expr<Buffer<VolumeMajorantRootGpu>> roots{
+                                _majorants->root_buffer};
+                            Expr<Buffer<VolumeMajorantRootRangeGpu>> ranges{
+                                _majorants->range_buffer};
+                            return VolumeMajorantOverlapTraversal{
+                                std::move(nodes),
+                                std::move(roots),
+                                std::move(ranges),
+                                _majorants->node_count,
+                                _majorants->root_count,
+                                _majorants->range_count,
+                                _majorants->world_range,
+                                shadow_stack,
+                                *majorant_provider,
+                                ray_origin,
+                                ray_direction,
+                                interval.minimum(),
+                                end,
+                                random.shade_offset(offset)};
+                        };
+                        auto traversal = interval_to(segment_end, tracking_rng_offset);
                         auto collisions =
                             make_stacked_heterogeneous_volume_collision_provider(
                                 volume_shader,
@@ -278,6 +322,35 @@ class VolumeShadowComponentImpl final
                                 sec_term);
                             transmittance = estimate.throughput;
                         } else {
+                            if constexpr (path_edge) {
+                                if (sample.emission) {
+                                    // Estimate the source integral independently of the
+                                    // extinction walk. An emissive interval can have zero
+                                    // extinction (and thus zero collision candidates).
+                                    const auto source_offset = samplers::scramble_path_offset(
+                                        shadow_rng_offset, heterogeneous_emission_scramble_seed);
+                                    const auto prefix_offset = samplers::scramble_path_offset(
+                                        shadow_rng_offset, heterogeneous_prefix_scramble_seed);
+                                    const auto u = random.scatter_distance(source_offset);
+                                    Float t = u * segment_length;
+                                    Float inv_pdf = segment_length;
+                                    $if(segment_end >= 1.e30f) {
+                                        // Invert t/(1+t) on an unbounded world ray.
+                                        const Float w = 1.f / max(1.f - u, 0x1p-24f);
+                                        t = u * w;
+                                        inv_pdf = w * w;
+                                    };
+                                    t += interval.minimum();
+                                    const auto source = collisions->evaluate(t, true, nullptr);
+                                    $if(source.has_emission) {
+                                        auto prefix = interval_to(t, prefix_offset);
+                                        const auto estimate = _heterogeneous->emit(
+                                            prefix, random, *collisions, transmittance, prefix_offset);
+                                        *sample.emission +=
+                                            estimate.throughput * source.emission * inv_pdf;
+                                    };
+                                }
+                            }
                             const auto estimate = _heterogeneous->emit(
                                 traversal,
                                 random,
@@ -318,7 +391,7 @@ class VolumeShadowComponentImpl final
                         true);
                 }
                 cross_coincident_volume_boundaries(
-                    _scene, shadow_stack, shadow_ray, shadow_visibility,
+                    _scene, shadow_stack, shadow_ray, visibility,
                     resolved_inst, committed->committed_ray_t);
                 if (audit) {
                     *previous_t = *hit_t;
@@ -369,6 +442,46 @@ class VolumeShadowComponentImpl final
         return transmittance;
     }
 
+    [[nodiscard]] std::size_t stack_size() const noexcept override { return _stack_size; }
+
+    MediumTransfer evaluate(MediumTrack &track,
+                            const Var<RenderKernelParameters> &parameters,
+                            Var<luisa::compute::Ray> ray, const shaders::PathState &state,
+                            UInt visibility, UInt source, UInt primitive,
+                            UInt hash, UInt offset, UInt sample_index,
+                            bool collect_emission, bool shadow) const noexcept override {
+        MediumTransfer result;
+        auto &stack = track.stack;
+        $if(!track.initialized | (source == surface_ray::invalid_primitive)) {
+            const auto probe = make_camera_volume_stack_component();
+            (void)probe->initialize(_scene, ray->origin(), visibility, stack);
+            track.initialized = true;
+        };
+        // The outgoing side determines membership even if the exact last
+        // intersection lies at t_max or the offset rounded to the same point.
+        // Entering an existing pair and leaving an absent pair are idempotent.
+        if (_scene->primary_to_volume_local_buffer) {
+            $if(source < static_cast<unsigned>(_scene->primary_to_volume_local_host.size())) {
+                $if((*_scene->primary_to_volume_local_buffer)->read(source) !=
+                    surface_ray::invalid_primitive) {
+                    const auto b = _boundary->resolve(_scene, source, primitive, ray->direction());
+                    if (_scene->volume_metadata.outgoing_medium) {
+                        stack.assign_medium(b.primitive.volume_stack_entry(),
+                                            b.primitive.material.has_volume, !b.back_facing);
+                    } else {
+                        stack.cross_boundary(b.primitive.volume_stack_entry(), b.back_facing,
+                                             b.primitive.material.has_volume, true);
+                    }
+                };
+            };
+        }
+        const EdgeInput input{{{_sampler}, parameters}, state, visibility, hash, offset, sample_index,
+                              collect_emission ? &result.emission : nullptr, shadow};
+        result.transmittance = _emit_impl<false>(
+            input, stack, std::move(ray), source, primitive, nullptr, &stack);
+        return result;
+    }
+
     Float3 emit(
         const PathSampleContext &sample,
         const VolumeStack &path_stack,
@@ -393,6 +506,11 @@ class VolumeShadowComponentImpl final
 };
 
 }// namespace
+
+std::shared_ptr<const EdgeMedium> make_edge_medium(const PathKernelConfig &config) {
+    if (!config.volume_state) { return nullptr; }
+    return std::make_shared<VolumeShadowComponentImpl>(config);
+}
 
 UInt2 photon_medium_key(const SceneData &scene, const VolumeStack &stack) noexcept {
     // A gather must not merge across a nested medium merely because the

@@ -28,7 +28,7 @@ using luisa::compute::isnan;
 
 void CandidateKernels::compile(
     const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
-    bool is_cpu, bool has_non_lambertian,
+    bool has_non_lambertian,
     const PathKernelExecutorConfig &execution,
     std::shared_ptr<const BackgroundSamplingDistribution> background_sampling,
     bool use_light_tree,
@@ -236,7 +236,7 @@ void CandidateKernels::compile(
   bidir::compile_staged_subpath(
       program, scene, execution, "restir_candidates",
       [&](PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
-      return [scene, proj, light_meta = light_meta.with_residency(residency), is_cpu, cuts,
+      return [scene, proj, light_meta = light_meta.with_residency(residency), cuts,
               residency, emit_di_nee_at_primary, delayed_di = has_non_lambertian,
               surf_opts = surf_opts.with_residency(residency)](
                BufferFloat4 prim_ng_depth,
@@ -272,7 +272,9 @@ void CandidateKernels::compile(
       const bool allow_signed = bidir_scene_may_have_ray_portal(*scene);
       Callable<luisa::float3(RestirShadowRayGpu)> transmittance = [&](Var<RestirShadowRayGpu> ray) {
         maybe_suspend(cuts, path_transition::intersect_shadow);
-        return candidate_transmittance(scene, params, ray, residency);
+        return candidate_transmittance(
+            scene, params, ray, surf_opts,
+            {sensors::full_raster_pixel(params, pix), pass_id});
       };
       const auto visible = [&](const auto &ray) {
         Float3 tr = make_float3(0.f);
@@ -376,7 +378,7 @@ void CandidateKernels::compile(
       prim_wi_bu.write(pix, make_float4(sample.dP, sample.dD, 0.0f, 0.0f));
       pass_transparency.write(pix, select(1.0f, 0.0f, sample.valid));
       maybe_suspend(cuts, "restir_primary");
-      const auto hit = trace_candidate(scene, cr, is_cpu, residency);
+      const auto hit = trace_candidate(scene, cr, residency);
       const Bool opaque_bg = params.transparent_background == 0u;
       const UInt path_seed = seed;
       Var<RestirInitWalkGpu> current{};
@@ -384,11 +386,24 @@ void CandidateKernels::compile(
       const auto cam_hist = SurfaceHistory::camera(params.max_bounces);
       const auto limits = bidir_state_limits(params, surf_opts.surface_reflection_limit);
       const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
+      std::optional<MediumTrack> track;
+      if (surf_opts.media) { track.emplace(surf_opts.media->stack_size()); }
       $if(cr.t_max >= 0.0f) {
         const Float2 cam_diff = prim_wi_bu.read(pix).xy();
+        MediumSegment medium{surf_opts.media, track ? &*track : nullptr, params, cam_hist,
+                             cr.origin, cr.dir, tri_t, cr.skip_inst, cr.skip_prim, path_seed, pass_id};
         const auto al0 = bidir_accumulate_forward_analytic_lights(
-            scene, light_meta, params, cr.origin, cr.dir, tri_t, cam_hist);
-        const Float3 c0_al = sanitize_radiance(al0.radiance, allow_signed);
+            scene, light_meta, params, cr.origin, cr.dir, tri_t, cam_hist, Bool{false}, nullptr,
+            medium.input());
+        Float3 c0_al = sanitize_radiance(al0.radiance, allow_signed);
+        Float3 incident = make_float3(1.0f);
+        medium.limit(al0.opaque_t);
+        medium.advance(incident, [&](const Float3 &emission) {
+          c0_al += sanitize_radiance(emission, allow_signed);
+        });
+        const auto through = [&](const Float3 &value) -> Float3 {
+          return surf_opts.media ? incident * value : value;
+        };
         $if(!is_zero_radiance(c0_al, allow_signed)) {
           direct_emit.write(pix * 3u + 0u, c0_al.x);
           direct_emit.write(pix * 3u + 1u, c0_al.y);
@@ -399,16 +414,16 @@ void CandidateKernels::compile(
         }
         $elif(hit.hit == 0u) {
           $if(!opaque_bg) {
-            pass_transparency.write(pix, 1.0f);
+            pass_transparency.write(pix, bidir::average_transparency(incident));
           }
           $else {
             if (light_meta.has_background) {
               const UInt env_lcg = bidir_shader_lcg_state(
                   path_seed, cam_hist.rng_offset(), pass_id);
-              const Float3 c0 = c0_al + sanitize_radiance(bidir_eval_env_radiance(
+              const Float3 c0 = c0_al + sanitize_radiance(through(bidir_eval_env_radiance(
                   scene, light_meta, params, cr.origin, cr.dir,
                   cam_hist, BackgroundEvaluation::forward,
-                  nullptr, cam_diff.y, env_lcg), allow_signed);
+                  nullptr, cam_diff.y, env_lcg)), allow_signed);
               direct_emit.write(pix * 3u + 0u, c0.x);
               direct_emit.write(pix * 3u + 1u, c0.y);
               direct_emit.write(pix * 3u + 2u, c0.z);
@@ -443,7 +458,7 @@ void CandidateKernels::compile(
                 const shaders::TriangleNormals &norms,
                 Bool backfacing) noexcept {
               const auto holdout =
-                  bidir_apply_surface_holdout(*scene, sd, cam_hist, make_float3(1.0f));
+                  bidir_apply_surface_holdout(*scene, sd, cam_hist, incident);
               $if(holdout.transparency_add > 0.0f) {
                 pass_transparency.write(
                     pix, pass_transparency.read(pix) + holdout.transparency_add);
@@ -463,7 +478,7 @@ void CandidateKernels::compile(
                   bidir_apply_forward_light_contribution(
                       *scene, hit_obj, hs.visibility, hs.flag), allow_signed);
               $if(em_vis & !is_zero_radiance(em, allow_signed)) {
-                const Float3 c0_tot = em + c0_al;
+                const Float3 c0_tot = through(em) + c0_al;
                 direct_emit.write(pix * 3u + 0u, c0_tot.x);
                 direct_emit.write(pix * 3u + 1u, c0_tot.y);
                 direct_emit.write(pix * 3u + 2u, c0_tot.z);
@@ -506,7 +521,7 @@ void CandidateKernels::compile(
                                     select(0u, kPrimIsCurve, is_curve);
                 const UInt fb = restir_pack_prim_fb(pflags, 1u);
                 prim_ng_depth.write(pix, make_float4(dg.ng, hit.t));
-                prim_prefix.write(pix, restir_prefix(sp, make_float3(1.0f), cam_hist.bits));
+                prim_prefix.write(pix, restir_prefix(sp, incident, cam_hist.bits));
                 prim_ns_scale.write(pix, make_float4(dg.ns, diff_pdf_scale));
                 prim_alb.write(pix, make_float4(diff_albedo, 0.0f));
                 prim_wi_bu.write(pix, make_float4(wi, hit.bary.x));
@@ -519,7 +534,7 @@ void CandidateKernels::compile(
                 sample_di(
                     light_meta,
                     surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
-                    make_float3(1.0f), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
+                    incident, is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
                     cam_hist, pix, UInt{0u}, path_seed, pass_id, params, tau_r,
                     commit_direct);
               };
@@ -529,7 +544,7 @@ void CandidateKernels::compile(
                     surf_ctx, sd, pool, restir_rand_bsdf(path_seed, 1u), tau_r, &transforms);
                 if (bidir_scene_has_subsurface(*scene)) {
                   $if(can_advance & bs.valid & bs.is_bssrdf) {
-                    const Float3 bw = sanitize_radiance(bs.weight, allow_signed);
+                    const Float3 bw = sanitize_radiance(through(bs.weight), allow_signed);
                     $if(!is_zero_radiance(bw, allow_signed)) {
                       sss_req.active = true;
                       sss_req.entry_p = sp;
@@ -556,10 +571,11 @@ void CandidateKernels::compile(
                 }
                 const Bool is_non_adv = retains_depth(bs);
                 $if((can_advance | is_non_adv) & bs.valid & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
-                  const Float3 nb = sanitize_radiance(bs.weight, allow_signed);
+                  const Float3 nb = sanitize_radiance(through(bs.weight), allow_signed);
                   $if(!is_zero_radiance(nb, allow_signed)) {
                     Var<RestirInitWalkGpu> ws{};
-                    const Float3 next_o = continuation_origin(bs, sp, dg.ng);
+                    const Float3 next_o = continuation_origin(
+                        bs, sp, dg.ng, surf_opts.media != nullptr, cr.origin, cr.dir, hit.t);
                     UInt next_skip_inst, next_skip_prim;
                     continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                     ws.ray_o_pdf = make_float4(next_o, select(bs.pdf_w, 0.0f, is_non_adv));
@@ -714,12 +730,12 @@ void CandidateKernels::compile(
           prim_ng_depth, prim_prefix, prim_ns_scale, prim_alb, prim_wi_bu, prim_ip_bv,
           prim_fb, m_pair, direct_emit, pass_transparency, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
           rc_meta, rc_meta_valid, rc_sum_F, rc_sum_Ltail,
-          params, max_depth, pass_id, tau_r, d_min, surf_opts};
+          params, max_depth, pass_id, tau_r, d_min, surf_opts, track ? &*track : nullptr};
       scheduler::record_subpath_walk(
           cuts, 1u, max_depth + 2u,
           [&](const auto &emit) noexcept { $if(advance) { emit(); }; },
           [&]() noexcept {
-            return trace_candidate(scene, continuation_ray(current), is_cpu, residency);
+            return trace_candidate(scene, continuation_ray(current), residency);
           },
           [&](UInt depth, const auto &next_hit, const auto &emit, const auto &same) noexcept {
             auto ws = current;

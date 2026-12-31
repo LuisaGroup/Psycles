@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../src/render/schedule/coro/frame_io.h"
 #include "../src/render/schedule/coro/scheduler_factory.h"
+#include "../src/render/schedule/coro/subpath_program.h"
 #include "../src/render/schedule/coro/residency_request.h"
 
 #include <luisa/dsl/sugar.h>
@@ -165,6 +166,30 @@ int main(int argc, char **argv) {
            stats.extension_count == expected && stats.resumed_count == expected;
   };
 
+  // Admission is still legal when specialization removes the only
+  // secondary ray. Keep real refill points and fail unknown names.
+  {
+    Coroutine<void(Buffer<uint>)> program = [](BufferUInt out) noexcept {
+      Bool advance = false;
+      $while(advance) {
+        $suspend("secondary");
+        advance = false;
+      };
+      $suspend("reachable");
+      out.write(dispatch_id().x, 1u);
+    };
+    coro::WavefrontCoroScheduler<Buffer<uint>>::Config config;
+    if (program.graph().node_by_name("secondary", 0u) ||
+        !sched::resolve_subpath_refill(program, config, "secondary") ||
+        !config.refill_continuations.empty() ||
+        sched::resolve_subpath_refill(program, config, "typo") ||
+        !sched::resolve_subpath_refill(program, config, "reachable") ||
+        config.refill_continuations.size() != 1u || config.refill_continuations.front() != "reachable") {
+      std::cerr << "Invalid refill selection after specialization\n";
+      return 1;
+    }
+  }
+
   // Child domains require a scheduler supporting spawn and join.
   Coroutine<void(Buffer<uint>)> spawn_coro = [](BufferUInt out) noexcept {
     UInt tid = dispatch_id().x;
@@ -184,6 +209,11 @@ int main(int argc, char **argv) {
     };
     out.write(tid, a + b);
   };
+  if (sched::recorded_root_cut(spawn_coro.function(), "a_mid") ||
+      !sched::recorded_root_cut(spawn_coro.function(), "pre_spawn")) {
+    std::cerr << "Refill selection confused task and root cut names\n";
+    return 1;
+  }
 
   constexpr std::array<sched::SchedulerKind, 4u> kKinds{
       sched::SchedulerKind::state_machine,

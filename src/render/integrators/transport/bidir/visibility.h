@@ -7,6 +7,9 @@
 
 namespace psycles::render::detail::bidir {
 
+struct BidirSurfaceContextOptions;
+struct EdgeAddress;
+
 // No pixel, light strategy or destination lives on the ray. The estimator
 // owns the writeback and supplies radiance and clamp depth independently.
 struct VisibilityRay {
@@ -77,6 +80,6 @@ inline void record_visibility_direction(
 [[nodiscard]] Float3 resolve_visibility(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
     const Var<VisibilityRay> &ray, Float3 rgb, UInt depth,
-    scheduler::ReplayStages residency) noexcept;
+    const BidirSurfaceContextOptions &options, EdgeAddress address) noexcept;
 
 } // namespace psycles::render::detail::bidir

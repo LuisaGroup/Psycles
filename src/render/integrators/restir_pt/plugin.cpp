@@ -218,9 +218,9 @@ public:
         [[maybe_unused]] auto _hp_temporal = detail::host_profile_zone("psycles.restir_pt.temporal");
         batch.flush();
         _reconnect->dispatch(stream, primary, b.previous, b.history, b.shift_di, b.shift_gi,
-                             dispatch.parameters, {}, width, height, 0u, tau_r, d_min);
+                             dispatch.parameters, {}, width, height, 0u, pass_id, tau_r, d_min);
         _reconnect->dispatch(stream, b.previous, primary, current, b.shift_di, b.shift_gi,
-                             dispatch.parameters, {}, width, height, 1u, tau_r, d_min);
+                             dispatch.parameters, {}, width, height, 1u, pass_id, tau_r, d_min);
         const std::uint32_t t_seed = host_hash32(dispatch.parameters.seed ^ (pass_id * 0x85ebca6bu + 17u));
         batch.push((*_reuse_kernels.temporal_merge_k)(
                        primary.ng_depth, b.previous.ng_depth,
@@ -251,7 +251,7 @@ public:
         const double tl0 = _profile ? commands.stamp() : 0.0;
         batch.flush();
           _reconnect->dispatch(stream, primary, primary, current, b.shift_di, b.shift_gi,
-                               dispatch.parameters, off, width, height, 0u, tau_r, d_min);
+                               dispatch.parameters, off, width, height, 0u, pass_id, tau_r, d_min);
           if (_profile) { prof_sp_reconnect_ms += commands.stamp() - tl0; }
 
         const double tr0 = _profile ? commands.stamp() : 0.0;
@@ -315,7 +315,7 @@ private:
       restir_compile_reuse_kernels(scene, is_cpu, _int_cfg.restir_temporal_reuse,
                                    _has_non_lambertian, opt, _reuse_kernels);
     }
-    _candidates.compile(scene, proj, is_cpu, _has_non_lambertian, execution,
+    _candidates.compile(scene, proj, _has_non_lambertian, execution,
                         _background_sampling, _use_light_tree, _surf_opts);
   }
 

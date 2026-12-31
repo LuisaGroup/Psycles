@@ -22,6 +22,38 @@
 
 namespace psycles::render::detail::scheduler {
 
+// Refill is a scheduling preference. A named root cut may cease to exist
+// after constant propagation (for example when no ray can continue).
+// Inspect the recorded program only on a miss so that a misspelt name or
+// a suspension in a child scope still fails configuration.
+[[nodiscard]] inline bool recorded_root_cut(luisa::compute::Function source,
+                                             luisa::string_view name) noexcept {
+  using namespace luisa::compute;
+  unsigned nested = 0u;
+  bool recorded = false;
+  traverse_expressions<false>(
+      source.body(), [](auto) noexcept {},
+      [&](const Statement *stmt) noexcept {
+        if (stmt->tag() == Statement::Tag::SPAWN) { ++nested; }
+        if (!nested && stmt->tag() == Statement::Tag::SUSPEND) {
+          recorded |= static_cast<const SuspendStmt *>(stmt)->name() == name;
+        }
+      },
+      [&](const Statement *stmt) noexcept {
+        if (stmt->tag() == Statement::Tag::SPAWN) { --nested; }
+      });
+  return recorded;
+}
+
+[[nodiscard]] inline bool resolve_subpath_refill(const auto &program, auto &config,
+                                                  const char *name) noexcept {
+  const auto *node = program.graph().node_by_name(name, 0u);
+  if (!node) { return recorded_root_cut(program.function(), name); }
+  if (node->index == 0u || node->index >= program.subroutine_count()) { return false; }
+  config.refill_continuations.emplace_back(name);
+  return true;
+}
+
 // One recorder handles resident scalar walks, serial walks with residency
 // cuts and staged walks. Admission and construction use the same typed
 // configuration, including exactly the extension bindings for this scene.
@@ -75,10 +107,8 @@ class SubpathProgram {
     configure_wavefront(config, execution, block_size);
     LUISA_ASSERT(refill.size() > 0u, "Missing subpath admission point for '{}'.", label);
     for (const auto *name : refill) {
-      const auto *hit = program.graph().node_by_name(name, 0u);
-      LUISA_ASSERT(hit && hit->index > 0u && hit->index < program.subroutine_count(),
-                   "Staged subpath '{}' did not record continuation '{}'.", label, name);
-      config.refill_continuations.emplace_back(name);
+      const bool valid = resolve_subpath_refill(program, config, name);
+      LUISA_ASSERT(valid, "Staged subpath '{}' did not record root continuation '{}'.", label, name);
     }
     return admit.template operator()<Staged>(program, config);
   }

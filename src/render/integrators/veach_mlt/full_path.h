@@ -969,11 +969,11 @@ inline Float veach_mutate_bidir_full(
       maybe_suspend(cuts, "veach_proposal_shadow");
       Float3 conn_tr = make_float3(1.0f);
       Bool vis = true;
-      if (scene && scene->may_have_transparent_surfaces()) {
+      if (scene && (scene->may_have_transparent_surfaces() || surf_ctx.options.media)) {
         conn_tr = connection_transmittance(
             scene, params, conn_p0, conn_ng0, conn_i0, conn_pr0,
             conn_p1, conn_i1, conn_pr1, conn_inf,
-            SurfaceHistory{conn_hist_bits}, surf_ctx.options.residency);
+            SurfaceHistory{conn_hist_bits}, surf_ctx.options, {prop_hash, 0u});
         vis = !is_black(conn_tr);
       } else {
         const UInt vis_mask = select(

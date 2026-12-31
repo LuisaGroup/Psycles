@@ -1,3 +1,4 @@
+#include "medium.h"
 #include "light_detail.h"
 #include "../shift/measure.h"
 
@@ -300,7 +301,8 @@ Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
     Float max_t,
     const SurfaceHistory &history,
     Bool prev_had_transmission,
-    const BidirLightReceiverContext *receiver) noexcept {
+    const BidirLightReceiverContext *receiver,
+    const IncidentMedium *incident) noexcept {
   Var<BidirForwardAnalyticAccum> out{};
   out.radiance = make_float3(0.0f);
   out.opaque_t = max_t;
@@ -369,6 +371,9 @@ Var<BidirForwardAnalyticAccum> bidir_accumulate_forward_analytic_lights(
     Le *= bidir_apply_forward_light_contribution(
         *scene, light.source_object_index, hs.visibility, hs.flag);
     $if(!is_black(Le)) {
+      if (incident) {
+        Le *= incident->transmittance(make_ray(ray_o, ray_d, 0.0f, hit_t));
+      }
       out.radiance += Le;
     };
   };

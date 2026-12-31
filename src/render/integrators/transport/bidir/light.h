@@ -16,6 +16,8 @@ struct BackgroundSamplingDistribution;
 
 namespace psycles::render::detail::bidir {
 
+struct IncidentMedium;
+
 struct BidirLightMeta {
   luisa::float3 scene_center{};
   float scene_radius{10.0f};
@@ -326,7 +328,8 @@ namespace psycles::render::detail::bidir {
     Float max_t,
     const SurfaceHistory &history,
     Bool prev_had_transmission = false,
-    const BidirLightReceiverContext *receiver = nullptr) noexcept;
+    const BidirLightReceiverContext *receiver = nullptr,
+    const IncidentMedium *incident = nullptr) noexcept;
 
 // Return true if any camera-opaque analytic light blocks the ray on (1e-4, max_t).
 [[nodiscard]] Bool bidir_analytic_light_occludes_camera(

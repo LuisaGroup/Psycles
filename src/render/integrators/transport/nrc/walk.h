@@ -7,6 +7,7 @@
 #include "../../../schedule/coro/tasks.h"
 #include "../bidir/common.h"
 #include "../bidir/history.h"
+#include "../bidir/medium_segment.h"
 #include "../bidir/subsurface.h"
 #include "../../../schedule/coro/coro_transitions.h"
 #include "../../../schedule/coro/residency.h"
@@ -234,7 +235,7 @@ struct RadianceWalk {
             tr = bidir::connection_transmittance(
                 scene, params, p, ng, inst, prim,
                 light.light_p, light.shadow_inst, light.shadow_prim,
-                light.is_infinite, incident, surface.options.residency);
+                light.is_infinite, incident, surface.options, {rng_hash, sample_index});
           });
           $if(!bidir::is_black(tr)) {
             const Float weight = select(
@@ -267,6 +268,9 @@ struct RadianceWalk {
     Bool mis_origin_has_trans = false;
     UInt mis_origin_obj = kInvalidId;
     const Bool opaque_bg = params.transparent_background == 0u;
+    const auto &media = surface.options.media;
+    std::optional<MediumTrack> track;
+    if (media) { track.emplace(media->stack_size()); }
     UInt steps = 0u;
     const UInt max_steps = max_bounces + params.transparent_max_bounces + 16u;
     Bool active = Bool{true};
@@ -292,11 +296,16 @@ struct RadianceWalk {
           .with_history(history);
       const Bool miss = hit->miss();
       const Float distance = select(hit->committed_ray_t, ray_tmax, miss);
+      bidir::MediumSegment medium{media, track ? &*track : nullptr, params, history,
+                                  ray_o, ray_d, distance, prev_inst, prev_prim,
+                                  rng_hash, sample_index};
       Bool terminated = false;
       $if(!ao_bounce) {
         $if(is_primary_cam) {
           const auto al = bidir::bidir_accumulate_forward_analytic_lights(
-              scene, lights, params, ray_o, ray_d, distance, history, Bool{false}, &fwd_rcvr);
+              scene, lights, params, ray_o, ray_d, distance, history, Bool{false}, &fwd_rcvr,
+              medium.input());
+          medium.limit(al.opaque_t);
           radiance += sanitize_radiance(beta * al.radiance, allow_signed);
           terminated = al.terminated;
         }
@@ -310,11 +319,20 @@ struct RadianceWalk {
             const Float weight = select(
                 1.0f, emission_weight(light.pdf_pos, mis_dist, light.ng, -ray_d, false),
                 light.use_mis);
-            radiance += sanitize_radiance(beta * light.Le * weight, allow_signed);
+            if (const auto *incident = medium.input()) {
+              const Float3 tr = incident->transmittance(make_ray(ray_o, ray_d, 0.f, light.t));
+              radiance += sanitize_radiance(beta * tr * light.Le * weight, allow_signed);
+              medium.limit(light.t);
+            } else {
+              radiance += sanitize_radiance(beta * light.Le * weight, allow_signed);
+            }
             terminated = true;
           };
         };
       };
+      medium.advance(beta, [&](const Float3 &emission) {
+        radiance += sanitize_radiance(emission, allow_signed);
+      });
       $if(terminated) {
         active = false;
       }
@@ -476,7 +494,9 @@ struct RadianceWalk {
                     prev_inst = hit.inst;
                     prev_prim = hit.prim;
                   };
-                  ray_o = event.origin;
+                  ray_o = bidir::crossing_origin(
+                      media != nullptr, event.origin, event.is_transparent, event.is_portal,
+                      ray_o, ray_d, distance);
                   ray_d = event.direction;
                   bidir::advance_bidir_ray_cone(
                       ray_dP, ray_dD, distance, event.roughness_sq,

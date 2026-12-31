@@ -4,6 +4,7 @@
 #include "../../samplers/pcg.h"
 #include "../../sensors/pixel_index.h"
 #include "../transport/bidir/shadow.h"
+#include "../transport/bidir/medium_segment.h"
 #include "../transport/bidir/traversal.h"
 #include "path.h"
 #include "../../schedule/coro/residency.h"
@@ -46,6 +47,10 @@ inline Float3 veach_trace_direct_sample(
     Float3 ray_d = cam_ray.dir;
     Float cur_dP = cam_ray.dP;
     Float cur_dD = cam_ray.dD;
+    const auto &media = surf_ctx.options.media;
+    std::optional<MediumTrack> track;
+    if (media) { track.emplace(media->stack_size()); }
+    const auto collect = [&](const Float3 &value) { L += sanitize_radiance(value, allow_signed); };
     Float3 cur_beta = make_float3(1.0f);
     Float cur_min_bsdf_pdf = std::numeric_limits<float>::max();
     UInt skip_inst0 = kInvalidId;
@@ -95,23 +100,34 @@ inline Float3 veach_trace_direct_sample(
           scene, ray0, skip_inst0, skip_prim0, camera_history.traversal_visibility(),
           surf_ctx.options.residency);
       const Float tri_t0 = select(ray_tmax0, hit0->committed_ray_t, !hit0->miss());
+      MediumSegment medium{media, track ? &*track : nullptr, params, camera_history, ray_o, ray_d,
+                           tri_t0, skip_inst0, skip_prim0, rng_hash, sample_id};
       Bool terminated0 = false;
       $if(!ao_bounce0) {
         $if(is_primary0) {
           const auto al0 = bidir_accumulate_forward_analytic_lights(
-              scene, light_meta, params, ray_o, ray_d, tri_t0, camera_history);
-          L += sanitize_radiance(cur_beta * al0.radiance, allow_signed);
+              scene, light_meta, params, ray_o, ray_d, tri_t0, camera_history,
+              Bool{false}, nullptr, medium.input());
+          medium.limit(al0.opaque_t);
+          collect(cur_beta * al0.radiance);
           terminated0 = al0.terminated;
         }
         $else {
           const auto al_hit0 = bidir_intersect_analytic_area_light(
               scene, light_meta, params, ray_o, ray_d, tri_t0, camera_history);
           $if(al_hit0.valid) {
-            L += sanitize_radiance(cur_beta * al_hit0.Le, allow_signed);
+            if (const auto *incident = medium.input()) {
+              medium.limit(al_hit0.t);
+              collect(cur_beta * incident->transmittance(make_ray(ray_o, ray_d, 0.f, al_hit0.t)) *
+                      al_hit0.Le);
+            } else {
+              collect(cur_beta * al_hit0.Le);
+            }
             terminated0 = true;
           };
         };
       };
+      medium.advance(cur_beta, collect);
       $if(terminated0) {
         active0 = false;
       }
@@ -249,7 +265,8 @@ inline Float3 veach_trace_direct_sample(
                           cur_min_bsdf_pdf, min(cur_min_bsdf_pdf, bs.pdf_w),
                           !bs.is_delta & (bs.pdf_w > 0.0f));
                       $if(non_adv) {
-                        ray_o = continuation_origin(bs, hit_p0, dg.ng);
+                        ray_o = continuation_origin(
+                            bs, hit_p0, dg.ng, media != nullptr, ray_o, ray_d, hit_t0);
                         ray_d = bs.wo;
                         cur_beta = cb;
                         advance_bidir_ray_cone(
@@ -325,7 +342,7 @@ inline Float3 veach_trace_direct_sample(
             const auto weight = connection_transmittance(
                 scene, params, hit_p0, nee_ng0, inst0, prim0, nee_li0.light_p,
                 nee_li0.shadow_inst, nee_li0.shadow_prim, nee_li0.is_infinite, eval_hist0,
-                surf_ctx.options.residency);
+                surf_ctx.options, {rng_hash, sample_id});
             $if(!is_zero_radiance(weight, allow_signed)) {
               const Float mis_w = select(
                   nee_li0.pdf_solid / max(nee_li0.pdf_solid + nee_pdf_w0, 1.0e-12f),
@@ -375,7 +392,7 @@ inline Float3 veach_trace_direct_sample(
                   const auto weight = connection_transmittance(
                       scene, params, exit.p, exit.ng, exit.inst, exit.prim, li.light_p,
                       li.shadow_inst, li.shadow_prim, li.is_infinite, exit_hist,
-                      surf_ctx.options.residency);
+                      surf_ctx.options, {rng_hash, sample_id});
                   $if(!is_zero_radiance(weight, allow_signed)) {
                     const Float mis_w = select(
                         li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
@@ -437,6 +454,8 @@ inline Float3 veach_trace_direct_sample(
           bounce_history.traversal_visibility(), next_is_trans)
           .with_history(bounce_history);
       const Float tri_t1 = select(ray_tmax1, hit1->committed_ray_t, !hit1->miss());
+      MediumSegment medium{media, track ? &*track : nullptr, params, bounce_history, next_o, next_d,
+                           tri_t1, cont_skip_inst, cont_skip_prim, rng_hash, sample_id};
       Bool terminated1 = false;
       $if(!ao_bounce1) {
         const auto al_hit1 = bidir_intersect_analytic_area_light(
@@ -450,10 +469,17 @@ inline Float3 veach_trace_direct_sample(
             const Float l_pdf_w = al_hit1.pdf_pos * dist_sq / cos_l;
             mis_w = next_pdf / max(next_pdf + l_pdf_w, 1.0e-12f);
           };
-          L += sanitize_radiance(next_beta * al_hit1.Le * mis_w, allow_signed);
+          if (const auto *incident = medium.input()) {
+            medium.limit(al_hit1.t);
+            collect(next_beta * incident->transmittance(make_ray(next_o, next_d, 0.f, al_hit1.t)) *
+                    al_hit1.Le * mis_w);
+          } else {
+            collect(next_beta * al_hit1.Le * mis_w);
+          }
           terminated1 = true;
         };
       };
+      medium.advance(next_beta, collect);
       $if(terminated1) {
         active1 = false;
       }
@@ -584,7 +610,8 @@ inline Float3 veach_trace_direct_sample(
                       is_finite3(cb) & !is_zero_radiance(cb, allow_signed)) {
                     const auto step = SurfaceContinuation::scatter(eval_hist1, bs, sd.flag, limits, non_adv);
                     next_d = bs.wo;
-                    next_o = continuation_origin(bs, next_o + next_d * hit_t1, dg.ng);
+                    next_o = continuation_origin(
+                        bs, next_o + next_d * hit_t1, dg.ng, media != nullptr, next_o, next_d, hit_t1);
                     next_beta = cb;
                     next_pdf = step.edge_pdf(bs.pdf_w, next_pdf, next_is_delta);
                     next_is_delta = next_is_delta | step.reset_mis;

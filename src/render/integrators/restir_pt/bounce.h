@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../transport/bidir/medium_segment.h"
+
 #include "../transport/shift/prefix.h"
 #include "../../samplers/pcg.h"
 #include "../../sensors/raster_layout.h"
@@ -51,6 +53,7 @@ struct IndirectBounce {
   Float &tau_r;
   Float &d_min;
   BidirSurfaceContextOptions surf_opts{};
+  MediumTrack *track{};
 
   void shade(const std::shared_ptr<SceneData> &scene, scene::CameraProjection proj,
              const BidirLightMeta &light_meta,
@@ -100,6 +103,12 @@ struct IndirectBounce {
         .with_history(cur_hist);
 
     const Float tri_t = select(ray_tmax, hit.t, hit.hit != 0u);
+    const Float3 ray_o = ws.ray_o_pdf.xyz();
+    const Float3 ray_d = ws.ray_d_skip_inst.xyz();
+    const UInt source = as<luisa::uint>(ws.ray_d_skip_inst.w);
+    const UInt primitive = as<luisa::uint>(ws.beta_skip_prim.w);
+    MediumSegment medium{surf_opts.media, track, params, cur_hist, ray_o, ray_d, tri_t,
+                         source, primitive, path_seed, pass_id};
     Bool terminated_primary = false;
     Var<BidirAnalyticAreaHit> al_hit{};
     al_hit.valid = false;
@@ -107,7 +116,8 @@ struct IndirectBounce {
       $if(is_primary_cam) {
         const auto al = bidir_accumulate_forward_analytic_lights(
             scene, light_meta, params, ws.ray_o_pdf.xyz(), ws.ray_d_skip_inst.xyz(), tri_t,
-            cur_hist, Bool{false}, &fwd_rcvr);
+            cur_hist, Bool{false}, &fwd_rcvr, medium.input());
+        medium.limit(al.opaque_t);
         const Float3 al_rad = sanitize_radiance(ws.beta_skip_prim.xyz() * al.radiance, allow_signed);
         $if(!is_zero_radiance(al_rad, allow_signed)) {
           atomic_splat_rgb(direct_emit, pix, al_rad, allow_signed);
@@ -121,6 +131,24 @@ struct IndirectBounce {
       };
     };
 
+    if (surf_opts.media) {
+      $if(al_hit.valid) { medium.limit(al_hit.t); };
+      medium.integrate([&](const auto &transfer) {
+        // The integral along an edge has no sampled surface endpoint to shift.
+        // Keep it local to this candidate, outside the reused suffix.
+        const Float3 emission = sanitize_radiance(
+            ws.beta_skip_prim.xyz() * transfer.emission, allow_signed);
+        $if(!is_zero_radiance(emission, allow_signed)) {
+          atomic_splat_rgb(direct_emit, pix, emission, allow_signed);
+        };
+        ws.beta_skip_prim = make_float4(ws.beta_skip_prim.xyz() * transfer.transmittance,
+                                        ws.beta_skip_prim.w);
+        $if(rc_bounce > 0u) {
+          ws.beta_after_rc_seed = make_float4(
+              ws.beta_after_rc_seed.xyz() * transfer.transmittance, ws.beta_after_rc_seed.w);
+        };
+      });
+    }
     auto handle_em_hit = [&](Float3 Le, Float l_pdf_w, Float3 hp, Float3 hng, Float ht,
                              UInt em_inst, UInt em_prim,
                              Bool is_env, Bool two_sided, Float em_pdf_pos,
@@ -212,7 +240,8 @@ struct IndirectBounce {
               UInt grng = gi_init_rng.read(pix);
               auto gg = gi_geom.read(pix);
               Bool won = false;
-              const Float3 lt = sanitize_radiance(Le / max(ws.rc_p_q0.w, 1.0e-20f), allow_signed);
+              const Float3 prefix_Le = surf_opts.media ? ws.beta_after_rc_seed.xyz() * Le : Le;
+              const Float3 lt = sanitize_radiance(prefix_Le / max(ws.rc_p_q0.w, 1.0e-20f), allow_signed);
               restir_init_ris_update_soa(
                   gfw, wsum, grng, gg, F_em, lt,
                   ws.rc_p_q0.xyz(), ws.rc_ng_inst.xyz(), ws.rc_wo_prim.xyz(), ws.bary_flags_dist.xy(),
@@ -805,7 +834,8 @@ struct IndirectBounce {
 
                   $if(alive) {
                     const Float prev_ray_pdf = ws.ray_o_pdf.w;
-                    const Float3 no = continuation_origin(bs, sp, dg.ng);
+                    const Float3 no = continuation_origin(
+                        bs, sp, dg.ng, surf_opts.media != nullptr, ray_o, ray_d, hit.t);
                     UInt next_skip_inst, next_skip_prim;
                     continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                     const auto step = SurfaceContinuation::scatter(eval_hist, bs, sd.flag, limits, is_non_adv);

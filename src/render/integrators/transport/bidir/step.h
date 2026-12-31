@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include "continuation.h"
 #include "connection_surface.h"
@@ -344,7 +345,9 @@ struct SurfaceStep {
                 is_portal = bs.is_portal;
                 portal_teleported = bs.portal_teleported;
                 is_transparent = transparent_delta(bs);
-                origin = continuation_origin(bs, vertex.p, vertex.ng);
+                origin = continuation_origin(bs, vertex.p, vertex.ng,
+                                             scene->volume_metadata.has_volumes(),
+                                             edge.origin, edge.direction, distance);
                 continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                 beta = weight;
                 step_weight = sanitize_radiance(bs.weight, allow_signed);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "../transport/bidir/medium_segment.h"
+
 #include "../transport/shift/prefix.h"
 #include "../../schedule/coro/residency.h"
 #include "../../sensors/pixel_index.h"
@@ -97,13 +99,14 @@ inline void step_base(
     Var<GdptBaseWalkGpu> &ws,
     const Var<bidir::SubpathHit> &hit, UInt b, UInt depth, UInt s_d, UInt max_d,
     Float tau_r, Float d_min, bool has_sss, Emit emit, EmitSame emit_same, Shadow shadow, Subsurface subsurface,
+    MediumTrack *track, UInt sample_id,
     bidir::BidirSurfaceContextOptions surf_opts = {}) noexcept {
   using namespace bidir;
   const UInt rec_idx = b * s_d + depth;
   const Float3 ray_o = ws.ray_o;
   const Float3 ray_d = ws.ray_d;
-  const Float3 beta = ws.beta;
-  const Float3 beta_sub = ws.beta_sub;
+  Float3 beta = ws.beta;
+  Float3 beta_sub = ws.beta_sub;
   const Bool prev_is_delta = (ws.prev_flags & shift::MisPrefix::delta) != 0u;
   const Bool prev_is_rough = (ws.prev_flags & shift::MisPrefix::rough) != 0u;
   const Bool prev_has_trans = (ws.prev_flags & shift::MisPrefix::has_transmission) != 0u;
@@ -133,12 +136,15 @@ inline void step_base(
   };
 
   const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
+  MediumSegment medium{surf_opts.media, track, params, cur_history, ray_o, ray_d,
+                       tri_t, ws.skip_inst, ws.skip_prim, ws.path_seed, sample_id};
   Var<BidirAnalyticAreaHit> al_hit{};
   al_hit.valid = false;
   Bool terminated_by_analytic = false;
   $if(depth == 0u) {
     const auto al = bidir_accumulate_forward_analytic_lights(
-        scene, light_meta, params, ray_o, ray_d, tri_t, cur_history, Bool{false}, &fwd_rcvr);
+        scene, light_meta, params, ray_o, ray_d, tri_t, cur_history, Bool{false}, &fwd_rcvr, medium.input());
+    medium.limit(al.opaque_t);
     const Float3 C_al = sanitize_radiance(beta * al.radiance, allow_signed);
     $if(!is_zero_radiance(C_al, allow_signed)) {
       gdpt_atomic_add_signed_rgb3(accum_primal, b, C_al);
@@ -155,6 +161,29 @@ inline void step_base(
     al_hit = bidir_intersect_analytic_area_light(
         scene, light_meta, params, ray_o, ray_d, tri_t, cur_history, prev_has_trans, &fwd_rcvr);
   };
+
+  if (surf_opts.media) {
+    $if(al_hit.valid) { medium.limit(al_hit.t); };
+    medium.integrate([&](const auto &transfer) {
+      const Float3 contribution = sanitize_radiance(beta * transfer.emission, allow_signed);
+      $if(!is_zero_radiance(contribution, allow_signed)) {
+        gdpt_atomic_add_signed_rgb3(accum_primal, b, contribution);
+        $if(rc_state == 0u) {
+          auto rec = recs.read(rec_idx);
+          rec.C_em_replay += contribution;
+          rec.flags |= kGdptBounceEmReplayValid;
+          recs.write(rec_idx, rec);
+        }
+        $else {
+          gdpt_atomic_add_signed_rgb3(rc_base_C_deeper, b, contribution);
+          gdpt_atomic_add_signed_rgb3(rc_L_deeper, b,
+                                      sanitize_radiance(beta_sub * transfer.emission, allow_signed));
+        };
+      };
+      beta *= transfer.transmittance;
+      beta_sub *= transfer.transmittance;
+    });
+  }
 
   auto handle_emission_hit = [&](Float3 Le, Float l_pdf_w, Float3 hit_p,
                                  Float3 hit_ng, Float hit_t,
@@ -198,7 +227,7 @@ inline void step_base(
       }
       $elif(rc_state == 2u) {
         auto rc = rc_recs.read(b);
-        rc.rc_next_em_Le = sanitize_radiance(Le, allow_signed);
+        rc.rc_next_em_Le = sanitize_radiance(surf_opts.media ? beta_sub * Le : Le, allow_signed);
         rc.rc_next_em_l_pdf_w = l_pdf_w;
         rc.rc_next_em_base_C = C_em;
         rc.flags |= kGdptRcNextEmValid;
@@ -548,7 +577,8 @@ inline void step_base(
                   const Float3 cb = sanitize_radiance(beta * bs.weight, allow_signed);
                   $if(is_finite3(cb) & !is_zero_radiance(cb, allow_signed)) {
                     next_d = bs.wo;
-                    next_o = continuation_origin(bs, hit_p, dg.ng);
+                    next_o = continuation_origin(
+                        bs, hit_p, dg.ng, surf_opts.media != nullptr, ray_o, ray_d, hit.t);
                     continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                     next_beta = cb;
                     next_beta_sub = select(
@@ -633,14 +663,15 @@ inline Float3 resolve_base_shadow(
     const BufferFloat &accum_primal, const BufferFloat &base_nee_replay_rgb,
     const BufferFloat &base_sss_nee_rgb, const BufferUInt &base_rc_nee_vis,
     const BufferFloat &rc_L_deeper, const BufferFloat &rc_base_C_deeper, UInt s_d,
-    scheduler::ReplayStages residency = {}) noexcept {
+    const bidir::BidirSurfaceContextOptions &options, bidir::EdgeAddress address) noexcept {
+  const auto residency = options.residency;
   const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
   Float3 tr = make_float3(1.0f);
   Bool missed = false;
-  if (scene->has_transparent_shadow_materials) {
+  if (scene->has_transparent_shadow_materials || options.media) {
     tr = bidir::connection_transmittance(
         scene, params, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1,
-        bidir::SurfaceHistory{it.history}, residency);
+        bidir::SurfaceHistory{it.history}, options, address);
     missed = !bidir::is_black(tr);
   } else {
     missed = bidir::segment_visible(

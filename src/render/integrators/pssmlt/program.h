@@ -43,7 +43,10 @@ inline void compile_walk(WalkProgram &program, const PathKernelExecutorConfig &e
         const UInt sample_iter = select(offset + step, 0u, is_replay);
         Float3 radiance = make_float3(0.f);
         Var<PssmltWalkStateGpu> ws{};
-        const Walk path{pss, chains, ws, radiance, lane, count, sigma, surf_opts};
+        std::optional<MediumTrack> track;
+        if (surf_opts.media) { track.emplace(surf_opts.media->stack_size()); }
+        const Walk path{pss, chains, ws, radiance, lane, count, sigma, surf_opts,
+                        track ? &*track : nullptr};
         const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
         const UInt ao_max_extra =
             (scene->may_have_transparent_surfaces() || bidir::bidir_scene_may_have_ray_portal(*scene))
@@ -52,7 +55,8 @@ inline void compile_walk(WalkProgram &program, const PathKernelExecutorConfig &e
         Callable<luisa::float3(VisibilityRay, luisa::float3, luisa::uint)> visibility =
             [&](Var<VisibilityRay> ray, Float3 rgb, UInt depth) {
               maybe_suspend(cuts, path_transition::intersect_shadow);
-              return resolve_visibility(scene, params, ray, rgb, depth, residency);
+              return resolve_visibility(scene, params, ray, rgb, depth, surf_opts,
+                                          {ws.replay_seed, sample_iter});
             };
         // A proposal can only be accepted after every visible contribution
         // has been committed. The task never reads the chain or advances its RNG.

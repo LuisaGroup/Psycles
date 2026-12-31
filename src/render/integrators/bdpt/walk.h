@@ -10,6 +10,7 @@
 #include "../../sensors/raster_layout.h"
 #include "../../schedule/coro/residency.h"
 #include "../transport/bidir/step.h"
+#include "../transport/bidir/medium_segment.h"
 
 namespace psycles::render::detail::bdpt {
 
@@ -33,6 +34,7 @@ struct Walk {
   const BufferFloat *cam_rgb{nullptr};
   bool record_primary_direct{true};
   BidirSurfaceContextOptions surf_opts{};
+  MediumTrack *track{nullptr};
 
   template<typename Emit>
   void start_camera(UInt p_off, UInt p_cnt, UInt sample_first, Emit &&emit) const noexcept {
@@ -114,11 +116,14 @@ struct Walk {
     const StridedVertices camera{vertices, lane, num_lanes};
     const auto cam_rcvr = bidir_camera_walk_receiver(
         scene, camera, cur_idx, cur_hist);
+    MediumSegment medium{surf_opts.media, track, params, cur_hist, ray_o, ray_d, tri_t,
+                         ws.skip_inst, ws.skip_prim, ws.rng_hash, ws.sample_id};
     $if(!ao_bounce) {
       $if(is_primary) {
         const auto al = bidir_accumulate_forward_analytic_lights(
             scene, light_meta, params, ray_o, ray_d, tri_t, cur_hist,
-            Bool{false}, &cam_rcvr.rcvr);
+            Bool{false}, &cam_rcvr.rcvr, medium.input());
+        medium.limit(al.opaque_t);
         if (record_primary_direct && cam_rgb != nullptr) {
           const auto value = Contribution::emission(
               sanitize_radiance(ws.beta * al.radiance, allow_signed), cur_hist);
@@ -135,6 +140,18 @@ struct Walk {
             cam_rcvr.prev_had_transmission, &cam_rcvr.rcvr);
       };
     };
+    if (surf_opts.media) {
+      $if(al_hit.valid) { medium.limit(al_hit.t); };
+      medium.advance(ws.beta, [&](const Float3 &emission) {
+        if (cam_rgb) {
+          const auto value = Contribution::emission(sanitize_radiance(emission, allow_signed), cur_hist);
+          const Float3 resolved = sanitize_radiance(value.resolve(params, allow_signed), allow_signed);
+          $if(!is_zero_radiance(resolved, allow_signed)) {
+            atomic_splat_rgb(*cam_rgb, ws.pixel_idx, resolved, allow_signed);
+          };
+        }
+      });
+    }
     $if(!terminated_primary) {
     Var<BidirDistantLightHit> dist_hit{};
     $if(!ao_bounce & !al_hit.valid & (hit.hit == 0u)) {
@@ -379,6 +396,12 @@ struct Walk {
       const UInt cur_idx = vertex_count;
       const auto ray = make_ray(ws.ray_o, ws.ray_d, 0.0f, kInfDist);
       const SurfaceHistory light_hist{ws.history};
+      if (surf_opts.media) {
+        ws.beta *= surf_opts.media->evaluate(*track,
+            params, make_ray(ws.ray_o, ws.ray_d, 0.0f, hit.t), light_hist.shader_state(),
+            light_hist.traversal_visibility(), ws.skip_inst, ws.skip_prim, ws.rng_hash,
+            light_hist.rng_offset(), ws.sample_id, false).transmittance;
+      }
       Var<BidirVertexGpu> prev = vertices.read((cur_idx - 1u) * num_lanes + lane);
       prev.scattered_history = light_hist.bits;
       const SubpathEdge edge{adjoint_importance, has_flag(prev, kFlagInfiniteLight),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "medium_segment.h"
+
 #include "../../../samplers/pcg.h"
 #include "endpoints.h"
 #include "step.h"
@@ -36,6 +38,9 @@ struct SubpathRecorder {
                             UInt full_pixel_idx = UInt{0u},
                             bool record_lod_telemetry = false,
                             bool has_rng = false) const noexcept {
+    const auto &media = surf_ctx.options.media;
+    std::optional<MediumTrack> track;
+    if (media) { track.emplace(media->stack_size()); }
     UInt cam_cnt = 0u;
     $if(!cam_ray.valid) {
       if (out_transparency != nullptr) {
@@ -99,11 +104,15 @@ struct SubpathRecorder {
         const Float tri_t = select(ray_tmax, hit->committed_ray_t, !hit->miss());
         Var<BidirAnalyticAreaHit> al_hit{};
         al_hit.valid = false;
+        MediumSegment medium{media, track ? &*track : nullptr, params, history, ray_o, ray_d,
+                             tri_t, skip_inst, skip_prim, rng_hash, sample_index};
         Bool terminated_primary = false;
         $if(!ao_bounce) {
           $if((cur_idx == 1u) & (history.transparent_bounce() == 0u) & (history.portal_bounce() == 0u)) {
             const auto al = bidir_accumulate_forward_analytic_lights(
-                scene, light_meta, params, ray_o, ray_d, tri_t, history, Bool{false}, &fwd_rcvr);
+                scene, light_meta, params, ray_o, ray_d, tri_t, history, Bool{false}, &fwd_rcvr,
+                medium.input());
+            medium.limit(al.opaque_t);
             if (out_direct_light != nullptr) {
               *out_direct_light += sanitize_radiance(beta * al.radiance, allow_signed);
             }
@@ -114,6 +123,12 @@ struct SubpathRecorder {
                 scene, light_meta, params, ray_o, ray_d, tri_t, history, mis_origin_has_trans, &fwd_rcvr);
           };
         };
+        if (media) {
+          $if(al_hit.valid) { medium.limit(al_hit.t); };
+          medium.advance(beta, [&](const Float3 &emission) {
+            if (out_direct_light) { *out_direct_light += sanitize_radiance(emission, allow_signed); }
+          });
+        }
         $if(!terminated_primary) {
         Var<BidirDistantLightHit> dist_hit{};
         $if(!ao_bounce & !al_hit.valid & !!hit->miss()) {
@@ -326,6 +341,9 @@ struct SubpathRecorder {
                            UInt rng_hash = UInt{0u},
                            UInt sample_index = UInt{0u},
                            bool has_rng = false) const noexcept {
+    const auto &media = surf_ctx.options.media;
+    std::optional<MediumTrack> track;
+    if (media) { track.emplace(media->stack_size()); }
     UInt light_cnt = 0u;
     BidirCausticsScope light_caustics{surf_ctx.kg, Bool{true}, Bool{true}};
     $if((max_verts > 0u) & (light_meta.light_dist_count > 0u)) {
@@ -369,6 +387,12 @@ struct SubpathRecorder {
           $if(!hit->miss()) {
             const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
             const Float hit_t = hit->committed_ray_t;
+            if (media) {
+              beta *= media->evaluate(
+                  *track, params, make_ray(ray_o, ray_d, 0.f, hit_t), history.shader_state(),
+                  history.traversal_visibility(), skip_inst, skip_prim, rng_hash,
+                  history.rng_offset(), sample_index, false).transmittance;
+            }
             Var<BidirVertexGpu> prev = light_verts[cur_idx - 1u];
             prev.scattered_history = history.bits;
             const SubpathEdge edge{adjoint_importance, prev_is_inf,
