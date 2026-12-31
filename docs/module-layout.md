@@ -179,6 +179,11 @@ Bounce updates to ray differentials belong to transport.
   sampling, medium stack changes, light selection and the MIS between
   strategies belong to transport. A phase must work with both volume
   transport and subsurface walks without knowing their path state.
+* Both subsurface walks share the [entry lobe](../src/render/shaders/lobes/subsurface.cpp)
+  and the [phase function](../src/render/shaders/phases/subsurface.h).
+  [Directional guiding](../src/render/integrators/transport/subsurface/guiding.h)
+  chooses between the physical phase and a Dwivedi proposal. Its caller
+  owns random dimensions, distance sampling and proposal weights.
 * Use [emission_setup](../src/render/shaders/closures/basic.h) for surface
   emitters and backgrounds. It decodes the mixed RGB weight when a spectral
   destination is active. When the source provides physical samples, pass the

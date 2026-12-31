@@ -3,17 +3,17 @@
 #include <psycles/core/constants.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "random_walk.h"
+#include "guiding.h"
 #include "intersection.h"
+#include "../../../shaders/lobes/subsurface.h"
 
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/core/device/directions.h>
-#include <psycles/render/shaders/lobes/visible_normal.h>
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/shaders/phases/distribution.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
+#include <optional>
 
 namespace psycles::render::detail {
 namespace {
@@ -149,11 +149,6 @@ struct VectorRemap {
     return 1.0f / ((value - cosine) * phase_log);
 }
 
-[[nodiscard]] Float sample_dwivedi(
-    Float value, Float phase_log, Float random) noexcept {
-    return value - (value + 1.0f) * exp(-random * phase_log);
-}
-
 [[nodiscard]] Float3 distance_pdf(
     Float3 sigma_t,
     Float distance,
@@ -183,12 +178,6 @@ struct ChannelSample {
     auto channel = select(2u, 1u, choose_y);
     channel = select(channel, 0u, choose_x);
     return {.channel = channel, .pdf = pdf};
-}
-
-[[nodiscard]] Float3 sample_phase_direction(
-    Float3 axis, Float cosine, Float azimuth_random) noexcept {
-    return shaders::phase::sample_direction(
-        axis, cosine, azimuth_random);
 }
 
 [[nodiscard]] Float4 square4(Float4 value) noexcept {
@@ -633,33 +622,19 @@ template<typename ScenePtr, typename AccelT>
                     samplers::path_state_dimension(
                         local_rng_offset,
                         psycles::render::integrators::transport::subsurface_bsdf_dimension));
-                const auto hg_cosine =
-                    shaders::phase::sample_henyey_greenstein_cosine(
-                        step_anisotropy, scatter_random.x);
-                const auto hg_direction = sample_phase_direction(
-                    walk_direction, hg_cosine, scatter_random.y);
-                auto guided_cosine = sample_dwivedi(
-                    guide_length, phase_log, scatter_random.x);
-                guided_cosine = select(
-                    guided_cosine, -guided_cosine, guide_backward);
-                const auto guided_direction = sample_phase_direction(
-                    guide_normal, guided_cosine, scatter_random.y);
-                const auto next_direction = select(
-                    hg_direction, guided_direction, guided);
-                const auto cosine = select(
-                    dot(next_direction, guide_normal),
-                    guided_cosine,
-                    guided);
-                const auto hg_pdf = shaders::phase::henyey_greenstein_pdf(
-                    dot(walk_direction, next_direction), step_anisotropy);
-                walk_direction = next_direction;
+                const auto scatter = sample_guided_subsurface_direction(
+                    walk_direction, step_anisotropy, guide_normal, guide_length, phase_log,
+                    guided, guide_backward, scatter_random);
+                const auto &cosine = scatter.guide_cosine;
+                const auto &phase_pdf = scatter.phase_pdf;
+                walk_direction = scatter.direction;
 
                 forward_pdf_factor =
                     core::inverse_two_pi *
-                    dwivedi_pdf(guide_length, phase_log, cosine) / hg_pdf;
+                    dwivedi_pdf(guide_length, phase_log, cosine) / phase_pdf;
                 backward_pdf_factor =
                     core::inverse_two_pi *
-                    dwivedi_pdf(guide_length, phase_log, -cosine) / hg_pdf;
+                    dwivedi_pdf(guide_length, phase_log, -cosine) / phase_pdf;
                 forward_stretching = 1.0f - cosine / guide_length;
                 backward_stretching = 1.0f + cosine / guide_length;
                 const auto guided_sigma_t = sample_sigma_t * select(
@@ -830,73 +805,19 @@ SubsurfaceRandomWalkComponent::coefficients(
         .valid = length != 1.0f};
 }
 
-SubsurfaceRandomWalkEntry
-SubsurfaceRandomWalkComponent::sample_entry(
+shaders::bsdf::SubsurfaceEntry SubsurfaceRandomWalkComponent::sample_entry(
     const SurfacePoint &point,
     const SurfaceSample &closure,
     Float2 random,
     bool may_have_skin) const noexcept {
-    const auto cosine = dot(closure.bssrdf_normal, point.incoming);
-    if (!may_have_skin) {
-        const auto half = psycles::render::shaders::bsdf::sample_ggx_visible_normal(
-            closure.bssrdf_normal,
-            point.incoming,
-            closure.bssrdf_roughness,
-            random);
-        const auto cosine_half_incoming = dot(half, point.incoming);
-        const auto inverse_ior = 1.0f / closure.bssrdf_ior;
-        const auto argument = 1.0f -
-                              inverse_ior * inverse_ior *
-                                  (1.0f - cosine_half_incoming *
-                                              cosine_half_incoming);
-        const auto transmitted_cosine = max(sqrt(max(argument, 0.0f)), 1.0e-7f);
-        const auto coefficient = inverse_ior * cosine_half_incoming -
-                                 transmitted_cosine;
-        const auto refractive_direction =
-            -inverse_ior * point.incoming + coefficient * half;
-        const auto valid = (cosine > 0.0f) &
-                           (dot(point.geometric_normal, refractive_direction) <
-                            0.0f);
-        return {.direction = refractive_direction, .valid = valid};
+    std::optional<Bool> skin;
+    if (may_have_skin) {
+        skin.emplace(closure.bssrdf_method ==
+                     static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk_skin));
     }
-
-    const auto skin = closure.bssrdf_method ==
-                      static_cast<std::uint32_t>(
-                          SurfaceBssrdfMethod::random_walk_skin);
-    const auto diffuse_entry = skin & (random.x < 0.5f);
-    const auto diffuse_random = make_float2(random.x * 2.0f, random.y);
-    const auto refractive_random = make_float2(
-        select(random.x,
-            2.0f * (random.x - 0.5f),
-            skin),
-        random.y);
-    const auto diffuse_direction =
-        core::sampling::sample_cosine_hemisphere(
-            -closure.bssrdf_normal, diffuse_random)
-            .direction;
-
-    const auto half = psycles::render::shaders::bsdf::sample_ggx_visible_normal(
-        closure.bssrdf_normal,
-        point.incoming,
-        closure.bssrdf_roughness,
-        refractive_random);
-    const auto cosine_half_incoming = dot(half, point.incoming);
-    const auto inverse_ior = 1.0f / closure.bssrdf_ior;
-    const auto argument = 1.0f -
-                          inverse_ior * inverse_ior *
-                              (1.0f - cosine_half_incoming *
-                                          cosine_half_incoming);
-    const auto transmitted_cosine = max(sqrt(max(argument, 0.0f)), 1.0e-7f);
-    const auto coefficient = inverse_ior * cosine_half_incoming -
-                             transmitted_cosine;
-    const auto refractive_direction =
-        -inverse_ior * point.incoming + coefficient * half;
-    const auto direction = select(
-        refractive_direction, diffuse_direction, diffuse_entry);
-    const auto refractive_valid = cosine > 0.0f;
-    const auto valid = (diffuse_entry | refractive_valid) &
-                       (dot(point.geometric_normal, direction) < 0.0f);
-    return {.direction = direction, .valid = valid};
+    return shaders::bsdf::sample_subsurface_entry(
+        closure.bssrdf_normal, point.geometric_normal, point.incoming,
+        closure.bssrdf_roughness, 1.0f / closure.bssrdf_ior, random, skin);
 }
 
 Bool SubsurfaceRandomWalkComponent::transport(
@@ -1066,33 +987,19 @@ Bool SubsurfaceRandomWalkComponent::transport(
                     samplers::path_state_dimension(
                         local_rng_offset,
                         psycles::render::integrators::transport::subsurface_bsdf_dimension));
-                const auto hg_cosine =
-                    shaders::phase::sample_henyey_greenstein_cosine(
-                        anisotropy, scatter_random.x);
-                const auto hg_direction = sample_phase_direction(
-                    walk_direction, hg_cosine, scatter_random.y);
-                auto guided_cosine = sample_dwivedi(
-                    guide_length, phase_log, scatter_random.x);
-                guided_cosine = select(
-                    guided_cosine, -guided_cosine, guide_backward);
-                const auto guided_direction = sample_phase_direction(
-                    guide_normal, guided_cosine, scatter_random.y);
-                const auto next_direction = select(
-                    hg_direction, guided_direction, guided);
-                const auto cosine = select(
-                    dot(next_direction, guide_normal),
-                    guided_cosine,
-                    guided);
-                const auto hg_pdf = shaders::phase::henyey_greenstein_pdf(
-                    dot(walk_direction, next_direction), anisotropy);
-                walk_direction = next_direction;
+                const auto scatter = sample_guided_subsurface_direction(
+                    walk_direction, anisotropy, guide_normal, guide_length, phase_log,
+                    guided, guide_backward, scatter_random);
+                const auto &cosine = scatter.guide_cosine;
+                const auto &phase_pdf = scatter.phase_pdf;
+                walk_direction = scatter.direction;
 
                 forward_pdf_factor =
                     core::inverse_two_pi *
-                    dwivedi_pdf(guide_length, phase_log, cosine) / hg_pdf;
+                    dwivedi_pdf(guide_length, phase_log, cosine) / phase_pdf;
                 backward_pdf_factor =
                     core::inverse_two_pi *
-                    dwivedi_pdf(guide_length, phase_log, -cosine) / hg_pdf;
+                    dwivedi_pdf(guide_length, phase_log, -cosine) / phase_pdf;
                 forward_stretching = 1.0f - cosine / guide_length;
                 backward_stretching = 1.0f + cosine / guide_length;
                 const auto guided_sigma_t = sample_sigma_t * select(

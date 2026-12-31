@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../schedule/builder.h"
+#include "../../../shaders/lobes/subsurface.h"
 
 namespace psycles::render::detail {
 
@@ -16,11 +17,6 @@ struct SubsurfaceRandomWalkCoefficients {
     Bool valid;
 };
 
-struct SubsurfaceRandomWalkEntry {
-    Float3 direction;
-    Bool valid;
-};
-
 class SubsurfaceRandomWalkComponent {
 
 public:
@@ -32,7 +28,7 @@ public:
         Float3 throughput,
         bool may_have_legacy_or_skin = true) const noexcept;
 
-    [[nodiscard]] SubsurfaceRandomWalkEntry sample_entry(
+    [[nodiscard]] shaders::bsdf::SubsurfaceEntry sample_entry(
         const SurfacePoint &point,
         const SurfaceSample &closure,
         Float2 random,

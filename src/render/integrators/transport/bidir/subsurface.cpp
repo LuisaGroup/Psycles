@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "subsurface.h"
 
+#include "../subsurface/guiding.h"
 #include "../subsurface/intersection.h"
 #include "../subsurface/random_walk.h"
 #include "../surface/ray_portal.h"
 #include "../surface/geometry/binding.h"
 #include "../../../shaders/lobes/scattering.h"
 #include "../../../shaders/lobes/scattering_ops.h"
+#include "../../../shaders/lobes/subsurface.h"
 #include "../../../shaders/closures/basic.h"
 #include "../../../shaders/closures/subsurface_exit.h"
 #include "../../../shaders/context/shadow.h"
@@ -17,17 +19,16 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/core/device/transform.h>
-#include <psycles/render/shaders/phases/distribution.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/integrators/transport/subsurface/beam_diffusion.h>
 #include <psycles/render/shaders/lobes/scattering.h>
-#include <psycles/render/shaders/lobes/visible_normal.h>
 #include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace psycles::render::detail::bidir {
 namespace {
@@ -476,42 +477,21 @@ void run_random_walk_transport(
        (abi::ClosureUsage::bit(abi::CLOSURE_BSSRDF_RANDOM_WALK_LEGACY_ID) |
         abi::ClosureUsage::bit(abi::CLOSURE_BSSRDF_RANDOM_WALK_SKIN_ID))) != 0ull;
 
-  const Float cosine = dot(req.bssrdf_normal, req.wi);
-  const Float inv_ior = 1.0f / max(req.ior, 1.0e-4f);
-  Float3 walk_dir = make_float3(0.0f, 0.0f, 1.0f);
-  Bool entry_valid = false;
-  if (!may_have_skin) {
-    const Float3 half = shaders::bsdf::sample_ggx_visible_normal(
-        req.bssrdf_normal, req.wi, req.roughness, entry_u);
-    const Float cos_hi = dot(half, req.wi);
-    const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);
-    const Float cos_t = max(sqrt(max(arg, 0.0f)), 1.0e-7f);
-    walk_dir = -inv_ior * req.wi + (inv_ior * cos_hi - cos_t) * half;
-    entry_valid = (cosine > 0.0f) & (dot(req.entry_ng, walk_dir) < 0.0f);
-  } else {
-    const Bool is_skin =
-        req.method == static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk_skin);
-    const Bool diff_entry = is_skin & (entry_u.x < 0.5f);
-    const Float2 diff_r = make_float2(entry_u.x * 2.0f, entry_u.y);
-    const Float2 refr_r = make_float2(select(entry_u.x, 2.0f * (entry_u.x - 0.5f), is_skin), entry_u.y);
-    const Float3 diff_d =
-        core::sampling::sample_cosine_hemisphere(-req.bssrdf_normal, diff_r).direction;
-    const Float3 half = shaders::bsdf::sample_ggx_visible_normal(
-        req.bssrdf_normal, req.wi, req.roughness, refr_r);
-    const Float cos_hi = dot(half, req.wi);
-    const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);
-    const Float cos_t = max(sqrt(max(arg, 0.0f)), 1.0e-7f);
-    const Float3 refr_d = -inv_ior * req.wi + (inv_ior * cos_hi - cos_t) * half;
-    walk_dir = select(refr_d, diff_d, diff_entry);
-    entry_valid = (diff_entry | (cosine > 0.0f)) & (dot(req.entry_ng, walk_dir) < 0.0f);
+  std::optional<Bool> skin;
+  if (may_have_skin) {
+    skin.emplace(req.method == static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk_skin));
   }
+  const auto entry = shaders::bsdf::sample_subsurface_entry(
+      req.bssrdf_normal, req.entry_ng, req.wi, req.roughness,
+      1.0f / max(req.ior, 1.0e-4f), entry_u, skin);
+  Float3 walk_dir = entry.direction;
 
   SubsurfaceRandomWalkComponent rw_comp;
   const auto mapped = rw_comp.coefficients(
       req.method, req.albedo, req.radius, req.anisotropy,
       make_float3(1.0f), may_have_legacy_or_skin);
 
-  Bool walk_active = lc.active & entry_valid & mapped.valid;
+  Bool walk_active = lc.active & entry.valid & mapped.valid;
   const Float3 guide_normal = req.entry_ns;
   const Float3 start_pos = req.entry_p;
   Float3 walk_pos = start_pos;
@@ -573,17 +553,13 @@ void run_random_walk_transport(
           guide_bwd = step_rand(step, 3u) < bwd_frac;
         };
         const Float2 sc_u = make_float2(step_rand(step, 4u), step_rand(step, 5u));
-        const Float hg_cos = shaders::phase::sample_henyey_greenstein_cosine(anisotropy, sc_u.x);
-        const Float3 hg_dir = shaders::phase::sample_direction(walk_dir, hg_cos, sc_u.y);
-        Float g_cos = guide_len - (guide_len + 1.0f) * exp(-sc_u.x * phase_log);
-        g_cos = select(g_cos, -g_cos, guide_bwd);
-        const Float3 g_dir = shaders::phase::sample_direction(guide_normal, g_cos, sc_u.y);
-        const Float3 next_dir = select(hg_dir, g_dir, guided);
-        const Float cos_gn = select(dot(next_dir, guide_normal), g_cos, guided);
-        const Float hg_pdf = max(shaders::phase::henyey_greenstein_pdf(dot(walk_dir, next_dir), anisotropy), 1.0e-12f);
-        walk_dir = next_dir;
-        fwd_pdf_fac = core::inverse_two_pi / max((guide_len - cos_gn) * phase_log, 1.0e-12f) / hg_pdf;
-        bwd_pdf_fac = core::inverse_two_pi / max((guide_len + cos_gn) * phase_log, 1.0e-12f) / hg_pdf;
+        const auto scatter = sample_guided_subsurface_direction(
+            walk_dir, anisotropy, guide_normal, guide_len, phase_log, guided, guide_bwd, sc_u);
+        const auto &cos_gn = scatter.guide_cosine;
+        const Float phase_pdf = max(scatter.phase_pdf, 1.0e-12f);
+        walk_dir = scatter.direction;
+        fwd_pdf_fac = core::inverse_two_pi / max((guide_len - cos_gn) * phase_log, 1.0e-12f) / phase_pdf;
+        bwd_pdf_fac = core::inverse_two_pi / max((guide_len + cos_gn) * phase_log, 1.0e-12f) / phase_pdf;
         fwd_stretch = 1.0f - cos_gn / guide_len;
         bwd_stretch = 1.0f + cos_gn / guide_len;
         sample_sigma_t = max(

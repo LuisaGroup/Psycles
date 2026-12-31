@@ -481,6 +481,15 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertNotRegex(self.files[source], r"\b(?:compiler\.add_node|SVMNodeOslScript)\b",
                                 relative(source))
 
+    def test_subsurface_walks_consume_shader_models(self):
+        transport = SOURCE / "render/integrators/transport"
+        for path in ("subsurface/random_walk.cpp", "bidir/subsurface.cpp"):
+            body = self.files[transport / path]
+            self.assertIn("sample_subsurface_entry(", body)
+            self.assertIn("sample_guided_subsurface_direction(", body)
+            self.assertNotRegex(body, r"\b(?:sample_ggx_visible_normal|"
+                                      r"sample_henyey_greenstein_cosine|henyey_greenstein_pdf)\(")
+
     def test_volume_material_boundary(self):
         """Local medium outputs are independent of traversal and the stack."""
         shader = SOURCE / "render/shaders/context/volume.cpp"

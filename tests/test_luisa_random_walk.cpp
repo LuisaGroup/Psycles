@@ -1,3 +1,4 @@
+#include "../src/render/integrators/transport/subsurface/guiding.h"
 #include "../src/render/integrators/transport/subsurface/random_walk.h"
 
 #include <psycles/core/device/directions.h>
@@ -80,7 +81,7 @@ using namespace psycles::render::detail;
         .back_facing = false};
 }
 
-inline constexpr std::uint32_t record_count = 22u;
+inline constexpr std::uint32_t record_count = 26u;
 
 [[nodiscard]] bool finite(luisa::float4 value) noexcept {
     return std::isfinite(value.x) && std::isfinite(value.y) &&
@@ -292,6 +293,19 @@ int main(int argc, char **argv) {
         output.write(11u, make_float4(low_albedo.alpha, 0.0f));
         output.write(12u, make_float4(low_albedo.throughput, 0.0f));
 
+        // Opposite axes expose a guide cosine substituted for the physical
+        // scattering cosine, even when both densities are finite.
+        const auto sample_direction = [&](unsigned slot, bool guided, bool backward) {
+            const auto s = sample_guided_subsurface_direction(
+                make_float3(0.f, 0.f, 1.f), 0.5f, make_float3(0.f, 0.f, -1.f), 2.f,
+                std::log(3.f), guided, backward, make_float2(0.4f, 0.71f));
+            output.write(slot, make_float4(s.direction.z, s.guide_cosine,
+                                           s.phase_pdf, dot(s.direction, s.direction)));
+        };
+        sample_direction(23u, false, false);
+        sample_direction(24u, true, false);
+        sample_direction(25u, true, true);
+
         auto point = make_surface_point();
         point.incoming = normalize(make_float3(0.2f, -0.1f, 0.974679434f));
         auto closure = SurfaceSample::zero();
@@ -327,6 +341,10 @@ int main(int argc, char **argv) {
             regular_entry.direction,
             select(0.0f, 1.0f, regular_entry.valid)));
         output.write(14u, make_float4(regular_reference, 1.0f));
+        const auto specialized = random_walk.sample_entry(
+            point, closure, regular_random, false);
+        output.write(22u, make_float4(
+            specialized.direction, select(0.0f, 1.0f, specialized.valid)));
 
         closure.bssrdf_method = static_cast<std::uint32_t>(
             SurfaceBssrdfMethod::random_walk_skin);
@@ -432,8 +450,18 @@ int main(int argc, char **argv) {
         close(actual[10u], {0.96036394f, 0.87731575f, 0.66491312f, 0.0f}) &&
         close(actual[11u], {0.2f, 0.2f, 0.21848890f, 0.0f}) &&
         close(actual[12u], {0.24463722f, 0.58549397f, 1.0f, 0.0f});
+    const auto direction_matches = [&](unsigned slot, double cosine) {
+        constexpr double pi = 3.14159265358979323846;
+        const double pdf = 0.75 / (4.0 * pi * std::pow(1.25 - cosine, 1.5));
+        return close(actual[slot], {static_cast<float>(cosine), static_cast<float>(-cosine),
+                                    static_cast<float>(pdf), 1.f});
+    };
+    const auto guide = 2.0 - 3.0 * std::pow(3.0, -0.4);
+    const bool directions_ok = direction_matches(23u, 1.25 - std::pow(0.75 / 0.9, 2.0)) &&
+                               direction_matches(24u, -guide) && direction_matches(25u, guide);
     const auto entries_ok =
         close(actual[13u], actual[14u]) &&
+        close(actual[22u], actual[14u]) &&
         close(actual[15u], actual[16u]) &&
         close(actual[17u], actual[18u]) &&
         approximately_equal(actual[19u].w, 0.0f);
@@ -448,7 +476,7 @@ int main(int argc, char **argv) {
         verify_pending_surface_frame(device, stream, backend);
     const auto transport_frame_ok =
         verify_transport_state_frame(device, stream, backend);
-    if (!coefficients_ok || !entries_ok ||
+    if (!coefficients_ok || !entries_ok || !directions_ok ||
         !pending_hit_ok || !pending_frame_ok || !transport_frame_ok) {
         dump(backend, actual);
         return EXIT_FAILURE;

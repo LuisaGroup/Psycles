@@ -12,4 +12,5 @@ psycles_device_component(lobes
     ray_portal.cpp
     scattering.cpp
     sheen.cpp
+    subsurface.cpp
     toon.cpp)
