@@ -668,7 +668,6 @@ def Xform "Stage" {
             UsdLoadOptions opts;
             opts.time_code = static_cast<double>(frame);
             opts.material_purpose = purpose;
-            opts.texture_limit = 0u;
             opts.default_light_camera_visibility = !full;
             opts.enable_depth_of_field = full;
             opts.use_authored_camera_model = full;

@@ -44,7 +44,6 @@ struct UsdLoadOptions {
     // Regular meshes can also share storage when static merging is disabled.
     bool share_identical_meshes{false};
     std::uint32_t static_merge_max_tris{500000u};
-    std::uint32_t texture_limit{2048u};
     std::string camera_name;
     std::string element_filter;
     std::string curves_elements;

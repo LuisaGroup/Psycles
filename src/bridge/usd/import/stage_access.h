@@ -982,10 +982,18 @@ struct LoadedEnvPreview {
 }
 #endif
 
+struct ProbedImageExtent {
+    std::uint32_t width{};
+    std::uint32_t height{};
+};
+
+[[nodiscard]] std::optional<ProbedImageExtent> probe_stage_image_extent(
+    const std::filesystem::path &disk_path,
+    std::vector<std::string> &diagnostics);
+
 [[nodiscard]] std::optional<ImageDesc> load_image_for_stage(
     const std::filesystem::path &disk_path,
     ImageColorSpace color_space,
-    std::uint32_t texture_limit,
     std::vector<std::string> &diagnostics,
     LoadedEnvPreview *env_preview_out = nullptr);
 
@@ -995,7 +1003,7 @@ struct UdimFiles {
     std::map<std::filesystem::path, std::vector<std::string>> directories;
 
     [[nodiscard]] std::optional<ImageDesc> load(
-        const std::filesystem::path &pattern, ImageColorSpace cs, std::uint32_t limit,
+        const std::filesystem::path &pattern, ImageColorSpace cs,
         std::vector<std::string> &diagnostics) {
         const auto filename = io::image_path_utf8(pattern.filename());
         const auto token = filename.find("<UDIM>");
@@ -1036,6 +1044,11 @@ struct UdimFiles {
         const auto key = match_key(filename);
         const std::string_view prefix{key.data(), token};
         const std::string_view suffix{key.data() + token + 6u, key.size() - token - 6u};
+        struct MatchedTile {
+            std::uint32_t tile_id{};
+            std::filesystem::path disk_path;
+        };
+        std::vector<MatchedTile> matched;
         for (const auto &entry : it->second) {
             if (entry.size() != prefix.size() + 4u + suffix.size()) continue;
             const auto name = match_key(entry);
@@ -1044,44 +1057,46 @@ struct UdimFiles {
             const auto digits = name.data() + token;
             const auto [ptr, err] = std::from_chars(digits, digits + 4u, tile_id);
             if (err != std::errc{} || ptr != digits + 4u || tile_id < 1001u) continue;
-            const auto disk_path = directory / io::image_path_from_utf8(entry);
-            ImageUdimTileDesc tile;
-            tile.tile_id = tile_id;
-            tile.source_path = io::image_path_utf8(disk_path);
-#ifdef PSYCLES_USD_HAS_OIIO
-            if (auto in = open_stage_image(disk_path, diagnostics)) {
-                const auto &spec = in->spec();
-                if (spec.width > 0 && spec.height > 0) {
-                    tile.width = static_cast<std::uint32_t>(spec.width);
-                    tile.height = static_cast<std::uint32_t>(spec.height);
-                }
-            }
-#endif
-            if (!tile.width || !tile.height) {
-                tile.load_failed = true;
-                diagnostics.push_back("Unable to read UDIM tile metadata " + tile.source_path);
-            } else if (limit && std::max(tile.width, tile.height) > limit) {
-                auto resized = load_image_for_stage(disk_path, cs, limit, diagnostics);
-                if (!resized || !resized->width || !resized->height) {
-                    diagnostics.push_back("Unable to limit UDIM resolution for " + tile.source_path);
-                    return std::nullopt;
-                }
-                tile.width = resized->width;
-                tile.height = resized->height;
-                tile.encoded_data = std::move(resized->encoded_data);
-            }
-            desc.width = std::max(desc.width, tile.width);
-            desc.height = std::max(desc.height, tile.height);
-            tiles.emplace_back(std::move(tile));
+            matched.push_back(MatchedTile{tile_id, directory / io::image_path_from_utf8(entry)});
         }
-        if (tiles.empty()) {
+        if (matched.empty()) {
             diagnostics.push_back("No tiles found for UDIM image '" + io::image_path_utf8(pattern) + "'");
             desc.load_failed = true;
             desc.udim.reset();
-        } else {
-            std::sort(tiles.begin(), tiles.end(), [](const auto &a, const auto &b) {
-                return a.tile_id < b.tile_id;
-            });
+            return desc;
+        }
+        std::sort(matched.begin(), matched.end(), [](const auto &a, const auto &b) {
+            return a.tile_id < b.tile_id;
+        });
+
+        struct TileWorkResult {
+            ImageUdimTileDesc tile;
+            std::vector<std::string> diagnostics;
+        };
+        std::vector<TileWorkResult> results(matched.size());
+        psycles::parallel_for(matched.size(), [&](std::size_t idx) {
+            const auto &m = matched[idx];
+            auto &r = results[idx];
+            r.tile.tile_id = m.tile_id;
+            r.tile.source_path = io::image_path_utf8(m.disk_path);
+            if (const auto extent = probe_stage_image_extent(m.disk_path, r.diagnostics)) {
+                r.tile.width = extent->width;
+                r.tile.height = extent->height;
+            }
+            if (!r.tile.width || !r.tile.height) {
+                r.tile.load_failed = true;
+                r.diagnostics.push_back("Unable to read UDIM tile metadata " + r.tile.source_path);
+            }
+        });
+
+        tiles.reserve(results.size());
+        for (auto &r : results) {
+            for (auto &msg : r.diagnostics) {
+                diagnostics.push_back(std::move(msg));
+            }
+            desc.width = std::max(desc.width, r.tile.width);
+            desc.height = std::max(desc.height, r.tile.height);
+            tiles.emplace_back(std::move(r.tile));
         }
         return desc;
     }

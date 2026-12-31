@@ -59,7 +59,6 @@ struct CliArgs {
     bool reflective_caustics{true};
     bool refractive_caustics{true};
     float sample_clamp_indirect{0.0f};
-    std::uint32_t texture_limit{2048u};
     std::uint64_t vt_budget_mb{0u};
     bool vt_auto{};
     VirtualTextureCompressionMode vt_compression{VirtualTextureCompressionMode::off};

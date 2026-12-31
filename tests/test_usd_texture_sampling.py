@@ -151,7 +151,7 @@ def run(args):
                "wavefront-staged" if vt else args.scheduler, "--camera", "/Camera",
                "--width", str(W), "--height", str(H), "--spp", str(spp),
                "--seed", "1", "--max-bounces", "2", "--material-purpose", "full",
-               "--texture-limit", "0", "--mip-mode", mip, "--texture-footprint",
+               "--mip-mode", mip, "--texture-footprint",
                # 45 base pages of 64 KiB fit in 3 MiB. Give both modes
                # the same physical atlas to avoid testing changes in
                # normalized-coordinate bilinear rounding between layouts.

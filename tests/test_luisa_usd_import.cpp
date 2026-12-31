@@ -411,7 +411,6 @@ def Xform "Root" {
 )usda";
             std::ofstream{path} << stage;
             UsdLoadOptions options;
-            options.texture_limit = 0u;
             UsdSceneSession session;
             const auto result = session.load_usd_file(path, options);
             expect(result.ok, "failed to load unlimited-resolution UsdUVTexture");
@@ -447,8 +446,9 @@ def Xform "Root" {
                 std::cout << "[PASS] unlimited_dome_source_and_importance\n";
             }
 
-            // Force in-memory HDR transcoding, even with the same input
-            // container and no wall-clock delay between two imports.
+            // Force in-memory HDR transcoding via a non-EXR/HDR dome light
+            // container (.pfm) and verify the generated EXR omits wall-clock
+            // capture time so the persistent VT key stays stable.
             {
                 std::ofstream out(tmp_dir / "input.pfm", std::ios::binary);
                 out << "PF\n4 2\n-1.0\n";
@@ -456,23 +456,70 @@ def Xform "Root" {
                 out.write(reinterpret_cast<const char *>(pixels.data()), sizeof(pixels));
             }
             const auto hdr = tmp_dir / "generated_hdr.usda";
-            auto source = stage;
-            source.replace(source.find("sky_env.ppm"), std::string_view{"sky_env.ppm"}.size(),
-                           "input.pfm");
-            std::ofstream{hdr} << source;
-            options.texture_limit = 2u;
+            std::ofstream{hdr} << "#usda 1.0\ndef Camera \"Eye\" {}\n"
+                << "def DomeLight \"Sky\" {\n    asset inputs:texture:file = @input.pfm@\n}\n";
             UsdSceneSession converted;
             expect(converted.load_usd_file(hdr, options).ok, "failed to import HDR texture");
             const auto &generated = converted.database().snapshot().images;
             expect(generated.size() == 1u, "expected one transcoded image");
             const auto &page = generated.begin()->second;
-            expect(page.width == 2u && page.height == 1u && page.source_format == "exr" &&
-                       !page.encoded_data.empty(), "expected a resized in-memory EXR");
+            expect(page.width == 4u && page.height == 2u && page.source_format == "exr" &&
+                       !page.encoded_data.empty(), "expected a transcoded in-memory EXR");
             const std::string_view bytes{
                 reinterpret_cast<const char *>(page.encoded_data.data()), page.encoded_data.size()};
             expect(bytes.find(std::string_view{"capDate\0string\0", 15u}) == std::string_view::npos,
                    "generated EXR capture time invalidates the persistent VT key");
             std::cout << "[PASS] stable_generated_exr_source\n";
+
+            // Verify fast header probing for PNG and parallel UDIM tile probing.
+            {
+                const auto udim_dir = tmp_dir / "udim_fast_probe";
+                std::filesystem::create_directories(udim_dir);
+                // Minimal 24-byte PNG header with 1234x567 IHDR dimensions.
+                const auto write_fake_png_hdr = [](const std::filesystem::path &p,
+                                                   std::uint32_t w, std::uint32_t h) {
+                    const std::array<unsigned char, 24u> hdr{
+                        0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                        0, 0, 0, 13, 'I', 'H', 'D', 'R',
+                        static_cast<unsigned char>((w >> 24u) & 0xFFu),
+                        static_cast<unsigned char>((w >> 16u) & 0xFFu),
+                        static_cast<unsigned char>((w >> 8u) & 0xFFu),
+                        static_cast<unsigned char>(w & 0xFFu),
+                        static_cast<unsigned char>((h >> 24u) & 0xFFu),
+                        static_cast<unsigned char>((h >> 16u) & 0xFFu),
+                        static_cast<unsigned char>((h >> 8u) & 0xFFu),
+                        static_cast<unsigned char>(h & 0xFFu)};
+                    std::ofstream f(p, std::ios::binary);
+                    f.write(reinterpret_cast<const char *>(hdr.data()), hdr.size());
+                };
+                for (std::uint32_t i = 0u; i < 12u; ++i) {
+                    write_fake_png_hdr(
+                        udim_dir / ("tile." + std::to_string(1001u + i) + ".png"),
+                        100u + i, 200u + i);
+                }
+                const auto udim_usda = udim_dir / "udim.usda";
+                auto udim_stage = stage;
+                udim_stage.replace(udim_stage.find("sky_env.ppm"),
+                                   std::string_view{"sky_env.ppm"}.size(),
+                                   "tile.<UDIM>.png");
+                std::ofstream{udim_usda} << udim_stage;
+                UsdSceneSession udim_session;
+                expect(udim_session.load_usd_file(udim_usda, options).ok,
+                       "failed to import parallel-probed PNG UDIM tiles");
+                const auto &udim_images = udim_session.database().snapshot().images;
+                expect(udim_images.size() == 1u, "expected one UDIM image");
+                const auto &udim_img = udim_images.begin()->second;
+                expect(udim_img.udim && udim_img.udim->tiles.size() == 12u,
+                       "expected 12 probed UDIM tiles");
+                for (std::uint32_t i = 0u; i < 12u; ++i) {
+                    const auto &t = udim_img.udim->tiles[i];
+                    expect(!t.load_failed && t.tile_id == 1001u + i &&
+                               t.width == 100u + i && t.height == 200u + i &&
+                               t.encoded_data.empty(),
+                           "UDIM fast header probe mismatch");
+                }
+                std::cout << "[PASS] fast_header_and_parallel_udim_probe\n";
+            }
         }
 #endif
 

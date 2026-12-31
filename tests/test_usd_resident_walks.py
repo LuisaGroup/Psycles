@@ -125,7 +125,7 @@ def run(renderer, backend, root, kinds):
                "--backend", backend, "--scheduler", "wavefront-staged",
                *frame, "--spp", "3", "--seed", "7",
                "--max-bounces", "3", "--pixel-filter", "center", "--integrator", kind,
-               "--material-purpose", "full", "--texture-limit", "0", "--mip-mode", "mip0",
+               "--material-purpose", "full", "--mip-mode", "mip0",
                "--vt-compression", "off", "--wavefront-frame-capacity", "509" if secondary else "4096",
                "--out-exr", output, *flags]
         run_env = dict(env, PSYCLES_DUMP_COROUTINE_FRAME="1") if kind in ("path", "restir_pt") else env

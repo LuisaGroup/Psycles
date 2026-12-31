@@ -138,10 +138,10 @@ auto UsdSceneSession::StageImport::resolve_image_asset_impl(std::string_view ass
     auto img = [&] {
         const auto image_timer = profile.measure(profile.image);
         if (tiled) {
-            return udim_files.load(p, cs, options.texture_limit, out.diagnostics);
+            return udim_files.load(p, cs, out.diagnostics);
         }
         return load_image_for_stage(
-            p, cs, options.texture_limit, out.diagnostics,
+            p, cs, out.diagnostics,
             capture_env_preview ? &preview : nullptr);
     }();
     const bool udim_all_failed = img && img->udim &&

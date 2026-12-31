@@ -134,10 +134,204 @@ namespace psycles::adapter::usd::stage_detail {
     return std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
+namespace {
+
+[[nodiscard]] std::uint32_t read_be32(const unsigned char *p) noexcept {
+    return (static_cast<std::uint32_t>(p[0]) << 24u) |
+           (static_cast<std::uint32_t>(p[1]) << 16u) |
+           (static_cast<std::uint32_t>(p[2]) << 8u) |
+           static_cast<std::uint32_t>(p[3]);
+}
+
+[[nodiscard]] std::uint16_t read_be16(const unsigned char *p) noexcept {
+    return static_cast<std::uint16_t>((static_cast<std::uint32_t>(p[0]) << 8u) |
+                                      static_cast<std::uint32_t>(p[1]));
+}
+
+[[nodiscard]] std::uint32_t read_le32(const unsigned char *p) noexcept {
+    return static_cast<std::uint32_t>(p[0]) |
+           (static_cast<std::uint32_t>(p[1]) << 8u) |
+           (static_cast<std::uint32_t>(p[2]) << 16u) |
+           (static_cast<std::uint32_t>(p[3]) << 24u);
+}
+
+[[nodiscard]] std::int32_t read_le_i32(const unsigned char *p) noexcept {
+    return static_cast<std::int32_t>(read_le32(p));
+}
+
+[[nodiscard]] std::optional<ProbedImageExtent> probe_png_extent(std::ifstream &in) noexcept {
+    unsigned char hdr[24]{};
+    in.read(reinterpret_cast<char *>(hdr), sizeof(hdr));
+    if (in.gcount() != static_cast<std::streamsize>(sizeof(hdr))) {
+        return std::nullopt;
+    }
+    static constexpr unsigned char kPngSig[8]{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (std::memcmp(hdr, kPngSig, 8u) != 0) {
+        return std::nullopt;
+    }
+    if (read_be32(hdr + 8u) < 8u || std::memcmp(hdr + 12u, "IHDR", 4u) != 0) {
+        return std::nullopt;
+    }
+    const auto w = read_be32(hdr + 16u);
+    const auto h = read_be32(hdr + 20u);
+    if (w == 0u || h == 0u) {
+        return std::nullopt;
+    }
+    return ProbedImageExtent{w, h};
+}
+
+[[nodiscard]] std::optional<ProbedImageExtent> probe_jpeg_extent(std::ifstream &in) noexcept {
+    unsigned char soi[2]{};
+    in.read(reinterpret_cast<char *>(soi), 2);
+    if (in.gcount() != 2 || soi[0] != 0xFFu || soi[1] != 0xD8u) {
+        return std::nullopt;
+    }
+    for (int iter = 0; iter < 512 && in.good(); ++iter) {
+        int b = in.get();
+        while (b != EOF && b != 0xFF) {
+            b = in.get();
+        }
+        while (b == 0xFF) {
+            b = in.get();
+        }
+        if (b == EOF) {
+            return std::nullopt;
+        }
+        const auto marker = static_cast<unsigned char>(b);
+        if (marker == 0xD9u || marker == 0xDAu) { // EOI / SOS
+            return std::nullopt;
+        }
+        if (marker == 0x01u || (marker >= 0xD0u && marker <= 0xD7u)) {
+            continue; // standalone markers
+        }
+        unsigned char len_bytes[2]{};
+        in.read(reinterpret_cast<char *>(len_bytes), 2);
+        if (in.gcount() != 2) {
+            return std::nullopt;
+        }
+        const auto seg_len = read_be16(len_bytes);
+        if (seg_len < 2u) {
+            return std::nullopt;
+        }
+        const bool is_sof = (marker >= 0xC0u && marker <= 0xCFu) &&
+                            marker != 0xC4u && marker != 0xC8u && marker != 0xCCu;
+        if (is_sof) {
+            if (seg_len < 7u) {
+                return std::nullopt;
+            }
+            unsigned char sof[5]{};
+            in.read(reinterpret_cast<char *>(sof), 5);
+            if (in.gcount() != 5) {
+                return std::nullopt;
+            }
+            const auto h = static_cast<std::uint32_t>(read_be16(sof + 1u));
+            const auto w = static_cast<std::uint32_t>(read_be16(sof + 3u));
+            if (w == 0u || h == 0u) {
+                return std::nullopt;
+            }
+            return ProbedImageExtent{w, h};
+        }
+        in.seekg(static_cast<std::streamoff>(seg_len - 2u), std::ios::cur);
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::optional<ProbedImageExtent> probe_exr_extent(std::ifstream &in) noexcept {
+    // Read up to 64 KiB header buffer; falls back to OIIO for multipart or huge headers.
+    std::vector<unsigned char> buf(65536u);
+    in.read(reinterpret_cast<char *>(buf.data()), static_cast<std::streamsize>(buf.size()));
+    const auto n = static_cast<std::size_t>(std::max<std::streamsize>(0, in.gcount()));
+    if (n < 8u) {
+        return std::nullopt;
+    }
+    if (buf[0] != 0x76u || buf[1] != 0x2Fu || buf[2] != 0x31u || buf[3] != 0x01u) {
+        return std::nullopt;
+    }
+    const auto flags = read_le32(buf.data() + 4u);
+    // Defer multipart EXRs to OIIO so subimage selection stays exact.
+    if ((flags & 0x1000u) != 0u) {
+        return std::nullopt;
+    }
+    std::size_t pos = 8u;
+    while (pos < n) {
+        if (buf[pos] == 0u) {
+            break; // end of header
+        }
+        const auto name_start = pos;
+        while (pos < n && buf[pos] != 0u) { ++pos; }
+        if (pos >= n) { return std::nullopt; }
+        const std::string_view name(reinterpret_cast<const char *>(buf.data() + name_start),
+                                    pos - name_start);
+        ++pos;
+        const auto type_start = pos;
+        while (pos < n && buf[pos] != 0u) { ++pos; }
+        if (pos >= n) { return std::nullopt; }
+        const std::string_view type(reinterpret_cast<const char *>(buf.data() + type_start),
+                                    pos - type_start);
+        ++pos;
+        if (pos + 4u > n) { return std::nullopt; }
+        const auto attr_size = read_le32(buf.data() + pos);
+        pos += 4u;
+        if (pos + attr_size > n) { return std::nullopt; }
+        if (name == "dataWindow" && type == "box2i" && attr_size == 16u) {
+            const auto xmin = read_le_i32(buf.data() + pos + 0u);
+            const auto ymin = read_le_i32(buf.data() + pos + 4u);
+            const auto xmax = read_le_i32(buf.data() + pos + 8u);
+            const auto ymax = read_le_i32(buf.data() + pos + 12u);
+            if (xmax >= xmin && ymax >= ymin) {
+                const auto w = static_cast<std::int64_t>(xmax) - static_cast<std::int64_t>(xmin) + 1;
+                const auto h = static_cast<std::int64_t>(ymax) - static_cast<std::int64_t>(ymin) + 1;
+                if (w > 0 && h > 0 && w <= 0x7FFFFFFF && h <= 0x7FFFFFFF) {
+                    return ProbedImageExtent{static_cast<std::uint32_t>(w),
+                                             static_cast<std::uint32_t>(h)};
+                }
+            }
+            return std::nullopt;
+        }
+        pos += attr_size;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+[[nodiscard]] std::optional<ProbedImageExtent> probe_stage_image_extent(
+    const std::filesystem::path &disk_path,
+    std::vector<std::string> &diagnostics) {
+    const auto ext = to_lower_ascii(disk_path.extension().string());
+    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".exr") {
+        std::ifstream in(io::image_read_path(disk_path, 2u), std::ios::binary);
+        if (in) {
+            std::optional<ProbedImageExtent> fast;
+            if (ext == ".png") {
+                fast = probe_png_extent(in);
+            } else if (ext == ".jpg" || ext == ".jpeg") {
+                fast = probe_jpeg_extent(in);
+            } else if (ext == ".exr") {
+                fast = probe_exr_extent(in);
+            }
+            if (fast) {
+                return fast;
+            }
+        }
+    }
+#ifdef PSYCLES_USD_HAS_OIIO
+    if (auto input = open_stage_image(disk_path, diagnostics)) {
+        const auto &spec = input->spec();
+        if (spec.width > 0 && spec.height > 0) {
+            return ProbedImageExtent{static_cast<std::uint32_t>(spec.width),
+                                     static_cast<std::uint32_t>(spec.height)};
+        }
+    }
+#else
+    (void)diagnostics;
+#endif
+    return std::nullopt;
+}
+
 [[nodiscard]] std::optional<ImageDesc> load_image_for_stage(
     const std::filesystem::path &disk_path,
     ImageColorSpace color_space,
-    std::uint32_t texture_limit,
     std::vector<std::string> &diagnostics,
     LoadedEnvPreview *env_preview_out) {
     if (disk_path.empty() || is_apple_double(disk_path)) {
@@ -174,59 +368,24 @@ namespace psycles::adapter::usd::stage_detail {
         image.source_path = disk_path.string();
         return image;
     };
-    if (texture_limit == 0u && env_preview_out == nullptr &&
+    if (env_preview_out == nullptr &&
         ext != ".tex" && ext != ".tif" && ext != ".tiff") {
-        // Preserve the original container and mip chain. The renderer can
-        // load file-backed images on demand, with or without a VT cache.
-        auto input = open_stage_image(disk_path, diagnostics);
-        if (!input || input->spec().width <= 0 || input->spec().height <= 0) {
+        // Preserve the original container and mip chain. The renderer loads
+        // file-backed images on demand, with or without a VT cache.
+        const auto extent = probe_stage_image_extent(disk_path, diagnostics);
+        if (!extent || extent->width == 0u || extent->height == 0u) {
             diagnostics.push_back(
                 "Unable to read image metadata '" + disk_path.string() + "'");
             return std::nullopt;
         }
-        return source_image(input->spec().width, input->spec().height);
+        return source_image(static_cast<int>(extent->width), static_cast<int>(extent->height));
     }
-    if (texture_limit > 0u || ext == ".tex" || ext == ".tif" || ext == ".tiff" ||
+    if (ext == ".tex" || ext == ".tif" || ext == ".tiff" ||
         env_preview_out != nullptr) {
         auto in = open_stage_image(disk_path, diagnostics);
         if (in) {
-            int chosen_subimage = 0;
-            int chosen_miplevel = 0;
-            OIIO::ImageSpec chosen_spec = in->spec();
-            auto maybe_select = [&](int sub, int mip, const OIIO::ImageSpec &s) {
-                if (sub == 0 && mip == 0) {
-                    chosen_subimage = 0;
-                    chosen_miplevel = 0;
-                    chosen_spec = s;
-                    return;
-                }
-                if (texture_limit == 0u) {
-                    return;
-                }
-                const int cmax = std::max(chosen_spec.width, chosen_spec.height);
-                const int smax = std::max(s.width, s.height);
-                const int lim = static_cast<int>(texture_limit);
-                if ((cmax < lim && smax > cmax) ||
-                    (smax >= lim && smax < cmax)) {
-                    chosen_subimage = sub;
-                    chosen_miplevel = mip;
-                    chosen_spec = s;
-                }
-            };
-            int mip = 0;
-            while (in->seek_subimage(0, mip)) {
-                maybe_select(0, mip, in->spec());
-                ++mip;
-            }
-            if (mip <= 1) {
-                int sub = 1;
-                while (in->seek_subimage(sub, 0)) {
-                    maybe_select(sub, 0, in->spec());
-                    ++sub;
-                }
-            }
-
-            if (in->seek_subimage(chosen_subimage, chosen_miplevel)) {
+            const OIIO::ImageSpec chosen_spec = in->spec();
+            if (in->seek_subimage(0, 0)) {
                 const int w = std::max(chosen_spec.width, 1);
                 const int h = std::max(chosen_spec.height, 1);
                 const int nch = std::clamp(chosen_spec.nchannels, 1, 4);
@@ -236,7 +395,7 @@ namespace psycles::adapter::usd::stage_detail {
                     static_cast<std::size_t>(nch),
                     0.0f);
                 const bool read_ok = in->read_image(
-                    chosen_subimage, chosen_miplevel, 0, nch,
+                    0, 0, 0, nch,
                     OIIO::TypeDesc::FLOAT, pixels.data());
                 in->close();
                 if (read_ok) {
@@ -245,44 +404,23 @@ namespace psycles::adapter::usd::stage_detail {
                             v = std::isfinite(v) ? std::max(v, 0.0f) : 0.0f;
                         }
                     }
-                    int dst_w = w;
-                    int dst_h = h;
-                    OIIO::ImageBuf src_buf(
+                    OIIO::ImageBuf out_buf(
                         OIIO::ImageSpec(w, h, nch, OIIO::TypeDesc::FLOAT),
                         pixels.data());
-                    OIIO::ImageBuf out_buf;
-                    const bool need_resize =
-                        (texture_limit > 0u &&
-                         (w > static_cast<int>(texture_limit) ||
-                          h > static_cast<int>(texture_limit)));
-                    if (need_resize) {
-                        const double scale =
-                            static_cast<double>(texture_limit) /
-                            static_cast<double>(std::max(w, h));
-                        dst_w = std::max(1, static_cast<int>(std::lround(w * scale)));
-                        dst_h = std::max(1, static_cast<int>(std::lround(h * scale)));
-                        out_buf.reset(OIIO::ImageSpec(
-                            dst_w, dst_h, nch, OIIO::TypeDesc::FLOAT));
-                        OIIO::ImageBufAlgo::resize(
-                            out_buf, src_buf, "triangle", 0.0f,
-                            OIIO::ROI(0, dst_w, 0, dst_h, 0, 1, 0, nch));
-                    } else {
-                        out_buf = std::move(src_buf);
-                    }
 
                     if (env_preview_out != nullptr) {
-                        int pw = dst_w;
-                        int ph = dst_h;
+                        int pw = w;
+                        int ph = h;
                         if (pw > 512 || ph > 256) {
                             const double ps = std::min(
-                                512.0 / static_cast<double>(dst_w),
-                                256.0 / static_cast<double>(dst_h));
-                            pw = std::max(1, static_cast<int>(std::lround(dst_w * ps)));
-                            ph = std::max(1, static_cast<int>(std::lround(dst_h * ps)));
+                                512.0 / static_cast<double>(w),
+                                256.0 / static_cast<double>(h));
+                            pw = std::max(1, static_cast<int>(std::lround(w * ps)));
+                            ph = std::max(1, static_cast<int>(std::lround(h * ps)));
                         }
                         OIIO::ImageBuf pv_buf;
                         const OIIO::ImageBuf *src_pv = &out_buf;
-                        if (pw != dst_w || ph != dst_h) {
+                        if (pw != w || ph != h) {
                             pv_buf.reset(OIIO::ImageSpec(
                                 pw, ph, nch, OIIO::TypeDesc::FLOAT));
                             OIIO::ImageBufAlgo::resize(
@@ -323,9 +461,8 @@ namespace psycles::adapter::usd::stage_detail {
                     // The importance table has its own resolution. Capturing it
                     // must not flatten authored mips or round the radiance
                     // texture through a new half-float image.
-                    if (env_preview_out && texture_limit == 0u &&
-                        (ext == ".exr" || ext == ".hdr") && chosen_subimage == 0 &&
-                        chosen_miplevel == 0 && chosen_spec.nchannels == nch) {
+                    if (env_preview_out &&
+                        (ext == ".exr" || ext == ".hdr") && chosen_spec.nchannels == nch) {
                         return source_image(w, h);
                     }
 
@@ -333,7 +470,7 @@ namespace psycles::adapter::usd::stage_detail {
                     const std::string hint =
                         disk_path.stem().string() + "." + out_ext;
                     OIIO::ImageSpec enc_spec(
-                        dst_w, dst_h, nch,
+                        w, h, nch,
                         is_hdr_ext ? OIIO::TypeDesc::HALF
                                    : OIIO::TypeDesc::UINT8);
                     if (is_hdr_ext) {
@@ -355,8 +492,8 @@ namespace psycles::adapter::usd::stage_detail {
                         desc.name = hint;
                         desc.source_format = out_ext;
                         desc.color_space = color_space;
-                        desc.width = static_cast<std::uint32_t>(dst_w);
-                        desc.height = static_cast<std::uint32_t>(dst_h);
+                        desc.width = static_cast<std::uint32_t>(w);
+                        desc.height = static_cast<std::uint32_t>(h);
                         desc.source_path = disk_path.string();
                         desc.encoded_data = std::move(encoded);
                         return desc;
@@ -369,7 +506,7 @@ namespace psycles::adapter::usd::stage_detail {
     }
 #endif
 
-    // Raw file fallback when texture_limit doesn't require transcoding.
+    // Raw file fallback when transcoding is unavailable.
     if (ext == ".tex" || ext == ".tif" || ext == ".tiff") {
         diagnostics.push_back(
             "Unable to decode .tex image '" + disk_path.string() + "'");

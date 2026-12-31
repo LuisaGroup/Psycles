@@ -504,7 +504,6 @@ int main(int argc, char **argv) {
     load_opts.share_identical_meshes = args.share_identical_meshes.value_or(
         args.ooc_budget_mb != 0u && (args.include_pi || !args.merge_static_meshes));
     load_opts.retain_stage_for_animation = anim_spec.has_value();
-    load_opts.texture_limit = args.texture_limit;
     load_opts.camera_name = args.camera;
     load_opts.use_authored_camera_model = args.use_authored_camera_model;
     if (args.fit_camera_window) {

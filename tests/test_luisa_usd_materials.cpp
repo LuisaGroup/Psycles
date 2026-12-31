@@ -1136,7 +1136,6 @@ def Xform "Stage" {
     UsdLoadOptions opts;
     opts.camera_name = "Eye";
     opts.merge_static_meshes = false;
-    opts.texture_limit = 0u;
     const auto loaded = usd.load_usd_file(usda, opts);
     expect(loaded.ok, "mdl_overload_and_unmerged_st stage load failed");
 

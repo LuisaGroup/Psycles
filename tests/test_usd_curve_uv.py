@@ -200,7 +200,7 @@ def run(args):
                "--device-index", str(args.device), "--scheduler", args.scheduler,
                "--width", str(W), "--height", str(H), "--spp", "1", "--seed", "1",
                "--max-bounces", "2", "--pixel-filter", "center", "--material-purpose", "full",
-               "--texture-limit", "0", "--mip-mode", "mip0", "--vt-compression", "off",
+               "--mip-mode", "mip0", "--vt-compression", "off",
                "--vt-budget-mb", "8" if vt else "0", "--wavefront-frame-capacity", "4096",
                "--save-light-aovs", "--out-exr", str(dst / "ramp.exr")]
         if split:

@@ -42,7 +42,6 @@ void print_usage(const char *argv0) {
         << "  --volume-bounces <n> --filter-glossy <f> --sample-clamp-indirect <f>\n"
         << "  --spectrum <name>    Spectrum plugin (default srgb)\n"
         << "  --no-reflective-caustics --no-refractive-caustics\n"
-        << "  --texture-limit <px>                  (default: 2048, 0=unlimited)\n"
         << "  --vt-budget-mb <auto|n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
         << "  --vt-compression <off|bc7|bc>  bc7 compresses bytes, bc also packs native EXR pages on demand. Ptex stays exact.\n"
         << "  --vt-pack <file>           Cache regular and native EXR pages in <file> and immutable .part-N files\n"
@@ -285,10 +284,6 @@ void print_usage(const char *argv0) {
             args.reflective_caustics = false;
         } else if (a == "--no-refractive-caustics") {
             args.refractive_caustics = false;
-        } else if (a == "--texture-limit") {
-            const auto v = next_val(a);
-            if (!v) return false;
-            args.texture_limit = static_cast<std::uint32_t>(std::stoul(*v));
         } else if (a == "--vt-budget-mb") {
             const auto v = next_val(a);
             if (!v) return false;
