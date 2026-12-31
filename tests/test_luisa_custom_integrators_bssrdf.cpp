@@ -656,13 +656,14 @@ void check_joined_surface_continuation(Device &device, bool is_cpu) {
         c::InstanceDesc{.geometry = geometry,
                         .source_metadata = c::InstanceSourceMetadata{.object_index = i - 1u}});
   }
-  const auto run = [&](bool shared) {
+  const auto run = [&](bool shared, bool collect) {
     b::Engine engine{Device{device.impl_shared()},
                      {.scheduler = b::PathScheduler::wavefront_staged,
                       .wavefront_frame_capacity = 256u,
                       .parallel_surface_tasks = shared,
                       .tuning = {.surface_bucket_mode = b::SurfaceBucketMode::large_only,
                                  .surface_bucket_max_shaders = 8u,
+                                 .wavefront_collect_intersect = collect,
                                  .post_closure_order = true}}};
     const auto compiled = engine.compile_scene(snap);
     require(compiled.ok() && compiled.scene != nullptr,
@@ -670,16 +671,25 @@ void check_joined_surface_continuation(Device &device, bool is_cpu) {
     const auto &camera = snap.cameras.at(*snap.active_camera);
     return render_stats(engine, *compiled.scene, camera, 17u, 13u,
                         {.plugin_name = "path"}, 8u, 100u, 4u, is_cpu,
+                        collect ? "collected_rays" :
                         shared ? "joined_surface" : "local_surface");
   };
-  const auto local = run(false);
-  const auto joined = run(true);
+  const auto local = run(false, false);
+  const auto joined = run(true, false);
+  const auto collected = run(true, true);
+  require(joined.rgba.size() == local.rgba.size() &&
+              collected.rgba.size() == local.rgba.size(),
+          "Lost pixels when gathering visibility rays");
   require(local.mean_lum > 0.001, "Unlit subsurface entry reference");
   for (std::size_t i = 0u; i < local.rgba.size(); ++i) {
     const auto diff = std::abs(joined.rgba[i] - local.rgba[i]);
     require(diff <= 2.0e-5f * std::max(1.0f, std::abs(local.rgba[i])),
             "Joined surface differed at component " + std::to_string(i) +
                 " by " + std::to_string(diff));
+    const auto gathered_diff = std::abs(collected.rgba[i] - joined.rgba[i]);
+    require(gathered_diff <= 2.0e-5f * std::max(1.0f, std::abs(joined.rgba[i])),
+            "Collected visibility differed at component " + std::to_string(i) +
+                " by " + std::to_string(gathered_diff));
   }
 }
 

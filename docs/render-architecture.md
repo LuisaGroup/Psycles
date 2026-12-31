@@ -221,13 +221,25 @@ A rejected light sample only commits the scatter. Direct Lighting can
 have two independent visibility queries, one for an environment sample
 and one for a light sample. It issues a group when both are valid.
 
-The first shadow query runs with its emitter. A miss or an opaque blocker
-finishes there. A transparent hit suspends at `shade_shadow` and only a full
-batch with surviving throughput reaches `intersect_shadow` for another
-query. Texture, geometry and partition misses retain their own replay
-points. A zero dispatch count at `intersect_shadow` can therefore coexist
-with many visibility queries. The shadow tests count calls inside the
-collector separately from scheduler resumptions.
+The visibility cut depends on the compiled graph. When surface buckets
+share visibility, a constant light goes straight to `intersect_shadow`.
+A light that needs shader evaluation first visits `shade_light_nee` and
+sends a surviving sample to the same intersection stage. Without a shared
+stage, the producer can run the first query itself. Occlusion-only queries
+can finish without a suspension. Transparent hits may visit `shade_shadow`
+and continue tracing. Texture, geometry and partition misses retain their
+own replay points. Count actual queries separately from resumptions.
+
+The staged scheduler can collect ready rays from several producers before
+launching an intersection batch. `PSYCLES_WAVEFRONT_COLLECT_INTERSECT`
+controls this policy for both closest-hit and shadow continuations present
+in the root domain. By default, closest-hit collection applies when surface
+sorting is supported and at least three material buckets are active. In that
+case a separate partition traversal stage also enables shadow collection.
+The single-stage default drains ready shadows without waiting for more
+producers, so that paths can rejoin the next main batch promptly. Collection
+changes when the scheduler drains an existing queue. It does not add a per-light queue,
+change the spatial sort key or relax a parent's wait for visibility.
 
 Placement is a JIT decision. The compiler may retain a wide last task
 in the parent when no other task can run alongside it. Physical frame

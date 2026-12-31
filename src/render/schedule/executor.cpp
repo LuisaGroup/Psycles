@@ -1168,6 +1168,18 @@ build_path_kernel_executor(luisa::compute::Device &device,
       if (collect_intersect) {
         scheduler_config.collect_continuations = {
             path_transition::intersect_closest};
+        // A split traversal benefits from gathering shadows across producers.
+        // With a single closest-hit stage, delaying the return of these lanes
+        // can fragment the next main batch. An explicit override covers both.
+        const bool collect_shadows =
+            config.tuning.wavefront_collect_intersect.value_or(
+                coroutine.graph().node_by_name(
+                    path_transition::intersect_partitions, 0u) != nullptr);
+        if (collect_shadows && coroutine.graph().node_by_name(
+                                   path_transition::intersect_shadow, 0u)) {
+          scheduler_config.collect_continuations.emplace_back(
+              path_transition::intersect_shadow);
+        }
       }
     }
     if (config.on_after_coroutine_build) {
