@@ -180,13 +180,14 @@ struct VtMipSelection {
     const luisa::compute::Float &extent_f,
     const luisa::compute::UInt &dyn_ext,
     const luisa::compute::UInt *dyn_interp,
-    luisa::compute::Bool &clipped) noexcept {
+    luisa::compute::Bool &clipped, bool repeat = false) noexcept {
   using namespace luisa::compute;
   auto apply_repeat = [&] {
     const auto f = coord - dsl::floor(coord);
     const auto safe_f = dsl::ite((f >= 0.0f) & (f < 1.0f), f, 0.0f);
     return safe_f * extent_f;
   };
+  if (repeat) { return apply_repeat(); }
   auto apply_clip = [&] {
     const auto raw = coord * extent_f;
     if (dyn_interp == nullptr) {
@@ -250,13 +251,14 @@ struct VtMipPageCoords {
     const luisa::compute::UInt &pt_offset,
     std::uint32_t logical_tile_size,
     const luisa::compute::UInt &dyn_ext,
-    const luisa::compute::UInt *dyn_interp) noexcept {
+    const luisa::compute::UInt *dyn_interp,
+    bool repeat = false) noexcept {
   using namespace luisa::compute;
   const auto w_f = cast<float>(w_u);
   const auto h_f = cast<float>(h_u);
   Bool clipped = def(false);
-  const auto tex_x = vt_wrap_axis(uv.x, w_f, dyn_ext, dyn_interp, clipped);
-  const auto tex_y = vt_wrap_axis(uv.y, h_f, dyn_ext, dyn_interp, clipped);
+  const auto tex_x = vt_wrap_axis(uv.x, w_f, dyn_ext, dyn_interp, clipped, repeat);
+  const auto tex_y = vt_wrap_axis(uv.y, h_f, dyn_ext, dyn_interp, clipped, repeat);
 
   VtMipPageCoords res{
       .page_id = UInt(0u),

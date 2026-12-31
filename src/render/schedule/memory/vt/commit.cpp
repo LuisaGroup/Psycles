@@ -917,15 +917,14 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
       platform::make_cost_model_option(_device, "vt_apply_page_table_updates"));
 
   if (!_pages.empty()) {
-    _sample_linear_repeat.emplace(record_linear_repeat_sampler(
-        _physical_tile_size, _tile_border, _logical_tile_size,
-        decode_words != 0u, "vt_sample_linear_repeat", _warp_size));
-    _sample_linear_any_ext.emplace(record_linear_any_ext_sampler(
-        _physical_tile_size, _tile_border, _logical_tile_size,
-        decode_words != 0u, "vt_sample_linear_any_ext", _warp_size));
-    _sample_general.emplace(record_general_sampler(
-        _physical_tile_size, _tile_border, _logical_tile_size,
-        "vt_sample_general", decode_words != 0u, _warp_size));
+    const auto image_sampler = [&](ImageFilter filter, luisa::string_view name) {
+      return record_image_sampler(_physical_tile_size, _tile_border, _logical_tile_size,
+                                  filter, name, decode_words != 0u, _warp_size);
+    };
+    _sample_linear_repeat.emplace(image_sampler(
+        {.linear = true, .repeat = true}, "vt_sample_linear_repeat"));
+    _sample_linear_any_ext.emplace(image_sampler({.linear = true}, "vt_sample_linear_any_ext"));
+    _sample_general.emplace(image_sampler({}, "vt_sample_general"));
     _preflight_demand_callable.emplace(record_preflight_demand_callable(
         _logical_tile_size, "vt_preflight_demand", _warp_size));
     if (texture_mip_mode_uses_mipmaps(_options.mip_mode)) {

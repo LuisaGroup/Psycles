@@ -179,11 +179,98 @@ void emit_vt_pool_hit_coords(
   return value;
 }
 
+void emit_vt_record_miss_bitset(const BufferUInt &miss_bitset,
+                                 const UInt &page_id,
+                                 std::uint32_t warp_size) noexcept {
+  const auto word = page_id >> 5u;
+  const auto bit = 1u << (page_id & 31u);
+  $if((miss_bitset.read(word) & bit) == 0u) {
+    emit_warp_aggregated_fetch_or(miss_bitset, word, bit, warp_size);
+  };
+}
+
+// The page map chooses a virtual page and a footprint. Everything from
+// the page-table lookup to the physical access is shared by 2D and Ptex.
+// These are recording-time views. They never escape a recorded callable.
+struct AtlasPage {
+  const BindlessVar &heap;
+  UInt base{};
+  Float ox{}, oy{}, inv_w{}, inv_h{};
+
+  [[nodiscard]] Float4 read(const UInt2 &xy) const noexcept {
+    return heap.tex2d(base).read(make_uint2(cast<uint>(ox), cast<uint>(oy)) + xy);
+  }
+
+  [[nodiscard]] Float4 sample(const Float2 &local, const Bool &closest) const noexcept {
+    // Preserve grid boundaries. Translate inside a half-open interval
+    // using its midpoint so an 8192-wide atlas keeps all ties through
+    // nine fractional sampler bits. Integer texel centers are unchanged.
+    const auto scaled = local * 1024.f;
+    const auto aligned = (floor(scaled) + ceil(scaled)) * (1.f / 2048.f);
+    const auto uv = (make_float2(ox, oy) + aligned) * make_float2(inv_w, inv_h);
+    return heap.tex2d(base + ite(closest, 1u, 0u)).sample(uv);
+  }
+};
+
+struct PageReader {
+  const Var<VtPoolConfigGpu> &cfg;
+  const BufferUInt &page_table;
+  const BufferUInt &slot_epoch;
+  const BufferUInt &current_epoch;
+  const BufferUInt &miss_bitset;
+  const BindlessVar &heap;
+  const UInt &pool;
+  std::uint32_t tile_size;
+  std::uint32_t warp_size;
+  bool paged;
+
+  template<typename Result, typename Sample>
+  [[nodiscard]] Bool visit(const UInt &page, Result &out, Sample sample) const noexcept {
+    const auto entry = page_table.read(page);
+    const Bool hit = (entry & vt_page_resident_bit) != 0u;
+    $if(hit) {
+      AtlasPage tile{heap};
+      emit_vt_pool_hit_coords(cfg, slot_epoch, current_epoch, pool, entry, tile_size,
+                              tile.ox, tile.oy, tile.base, tile.inv_w, tile.inv_h, paged);
+      sample(tile, entry);
+    } $else {
+      if (paged) {
+        // Preserve the first miss for the suspended path. Report the
+        // complete footprint so that all missing pages can load together.
+        $if(out.miss_page == vt_invalid_page) { out.miss_page = page; };
+        emit_vt_record_miss_bitset(miss_bitset, page, warp_size);
+      }
+    };
+    return hit;
+  }
+};
+
+// A resident tap is stamped immediately, including when its companion
+// mip faults. A partial footprint cannot be published as a final value.
+template<typename Sample>
+void sample_mip_pair(Var<VtSampleLodResult> &out, const VtMipSelection &sel,
+                     Sample sample) noexcept {
+  const auto second = sel.mip0 != sel.mip1;
+  out.requested_mip = ite(second, cast<float>(sel.mip0) + sel.frac, cast<float>(sel.mip0));
+  Float4 lo = make_float4(0.f);
+  Bool ready = false;
+  sample(sel.mip0, lo, ready);
+  $if(second) {
+    Float4 hi = make_float4(0.f);
+    Bool other = false;
+    sample(sel.mip1, hi, other);
+    ready = ready & other;
+    $if(ready) { lo = lerp(lo, hi, sel.frac); };
+  };
+  $if(ready) {
+    out.color = lo;
+    out.sampled_mip = out.requested_mip;
+    out.lod_valid = 1u;
+  };
+}
+
 [[nodiscard]] Float4 emit_vt_sample_linear(
-    const BindlessVar &atlas_heap,
-    const UInt &bindless_base,
-    const Float &ox_f,
-    const Float &oy_f,
+    const AtlasPage &tile,
     const Float &tex_x,
     const Float &tex_y,
     const UInt &tile_origin_x,
@@ -205,28 +292,17 @@ void emit_vt_pool_hit_coords(
   // Each texel of the 2x2 basis occupies a separate channel. Ask the
   // sampler for all four tap weights. Hardware can round the 2D products
   // differently from a pair of independently rounded axis fractions.
-  const auto t = atlas_heap.tex2d(vt_linear_weights_slot).sample(frac * 0.5f + 0.25f);
-  const auto base = make_uint2(cast<uint>(ox_f), cast<uint>(oy_f));
-  auto tile = atlas_heap.tex2d(bindless_base);
-  const auto c00 = tile.read(base + lo);
-  const auto c10 = tile.read(base + make_uint2(hi.x, lo.y));
-  const auto c01 = tile.read(base + make_uint2(lo.x, hi.y));
-  const auto c11 = tile.read(base + hi);
+  const auto t = tile.heap.tex2d(vt_linear_weights_slot).sample(frac * 0.5f + 0.25f);
+  const auto c00 = tile.read(lo);
+  const auto c10 = tile.read(make_uint2(hi.x, lo.y));
+  const auto c01 = tile.read(make_uint2(lo.x, hi.y));
+  const auto c11 = tile.read(hi);
   return (c00 * t.x + c10 * t.y) + (c01 * t.z + c11 * t.w);
 }
 
+template<typename Tap>
 [[nodiscard]] Float4 emit_vt_sample_cubic(
-    const BindlessVar &atlas_heap,
-    const UInt &bindless_base,
-    const Float &ox_f,
-    const Float &oy_f,
-    const Float &tex_x,
-    const Float &tex_y,
-    const UInt &tile_origin_x,
-    const UInt &tile_origin_y,
-    const UInt &valid_w,
-    const UInt &valid_h,
-    std::uint32_t tile_border) noexcept {
+    const Float &tex_x, const Float &tex_y, Tap tap) noexcept {
   // Compute the four bilinear positions in image space so paging the
   // same tile into another physical slot cannot change a cubic sample.
   const auto cubic_axis = [](Float ax) noexcept {
@@ -248,36 +324,71 @@ void emit_vt_pool_hit_coords(
   };
   const auto cx = cubic_axis(tex_x);
   const auto cy = cubic_axis(tex_y);
-  const auto tap = [&](Float x, Float y) {
-    return emit_vt_sample_linear(atlas_heap, bindless_base, ox_f, oy_f, x, y,
-                                 tile_origin_x, tile_origin_y, valid_w, valid_h, tile_border);
-  };
   return cy.z * (cx.z * tap(cx.x, cy.x) + cx.w * tap(cx.y, cy.x)) +
          cy.w * (cx.z * tap(cx.x, cy.y) + cx.w * tap(cx.y, cy.y));
 }
 
-void emit_vt_record_miss_bitset(const BufferUInt &miss_bitset,
-                                 const UInt &page_id,
-                                 std::uint32_t warp_size) noexcept {
-  const auto word = page_id >> 5u;
-  const auto bit = 1u << (page_id & 31u);
-  $if((miss_bitset.read(word) & bit) == 0u) {
-    emit_warp_aggregated_fetch_or(miss_bitset, word, bit, warp_size);
+[[nodiscard]] Float4 sample_image_page(
+    const AtlasPage &tile, const VtMipPageCoords &coords,
+    std::uint32_t border, const UInt *interpolation) noexcept {
+  const auto linear = [&](Float x, Float y) {
+    return emit_vt_sample_linear(tile, x, y, coords.tile_origin_x,
+                                 coords.tile_origin_y, coords.valid_w, coords.valid_h, border);
   };
+  if (!interpolation) { return linear(coords.tex_x, coords.tex_y); }
+  Float4 value;
+  $if(*interpolation == 0u) {
+    const auto x = cast<float>(coords.texel_x - coords.tile_origin_x + border) + 0.5f;
+    const auto y = cast<float>(coords.texel_y - coords.tile_origin_y + border) + 0.5f;
+    value = tile.sample(make_float2(x, y), Bool{true});
+  } $elif(*interpolation == 1u) {
+    value = linear(coords.tex_x, coords.tex_y);
+  } $else {
+    value = emit_vt_sample_cubic(coords.tex_x, coords.tex_y, linear);
+  };
+  return value;
+}
+
+[[nodiscard]] Bool sample_image(const PageReader &reader,
+                                const Var<VtImageDescGpu> &desc,
+                                const VtMipPageCoords &coords,
+                                const UInt *interpolation,
+                                std::uint32_t border, bool has_ranges,
+                                auto &out, Float4 &color) noexcept {
+  // A clipped tap contributes transparent black without a page request.
+  Bool ready = coords.clipped;
+  $if(!coords.clipped) {
+    ready = reader.visit(coords.page_id, out, [&](const AtlasPage &tile, const UInt &entry) {
+      const auto raw = sample_image_page(tile, coords, border, interpolation);
+      color = decode_vt_sample(raw, reader.cfg.channel_swizzle, has_ranges,
+                               desc.decode_offset, entry, reader.page_table);
+    });
+  };
+  return ready;
+}
+
+[[nodiscard]] VtMipPageCoords resolve_image(const Var<VtImageDescGpu> &desc,
+                                             const Float2 &uv, std::uint32_t tile_size,
+                                             bool repeat, const UInt *interpolation) noexcept {
+  const UInt ext = (desc.flags & vt_desc_ext_mask) >> vt_desc_ext_shift;
+  return vt_resolve_mip_page_coords(uv, desc.width, desc.height, desc.tiles_x,
+                                    desc.tiles_y, desc.page_table_offset, tile_size,
+                                    ext, interpolation, repeat);
 }
 
 } // namespace
 
 VirtualTextureCache::Impl::SampleCallable
-VirtualTextureCache::Impl::record_linear_repeat_sampler(
+VirtualTextureCache::Impl::record_image_sampler(
     std::uint32_t physical_tile_size,
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
-    bool has_ranges,
+    ImageFilter filter,
     luisa::string_view name,
+    bool has_ranges,
     std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size, has_ranges,
+      [physical_tile_size, tile_border, logical_tile_size, filter, has_ranges,
        warp_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
@@ -297,244 +408,15 @@ VirtualTextureCache::Impl::record_linear_repeat_sampler(
           out.color = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
         } $else {
           const auto desc = descs.read(binding_id);
-          const auto w_u = desc.width;
-          const auto h_u = desc.height;
-          const auto fx = uv.x - floor(uv.x);
-          const auto fy = uv.y - floor(uv.y);
-          const auto safe_fx = ite((fx >= 0.0f) & (fx < 1.0f), fx, 0.0f);
-          const auto safe_fy = ite((fy >= 0.0f) & (fy < 1.0f), fy, 0.0f);
-          const auto tex_x = safe_fx * cast<float>(w_u);
-          const auto tex_y = safe_fy * cast<float>(h_u);
-          const auto ix = clamp(cast<int>(floor(tex_x)), 0, cast<int>(w_u) - 1);
-          const auto iy = clamp(cast<int>(floor(tex_y)), 0, cast<int>(h_u) - 1);
-          const auto T = UInt(logical_tile_size);
-          const auto tx = cast<uint>(ix) / T;
-          const auto ty = cast<uint>(iy) / T;
-          const auto page_id = desc.page_table_offset + ty * desc.tiles_x + tx;
-          const auto entry = page_table.read(page_id);
-          $if((entry & vt_page_resident_bit) != 0u) {
-            Float ox_f;
-            Float oy_f;
-            UInt bindless_base;
-            Float inv_w;
-            Float inv_h;
-            emit_vt_pool_hit_coords(
-                cfg, slot_epoch, current_epoch, pool_idx, entry,
-                physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h);
-            const auto tile_origin_x = tx * T;
-            const auto tile_origin_y = ty * T;
-            out.color = decode_vt_sample(
-                emit_vt_sample_linear(
-                    atlas_heap, bindless_base, ox_f, oy_f,
-                    tex_x, tex_y, tile_origin_x, tile_origin_y,
-                    min(T, w_u - tile_origin_x), min(T, h_u - tile_origin_y), tile_border),
-                cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
-          } $else {
-            out.miss_page = page_id;
-            emit_vt_record_miss_bitset(miss_bitset, page_id, warp_size);
-          };
-        };
-        return out;
-      }};
-  fn.set_name(name);
-  return fn;
-}
-
-VirtualTextureCache::Impl::SampleCallable
-VirtualTextureCache::Impl::record_linear_any_ext_sampler(
-    std::uint32_t physical_tile_size,
-    std::uint32_t tile_border,
-    std::uint32_t logical_tile_size,
-    bool has_ranges,
-    luisa::string_view name,
-    std::uint32_t warp_size) noexcept {
-  VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size, has_ranges,
-       warp_size](
-          BufferVar<VtPoolConfigGpu> pool_cfgs,
-          BufferVar<VtImageDescGpu> descs,
-          BufferUInt page_table,
-          BufferUInt slot_epoch,
-          BufferUInt current_epoch,
-          BufferUInt miss_bitset,
-          BindlessVar atlas_heap,
-          UInt pool_idx,
-          UInt binding_id,
-          Float2 uv) noexcept {
-        Var<VtSampleResult> out;
-        out.color = make_float4(0.0f);
-        out.miss_page = vt_invalid_page;
-        const auto cfg = pool_cfgs.read(pool_idx);
-        $if(cfg.num_atlases == 0u) {
-          out.color = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
-        } $else {
-          const auto desc = descs.read(binding_id);
-          const auto w_u = desc.width;
-          const auto h_u = desc.height;
-          const auto w_f = cast<float>(w_u);
-          const auto h_f = cast<float>(h_u);
-          const auto tx_count = desc.tiles_x;
-          const auto ty_count = desc.tiles_y;
-          const auto pt_offset = desc.page_table_offset;
-          const auto dyn_ext =
-              (desc.flags & vt_desc_ext_mask) >> vt_desc_ext_shift;
-
-          Bool clipped_out = def(false);
-          const auto tex_x =
-              vt_wrap_axis(uv.x, w_f, dyn_ext, nullptr, clipped_out);
-          const auto tex_y =
-              vt_wrap_axis(uv.y, h_f, dyn_ext, nullptr, clipped_out);
-
-          $if(!clipped_out) {
-            const auto ix = clamp(cast<int>(floor(tex_x)), 0, cast<int>(w_u) - 1);
-            const auto iy = clamp(cast<int>(floor(tex_y)), 0, cast<int>(h_u) - 1);
-            const auto T = UInt(logical_tile_size);
-            const auto tx = min(cast<uint>(ix) / T, tx_count - 1u);
-            const auto ty = min(cast<uint>(iy) / T, ty_count - 1u);
-            const auto tile_origin_x = tx * T;
-            const auto tile_origin_y = ty * T;
-            const auto valid_w = min(T, w_u - tile_origin_x);
-            const auto valid_h = min(T, h_u - tile_origin_y);
-            const auto page_id = pt_offset + ty * tx_count + tx;
-
-            const auto entry = page_table.read(page_id);
-            $if((entry & vt_page_resident_bit) != 0u) {
-              Float ox_f;
-              Float oy_f;
-              UInt bindless_base;
-              Float inv_w;
-              Float inv_h;
-              emit_vt_pool_hit_coords(
-                  cfg, slot_epoch, current_epoch, pool_idx, entry,
-                  physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h);
-              out.color = decode_vt_sample(
-                  emit_vt_sample_linear(
-                      atlas_heap, bindless_base, ox_f, oy_f,
-                      tex_x, tex_y, tile_origin_x, tile_origin_y, valid_w,
-                      valid_h, tile_border),
-                  cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
-            } $else {
-              out.miss_page = page_id;
-              emit_vt_record_miss_bitset(miss_bitset, page_id, warp_size);
-            };
-          };
-        };
-        return out;
-      }};
-  fn.set_name(name);
-  return fn;
-}
-
-VirtualTextureCache::Impl::SampleCallable
-VirtualTextureCache::Impl::record_general_sampler(
-    std::uint32_t physical_tile_size,
-    std::uint32_t tile_border,
-    std::uint32_t logical_tile_size,
-    luisa::string_view name,
-    bool has_ranges,
-    std::uint32_t warp_size) noexcept {
-  VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size, has_ranges,
-       warp_size](
-          BufferVar<VtPoolConfigGpu> pool_cfgs,
-          BufferVar<VtImageDescGpu> descs,
-          BufferUInt page_table,
-          BufferUInt slot_epoch,
-          BufferUInt current_epoch,
-          BufferUInt miss_bitset,
-          BindlessVar atlas_heap,
-          UInt pool_idx,
-          UInt binding_id,
-          Float2 uv) noexcept {
-        Var<VtSampleResult> out;
-        out.color = make_float4(0.0f);
-        out.miss_page = vt_invalid_page;
-        const auto cfg = pool_cfgs.read(pool_idx);
-        $if(cfg.num_atlases == 0u) {
-          out.color = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
-        } $else {
-          const auto desc = descs.read(binding_id);
-          const auto w_u = desc.width;
-          const auto h_u = desc.height;
-          const auto w_f = cast<float>(w_u);
-          const auto h_f = cast<float>(h_u);
-          const auto tx_count = desc.tiles_x;
-          const auto ty_count = desc.tiles_y;
-          const auto pt_offset = desc.page_table_offset;
-          const auto dyn_interp = desc.flags & vt_desc_interp_mask;
-          const auto dyn_ext =
-              (desc.flags & vt_desc_ext_mask) >> vt_desc_ext_shift;
-
-          Bool clipped_out = def(false);
-          const auto tex_x =
-              vt_wrap_axis(uv.x, w_f, dyn_ext, &dyn_interp, clipped_out);
-          const auto tex_y =
-              vt_wrap_axis(uv.y, h_f, dyn_ext, &dyn_interp, clipped_out);
-
-          $if(!clipped_out) {
-            const auto ix = clamp(cast<int>(floor(tex_x)), 0, cast<int>(w_u) - 1);
-            const auto iy = clamp(cast<int>(floor(tex_y)), 0, cast<int>(h_u) - 1);
-            const auto T = UInt(logical_tile_size);
-            const auto tx = min(cast<uint>(ix) / T, tx_count - 1u);
-            const auto ty = min(cast<uint>(iy) / T, ty_count - 1u);
-            const auto tile_origin_x = tx * T;
-            const auto tile_origin_y = ty * T;
-            const auto valid_w = min(T, w_u - tile_origin_x);
-            const auto valid_h = min(T, h_u - tile_origin_y);
-            const auto page_id = pt_offset + ty * tx_count + tx;
-
-            const auto entry = page_table.read(page_id);
-            $if((entry & vt_page_resident_bit) != 0u) {
-              Float ox_f;
-              Float oy_f;
-              UInt bindless_base;
-              Float inv_w;
-              Float inv_h;
-              emit_vt_pool_hit_coords(
-                  cfg, slot_epoch, current_epoch, pool_idx, entry,
-                  physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h);
-
-              const auto sample_closest = [&] {
-                const auto lx_u = cast<uint>(ix) - tile_origin_x;
-                const auto ly_u = cast<uint>(iy) - tile_origin_y;
-                const auto u_atlas =
-                    (ox_f + static_cast<float>(tile_border) +
-                     cast<float>(lx_u) + 0.5f) *
-                    inv_w;
-                const auto v_atlas =
-                    (oy_f + static_cast<float>(tile_border) +
-                     cast<float>(ly_u) + 0.5f) *
-                    inv_h;
-                return atlas_heap.tex2d(bindless_base + 1u)
-                    .sample(make_float2(u_atlas, v_atlas));
-              };
-
-              const auto sample_cubic = [&] {
-                return emit_vt_sample_cubic(
-                    atlas_heap, bindless_base, ox_f, oy_f,
-                    tex_x, tex_y, tile_origin_x, tile_origin_y,
-                    valid_w, valid_h, tile_border);
-              };
-
-              $if(dyn_interp == 0u) {
-                out.color =
-                    decode_vt_sample(sample_closest(), cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
-              } $elif(dyn_interp == 1u) {
-                out.color = decode_vt_sample(
-                    emit_vt_sample_linear(
-                        atlas_heap, bindless_base, ox_f, oy_f,
-                        tex_x, tex_y, tile_origin_x, tile_origin_y, valid_w,
-                        valid_h, tile_border),
-                    cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
-              } $else {
-                out.color =
-                    decode_vt_sample(sample_cubic(), cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
-              };
-            } $else {
-              out.miss_page = page_id;
-              emit_vt_record_miss_bitset(miss_bitset, page_id, warp_size);
-            };
-          };
+          const PageReader reader{cfg, page_table, slot_epoch, current_epoch, miss_bitset,
+                                  atlas_heap, pool_idx, physical_tile_size, warp_size, true};
+          const UInt interp = desc.flags & vt_desc_interp_mask;
+          const UInt *mode = filter.linear ? nullptr : &interp;
+          const auto coords = resolve_image(desc, uv, logical_tile_size, filter.repeat, mode);
+          Float4 color = make_float4(0.f);
+          static_cast<void>(sample_image(reader, desc, coords, mode, tile_border, has_ranges,
+                                         out, color));
+          out.color = color;
         };
         return out;
       }};
@@ -694,32 +576,10 @@ VirtualTextureCache::Impl::record_preflight_demand_callable(
         const auto desc = descs.read(binding_id);
         $if(((desc.flags & vt_desc_flag_load_failed) == 0u) &
             ((desc.flags & vt_desc_flag_virtual) != 0u)) {
-          const auto w_u = desc.width;
-          const auto h_u = desc.height;
-          const auto w_f = cast<float>(w_u);
-          const auto h_f = cast<float>(h_u);
-          const auto tx_count = desc.tiles_x;
-          const auto ty_count = desc.tiles_y;
-          const auto pt_offset = desc.page_table_offset;
-          const auto dyn_interp = desc.flags & vt_desc_interp_mask;
-          const auto dyn_ext =
-              (desc.flags & vt_desc_ext_mask) >> vt_desc_ext_shift;
-
-          Bool clipped_out = def(false);
-          const auto tex_x =
-              vt_wrap_axis(uv.x, w_f, dyn_ext, &dyn_interp, clipped_out);
-          const auto tex_y =
-              vt_wrap_axis(uv.y, h_f, dyn_ext, &dyn_interp, clipped_out);
-
-          $if(!clipped_out) {
-            const auto ix = clamp(cast<int>(floor(tex_x)), 0, cast<int>(w_u) - 1);
-            const auto iy = clamp(cast<int>(floor(tex_y)), 0, cast<int>(h_u) - 1);
-            const auto T = UInt(logical_tile_size);
-            const auto tx = min(cast<uint>(ix) / T, tx_count - 1u);
-            const auto ty = min(cast<uint>(iy) / T, ty_count - 1u);
-            const auto page_id = pt_offset + ty * tx_count + tx;
-            emit_warp_aggregated_fetch_add(
-                aux_demand_hist, page_id, weight, warp_size);
+          const UInt interp = desc.flags & vt_desc_interp_mask;
+          const auto c = resolve_image(desc, uv, logical_tile_size, false, &interp);
+          $if(!c.clipped) {
+            emit_warp_aggregated_fetch_add(aux_demand_hist, c.page_id, weight, warp_size);
           };
         };
       }};
@@ -793,133 +653,16 @@ VirtualTextureCache::Impl::record_mip_sampler(
               linear_repeat_only ? Bool(false) : (dyn_interp == 0u);
           const auto sel = vt_select_mip_levels(lod, mip_count, is_closest);
           out.continuous_lod = fp_iso.unclamped_lod;
-          out.requested_mip = select(
-              cast<float>(sel.mip0),
-              cast<float>(sel.mip0) + sel.frac,
-              (sel.mip1 != sel.mip0) & (sel.frac > 0.0f));
-
-          auto resolve_for_mip = [&](const Var<VtMipLevelGpu> &ml) noexcept {
-            const UInt ext_mode = linear_repeat_only ? UInt(0u) : dyn_ext;
-            const UInt *interp_ptr = linear_repeat_only ? nullptr : &dyn_interp;
-            return vt_resolve_mip_page_coords(
-                uv, ml.width, ml.height, ml.tiles_x, ml.tiles_y,
-                ml.page_table_offset, logical_tile_size, ext_mode, interp_ptr);
-          };
-
-          auto sample_resident_coords =
-              [&](const UInt &entry, const VtMipPageCoords &coords) noexcept {
-                Float ox_f;
-                Float oy_f;
-                UInt bindless_base;
-                Float inv_w;
-                Float inv_h;
-                emit_vt_pool_hit_coords(
-                    cfg, slot_epoch, current_epoch, pool_idx, entry,
-                    physical_tile_size, ox_f, oy_f, bindless_base, inv_w,
-                    inv_h);
-                if (linear_repeat_only) {
-                  return decode_vt_sample(
-                      emit_vt_sample_linear(
-                          atlas_heap, bindless_base, ox_f, oy_f,
-                          coords.tex_x, coords.tex_y, coords.tile_origin_x,
-                          coords.tile_origin_y, coords.valid_w, coords.valid_h,
-                          tile_border),
-                      cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
-                }
-                auto sample_closest = [&] {
-                  const auto lx_u = coords.texel_x - coords.tile_origin_x;
-                  const auto ly_u = coords.texel_y - coords.tile_origin_y;
-                  const auto u_atlas =
-                      (ox_f + static_cast<float>(tile_border) +
-                       cast<float>(lx_u) + 0.5f) *
-                      inv_w;
-                  const auto v_atlas =
-                      (oy_f + static_cast<float>(tile_border) +
-                       cast<float>(ly_u) + 0.5f) *
-                      inv_h;
-                  return atlas_heap.tex2d(bindless_base + 1u)
-                      .sample(make_float2(u_atlas, v_atlas));
-                };
-                auto sample_cubic = [&] {
-                  return emit_vt_sample_cubic(
-                      atlas_heap, bindless_base, ox_f, oy_f,
-                      coords.tex_x, coords.tex_y, coords.tile_origin_x, coords.tile_origin_y,
-                      coords.valid_w, coords.valid_h, tile_border);
-                };
-                Float4 raw_col = make_float4(0.0f);
-                $if(dyn_interp == 0u) {
-                  raw_col = sample_closest();
-                } $elif(dyn_interp == 1u) {
-                  raw_col = emit_vt_sample_linear(
-                      atlas_heap, bindless_base, ox_f, oy_f,
-                      coords.tex_x, coords.tex_y, coords.tile_origin_x,
-                      coords.tile_origin_y, coords.valid_w, coords.valid_h,
-                      tile_border);
-                } $else {
-                  raw_col = sample_cubic();
-                };
-                return decode_vt_sample(raw_col, cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
-              };
-
-          const auto ml0 = mip_levels.read(desc.mip_table_offset + sel.mip0);
-          const auto c0 = resolve_for_mip(ml0);
-          $if(sel.mip1 == sel.mip0) {
-            $if(!c0.clipped) {
-              const auto entry0 = page_table.read(c0.page_id);
-              $if((entry0 & vt_page_resident_bit) != 0u) {
-                out.color = sample_resident_coords(entry0, c0);
-                out.sampled_mip = out.requested_mip;
-                out.lod_valid = 1u;
-              } $else {
-                out.miss_page = c0.page_id;
-                emit_vt_record_miss_bitset(miss_bitset, c0.page_id, warp_size);
-              };
-            } $else {
-              out.sampled_mip = out.requested_mip;
-              out.lod_valid = 1u;
-            };
-          } $else {
-            const auto ml1 = mip_levels.read(desc.mip_table_offset + sel.mip1);
-            const auto c1 = resolve_for_mip(ml1);
-            UInt entry0 = 0u;
-            UInt entry1 = 0u;
-            $if(!c0.clipped) { entry0 = page_table.read(c0.page_id); };
-            $if(!c1.clipped) { entry1 = page_table.read(c1.page_id); };
-            const Bool res0 = (!c0.clipped) & ((entry0 & vt_page_resident_bit) != 0u);
-            const Bool res1 = (!c1.clipped) & ((entry1 & vt_page_resident_bit) != 0u);
-            const Bool hit0 = c0.clipped | res0;
-            const Bool hit1 = c1.clipped | res1;
-            $if(hit0 & hit1) {
-              Float4 col0 = make_float4(0.0f);
-              Float4 col1 = make_float4(0.0f);
-              $if(!c0.clipped) { col0 = sample_resident_coords(entry0, c0); };
-              $if(!c1.clipped) { col1 = sample_resident_coords(entry1, c1); };
-              out.color = lerp(col0, col1, sel.frac);
-              out.sampled_mip = out.requested_mip;
-              out.lod_valid = 1u;
-            } $else {
-              // Never substitute a resident coarse mip in final renders; stamp
-              // slot_epoch on any resident partner so it survives while waiting.
-              $if(res0) {
-                emit_vt_stamp_slot_epoch(
-                    cfg, slot_epoch, current_epoch, pool_idx, entry0);
-              };
-              $if(res1) {
-                emit_vt_stamp_slot_epoch(
-                    cfg, slot_epoch, current_epoch, pool_idx, entry1);
-              };
-              $if(!hit0) {
-                out.miss_page = c0.page_id;
-                emit_vt_record_miss_bitset(miss_bitset, c0.page_id, warp_size);
-              };
-              $if(!hit1) {
-                $if(out.miss_page == vt_invalid_page) {
-                  out.miss_page = c1.page_id;
-                };
-                emit_vt_record_miss_bitset(miss_bitset, c1.page_id, warp_size);
-              };
-            };
-          };
+          const PageReader reader{cfg, page_table, slot_epoch, current_epoch, miss_bitset,
+                                  atlas_heap, pool_idx, physical_tile_size, warp_size, true};
+          const UInt *mode = linear_repeat_only ? nullptr : &dyn_interp;
+          sample_mip_pair(out, sel, [&](const UInt &index, Float4 &value, Bool &ok) {
+            const auto ml = mip_levels.read(desc.mip_table_offset + index);
+            const auto c = vt_resolve_mip_page_coords(
+                uv, ml.width, ml.height, ml.tiles_x, ml.tiles_y, ml.page_table_offset,
+                logical_tile_size, dyn_ext, mode, linear_repeat_only);
+            ok = sample_image(reader, desc, c, mode, tile_border, has_ranges, out, value);
+          });
         };
         return out;
       }};
@@ -966,7 +709,7 @@ VirtualTextureCache::Impl::record_preflight_mip_demand_callable(
             const auto c1 = vt_resolve_mip_page_coords(
                 uv, ml1.width, ml1.height, ml1.tiles_x, ml1.tiles_y,
                 ml1.page_table_offset, logical_tile_size, dyn_ext, &dyn_interp);
-            $if((!c1.clipped) & (c1.clipped | (c1.page_id != c0.page_id) | c0.clipped)) {
+            $if((!c1.clipped) & ((c1.page_id != c0.page_id) | c0.clipped)) {
               emit_warp_aggregated_fetch_add(
                   aux_demand_hist, c1.page_id, weight, warp_size);
             };
@@ -1298,37 +1041,12 @@ VirtualTextureCache::Impl::record_ptex_sampler(
               return PtexMipCoords{std::move(pid), std::move(lx), std::move(ly)};
             };
 
-            const auto sample_ptex_tap = [&](const UInt &bindless_base,
-                                              const Float &ox_f, const Float &oy_f,
-                                              const Float &inv_w, const Float &inv_h,
-                                              const Float &lx, const Float &ly) noexcept {
-              // Page and shelf borders supply the footprint. Preserve grid
-              // boundaries and map interior fractions to the nearest odd
-              // 1/2048 texel. Translation stays exact through 8192 texels
-              // and preserves sampler ties through 9 fractional bits.
-              const auto local = make_float2(lx, ly) * 1024.0f;
-              const auto aligned = (floor(local) + ceil(local)) * (1.0f / 2048.0f);
-              const auto uv = (make_float2(ox_f, oy_f) + aligned) * make_float2(inv_w, inv_h);
-              const auto slot = bindless_base + ite(is_closest, 1u, 0u);
-              const auto raw = atlas_heap.tex2d(slot).sample(uv);
-              return apply_vt_pool_swizzle(raw, cfg.channel_swizzle);
+            const PageReader reader{cfg, page_table, slot_epoch, current_epoch, miss_bitset,
+                                    atlas_heap, pool_idx, physical_tile_size, warp_size, virtual_mode};
+            const auto filter_tap = [&](const AtlasPage &tile, const Float &x, const Float &y) {
+              return apply_vt_pool_swizzle(tile.sample(make_float2(x, y), is_closest),
+                                            cfg.channel_swizzle);
             };
-
-            auto sample_resident_ptex = [&](const UInt &entry,
-                                            const PtexMipCoords &c,
-                                            bool stamp_epoch = true) noexcept {
-              Float ox_f;
-              Float oy_f;
-              UInt bindless_base;
-              Float inv_w;
-              Float inv_h;
-              emit_vt_pool_hit_coords(
-                  cfg, slot_epoch, current_epoch, pool_idx, entry,
-                  physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h,
-                  virtual_mode && stamp_epoch);
-              return sample_ptex_tap(bindless_base, ox_f, oy_f, inv_w, inv_h, c.lx, c.ly);
-            };
-
             const auto base_w = 1u << (face.packed_res & 0xffu);
             const auto base_h = 1u << ((face.packed_res >> 8u) & 0xffu);
             const auto mip_count = max(face.mip_count, 1u);
@@ -1340,30 +1058,17 @@ VirtualTextureCache::Impl::record_ptex_sampler(
               out.requested_mip = 0.0f;
               const auto mip = ptex_mips.read(face.mip_or_const_offset);
               const auto c0 = resolve_local_coords(mip, uv_clamped);
-              const auto entry0 = page_table.read(c0.page_id);
-              $if((entry0 & vt_page_resident_bit) != 0u) {
-                out.color = sample_resident_ptex(entry0, c0);
-                out.sampled_mip = 0.0f;
-                out.lod_valid = 1u;
-              } $else {
-                if (virtual_mode) {
-                  out.miss_page = c0.page_id;
-                  emit_vt_record_miss_bitset(miss_bitset, c0.page_id, warp_size);
-                }
-              };
+              const Bool hit = reader.visit(c0.page_id, out, [&](const AtlasPage &tile, const UInt &) {
+                out.color = filter_tap(tile, c0.lx, c0.ly);
+              });
+              out.lod_valid = ite(hit, 1u, 0u);
             } else {
               const std::uint32_t eff_max_aniso = std::max(max_anisotropy, 1u);
               const auto fp = vt_compute_anisotropic_lod_and_axis(
                   duv_dx, duv_dy, base_w, base_h, mip_count, eff_max_aniso);
               const auto sel =
                   vt_select_mip_levels(fp.lod, mip_count, is_closest);
-              const Bool has_second_mip =
-                  (sel.frac > 0.0f) & (sel.mip1 != sel.mip0);
               out.continuous_lod = fp.unclamped_lod;
-              out.requested_mip = select(
-                  cast<float>(sel.mip0),
-                  cast<float>(sel.mip0) + sel.frac,
-                  has_second_mip);
               out.aniso_ratio = fp.aniso_ratio;
               out.tap_count = fp.tap_count;
 
@@ -1374,38 +1079,15 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                     ptex_mips.read(face.mip_or_const_offset + mip_idx);
                 if (eff_max_aniso <= 1u) {
                   const auto c = resolve_local_coords(mip, uv_clamped);
-                  const auto entry = page_table.read(c.page_id);
-                  const Bool res = (entry & vt_page_resident_bit) != 0u;
-                  $if(res) {
-                    mip_col_out = sample_resident_ptex(entry, c);
-                    mip_ok_out = true;
-                  } $else {
-                    mip_col_out = make_float4(0.0f);
-                    mip_ok_out = false;
-                    if (virtual_mode) {
-                      $if(out.miss_page == vt_invalid_page) {
-                        out.miss_page = c.page_id;
-                      };
-                      emit_vt_record_miss_bitset(miss_bitset, c.page_id, warp_size);
-                    }
-                  };
+                  mip_ok_out = reader.visit(c.page_id, out, [&](const AtlasPage &tile, const UInt &) {
+                    mip_col_out = filter_tap(tile, c.lx, c.ly);
+                  });
                   return;
                 }
 
                 const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
                 $if(is_shelf) {
-                  const auto entry = page_table.read(mip.page_offset);
-                  const Bool res = (entry & vt_page_resident_bit) != 0u;
-                  $if(res) {
-                    Float ox_f;
-                    Float oy_f;
-                    UInt bindless_base;
-                    Float inv_w;
-                    Float inv_h;
-                    emit_vt_pool_hit_coords(
-                        cfg, slot_epoch, current_epoch, pool_idx, entry,
-                        physical_tile_size, ox_f, oy_f, bindless_base, inv_w,
-                        inv_h, virtual_mode);
+                  mip_ok_out = reader.visit(mip.page_offset, out, [&](const AtlasPage &tile, const UInt &) {
                     const auto ulog2 = mip.packed_info & 0xffu;
                     const auto vlog2 = (mip.packed_info >> 8u) & 0xffu;
                     const auto mw_u = 1u << ulog2;
@@ -1433,20 +1115,10 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                         lx = cast<float>(mip.tiles_x) + px;
                         ly = cast<float>(mip.tiles_y) + py;
                       };
-                      accum += sample_ptex_tap(bindless_base, ox_f, oy_f, inv_w, inv_h, lx, ly);
+                      accum += filter_tap(tile, lx, ly);
                     };
                     mip_col_out = accum / taps_f;
-                    mip_ok_out = true;
-                  } $else {
-                    mip_col_out = make_float4(0.0f);
-                    mip_ok_out = false;
-                    if (virtual_mode) {
-                      $if(out.miss_page == vt_invalid_page) {
-                        out.miss_page = mip.page_offset;
-                      };
-                      emit_vt_record_miss_bitset(miss_bitset, mip.page_offset, warp_size);
-                    }
-                  };
+                  });
                 } $else {
                   Float4 accum = make_float4(0.0f);
                   Bool all_taps_ok = true;
@@ -1458,18 +1130,10 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                         uv_clamped + t_off * fp.major_span_uv,
                         make_float2(0.0f), make_float2(1.0f));
                     const auto c = resolve_local_coords(mip, tap_uv);
-                    const auto entry = page_table.read(c.page_id);
-                    $if((entry & vt_page_resident_bit) != 0u) {
-                      accum += sample_resident_ptex(entry, c);
-                    } $else {
-                      all_taps_ok = false;
-                      if (virtual_mode) {
-                        $if(out.miss_page == vt_invalid_page) {
-                          out.miss_page = c.page_id;
-                        };
-                        emit_vt_record_miss_bitset(miss_bitset, c.page_id, warp_size);
-                      }
-                    };
+                    const auto hit = reader.visit(c.page_id, out, [&](const AtlasPage &tile, const UInt &) {
+                      accum += filter_tap(tile, c.lx, c.ly);
+                    });
+                    all_taps_ok = all_taps_ok & hit;
                   };
                   mip_ok_out = all_taps_ok;
                   mip_col_out = select(
@@ -1477,25 +1141,7 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                 };
               };
 
-              Float4 col0 = make_float4(0.0f);
-              Bool ok0 = false;
-              sample_mip_footprint(sel.mip0, col0, ok0);
-              $if(!has_second_mip) {
-                $if(ok0) {
-                  out.color = col0;
-                  out.sampled_mip = out.requested_mip;
-                  out.lod_valid = 1u;
-                };
-              } $else {
-                Float4 col1 = make_float4(0.0f);
-                Bool ok1 = false;
-                sample_mip_footprint(sel.mip1, col1, ok1);
-                $if(ok0 & ok1) {
-                  out.color = lerp(col0, col1, sel.frac);
-                  out.sampled_mip = out.requested_mip;
-                  out.lod_valid = 1u;
-                };
-              };
+              sample_mip_pair(out, sel, sample_mip_footprint);
             }
           };
         };

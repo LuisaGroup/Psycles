@@ -234,11 +234,102 @@ static void test_ptex_atlas_tail(Device &device, const std::filesystem::path &pa
   }
 }
 
+// Use identical texels with two unrelated page maps. The first two mip
+// reductions stay exact because each constant patch covers four texels.
+static void test_image_and_face(Device &device, const std::filesystem::path &path) {
+  using namespace compiler::svm;
+  using ::operator==;
+  constexpr auto size = 128u;
+  std::vector<std::uint8_t> rgb(size * size * 3u), rgba(size * size * 4u, 255u);
+  for (auto i = 0u; i < size * size; ++i) {
+    const auto x = i % size, y = i / size;
+    rgb[3u * i] = rgba[4u * i] = (x & 4u) ? 255u : 0u;
+    rgb[3u * i + 1u] = rgba[4u * i + 1u] = (y & 4u) ? 255u : 0u;
+    rgb[3u * i + 2u] = rgba[4u * i + 2u] = ((x ^ y) & 4u) ? 255u : 0u;
+  }
+  Ptex::String err;
+  auto *writer = Ptex::PtexWriter::open(
+      path.string().c_str(), Ptex::mt_quad, Ptex::dt_uint8, 3, -1, 1, err, true);
+  require(writer != nullptr, "cannot open paired filter image");
+  writer->setBorderModes(Ptex::m_clamp, Ptex::m_clamp);
+  const bool written = writer->writeFace(0, Ptex::FaceInfo(Ptex::Res(7, 7)), rgb.data()) &&
+                       writer->close(err);
+  writer->release();
+  require(written, "cannot write paired filter image");
+  const auto bytes = encode_png_rgba8(size, size, rgba);
+  const auto info = probe_scene_image_info(bytes, "grid.png");
+  require(info.has_value(), "paired PNG probe failed");
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "grid.png", .encoded_data = bytes,
+       .color_space = ImageColorSpace::data, .probed = *info},
+      {.id = ImageId{2u}, .name = "pair.ptx", .source_path = path.string(), .is_ptex = true}};
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::extend},
+      {.resource_id = 2u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::extend}};
+  std::vector<ImageBindingGpu> bindings;
+  for (auto i = 0u; i < 2u; ++i) {
+    bindings.push_back(make_image_binding(i, handles[i].interpolation, handles[i].extension));
+  }
+  bindings.back().sampler |= image_ptex_flag;
+  auto stream = device.create_stream();
+  const VirtualTextureCacheOptions opts{
+      .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u,
+      .mip_mode = TextureMipMode::isotropic};
+  auto cache = VirtualTextureCache::create(device, stream, opts, images, handles, bindings);
+  require(cache && cache->has_ptex_images(), "paired VT and Ptex setup failed");
+  constexpr std::array axis{0.f, .25f, .5f, 3.875f, 7.5f, 31.875f, 59.75f, 60.f, 60.125f,
+                            63.5f, 63.75f, 64.f, 64.25f, 64.5f, 119.75f, 120.125f, 127.5f, 128.f};
+  std::vector<luisa::float4> positions;
+  for (float w : {1.f, 1.5f, 2.f, 4.f}) {
+    for (float y : axis) {
+      for (float x : axis) {
+        positions.emplace_back(x / size, y / size, w / size, std::log2(w));
+      }
+    }
+  }
+  const auto n = static_cast<unsigned>(positions.size());
+  auto coords = device.create_buffer<luisa::float4>(n);
+  auto values = device.create_buffer<luisa::float4>(2u * n);
+  auto sample = device.compile<1>([&](BufferVar<luisa::float4> uv, BufferVar<luisa::float4> dst) {
+    const auto i = dispatch_x();
+    const auto p = uv.read(i);
+    const auto dx = make_float2(p.z, 0.f), dy = make_float2(0.f, p.z);
+    UInt ma = vt_invalid_page, mb = vt_invalid_page;
+    VtLodSampleInfo a, b;
+    const auto u = cache->sample_2d_const_mip(0, p.xy(), dx, dy, &ma, true, &a);
+    const auto v = cache->sample_ptex_const(1, 0u, p.xy(), dx, dy, &mb, true, &b);
+    dst.write(2u * i, make_float4(u.xyz(), ite(a.valid & (ma == vt_invalid_page), a.sampled_mip, -1.f)));
+    dst.write(2u * i + 1u, make_float4(v.xyz(), ite(b.valid & (mb == vt_invalid_page), b.sampled_mip, -1.f)));
+  });
+  std::vector<luisa::float4> result(2u * n);
+  stream << coords.copy_from(luisa::span{positions});
+  auto run = [&] {
+    stream << sample(coords, values).dispatch(n)
+           << values.copy_to(luisa::span{result}) << synchronize();
+  };
+  run();
+  for (const auto &v : result) { require(v.w < 0.f, "cold sample published an incomplete pair"); }
+  cache->service_bitset_misses(stream);
+  run();
+  float peak = 0.f, lo = 1.f, hi = 0.f;
+  for (auto i = 0u; i < n; ++i) {
+    const auto &a = result[2u * i], &b = result[2u * i + 1u];
+    const auto lod = positions[i].w;
+    require(std::abs(a.w - lod) < 2e-6f && std::abs(b.w - lod) < 2e-6f, "paired mip replay failed");
+    lo = std::min(lo, a.x);
+    hi = std::max(hi, a.x);
+    peak = std::max({peak, std::abs(a.x - b.x), std::abs(a.y - b.y), std::abs(a.z - b.z)});
+  }
+  std::cout << "VT image and face samples=" << n << " max=" << peak << '\n';
+  require(lo == 0.f && hi == 1.f && peak <= 2e-6f, "image and face filtering disagree");
+}
+
 void test_ptex_native_parity_and_eviction(Device &device) {
   std::cout << "[VT Test 8] Native Ptex multi-face/seam/tiled/gamma/sRGB + eviction test...\n";
   const TempDirGuard tmp{"psycles_vt_ptex_test"};
   const auto ptx_path = tmp.dir / "synthetic_multi.ptx";
   test_ptex_atlas_tail(device, tmp.dir / "tail.ptx");
+  test_image_and_face(device, tmp.dir / "pair.ptx");
 
   // 6 quad faces:
   //   0: 16x16 (right edge meets face 1 left edge; top edge meets face 2 right edge rotated 90 deg)

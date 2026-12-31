@@ -996,24 +996,16 @@ struct VirtualTextureCache::Impl final {
   void warm_prepack_on_init() noexcept;
   void sync_prepack_stats() noexcept;
 
-  [[nodiscard]] static SampleCallable record_linear_repeat_sampler(
+  // Known sampler properties specialize the recorded callable.
+  struct ImageFilter {
+    bool linear{};
+    bool repeat{};
+  };
+  [[nodiscard]] static SampleCallable record_image_sampler(
       std::uint32_t physical_tile_size,
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
-      bool has_ranges,
-      luisa::string_view name,
-      std::uint32_t warp_size) noexcept;
-  [[nodiscard]] static SampleCallable record_linear_any_ext_sampler(
-      std::uint32_t physical_tile_size,
-      std::uint32_t tile_border,
-      std::uint32_t logical_tile_size,
-      bool has_ranges,
-      luisa::string_view name,
-      std::uint32_t warp_size) noexcept;
-  [[nodiscard]] static SampleCallable record_general_sampler(
-      std::uint32_t physical_tile_size,
-      std::uint32_t tile_border,
-      std::uint32_t logical_tile_size,
+      ImageFilter filter,
       luisa::string_view name,
       bool has_ranges,
       std::uint32_t warp_size) noexcept;
