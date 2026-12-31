@@ -1,3 +1,9 @@
+add_subdirectory(lobes)
+
+psycles_device_component(phases
+    phases/mixture.cpp
+    phases/projection.cpp)
+
 psycles_device_component(closures
     closures/allocation.cpp
     closures/basic.cpp

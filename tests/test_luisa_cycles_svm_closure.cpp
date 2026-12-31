@@ -1,7 +1,7 @@
 #include "eon_reference.h"
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/surface/bsdf.h"
+#include "../src/render/shaders/lobes/bsdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 
@@ -20,7 +20,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 
 /* These tails are copied word-for-word from the final global SVM buffers of
  * unmodified Cycles 5.2.1 probe scenes. Only the four-word shader jump is

@@ -2,7 +2,7 @@
 #include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/surface/lobes/hair.h"
+#include "../src/render/shaders/lobes/hair.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace closure = psycles::render::shaders::closure;
 namespace fast_math = psycles::platform::fast_math;
 

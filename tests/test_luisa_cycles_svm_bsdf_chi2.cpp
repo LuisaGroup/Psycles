@@ -11,9 +11,9 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/surface/bsdf.h"
-#include "../src/render/integrators/transport/surface/lobes/diffuse.h"
-#include "../src/render/integrators/transport/surface/mixture.h"
+#include "../src/render/shaders/lobes/bsdf.h"
+#include "../src/render/shaders/lobes/diffuse.h"
+#include "../src/render/shaders/lobes/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 
@@ -33,7 +33,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
 namespace tables = psycles::render::shaders::closure::bsdf_lut;

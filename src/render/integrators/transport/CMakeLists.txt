@@ -2,10 +2,6 @@ add_subdirectory(lighting)
 add_subdirectory(surface)
 add_subdirectory(volume)
 
-psycles_device_component(phase
-    phase/mixture.cpp
-    phase/projection.cpp)
-
 psycles_engine_component(bidir
     bidir/common.cpp
     bidir/history.cpp

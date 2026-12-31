@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // XYZ3 and four-wavelength material transport through the production SVM dispatcher.
-#include "../src/render/integrators/transport/surface/bsdf.h"
+#include "../src/render/shaders/lobes/bsdf.h"
 #include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/context/shader.h>
-#include "../src/render/integrators/transport/surface/lobes/scattering.h"
+#include "../src/render/shaders/lobes/scattering.h"
 #include "../src/render/shaders/closures/surface_nodes.h"
-#include "../src/render/integrators/transport/surface/mixture.h"
+#include "../src/render/shaders/lobes/mixture.h"
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/compiler/svm/node_types.h>
 #include <bit>
@@ -13,7 +13,7 @@
 #include <iomanip>
 #include "../src/render/world/bsdf_tables.h"
 #include <psycles/compiler/svm/scattering_options.h>
-#include <psycles/render/integrators/transport/surface/lobes/layered.h>
+#include <psycles/render/shaders/lobes/layered.h>
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"
 #include "reference/pbrt_layer_directions.h"
@@ -22,7 +22,7 @@
 #include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/render/integrators/transport/surface/lobes/fiber.h>
+#include <psycles/render/shaders/lobes/fiber.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,7 +35,7 @@
 namespace {
 using namespace luisa::compute;
 namespace render = psycles::render;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace shaders = render::shaders;
 namespace shader=shaders::detail;
 namespace tag=render::shaders::closure;

@@ -294,7 +294,7 @@ inline Float3 veach_trace_direct_sample(
                   if (bidir_scene_has_subsurface(*scene)) {
                     $if(can_advance0 & bidir_pool_has_bssrdf(*scene, pool)) {
                       const Float3 u3 = rng.next_float3();
-                      const auto pick = bsdf::pick_closure(sd, u3, physical_radiance.domain);
+                      const auto pick = shaders::bsdf::pick_closure(sd, u3, physical_radiance.domain);
                       sss_req = bidir_extract_picked_subsurface(
                           *scene, sd, pool, pick, hit_p0, dg.ng, dg.ns, -ray_d,
                           inst0, prim0, backfacing, eval_hist0.bits, rng_hash, sample_id);

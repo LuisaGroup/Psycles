@@ -1,0 +1,15 @@
+psycles_device_component(lobes
+    ashikhmin_shirley.cpp
+    bsdf.cpp
+    diffuse.cpp
+    hair.cpp
+    hair_chiang.cpp
+    hair_huang.cpp
+    hair_math.cpp
+    measured.cpp
+    microfacet.cpp
+    mixture.cpp
+    ray_portal.cpp
+    scattering.cpp
+    sheen.cpp
+    toon.cpp)

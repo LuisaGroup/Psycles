@@ -636,7 +636,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
   out.valid = false;
   out.eta = 1.0f;
   $if(pool.count() > 0u) {
-    const auto pick = bsdf::pick_closure(sd, u3, transport.domain);
+    const auto pick = shaders::bsdf::pick_closure(sd, u3, transport.domain);
     const auto type = pool.closure_type(pick.index);
     $if(cc::is_bsdf(type) & (pool.closure_sample_weight(pick.index) > 0.0f)) {
       if (ctx.scene && bidir_scene_may_have_ray_portal(*ctx.scene)) {
@@ -684,7 +684,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
           };
         }
         $else {
-          const auto s = bsdf::sample_selected_closure(
+          const auto s = shaders::bsdf::sample_selected_closure(
               ctx.kg, sd, pick,
               ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
               transport);
@@ -712,7 +712,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
           };
         };
       } else {
-        const auto s = bsdf::sample_selected_closure(
+        const auto s = shaders::bsdf::sample_selected_closure(
             ctx.kg, sd, pick,
             ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
             transport);
@@ -758,7 +758,7 @@ Var<BidirBsdfEval> bidir_bsdf_eval(
   out.glossy_f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
   $if(pool.count() > 0u) {
-    const auto ev = bsdf::evaluate_mixture(
+    const auto ev = shaders::bsdf::evaluate_mixture(
         ctx.kg, sd, safe_normalize(wo),
         light_shader_flags | UInt{shaders::shader_use_mis},
         ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
@@ -807,7 +807,7 @@ Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
         (c.type == cc::type_thin_glass_transmission) |
         (c.type == cc::type_transparent);
     $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
-      const auto s = bsdf::sample_selected_closure(
+      const auto s = shaders::bsdf::sample_selected_closure(
           ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
           mask, transport);
       const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
@@ -853,7 +853,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
         (c.type == cc::type_thin_glass_transmission) |
         (c.type == cc::type_transparent);
     $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
-      const auto s = bsdf::sample_selected_closure(
+      const auto s = shaders::bsdf::sample_selected_closure(
           ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
           mask, transport);
       const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;

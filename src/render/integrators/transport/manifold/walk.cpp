@@ -5,7 +5,7 @@
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include <psycles/render/shaders/closures/microfacet_fresnel.h>
-#include "../surface/mixture.h"
+#include "../../../shaders/lobes/mixture.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../lighting/area.h"
 #include "../../../schedule/builder.h"
@@ -1491,7 +1491,7 @@ Bool evaluate_receiver_radiance(
         task.portal_depth};
     evaluate_masked_svm(eval.scene, kg_recv, recv_setup.transforms, sd_recv,
                         recv_state, eval.scene->caustics_receiver_shader_mask);
-    const auto bsdf_eval = bsdf::evaluate_mixture(
+    const auto bsdf_eval = shaders::bsdf::evaluate_mixture(
         kg_recv, sd_recv, wo_receiver, task.light_shader_flags,
         ctx.caster_closure_types);
 

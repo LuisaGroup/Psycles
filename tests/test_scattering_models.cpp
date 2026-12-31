@@ -4,8 +4,8 @@
 #include "reference/pbrt_fiber_precision.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/render/integrators/transport/subsurface/beam_diffusion.h>
-#include <psycles/render/integrators/transport/surface/lobes/fiber.h>
-#include <psycles/render/integrators/transport/surface/lobes/layered.h>
+#include <psycles/render/shaders/lobes/fiber.h>
+#include <psycles/render/shaders/lobes/layered.h>
 #include <iostream>
 #include <limits>
 #include <random>
@@ -13,9 +13,9 @@
 
 namespace {
 using namespace pbrt_oracle;
-using Surface=psycles::render::bsdf::SurfaceScattering<ScalarOps>;
-using Layer=psycles::render::bsdf::LayeredSurface<ScalarOps>;
-using Fiber=psycles::render::bsdf::FiberScattering<ScalarOps>;
+using Surface=psycles::render::shaders::bsdf::SurfaceScattering<ScalarOps>;
+using Layer=psycles::render::shaders::bsdf::LayeredSurface<ScalarOps>;
+using Fiber=psycles::render::shaders::bsdf::FiberScattering<ScalarOps>;
 namespace beam=psycles::scene::beam_diffusion;
 struct Reader : psycles::scene::optical_table::HostTable {
     using Bool=bool;

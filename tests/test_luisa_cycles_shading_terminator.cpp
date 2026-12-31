@@ -1,6 +1,6 @@
 #include "cycles_shading_terminator_fixture.h"
 #include <psycles/render/shaders/context/shader.h>
-#include "../src/render/integrators/transport/surface/bsdf.h"
+#include "../src/render/shaders/lobes/bsdf.h"
 #include "../src/render/shaders/closures/basic.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::shading_terminator;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace shaders = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
 constexpr unsigned count = unsigned(f::inputs.size()), input_rows = 6u;

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise the production pool layout and BSDF dispatch, independently of
 // camera and lighting. Reference templates also have a pinned PBRT oracle.
-#include "../src/render/integrators/transport/surface/bsdf.h"
+#include "../src/render/shaders/lobes/bsdf.h"
 #include <psycles/render/shaders/context/shader.h>
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"
-#include <psycles/render/integrators/transport/surface/lobes/fiber.h>
-#include <psycles/render/integrators/transport/surface/lobes/layered.h>
+#include <psycles/render/shaders/lobes/fiber.h>
+#include <psycles/render/shaders/lobes/layered.h>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -16,7 +16,7 @@
 namespace {
 using namespace luisa::compute;
 namespace render = psycles::render;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace shaders = render::shaders;
 namespace tag=render::shaders::closure;
 using Ops=pbrt_oracle::ScalarOps;

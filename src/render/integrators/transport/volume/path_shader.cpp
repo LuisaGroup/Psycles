@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "path_shader.h"
-#include "../phase/projection.h"
+#include "../../../shaders/phases/projection.h"
 #include "../../../shaders/context/transform.h"
 #include "../../../schedule/svm_compilation_policy.h"
 #include "../../../shaders/context/kernel_globals.h"
@@ -231,7 +231,7 @@ VolumeCoefficients PathVolumeShader::evaluate(
     const VolumeStack &stack, Float3 position, VolumePhaseSet *phases) const noexcept {
   _sd.P = position;
   evaluate_volume_stack(_scene, _parameters, stack, _sd, _state, _shadow);
-  if (phases != nullptr) { phase::project(*phases, _closures); }
+  if (phases != nullptr) { shaders::phase::project(*phases, _closures); }
   return extract_volume_coefficients(_sd);
 }
 

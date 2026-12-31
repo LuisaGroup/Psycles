@@ -15,11 +15,11 @@
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
-#include "../src/render/integrators/transport/surface/bsdf.h"
-#include "../src/render/integrators/transport/surface/lobes/microfacet.h"
-#include "../src/render/integrators/transport/surface/lobes/hair_huang.h"
-#include "../src/render/integrators/transport/surface/lobes/diffuse.h"
-#include "../src/render/integrators/transport/surface/mixture.h"
+#include "../src/render/shaders/lobes/bsdf.h"
+#include "../src/render/shaders/lobes/microfacet.h"
+#include "../src/render/shaders/lobes/hair_huang.h"
+#include "../src/render/shaders/lobes/diffuse.h"
+#include "../src/render/shaders/lobes/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 
@@ -39,7 +39,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace b = psycles::render;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace c = psycles::scene;
 namespace closure = psycles::render::shaders::closure;
 namespace mapping = psycles::core::sampling;

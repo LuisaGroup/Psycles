@@ -18,7 +18,7 @@ HOST = {
     "render/world/lights": {"core", "scene"},
     "render/samplers": {"core", "scene"},
     "render/integrators/transport/surface": {"core", "scene"},
-    "render/integrators/transport/surface/lobes": {"core", "scene", "render/shaders/closures"},
+    "render/shaders/lobes": {"core", "scene", "render/shaders/closures"},
     "render/integrators/transport/subsurface": {"core", "scene"},
     "render/shaders/closures": {"core", "scene"},
     "render/shaders/nodes": {"core", "scene"},
@@ -64,13 +64,6 @@ HOST_RENDER = set(re.findall(r"include/psycles/(render/[a-z0-9_./]+\.h)", host_m
 HOST_RENDER_SOURCES = set(re.findall(
     r"src/(render/[a-z0-9_./]+\.cpp)",
     (ROOT / "cmake/PsyclesHost.cmake").read_text(encoding="utf-8")))
-
-
-def surface_scattering(name):
-    owner = "render/integrators/transport/surface/"
-    return name.startswith(owner) and (
-        name.startswith(owner + "lobes/") or
-        name[len(owner):] in {"bsdf.cpp", "bsdf.h", "mixture.cpp", "mixture.h", "conventions.h"})
 
 
 def host_module(path):
@@ -269,6 +262,8 @@ class ModuleBoundaries(unittest.TestCase):
         for root in (SOURCE, PUBLIC):
             for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
                           "compiler/osl/device", "compiler/svm/device",
+                          "render/integrators/transport/phase",
+                          "render/integrators/transport/surface/lobes",
                           "render/integrators/transport/bssrdf",
                           "render/integrators/transport/lights",
                           "render/integrators/transport/bsdf", "render/volumes", "render/lights",
@@ -486,12 +481,44 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertNotRegex(self.files[source], r"\b(?:compiler\.add_node|SVMNodeOslScript)\b",
                                 relative(source))
 
+    def test_local_scattering_ownership(self):
+        """The path integrator consumes model responses. It never supplies their implementation."""
+        for owner, entry, symbols in [
+            ("lobes", "bsdf.cpp", ("bsdf",)),
+            ("phases", "mixture.cpp", ("phase",)),
+        ]:
+            folder = f"render/shaders/{owner}"
+            self.assertIn(SOURCE / folder / entry, self.graph)
+            manifest = SOURCE / folder / "CMakeLists.txt"
+            if not manifest.is_file():
+                manifest = manifest.parent.parent / "CMakeLists.txt"
+            match = re.search(rf"psycles_device_component\({owner}\s+([^)]+)\)",
+                              manifest.read_text(encoding="utf-8"))
+            self.assertIsNotNone(match, manifest)
+            actual = {manifest.parent / name for name in match[1].split()}
+            self.assertEqual(actual, set((SOURCE / folder).rglob("*.cpp")))
+            for path, body in self.files.items():
+                name = relative(path)
+                if name.startswith(folder + "/"):
+                    for dep in self.graph[path]:
+                        self.assertFalse(relative(dep).startswith(("render/integrators/",
+                                                                   "render/schedule/")),
+                                         (name, relative(dep)))
+                if name.startswith("render/integrators/"):
+                    for symbol in symbols:
+                        self.assertNotRegex(body, rf"\bnamespace\s+psycles::render::"
+                                                  rf"(?:shaders::)?{symbol}\b", name)
+        for header in ("bsdf.h", "mixture.h", "conventions.h"):
+            for root in (SOURCE, PUBLIC):
+                self.assertNotIn(root / "render/integrators/transport/surface" / header, self.graph)
+
     def test_scattering_contracts(self):
         """Keep storage writes and graph decoding out of scattering modules."""
         violations = []
         values = {f"render/shaders/closures/{header}.h" for header in (
             "closure", "parameters", "dispatch", "fresnel", "fresnel_math",
-            "microfacet_fresnel", "microfacet_energy", "oren_nayar", "phase")}
+            "microfacet_fresnel", "microfacet_energy", "oren_nayar")}
+        values.add("render/shaders/phases/parameters.h")
         volume_dir = SOURCE / "render/integrators/transport/volume"
         manifest = (volume_dir / "CMakeLists.txt").read_text(encoding="utf-8")
         volume_device = re.search(r"psycles_device_component\(volume\s+([^)]+)\)", manifest)
@@ -503,20 +530,26 @@ class ModuleBoundaries(unittest.TestCase):
                     re.search(r"(?m)^\s*namespace\s+psycles::render::shaders::detail\b",
                               self.files[path])):
                 violations.append(f"{name} declares shader implementation details")
-            surface = surface_scattering(name)
-            phase = name.startswith("render/integrators/transport/phase/")
+            surface = name.startswith("render/shaders/lobes/")
+            phase = name.startswith("render/shaders/phases/")
             volume = path in volume_sources or (
                 name.startswith("render/integrators/transport/volume/") and
                 (path.is_relative_to(PUBLIC) or path.with_suffix(".cpp") in volume_sources))
             if surface or volume or phase:
                 for dep in deps:
                     target = relative(dep)
+                    if surface and target.startswith("render/shaders/lobes/"):
+                        continue
+                    if phase and target.startswith("render/shaders/phases/"):
+                        continue
                     if phase and target.startswith("render/shaders/"):
-                        allowed = {"render/shaders/closures/phase.h"}
-                        if name == "render/integrators/transport/phase/projection.cpp":
+                        allowed = set()
+                        if name == "render/shaders/phases/projection.cpp":
                             allowed.add("render/shaders/closures/pool.h")
                         if target not in allowed:
                             violations.append(f"{name} -> {target}")
+                    elif volume and target == "render/shaders/phases/mixture.h":
+                        continue
                     elif target.startswith("render/shaders/") and (
                             volume or dep.is_relative_to(SOURCE) or
                             (path.suffix != ".cpp" and target not in values)):

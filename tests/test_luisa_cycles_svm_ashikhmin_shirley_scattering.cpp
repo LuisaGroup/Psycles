@@ -2,7 +2,7 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/surface/lobes/ashikhmin_shirley.h"
+#include "../src/render/shaders/lobes/ashikhmin_shirley.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
 

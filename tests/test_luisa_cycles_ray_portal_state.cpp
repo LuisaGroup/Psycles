@@ -2,7 +2,7 @@
 #include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/context/shader.h>
 #include "../src/render/integrators/transport/surface/ray_portal.h"
-#include "../src/render/integrators/transport/surface/mixture.h"
+#include "../src/render/shaders/lobes/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <psycles/render/shaders/closures/closure.h>
@@ -17,7 +17,7 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::ray_portal;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace shaders = psycles::render::shaders;
 namespace surface_transport = psycles::render::integrators::transport::surface;
 namespace path = psycles::render::integrators::transport::state;

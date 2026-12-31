@@ -1,7 +1,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/surface/lobes/toon.h"
+#include "../src/render/shaders/lobes/toon.h"
 
 #include <algorithm>
 #include <array>
@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace compiler_svm = psycles::compiler::svm;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace closure = psycles::render::shaders::closure;
 namespace shaders = psycles::render::shaders;
 

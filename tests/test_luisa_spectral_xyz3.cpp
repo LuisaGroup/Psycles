@@ -12,7 +12,7 @@
 #include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/shaders/context/evaluation.h"
-#include "../src/render/integrators/transport/surface/lobes/microfacet.h"
+#include "../src/render/shaders/lobes/microfacet.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>
@@ -36,7 +36,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace c = psycles::scene;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace b = psycles::render;
 namespace shaders = psycles::render::shaders;
 namespace spec = psycles::render::spectra;

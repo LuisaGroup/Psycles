@@ -389,7 +389,7 @@ struct SurfaceStep {
             $if(!term_after_trans & bidir_pool_has_bssrdf(*scene, pool)) {
               const Float3 u3 = sample();
               const Float p_B = bidir_pool_bsdf_selection_prob(*scene, sd, pool);
-              const auto pick = bsdf::pick_closure(sd, u3, edge.transport.domain);
+              const auto pick = shaders::bsdf::pick_closure(sd, u3, edge.transport.domain);
               sss_req = bidir_extract_picked_subsurface(
                   *scene, sd, pool, pick, vertex.p, dg.ng, dg.ns, incoming,
                   hit.inst, hit.prim, backfacing, history.bits,

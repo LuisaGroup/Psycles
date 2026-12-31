@@ -1,9 +1,9 @@
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/shaders/context/evaluation.h"
-#include "../src/render/integrators/transport/surface/lobes/microfacet.h"
+#include "../src/render/shaders/lobes/microfacet.h"
 #include "../src/render/shaders/closures/principled.h"
-#include "../src/render/integrators/transport/surface/lobes/diffuse.h"
+#include "../src/render/shaders/lobes/diffuse.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 #include "psycles_kernel_bench_support.h"
@@ -25,7 +25,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 
 /* Complete compact surface image from the unmodified Cycles 5.2.1
  * `principled_svm_oracle` default material. Only the global shader jump was

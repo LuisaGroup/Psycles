@@ -5,7 +5,7 @@
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/shaders/closures/basic.h"
 #include "../src/render/shaders/closures/bssrdf.h"
-#include "../src/render/integrators/transport/surface/mixture.h"
+#include "../src/render/shaders/lobes/mixture.h"
 
 #include <psycles/render/spectra/cache.h>
 #include <psycles/scene/scene.h>
@@ -23,7 +23,7 @@ using namespace luisa::compute;
 namespace render = psycles::render;
 namespace shaders = render::shaders;
 namespace closure = shaders::closure;
-namespace bsdf = render::bsdf;
+namespace bsdf = render::shaders::bsdf;
 namespace eon = psycles::test_support::eon;
 using Usage = psycles::compiler::svm::ClosureUsage;
 

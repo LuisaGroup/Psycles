@@ -11,7 +11,7 @@
 #include <psycles/render/spectra/thermal.h>
 
 #include <psycles/render/shaders/nodes/color_nodes.h>
-#include <psycles/render/shaders/closures/phase.h>
+#include <psycles/render/shaders/phases/parameters.h>
 
 #include <cstddef>
 

@@ -9,14 +9,14 @@
 #include <map>
 #include <set>
 
-#include "../src/render/integrators/transport/surface/bsdf.h"
+#include "../src/render/shaders/lobes/bsdf.h"
 #include "../src/render/shaders/closures/prepare.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace closure = psycles::render::shaders::closure;
 using Mask = psycles::render::shaders::closure::ClosureTypeMask;
 constexpr Mask bit(unsigned tag) { return Mask{1u} << tag; }

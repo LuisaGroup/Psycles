@@ -1,19 +1,3 @@
-psycles_device_component(bsdf
-    bsdf.cpp
-    lobes/ashikhmin_shirley.cpp
-    lobes/diffuse.cpp
-    lobes/hair.cpp
-    lobes/hair_chiang.cpp
-    lobes/hair_huang.cpp
-    lobes/hair_math.cpp
-    lobes/measured.cpp
-    lobes/microfacet.cpp
-    lobes/ray_portal.cpp
-    lobes/scattering.cpp
-    lobes/sheen.cpp
-    lobes/toon.cpp
-    mixture.cpp)
-
 psycles_engine_component(surface_transport
     emission.cpp
     geometry/binding.cpp

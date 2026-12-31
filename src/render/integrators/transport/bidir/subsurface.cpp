@@ -5,8 +5,8 @@
 #include "../subsurface/random_walk.h"
 #include "../surface/ray_portal.h"
 #include "../surface/geometry/binding.h"
-#include "../surface/lobes/scattering.h"
-#include "../surface/lobes/scattering_ops.h"
+#include "../../../shaders/lobes/scattering.h"
+#include "../../../shaders/lobes/scattering_ops.h"
 #include "../../../shaders/closures/basic.h"
 #include "../../../shaders/closures/subsurface_exit.h"
 #include "../../../shaders/context/shadow.h"
@@ -17,11 +17,11 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/core/device/transform.h>
-#include <psycles/render/integrators/transport/phase/distribution.h>
+#include <psycles/render/shaders/phases/distribution.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/integrators/transport/subsurface/beam_diffusion.h>
-#include <psycles/render/integrators/transport/surface/lobes/scattering.h>
-#include <psycles/render/integrators/transport/surface/lobes/visible_normal.h>
+#include <psycles/render/shaders/lobes/scattering.h>
+#include <psycles/render/shaders/lobes/visible_normal.h>
 #include <psycles/render/path_flags.h>
 #include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
@@ -481,7 +481,7 @@ void run_random_walk_transport(
   Float3 walk_dir = make_float3(0.0f, 0.0f, 1.0f);
   Bool entry_valid = false;
   if (!may_have_skin) {
-    const Float3 half = bsdf::sample_ggx_visible_normal(
+    const Float3 half = shaders::bsdf::sample_ggx_visible_normal(
         req.bssrdf_normal, req.wi, req.roughness, entry_u);
     const Float cos_hi = dot(half, req.wi);
     const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);
@@ -496,7 +496,7 @@ void run_random_walk_transport(
     const Float2 refr_r = make_float2(select(entry_u.x, 2.0f * (entry_u.x - 0.5f), is_skin), entry_u.y);
     const Float3 diff_d =
         core::sampling::sample_cosine_hemisphere(-req.bssrdf_normal, diff_r).direction;
-    const Float3 half = bsdf::sample_ggx_visible_normal(
+    const Float3 half = shaders::bsdf::sample_ggx_visible_normal(
         req.bssrdf_normal, req.wi, req.roughness, refr_r);
     const Float cos_hi = dot(half, req.wi);
     const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);
@@ -573,14 +573,14 @@ void run_random_walk_transport(
           guide_bwd = step_rand(step, 3u) < bwd_frac;
         };
         const Float2 sc_u = make_float2(step_rand(step, 4u), step_rand(step, 5u));
-        const Float hg_cos = phase::sample_henyey_greenstein_cosine(anisotropy, sc_u.x);
-        const Float3 hg_dir = phase::sample_direction(walk_dir, hg_cos, sc_u.y);
+        const Float hg_cos = shaders::phase::sample_henyey_greenstein_cosine(anisotropy, sc_u.x);
+        const Float3 hg_dir = shaders::phase::sample_direction(walk_dir, hg_cos, sc_u.y);
         Float g_cos = guide_len - (guide_len + 1.0f) * exp(-sc_u.x * phase_log);
         g_cos = select(g_cos, -g_cos, guide_bwd);
-        const Float3 g_dir = phase::sample_direction(guide_normal, g_cos, sc_u.y);
+        const Float3 g_dir = shaders::phase::sample_direction(guide_normal, g_cos, sc_u.y);
         const Float3 next_dir = select(hg_dir, g_dir, guided);
         const Float cos_gn = select(dot(next_dir, guide_normal), g_cos, guided);
-        const Float hg_pdf = max(phase::henyey_greenstein_pdf(dot(walk_dir, next_dir), anisotropy), 1.0e-12f);
+        const Float hg_pdf = max(shaders::phase::henyey_greenstein_pdf(dot(walk_dir, next_dir), anisotropy), 1.0e-12f);
         walk_dir = next_dir;
         fwd_pdf_fac = core::inverse_two_pi / max((guide_len - cos_gn) * phase_log, 1.0e-12f) / hg_pdf;
         bwd_pdf_fac = core::inverse_two_pi / max((guide_len + cos_gn) * phase_log, 1.0e-12f) / hg_pdf;
@@ -942,8 +942,8 @@ Float bidir_pool_bsdf_selection_prob(
         $if(c.type == cc::type_scattering_subsurface) {
           const auto p = pool.scattering(i);
           const Float cos_i = dot(sd.wi, c.N);
-          const Float eta = bsdf::SurfaceScattering<bsdf::DeviceScatteringOps>::facing_eta(cos_i, p.ior);
-          const Float f_r = bsdf::SurfaceScattering<bsdf::DeviceScatteringOps>::dielectric(abs(cos_i), eta);
+          const Float eta = shaders::bsdf::SurfaceScattering<shaders::bsdf::DeviceScatteringOps>::facing_eta(cos_i, p.ior);
+          const Float f_r = shaders::bsdf::SurfaceScattering<shaders::bsdf::DeviceScatteringOps>::dielectric(abs(cos_i), eta);
           sw_bsdf += c.sample_weight * f_r;
           sw_sss += c.sample_weight * max(1.0f - f_r, 0.0f);
         }
@@ -972,7 +972,7 @@ BidirSubsurfaceRequest bidir_extract_picked_subsurface(
     const SceneData &scene,
     const shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
-    const bsdf::ClosurePick &pick,
+    const shaders::bsdf::ClosurePick &pick,
     const Float3 &entry_p,
     const Float3 &entry_ng,
     const Float3 &entry_ns,
@@ -1004,7 +1004,7 @@ BidirSubsurfaceRequest bidir_extract_picked_subsurface(
         $if(sc.type == cc::type_scattering_subsurface) {
           const auto params = pool.scattering(pick.index);
           constexpr auto beam_mask = cc::ClosureTypeMask{1u} << cc::type_scattering_subsurface;
-          const auto entry = bsdf::scattering_sample(sd, sc, params, pick.random, beam_mask, physical_radiance);
+          const auto entry = shaders::bsdf::scattering_sample(sd, sc, params, pick.random, beam_mask, physical_radiance);
           selected = (entry.pdf > 0.0f) & ((entry.label & cc::label_transmit) != 0u);
           entry_scale = entry.value.x / max(entry.pdf, 1.0e-30f);
           method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::beam_diffusion);
@@ -1040,7 +1040,7 @@ BidirSubsurfaceRequest bidir_extract_picked_subsurface(
     };
 
     $if(selected) {
-      const Float3 bssrdf_w = sanitize_radiance(bsdf::bssrdf_sample_weight(sd, pick.index) * entry_scale);
+      const Float3 bssrdf_w = sanitize_radiance(shaders::bsdf::bssrdf_sample_weight(sd, pick.index) * entry_scale);
       $if(!is_black(bssrdf_w)) {
         req.active = true;
         req.entry_p = entry_p;
@@ -1072,7 +1072,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_picked(
     const BidirSurfaceContext &ctx,
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
-    const bsdf::ClosurePick &pick,
+    const shaders::bsdf::ClosurePick &pick,
     BsdfTransport transport,
     const shaders::TransformState *transforms) noexcept {
   Var<BidirBsdfSample> out{};
@@ -1126,7 +1126,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_picked(
           };
         }
         $else {
-          const auto s = bsdf::sample_selected_closure(
+          const auto s = shaders::bsdf::sample_selected_closure(
               ctx.kg, sd, pick,
               ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
               transport);
@@ -1154,7 +1154,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_picked(
           };
         };
       } else {
-        const auto s = bsdf::sample_selected_closure(
+        const auto s = shaders::bsdf::sample_selected_closure(
             ctx.kg, sd, pick,
             ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
             transport);
@@ -1442,7 +1442,7 @@ Var<BidirBsdfEval> bidir_eval_subsurface_exit(
   shaders::ShaderData sd = make_exit_shader_data(
       exit_p, exit_ng, exit_ns, bump_map_correction, wi, exit_pool);
   setup_exit_shader_data(ctx, sd, exit_pool, exit_normal, diffusion_table);
-  const auto ev = bsdf::evaluate_mixture(
+  const auto ev = shaders::bsdf::evaluate_mixture(
       ctx.kg, sd, safe_normalize(wo),
       light_shader_flags | UInt{shaders::shader_use_mis},
       exit_closure_mask(ctx.scene.get()), transport);
@@ -1495,7 +1495,7 @@ Var<BidirBsdfSample> bidir_sample_subsurface_exit(
   shaders::ShaderData sd = make_exit_shader_data(
       exit.p, exit.ng, exit.ns, exit.bump_map_correction, exit.walk_dir, exit_pool);
   setup_exit_shader_data(ctx, sd, exit_pool, exit.normal, exit.diffusion_table);
-  const auto s = bsdf::sample_selected_closure(
+  const auto s = shaders::bsdf::sample_selected_closure(
       ctx.kg, sd, {.index = 0u, .random = make_float3(u2.x, u2.y, 0.5f)},
       exit_closure_mask(ctx.scene.get()), transport);
   const auto &ev = s.evaluation;

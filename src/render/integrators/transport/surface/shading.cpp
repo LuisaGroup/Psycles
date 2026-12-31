@@ -6,7 +6,7 @@
 #include "../../../schedule/builder.h"
 #include "../events/emissive_triangle.h"
 #include "emission.h"
-#include "mixture.h"
+#include "../../../shaders/lobes/mixture.h"
 #include "occlusion.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/vt/cache.h"

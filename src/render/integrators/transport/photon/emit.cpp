@@ -5,7 +5,7 @@
 #include <psycles/core/device/warp_atomics.h>
 #include "../manifold/walk.h"
 #include "../ris/reservoir.h"
-#include "../surface/mixture.h"
+#include "../../../shaders/lobes/mixture.h"
 
 #include "../../../world/geometry/indexed_quad_access.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
@@ -423,7 +423,7 @@ struct CasterChoice {
                 Usage::bit(cc::type_scattering_conductor) |
                 Usage::bit(cc::type_transparent);
             $if(pool.count() > 0u) {
-                const auto pick = bsdf::pick_closure(
+                const auto pick = shaders::bsdf::pick_closure(
                     sd, xi, photon_importance.domain);
                 const auto type = pool.closure_type(pick.index);
                 const auto eligible = cc::is_glass_microfacet(type) |
@@ -433,7 +433,7 @@ struct CasterChoice {
                     (type == cc::type_scattering_conductor) |
                     (type == cc::type_thin_glass_transmission) | (type == cc::type_transparent);
                 $if(eligible & (pool.closure_sample_weight(pick.index) > 0.f)) {
-                    const auto sample = bsdf::sample_selected_closure(
+                    const auto sample = shaders::bsdf::sample_selected_closure(
                         ctx.kg_caster, sd, pick,
                         types & ctx.kg_caster.closure_usage().surface_closure_mask,
                         photon_importance);

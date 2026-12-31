@@ -58,11 +58,11 @@ directory shared by both trees unless the public column says otherwise.
 | `shaders/closures` | Closure parameters, tags and storage | Allocate closures and prepare surface and phase parameters, interface optics and energy compensation |
 | `shaders/svm` | Private | Execute compiled bytecode using the common shader operations |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
-| `integrators/transport/surface` | Surface interaction, ray and transport conventions | Resolve primitive [bindings](../src/render/integrators/transport/surface/geometry/binding.h), shade the hit and sample the weighted BSDF mixture |
-| `integrators/transport/surface/lobes` | Scattering models | Evaluate and sample each lobe with its matching directional PDFs |
+| `shaders/lobes` | Local surface scattering | Evaluate and sample a lobe or weighted BSDF mixture, including forward and reverse PDFs and discrete masses |
+| `shaders/phases` | Local volume scattering | Define phase parameters, project the closure pool and sample and evaluate the phase mixture |
+| `integrators/transport/surface` | Surface interactions | Resolve primitive [bindings](../src/render/integrators/transport/surface/geometry/binding.h), shade the hit and advance the ray using the sampled event |
 | `integrators/transport/subsurface` | Beam diffusion | Subsurface walks, intersections and path state |
-| `integrators/transport/phase` | Phase distributions and mixtures | Share direction sampling and PDFs between subsurface walks and volume scattering. Merge equal phases for volume mixtures |
-| `integrators/transport/volume` | Medium coefficients, stack and traversal | Path shader, homogeneous and heterogeneous segments, majorant traversal and transmittance |
+| `integrators/transport/volume` | Medium stack and traversal | Evaluate the stack along a segment, track collisions and integrate transmittance |
 | `world/lights` | Light parameters, environment coordinates, emitter distributions and light trees | Build and upload lights, link masks, environment proposals and tree bounds |
 | `integrators/transport/lighting` | Analytic, mesh and background proposals | Sample emitters, traverse the light tree and evaluate matching PDFs |
 | `integrators/transport/mis` | Private | Combine forward and next-event light proposals |
@@ -164,15 +164,21 @@ Bounce updates to ray differentials belong to transport.
   implementation. A surface header can use the typed parameters and forward
   declarations without including the full shader context.
 * Implement surface evaluation, sampling and PDFs in
-  [surface/lobes](../src/render/integrators/transport/surface/lobes). A lobe
+  [shaders/lobes](../src/render/shaders/lobes). A lobe
   describes one scattering distribution. Construct material graphs under
   `compiler/graph/surfaces` and prepare their closures in `shaders/closures`.
-  The BSDF target can run without the engine's hit and continuation stages.
+  The lobes component builds without the engine's hit and continuation stages.
   A lobe returns its unweighted response.
   The mixture applies each retained weight once. GGX compensation returns
   scale and darkening to the closure builder, which updates both the color
   and sampling weight. Preserve discrete mass and solid-angle densities as
   different quantities when computing forward and reverse probabilities.
+* Implement angular scattering at a medium interaction in [shaders/phases](../src/render/shaders/phases).
+  [The phase mixture](../include/psycles/render/shaders/phases/mixture.h)
+  selects a component and reports the marginal direction PDF. Free-flight
+  sampling, medium stack changes, light selection and the MIS between
+  strategies belong to transport. A phase must work with both volume
+  transport and subsurface walks without knowing their path state.
 * Use [emission_setup](../src/render/shaders/closures/basic.h) for surface
   emitters and backgrounds. It decodes the mixed RGB weight when a spectral
   destination is active. When the source provides physical samples, pass the

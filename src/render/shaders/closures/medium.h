@@ -6,7 +6,7 @@
 #include "allocation.h"
 #include "../context/evaluation.h"
 
-#include <psycles/render/shaders/closures/phase.h>
+#include <psycles/render/shaders/phases/parameters.h>
 
 namespace psycles::render::shaders::detail {
 

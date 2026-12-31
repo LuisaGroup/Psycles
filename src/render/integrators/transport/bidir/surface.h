@@ -4,7 +4,7 @@
 #include "history.h"
 #include "light.h"
 #include "traversal.h"
-#include "../surface/mixture.h"
+#include "../../../shaders/lobes/mixture.h"
 #include "../../../schedule/coro/residency.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"

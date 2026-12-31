@@ -1,7 +1,7 @@
 #include "cycles_svm_subsurface_exit_fixture.h"
 #include <psycles/render/shaders/context/shader.h>
 #include "../src/render/shaders/closures/subsurface_exit.h"
-#include "../src/render/integrators/transport/surface/mixture.h"
+#include "../src/render/shaders/lobes/mixture.h"
 #include "../src/render/shaders/closures/basic.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace detail = shaders::detail;
 namespace abi = psycles::compiler::svm;
 namespace closure = psycles::render::shaders::closure;

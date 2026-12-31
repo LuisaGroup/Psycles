@@ -2,7 +2,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/surface/mixture.h"
+#include "../src/render/shaders/lobes/mixture.h"
 #include "../src/render/shaders/closures/prepare.h"
 #include "../src/render/shaders/closures/basic.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
@@ -21,7 +21,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace detail = psycles::render::shaders::detail;
 namespace shaders = psycles::render::shaders;
 

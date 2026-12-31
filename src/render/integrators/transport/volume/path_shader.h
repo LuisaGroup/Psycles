@@ -7,7 +7,7 @@
 
 #include <optional>
 #include <psycles/render/integrators/transport/volume/coefficients.h>
-#include <psycles/render/integrators/transport/phase/mixture.h>
+#include <psycles/render/shaders/phases/mixture.h>
 #include <psycles/render/integrators/transport/volume/stack.h>
 #include <psycles/render/integrators/transport/volume/evaluator.h>
 

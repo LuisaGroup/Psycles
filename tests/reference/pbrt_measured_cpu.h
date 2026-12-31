@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/integrators/transport/surface/lobes/measured.h>
+#include <psycles/render/shaders/lobes/measured.h>
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +36,6 @@ struct ScalarTable {
     }
 };
 
-using ScalarMeasured=psycles::render::bsdf::MeasuredBrdf<ScalarTable>;
+using ScalarMeasured=psycles::render::shaders::bsdf::MeasuredBrdf<ScalarTable>;
 
 } // namespace psycles::test_support

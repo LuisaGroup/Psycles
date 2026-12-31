@@ -3,7 +3,7 @@
 #include "pbrt_scalar_ops.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/render/integrators/transport/subsurface/beam_diffusion.h>
-#include <psycles/render/integrators/transport/surface/lobes/scattering.h>
+#include <psycles/render/shaders/lobes/scattering.h>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -23,7 +23,7 @@ struct Reader:psycles::scene::optical_table::HostTable {
     }
 };
 using Model=psycles::render::subsurface::BeamDiffusion<Reader>;
-using Surface=psycles::render::bsdf::SurfaceScattering<ScalarOps>;
+using Surface=psycles::render::shaders::bsdf::SurfaceScattering<ScalarOps>;
 struct Metric {
     double delta=0,reference=0,peak=0;
     int count=0;

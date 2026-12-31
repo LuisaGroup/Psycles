@@ -9,9 +9,9 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/render/integrators/transport/surface/lobes/visible_normal.h>
+#include <psycles/render/shaders/lobes/visible_normal.h>
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/integrators/transport/phase/distribution.h>
+#include <psycles/render/shaders/phases/distribution.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
 
@@ -187,7 +187,7 @@ struct ChannelSample {
 
 [[nodiscard]] Float3 sample_phase_direction(
     Float3 axis, Float cosine, Float azimuth_random) noexcept {
-    return phase::sample_direction(
+    return shaders::phase::sample_direction(
         axis, cosine, azimuth_random);
 }
 
@@ -634,7 +634,7 @@ template<typename ScenePtr, typename AccelT>
                         local_rng_offset,
                         psycles::render::integrators::transport::subsurface_bsdf_dimension));
                 const auto hg_cosine =
-                    phase::sample_henyey_greenstein_cosine(
+                    shaders::phase::sample_henyey_greenstein_cosine(
                         step_anisotropy, scatter_random.x);
                 const auto hg_direction = sample_phase_direction(
                     walk_direction, hg_cosine, scatter_random.y);
@@ -650,7 +650,7 @@ template<typename ScenePtr, typename AccelT>
                     dot(next_direction, guide_normal),
                     guided_cosine,
                     guided);
-                const auto hg_pdf = phase::henyey_greenstein_pdf(
+                const auto hg_pdf = shaders::phase::henyey_greenstein_pdf(
                     dot(walk_direction, next_direction), step_anisotropy);
                 walk_direction = next_direction;
 
@@ -838,7 +838,7 @@ SubsurfaceRandomWalkComponent::sample_entry(
     bool may_have_skin) const noexcept {
     const auto cosine = dot(closure.bssrdf_normal, point.incoming);
     if (!may_have_skin) {
-        const auto half = psycles::render::bsdf::sample_ggx_visible_normal(
+        const auto half = psycles::render::shaders::bsdf::sample_ggx_visible_normal(
             closure.bssrdf_normal,
             point.incoming,
             closure.bssrdf_roughness,
@@ -875,7 +875,7 @@ SubsurfaceRandomWalkComponent::sample_entry(
             -closure.bssrdf_normal, diffuse_random)
             .direction;
 
-    const auto half = psycles::render::bsdf::sample_ggx_visible_normal(
+    const auto half = psycles::render::shaders::bsdf::sample_ggx_visible_normal(
         closure.bssrdf_normal,
         point.incoming,
         closure.bssrdf_roughness,
@@ -1067,7 +1067,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                         local_rng_offset,
                         psycles::render::integrators::transport::subsurface_bsdf_dimension));
                 const auto hg_cosine =
-                    phase::sample_henyey_greenstein_cosine(
+                    shaders::phase::sample_henyey_greenstein_cosine(
                         anisotropy, scatter_random.x);
                 const auto hg_direction = sample_phase_direction(
                     walk_direction, hg_cosine, scatter_random.y);
@@ -1083,7 +1083,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                     dot(next_direction, guide_normal),
                     guided_cosine,
                     guided);
-                const auto hg_pdf = phase::henyey_greenstein_pdf(
+                const auto hg_pdf = shaders::phase::henyey_greenstein_pdf(
                     dot(walk_direction, next_direction), anisotropy);
                 walk_direction = next_direction;
 

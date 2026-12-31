@@ -135,8 +135,8 @@ def check(build, config, engine, headless, osl=True):
             "nodes",
             "shader_context",
             "spectral_math",
-            "bsdf",
-            "phase",
+            "lobes",
+            "phases",
             "volume",
         )}
         optional = {"psycles_osl_compiler_objects", "psycles_osl_shaders_objects"}

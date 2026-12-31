@@ -84,18 +84,18 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/lenses/trace.h
     include/psycles/render/lenses/transfer.h
     include/psycles/render/lenses/zernike.h
+    include/psycles/render/shaders/lobes/conventions.h
+    include/psycles/render/shaders/lobes/fiber.h
+    include/psycles/render/shaders/lobes/layered.h
+    include/psycles/render/shaders/lobes/measured.h
+    include/psycles/render/shaders/lobes/microfacet.h
+    include/psycles/render/shaders/lobes/scattering.h
     include/psycles/render/world/lights/background_distribution.h
     include/psycles/render/world/lights/distribution.h
     include/psycles/render/world/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
     include/psycles/platform/device_options.h
     include/psycles/render/integrators/transport/subsurface/beam_diffusion.h
-    include/psycles/render/integrators/transport/surface/conventions.h
-    include/psycles/render/integrators/transport/surface/lobes/fiber.h
-    include/psycles/render/integrators/transport/surface/lobes/layered.h
-    include/psycles/render/integrators/transport/surface/lobes/measured.h
-    include/psycles/render/integrators/transport/surface/lobes/microfacet.h
-    include/psycles/render/integrators/transport/surface/lobes/scattering.h
     include/psycles/render/schedule/diagnostics.h
     include/psycles/render/schedule/engine_config.h
     include/psycles/render/schedule/memory/options.h
@@ -164,13 +164,9 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/integrators/transport/lighting/limits.h
         include/psycles/render/integrators/transport/lighting/spherical_triangle.h
         include/psycles/render/integrators/transport/lighting/triangle_sampling.h
-        include/psycles/render/integrators/transport/phase/distribution.h
-        include/psycles/render/integrators/transport/phase/mixture.h
         include/psycles/render/integrators/transport/ray_differential.h
         include/psycles/render/integrators/transport/state.h
         include/psycles/render/integrators/transport/surface/interaction.h
-        include/psycles/render/integrators/transport/surface/lobes/microfacet_math.h
-        include/psycles/render/integrators/transport/surface/lobes/visible_normal.h
         include/psycles/render/integrators/transport/surface/ray.h
         include/psycles/render/integrators/transport/volume/analytic_light_sampling.h
         include/psycles/render/integrators/transport/volume/boundary.h
@@ -215,9 +211,10 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/shaders/closures/microfacet_fresnel.h
         include/psycles/render/shaders/closures/oren_nayar.h
         include/psycles/render/shaders/closures/parameters.h
-        include/psycles/render/shaders/closures/phase.h
         include/psycles/render/shaders/closures/pool.h
         include/psycles/render/shaders/context/shader.h
+        include/psycles/render/shaders/lobes/microfacet_math.h
+        include/psycles/render/shaders/lobes/visible_normal.h
         include/psycles/render/shaders/nodes/checker.h
         include/psycles/render/shaders/nodes/color_nodes.h
         include/psycles/render/shaders/nodes/gabor.h
@@ -226,6 +223,9 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/shaders/nodes/noise.h
         include/psycles/render/shaders/nodes/voronoi.h
         include/psycles/render/shaders/nodes/wave.h
+        include/psycles/render/shaders/phases/distribution.h
+        include/psycles/render/shaders/phases/mixture.h
+        include/psycles/render/shaders/phases/parameters.h
         include/psycles/render/spectra/cache.h
         include/psycles/render/spectra/conversion.h
         include/psycles/render/spectra/illuminant_atlas.h

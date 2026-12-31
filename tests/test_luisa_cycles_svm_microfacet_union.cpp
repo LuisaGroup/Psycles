@@ -2,7 +2,7 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/surface/lobes/microfacet.h"
+#include "../src/render/shaders/lobes/microfacet.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>
@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
-namespace bsdf = psycles::render::bsdf;
+namespace bsdf = psycles::render::shaders::bsdf;
 namespace closure = psycles::render::shaders::closure;
 namespace mapping = psycles::core::sampling;
 

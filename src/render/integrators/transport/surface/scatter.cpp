@@ -8,8 +8,8 @@
 #include "../manifold/task.h"
 #include "../volume/boundary.h"
 #include "ray_portal.h"
-#include "mixture.h"
-#include "lobes/scattering.h"
+#include "../../../shaders/lobes/mixture.h"
+#include "../../../shaders/lobes/scattering.h"
 
 #include <cstdlib>
 #include <string_view>
@@ -69,7 +69,7 @@ struct SubsurfacePick {
 // Reflection falls through to the ordinary BSDF. Transmission enters the
 // spatial BSSRDF and carries the sampled dielectric f*cos/pdf factor once.
 [[nodiscard]] SubsurfacePick select_subsurface(
-    SurfaceSample &out,const shaders::ShaderData &sd,const bsdf::ClosurePick &pick,
+    SurfaceSample &out,const shaders::ShaderData &sd,const shaders::bsdf::ClosurePick &pick,
     shaders::closure::ClosureTypeMask types) noexcept {
   const auto &pool=*sd.closure;
   const auto sc=pool.common(pick.index);
@@ -78,7 +78,7 @@ struct SubsurfacePick {
   if ((types&beam)!=0u) {
     $if(sc.type==closure::type_scattering_subsurface) {
       const auto params=pool.scattering(pick.index);
-      const auto entry=bsdf::scattering_sample(sd,sc,params,pick.random,beam,physical_radiance);
+      const auto entry=shaders::bsdf::scattering_sample(sd,sc,params,pick.random,beam,physical_radiance);
       result.selected=(entry.pdf>0.f)&((entry.label&closure::label_transmit)!=0u);
       result.entry_weight=entry.value.x/max(entry.pdf,1.e-30f);
       out.bssrdf_method=static_cast<unsigned>(SurfaceBssrdfMethod::beam_diffusion);
@@ -219,7 +219,7 @@ void store_scatter_path_state(PathSampleContext &sample, bool has_portal,
 void apply_portal_continuation(DirectLightingContext &context,
                                const shaders::KernelGlobals &kg,
                                shaders::ShaderData &sd,
-                               const bsdf::ClosurePick &pick,
+                               const shaders::bsdf::ClosurePick &pick,
                                const path::Limits &limits, bool has_portal,
                                UInt &label) noexcept {
   auto &sample = context.bounce.sample;
@@ -389,7 +389,7 @@ PreparedSurfaceScatter sample_surface_continuation(
   $if((sd.flag & scatter_mask) != 0u) {
     const auto random = config.path_trace_enabled
         ? context.shading.bsdf_sample : sample.surface_bsdf_sample();
-    const auto pick = bsdf::pick_closure(sd, random);
+    const auto pick = shaders::bsdf::pick_closure(sd, random);
     const auto sc = pool.common(pick.index);
     if (config.path_trace_enabled) {
       trace(trace_schema::EventSlot::closure_pick,
@@ -403,7 +403,7 @@ PreparedSurfaceScatter sample_surface_continuation(
     const bool outline_bsdf = should_outline_simd_bsdf(config);
     const auto sample_ordinary_bsdf = [&] noexcept {
       $outline_when_with_name(outline_bsdf, "simd_svm_bsdf_sample") {
-        const auto bsdf = bsdf::sample_selected_closure(
+        const auto bsdf = shaders::bsdf::sample_selected_closure(
             kg, sd, pick, population.closure_types);
         const auto non_zero_eval =
             spectral ? any_nonzero(*bsdf.evaluation.spectral_sum)
@@ -540,12 +540,12 @@ PreparedSurfaceScatter sample_surface_continuation(
       $if(choice.selected) {
         if (spectral) {
           out.throughput_weight = sample.spectrum_from_eval(
-              bsdf::bssrdf_sample_weight_spectral(
+              shaders::bsdf::bssrdf_sample_weight_spectral(
                   sd, pick.index, sample.spectrum(),
                   sample.effective_wavelengths()));
         } else {
           const auto bssrdf_w =
-              bsdf::bssrdf_sample_weight(sd, pick.index);
+              shaders::bsdf::bssrdf_sample_weight(sd, pick.index);
           out.throughput_weight = SampledSpectrum::from_vec3(bssrdf_w);
         }
         if (out.entry_weight) { *out.entry_weight = choice.entry_weight; }
@@ -751,7 +751,7 @@ void select_transparent_continuation(
   $if((sd.flag & unsigned(abi::SD_BSDF | abi::SD_BSSRDF)) != 0u) {
     const auto random = sample.invocation.config.path_trace_enabled
         ? context.shading.bsdf_sample : sample.surface_bsdf_sample();
-    const auto pick = bsdf::pick_closure(sd, random);
+    const auto pick = shaders::bsdf::pick_closure(sd, random);
     selection.index = pick.index;
     selection.random = pick.random;
   };
@@ -785,7 +785,7 @@ Bool commit_transparent_continuation(
   Bool continued = false;
 
   $if((sd.flag & unsigned(abi::SD_BSDF | abi::SD_BSSRDF)) != 0u) {
-    const bsdf::ClosurePick pick{selection.index, selection.random};
+    const shaders::bsdf::ClosurePick pick{selection.index, selection.random};
     const auto sc = pool.common(pick.index);
     UInt label = closure::label_none;
 
@@ -794,7 +794,7 @@ Bool commit_transparent_continuation(
         return;
       }
       $if(sc.type == closure::type_transparent) {
-        const auto bsdf = bsdf::sample_selected_closure(kg, sd, pick, transparent_bit);
+        const auto bsdf = shaders::bsdf::sample_selected_closure(kg, sd, pick, transparent_bit);
         const auto non_zero_eval =
             spectral ? any_nonzero(*bsdf.evaluation.spectral_sum)
                      : any(bsdf.evaluation.sum != 0.0f);

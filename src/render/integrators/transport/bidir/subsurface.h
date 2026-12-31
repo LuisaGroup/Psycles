@@ -65,14 +65,14 @@ struct BidirSubsurfaceExit {
     const shaders::ShaderData &sd,
     const shaders::ClosurePool &pool) noexcept;
 
-// Extract BSSRDF request from an already-drawn bsdf::ClosurePick. Sets
+// Extract BSSRDF request from an already-drawn shaders::bsdf::ClosurePick. Sets
 // req.active=true if spatial subsurface transport is entered; otherwise callers
 // should sample the ordinary BSDF at `pick` via bidir_bsdf_sample_picked.
 [[nodiscard]] BidirSubsurfaceRequest bidir_extract_picked_subsurface(
     const SceneData &scene,
     const shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
-    const bsdf::ClosurePick &pick,
+    const shaders::bsdf::ClosurePick &pick,
     const Float3 &entry_p,
     const Float3 &entry_ng,
     const Float3 &entry_ns,
@@ -84,12 +84,12 @@ struct BidirSubsurfaceExit {
     const UInt &rng_hash,
     const UInt &sample_index) noexcept;
 
-// Sample a non-subsurface closure selected by an existing bsdf::ClosurePick.
+// Sample a non-subsurface closure selected by an existing shaders::bsdf::ClosurePick.
 [[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_sample_picked(
     const BidirSurfaceContext &ctx,
     shaders::ShaderData &sd,
     const shaders::ClosurePool &pool,
-    const bsdf::ClosurePick &pick,
+    const shaders::bsdf::ClosurePick &pick,
     BsdfTransport transport,
     const shaders::TransformState *transforms = nullptr) noexcept;
 

@@ -116,7 +116,7 @@ struct RadianceHit {
     if (!bidir::bidir_scene_has_subsurface(*scene)) {
       return sample();
     }
-    const auto pick = bsdf::pick_closure(sd, rng.triple(), reduced_radiance.domain);
+    const auto pick = shaders::bsdf::pick_closure(sd, rng.triple(), reduced_radiance.domain);
     pending_sss.req = bidir::bidir_extract_picked_subsurface(
         *scene, sd, pool, pick, dg.p, dg.ng, dg.ns, wi, inst, prim,
         backfacing, history.bits, rng_hash, sample_index);

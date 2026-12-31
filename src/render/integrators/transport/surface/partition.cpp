@@ -1,9 +1,9 @@
 #include "partition.h"
 
-#include "bsdf.h"
+#include "../../../shaders/lobes/bsdf.h"
 #include "ray_portal.h"
-#include "lobes/scattering.h"
-#include "lobes/scattering_ops.h"
+#include "../../../shaders/lobes/scattering.h"
+#include "../../../shaders/lobes/scattering_ops.h"
 #include "../lighting/links.h"
 #include <psycles/render/integrators/transport/surface/interaction.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -205,11 +205,11 @@ void classify(
   const bool may_portal = ctx.scene && bidir::bidir_scene_may_have_ray_portal(*ctx.scene);
 
   $if(pool.count() > 0u) {
-    const auto pick = bsdf::pick_closure(
+    const auto pick = shaders::bsdf::pick_closure(
         sd, u3, physical_radiance.domain);
     const auto c_pick = pool.common(pick.index);
     const auto sample_ordinary = [&] {
-      const auto s = bsdf::bsdf_sample(
+      const auto s = shaders::bsdf::bsdf_sample(
           ctx.kg, sd, pick.index, pick.random, mask, physical_radiance);
       $if(s.pdf > 0.0f) {
         const Bool beam_exit =
@@ -218,7 +218,7 @@ void classify(
         $if(beam_exit) {
           const Float entry_scale = s.value.x / max(s.pdf, 1.0e-30f);
           const Float3 bssrdf_w =
-              bsdf::bssrdf_sample_weight(sd, pick.index) * entry_scale;
+              shaders::bsdf::bssrdf_sample_weight(sd, pick.index) * entry_scale;
           $if(bidir::is_finite3(bssrdf_w) & !bidir::is_black(bssrdf_w)) {
             const auto sc_params = pool.scattering(pick.index);
             out.is_bssrdf = true;
@@ -245,7 +245,7 @@ void classify(
         Float3 f_cos = s.value * c_pick.weight;
         Float sum_pdf = s.pdf * c_pick.sample_weight;
         Float sum_sw = c_pick.sample_weight;
-        Float sum_pdf_r2 = sum_pdf * bsdf::bsdf_get_specular_roughness_squared(pool, pick.index);
+        Float sum_pdf_r2 = sum_pdf * shaders::bsdf::bsdf_get_specular_roughness_squared(pool, pick.index);
 
         if (pool.capacity() > 1u) {
           $if(pool.count() > 1u) {
@@ -257,13 +257,13 @@ void classify(
                   sum_sw += cj.sample_weight;
                   $if(!is_delta & cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f) &
                       (closure_is_rough(pool, j, roughness_threshold) == is_rough)) {
-                    const auto ev = bsdf::bsdf_eval(
+                    const auto ev = shaders::bsdf::bsdf_eval(
                         ctx.kg, sd, j, wo_n, mask, physical_radiance);
                     $if(ev.pdf != 0.0f) {
                       f_cos += ev.value * cj.weight;
                       const Float wpdf = ev.pdf * cj.sample_weight;
                       sum_pdf += wpdf;
-                      sum_pdf_r2 += wpdf * bsdf::bsdf_get_specular_roughness_squared(pool, j);
+                      sum_pdf_r2 += wpdf * shaders::bsdf::bsdf_get_specular_roughness_squared(pool, j);
                     };
                   };
                 };
@@ -355,7 +355,7 @@ void classify(
     }
     $elif(cc::is_bssrdf(c_pick.type) & (c_pick.sample_weight > 0.0f)) {
       const Float3 bssrdf_w =
-          bsdf::bssrdf_sample_weight(sd, pick.index);
+          shaders::bsdf::bssrdf_sample_weight(sd, pick.index);
       $if(bidir::is_finite3(bssrdf_w) & !bidir::is_black(bssrdf_w)) {
         const auto bssrdf = pool.bssrdf(pick.index);
         UInt method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk);
@@ -422,7 +422,7 @@ void classify(
         sum_sw += cj.sample_weight;
         $if(cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f) &
             (closure_is_rough(pool, j, roughness_threshold) == want_rough)) {
-          const auto ev = bsdf::bsdf_eval(
+          const auto ev = shaders::bsdf::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
             const Bool excluded = closure_excluded_by_light(cj.type, light_shader_flags) |
@@ -439,7 +439,7 @@ void classify(
             // diffuse|glossy (occluders blocking either block the combined ray) rather than per-lobe rays,
             // while reflection-only mixtures never pull in transmission.
             $if(!bidir::is_black(weighted_val)) {
-              const UInt lbl = bsdf::bsdf_label(ctx.kg, pool, j, wo_n, mask);
+              const UInt lbl = shaders::bsdf::bsdf_label(ctx.kg, pool, j, wo_n, mask);
               const Bool is_trans =
                   ((lbl & cc::label_transmit) != 0u) |
                   ((lbl & cc::label_reflect) == 0u);
@@ -504,7 +504,7 @@ void classify(
         sum_sw += cj.sample_weight;
         $if(cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f)) {
           const Bool is_r = closure_is_rough(pool, j, roughness_threshold);
-          const auto ev = bsdf::bsdf_eval(
+          const auto ev = shaders::bsdf::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
             const Bool excluded = closure_excluded_by_light(cj.type, light_shader_flags) |

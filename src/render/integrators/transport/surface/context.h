@@ -2,7 +2,7 @@
 
 #include "../../../world/scene_data.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
-#include "bsdf.h"
+#include "../../../shaders/lobes/bsdf.h"
 
 #include <psycles/render/shaders/context/shader.h>
 

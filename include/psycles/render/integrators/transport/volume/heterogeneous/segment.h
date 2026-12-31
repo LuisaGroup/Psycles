@@ -8,7 +8,7 @@
 #include <psycles/render/integrators/transport/volume/heterogeneous/collision.h>
 #include <psycles/render/integrators/transport/volume/heterogeneous/guiding.h>
 #include <psycles/render/integrators/transport/volume/direct_sampling.h>
-#include <psycles/render/integrators/transport/phase/mixture.h>
+#include <psycles/render/shaders/phases/mixture.h>
 
 namespace psycles::render {
 

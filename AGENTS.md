@@ -33,6 +33,10 @@ when changing rendering behavior.
   Keep format-specific mappings in adapters. When retiring a project API,
   CLI option or configuration key, migrate callers, docs and tests together.
   Remove the old aliases, wrappers and link targets in the same change.
+- Keep local scattering models, their sampling and their densities together in
+  `render/shaders/lobes` and `render/shaders/phases`. Build typed closures in
+  `render/shaders/closures`. Use these responses from transport when updating
+  a path or combining strategies.
 - Put shared path behavior in `render/integrators/transport`. Give scheduling,
   tiling, queues, replay and allocation policy to `render/schedule`. Use the
   same typed buffer list for planning and allocation. Count retained buffers

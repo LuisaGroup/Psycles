@@ -412,7 +412,7 @@ struct Walk {
               if (bidir_scene_has_subsurface(*scene)) {
                 $if(can_advance & bidir_pool_has_bssrdf(*scene, pool)) {
                   const Float3 u3 = samplers::draw_zyx(next_rand);
-                  const auto pick = bsdf::pick_closure(sd, u3, physical_radiance.domain);
+                  const auto pick = shaders::bsdf::pick_closure(sd, u3, physical_radiance.domain);
                   sss_req = bidir_extract_picked_subsurface(
                       *scene, sd, pool, pick, hit_p, dg.ng, dg.ns, wi, hit.inst, hit.prim,
                       backfacing, eval_hist.bits, ws.replay_seed, UInt{0u});
