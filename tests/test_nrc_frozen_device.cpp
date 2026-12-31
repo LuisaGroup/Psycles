@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -146,7 +147,11 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
   std::vector<NrcQueryRecordGpu> records(lanes);
 
   stream << film.copy_from(previous.data()) << counts.copy_from(previous_counts.data());
-  produce.dispatch(stream, lanes, queries, prefix, normals, albedo, events, camera);
+  if constexpr (requires { produce.dispatch(stream, lanes, queries, prefix, normals, albedo, events, camera); }) {
+    produce.dispatch(stream, lanes, queries, prefix, normals, albedo, events, camera);
+  } else {
+    stream << produce(queries, prefix, normals, albedo, events, camera).dispatch(lanes);
+  }
   stream << events.copy_to(keys.data()) << queries.copy_to(records.data())
          << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
 
@@ -212,13 +217,23 @@ void check_storage(Device &device) {
     return transport::plan_integrator_memory({device, cfg, n});
   };
   using Scheduler = psycles::render::PathScheduler;
+  // NRC uses a staged prefix only on non-scalar devices. Check the
+  // requested capacity directly, including the explicit serial modes.
+  const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
+  const auto check_prefix_frames = [&] {
+    for (const auto scheduler : {Scheduler::megakernel, Scheduler::megakernel_per_sample,
+                                 Scheduler::wavefront, Scheduler::wavefront_graph,
+                                 Scheduler::wavefront_staged, Scheduler::persistent}) {
+      const bool staged = scheduler == Scheduler::wavefront_staged && !scalar;
+      const psycles::render::RenderMemoryRequest request{device, cfg, 100u, scheduler};
+      require(transport::uses_wavefront_frames(request) == staged &&
+                  transport::planned_wavefront_frames(request, 73u) == (staged ? 73u : 0u),
+              "NRC prefix frame allocation", cfg.nrc_mode);
+    }
+  };
   for (const auto mode : {0x200u, 0x201u}) {
     cfg.nrc_mode = mode;
-    require(transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}) &&
-                !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::megakernel}) &&
-                !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront}) &&
-                !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_graph}),
-            "cached subpath frame selection", mode);
+    check_prefix_frames();
   }
   cfg.nrc_mode = 0x200u;
   const auto cold = estimate(100u);
@@ -233,10 +248,7 @@ void check_storage(Device &device) {
   require(estimate(100u).peak() == cold.peak(), "named plugin planning", 0u);
   cfg.nrc_mode = 0x302u;
   require(estimate(100u).peak() == 0u, "disabled pass plan", 0u);
-  require(transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}) &&
-              !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::megakernel}) &&
-              !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront}),
-          "uncached subpath frame selection", 0u);
+  check_prefix_frames();
 
   // Allocate the real typed buffers without compiling a model. Stay below
   // the minimum training-ray count so only the four per-pixel buffers grow.
@@ -244,8 +256,7 @@ void check_storage(Device &device) {
     using NrcBuffers::NrcBuffers;
     using NrcBuffers::visit_storage;
   };
-  const auto shape = nrc_training_shape(100u, 127u,
-      psycles::platform::execution_policy(device).is_scalar_cpu());
+  const auto shape = nrc_training_shape(100u, 127u, scalar);
   for (const bool cooperative : {false, true}) {
     Storage storage{10u, cooperative};
     const auto initial = storage.plan(100u, shape.rays, shape.batch_size);
@@ -379,11 +390,32 @@ void run(Device &device) {
   config.wavefront_execution_block_size = 64u;
   config.tuning.wavefront_frame_compaction = true;
   staged.compile(device, record_prefix, "nrc_frozen_staged", config);
-  require(staged.subroutine_count() >= 3u, "missing staged prefix cuts", 0u);
-  require(staged.capacity() == 64u && staged.frame_bytes() > 0u, "staged frame layout", 0u);
+  using Reference = transport::scheduler::SchedulerTypes<void(
+      Buffer<NrcQueryRecordGpu>, Buffer<luisa::float4>, Buffer<luisa::float4>,
+      Buffer<luisa::float4>, Buffer<luisa::uint4>, BidirCameraParams)>::Wavefront;
+  std::unique_ptr<Reference> forced;
+  auto cuts = staged.subroutine_count();
+  auto capacity = staged.capacity();
+  auto bytes = staged.frame_bytes();
+  if (psycles::platform::execution_policy(device).is_scalar_cpu()) {
+    // The selected production program is serial here. Also execute a real
+    // compacting wavefront to retain device-level coverage of both cuts.
+    require(cuts == 0u && capacity == 0u && bytes == 0u, "scalar prefix storage", 0u);
+    const Reference::Coro graph{record_prefix(PathCoroutineCutPolicy::staged)};
+    Reference::Config wave;
+    transport::scheduler::configure_wavefront(wave, config, config.wavefront_execution_block_size);
+    transport::scheduler::configure_staged_frames(wave, config);
+    wave.refill_continuations.emplace_back(transport::path_transition::intersect_closest);
+    forced = transport::scheduler::make_coro_scheduler<Reference>(device, graph, wave);
+    cuts = static_cast<std::uint32_t>(graph.subroutine_count());
+    capacity = wave.thread_count;
+    bytes = static_cast<std::uint32_t>(graph.frame().frame_type()->size());
+  }
+  require(cuts >= 3u, "missing staged prefix cuts", 0u);
+  require(capacity == 64u && bytes > 0u, "staged frame layout", 0u);
   require(producer.capacity() == 0u && producer.frame_bytes() == 0u, "serial storage", 0u);
-  std::cout << "Frozen prefix subroutines=" << staged.subroutine_count()
-            << " capacity=" << staged.capacity() << std::endl;
+  std::cout << "Frozen prefix subroutines=" << cuts << " capacity=" << capacity
+            << " explicit_reference=" << static_cast<bool>(forced) << std::endl;
   const auto grid = make_grid_params(BidirLightMeta{}, 10u);
   const std::vector<luisa::half2> zeros(kHashLevels * grid.hash_table_size,
       luisa::make_half2(static_cast<luisa::half>(0.0f), static_cast<luisa::half>(0.0f)));
@@ -402,17 +434,23 @@ void run(Device &device) {
     for (Window w : {Window{0u, 0u, kFullWidth, kFullHeight}, Window{2u, 1u, 13u, 7u},
                      Window{2u, 1u, 6u, 6u}, Window{8u, 1u, 7u, 6u}, Window{2u, 7u, 13u, 1u}}) {
       const auto direct = check_window(device, stream, producer, shader, grid, hash, model, red, w);
-      const auto resumed = check_window(device, stream, staged, shader, grid, hash, model, red, w);
       if (reference.empty()) { reference = direct; }
-      for (unsigned i = 0u; i < direct.size(); ++i) {
-        const auto &gold = reference.at(direct[i].events.x);
-        for (const auto *lane : {&direct[i], &resumed[i]}) {
-          require(same(lane->events, gold.events) && same(lane->film, gold.film) &&
-                      same(lane->query.p_wo, gold.query.p_wo) &&
-                      same(lane->query.thp_n, gold.query.thp_n) &&
-                      same(lane->query.mat, gold.query.mat),
+      const auto compare = [&](const auto &lanes) {
+        require(lanes.size() == direct.size(), "prefix lane count", 0u);
+        for (unsigned i = 0u; i < lanes.size(); ++i) {
+          const auto &gold = reference.at(direct[i].events.x);
+          const auto &lane = lanes[i];
+          require(same(lane.events, gold.events) && same(lane.film, gold.film) &&
+                      same(lane.query.p_wo, gold.query.p_wo) &&
+                      same(lane.query.thp_n, gold.query.thp_n) &&
+                      same(lane.query.mat, gold.query.mat),
                   "serial vs resumed query, event or film", i);
         }
+      };
+      compare(direct);
+      compare(check_window(device, stream, staged, shader, grid, hash, model, red, w));
+      if (forced) {
+        compare(check_window(device, stream, *forced, shader, grid, hash, model, red, w));
       }
     }
     check_targets(device, stream, finalize, model, hash, grid, reference.at(2u).query, red);

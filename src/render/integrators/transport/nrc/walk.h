@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "../bidir/continuation.h"
 #include "sampling.h"
+#include "../bidir/shadow.h"
+#include "../../../schedule/coro/tasks.h"
 #include "../bidir/common.h"
 #include "../bidir/history.h"
 #include "../bidir/subsurface.h"
@@ -69,13 +72,6 @@ struct RadianceHit {
         .with_history(history);
   }
 
-  [[nodiscard]] Float3 direct() const noexcept {
-    const auto rcvr = receiver();
-    return nrc_eval_nee(
-        scene, lights, params, surface, sd, pool, dg.p, dg.ng, inst, prim,
-        history, rng, &rcvr);
-  }
-
   void sample_pending_direct(const Float3 &scale, const UInt &slot) noexcept {
     const auto light = rng.light();
     if (lights.light_dist_count == 0u) {
@@ -99,11 +95,11 @@ struct RadianceHit {
     };
   }
 
-  void queue_direct_radiance(const Float3 &scale) noexcept {
+  void prepare_direct_radiance(const Float3 &scale) noexcept {
     sample_pending_direct(scale, UInt{kInvalidId});
   }
 
-  void queue_direct_training(const UInt &slot) noexcept {
+  void prepare_direct_training(const UInt &slot) noexcept {
     sample_pending_direct(make_float3(1.0f), slot);
   }
 
@@ -132,7 +128,7 @@ struct RadianceHit {
     is_portal = bs.is_portal;
     portal_teleported = bs.portal_teleported;
     portal_p = bs.portal_p;
-    origin = select(offset_ray_origin_dir(dg.p, dg.ng, bs.wo), bs.portal_p, bs.is_portal);
+    origin = bidir::continuation_origin(bs, dg.p, dg.ng);
     direction = bs.wo;
     pdf = bs.pdf_w;
     roughness_sq = bs.roughness_sq;
@@ -225,6 +221,38 @@ struct RadianceWalk {
     const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
     const auto limits =
         bidir::bidir_state_limits(params, surface.options.surface_reflection_limit);
+    // The closure and RNG stay in the parent. Only the endpoint data and
+    // visibility cross this boundary. Publish to the chain or the camera
+    // once, after all residency suspensions have completed.
+    const auto resolve_direct =
+        [&](const Float3 &p, const Float3 &ng, const UInt &inst, const UInt &prim,
+            const bidir::SurfaceHistory &incident, const Var<BidirLightLiSample> &light,
+            const Float3 &f_cos, const Float &pdf, const Float3 &scale,
+            const UInt &train_slot) noexcept {
+          Float3 tr = make_float3(0.0f);
+          scheduler::await_task(cuts, "visibility", [&] {
+            tr = bidir::connection_transmittance(
+                scene, params, p, ng, inst, prim,
+                light.light_p, light.shadow_inst, light.shadow_prim,
+                light.is_infinite, incident, surface.options.residency);
+          });
+          $if(!bidir::is_black(tr)) {
+            const Float weight = select(
+                nrc_mis_weight(light.pdf_solid, pdf), 1.0f,
+                light.is_delta | !light.use_mis);
+            const Float3 direct = sanitize_radiance(
+                f_cos * tr * (light.Le / light.pdf_solid) * weight, allow_signed);
+            const auto accumulate = [&] {
+              radiance += sanitize_radiance(scale * direct, allow_signed);
+            };
+            if (commit_train_direct) {
+              $if(train_slot != kInvalidId) { commit_train_direct(train_slot, direct); }
+              $else { accumulate(); };
+            } else {
+              accumulate();
+            }
+          };
+        };
     Float3 ray_o = camera.origin;
     Float3 ray_d = camera.dir;
     Float ray_dP = camera.dP;
@@ -418,8 +446,8 @@ struct RadianceWalk {
                   const auto next_hist =
                       eval_hist.scatter(event.next_label, event.next_shader_flags, limits);
                   const Bool is_non_adv = event.is_transparent | event.is_portal;
-                  const Bool portal_skip =
-                      event.is_portal | (next_hist.portal_bounce() > eval_hist.portal_bounce());
+                  const auto step = bidir::SurfaceContinuation::make(
+                      eval_hist, next_hist, is_non_adv, event.is_portal);
                   $if(!is_non_adv) {
                     has_mis_origin = true;
                     mis_origin_p = dg.p;
@@ -433,7 +461,7 @@ struct RadianceWalk {
                     min_bsdf_pdf = select(
                         min_bsdf_pdf, min(min_bsdf_pdf, event.pdf), event.pdf > 0.0f);
                   }
-                  $elif(portal_skip) {
+                  $elif(step.reset_mis) {
                     has_mis_origin = false;
                     mis_origin_obj = kInvalidId;
                     prev_pdf = 0.0f;
@@ -444,7 +472,7 @@ struct RadianceWalk {
                         hit.prim, UInt{kInvalidId}, event.is_portal & event.portal_teleported);
                   }
                   $else {
-                    prev_pdf = select(0.0f, prev_pdf * event.pdf, !prev_delta);
+                    prev_pdf = step.edge_pdf(event.pdf, prev_pdf, prev_delta);
                     prev_inst = hit.inst;
                     prev_prim = hit.prim;
                   };
@@ -461,27 +489,9 @@ struct RadianceWalk {
             },
             eval_in);
         $if(pending.active) {
-          const Float3 tr = bidir::connection_transmittance(
-              scene, params, hit_p, hit_ng, hit.inst, hit.prim,
-              pending.li.light_p, pending.li.shadow_inst, pending.li.shadow_prim,
-              pending.li.is_infinite, eval_hist, surface.options.residency);
-          $if(!bidir::is_black(tr)) {
-            const Float mis_w = select(
-                nrc_mis_weight(pending.li.pdf_solid, pending.pdf_w),
-                1.0f, pending.li.is_delta | !pending.li.use_mis);
-            const Float3 L_nee = sanitize_radiance(
-                pending.f_cos * tr * (pending.li.Le / pending.li.pdf_solid) * mis_w, allow_signed);
-            if (commit_train_direct) {
-              $if(pending.train_slot != kInvalidId) {
-                commit_train_direct(pending.train_slot, L_nee);
-              }
-              $else {
-                radiance += sanitize_radiance(pending.beta * L_nee, allow_signed);
-              };
-            } else {
-              radiance += sanitize_radiance(pending.beta * L_nee, allow_signed);
-            }
-          };
+          resolve_direct(hit_p, hit_ng, hit.inst, hit.prim, eval_hist,
+                         pending.li, pending.f_cos, pending.pdf_w,
+                         pending.beta, pending.train_slot);
         };
         if constexpr (!std::is_same_v<std::decay_t<ExitVisit>, std::nullptr_t>) {
           if (bidir::bidir_scene_has_subsurface(*scene)) {
@@ -504,7 +514,7 @@ struct RadianceWalk {
                   Float3 exit_next_d = make_float3(0.0f);
                   Float exit_next_pdf = 0.0f;
                   UInt exit_next_label = 0u;
-                  const auto queue_exit_direct = [&](const Float3 &scale, const UInt &slot) noexcept {
+                  const auto evaluate_exit_direct = [&](const Float3 &scale, const UInt &slot) noexcept {
                     if (lights.light_dist_count == 0u) { return; }
                     const auto light = rng.light();
                     const auto rcvr = bidir::make_shading_receiver_context(
@@ -520,27 +530,8 @@ struct RadianceWalk {
                           exit.bump_map_correction, exit.diffusion_table, exit.walk_dir,
                           li.wi, reduced_radiance, li.shader_flags, li.light_obj);
                       $if(!bidir::is_zero_radiance(ev.f_cos, allow_signed) & (ev.pdf_w > 0.0f)) {
-                        const Float3 tr = bidir::connection_transmittance(
-                            scene, params, exit.p, exit.ng, exit.inst, exit.prim,
-                            li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite, exit_hist,
-                            surface.options.residency);
-                        $if(!bidir::is_black(tr)) {
-                          const Float mis_w = select(
-                              nrc_mis_weight(li.pdf_solid, ev.pdf_w),
-                              1.0f, li.is_delta | !li.use_mis);
-                          const Float3 L_nee = sanitize_radiance(
-                              ev.f_cos * tr * (li.Le / li.pdf_solid) * mis_w, allow_signed);
-                          if (commit_train_direct) {
-                            $if(slot != kInvalidId) {
-                              commit_train_direct(slot, L_nee);
-                            }
-                            $else {
-                              radiance += sanitize_radiance(scale * L_nee, allow_signed);
-                            };
-                          } else {
-                            radiance += sanitize_radiance(scale * L_nee, allow_signed);
-                          }
-                        };
+                        resolve_direct(exit.p, exit.ng, exit.inst, exit.prim, exit_hist,
+                                       li, ev.f_cos, ev.pdf_w, scale, slot);
                       };
                     };
                   };
@@ -555,7 +546,7 @@ struct RadianceWalk {
                     exit_next_label = bs_exit.label;
                     exit_continued = true;
                   };
-                  visit_exit(exit, exit_hist, distance, queue_exit_direct, sample_exit, advance_exit);
+                  visit_exit(exit, exit_hist, distance, evaluate_exit_direct, sample_exit, advance_exit);
                   $if(exit_continued) {
                     has_mis_origin = true;
                     mis_origin_p = exit.p;

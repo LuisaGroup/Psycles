@@ -16,6 +16,7 @@ void test_restir_shadow_vt(luisa::compute::Device &device);
 void test_restir_reuse_vt(luisa::compute::Device &device);
 void test_small_budget_multi_integrator_replay(
     luisa::compute::Device &device, bool is_cpu, std::string_view vt_only = {});
+void test_coro_nrc_training(luisa::compute::Device &device);
 void test_runner_memory_quote(luisa::compute::Device &device);
 
 } // namespace psycles::test_support::custom_replay

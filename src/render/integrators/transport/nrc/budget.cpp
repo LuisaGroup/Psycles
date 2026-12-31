@@ -1,6 +1,7 @@
 #include "budget.h"
 #include "buffers.h"
 #include "types.h"
+#include "../../../schedule/coro/subpath_mode.h"
 
 #include <psycles/scene/render.h>
 #include <psycles/platform/device_execution.h>
@@ -24,7 +25,8 @@ core::RenderMemoryPlan cold_plan(const RenderMemoryRequest &request) noexcept {
 std::uint64_t auxiliary_wavefront_frames(
     const AuxiliaryWavefrontRequest &request) noexcept {
   return ((request.memory.integrator.nrc_mode & 0xffu) != 2u &&
-          request.residency.active())
+          scheduler::select_subpath_mode(request.memory.device, request.memory.scheduler) ==
+              scheduler::SubpathMode::staged)
              ? request.bounded_frames(kMaxTrainRays)
              : 0ull;
 }

@@ -256,7 +256,7 @@ private:
           $if(can_advance & (feat.has_bsdf | feat.has_bssrdf)) {
             $if(feat.has_bssrdf) {
               $if(feat.has_bsdf & !feat.is_delta_only) {
-                hit.queue_direct_radiance(walk.beta);
+                hit.prepare_direct_radiance(walk.beta);
               };
               const auto bs = hit.sample_or_subsurface(rng_hash, pass_id);
               const Bool is_non_adv =
@@ -279,7 +279,7 @@ private:
             }
             $else {
               const auto nee = [&] {
-                hit.queue_direct_radiance(walk.beta);
+                hit.prepare_direct_radiance(walk.beta);
               };
               const auto scatter = [&] {
                 const auto bs = hit.sample();
@@ -336,7 +336,7 @@ private:
         },
         {}, rng_hash, pass_id, full_px, true, true,
         [&](const bidir::BidirSubsurfaceExit &exit, const bidir::SurfaceHistory &exit_hist,
-            const Float &entry_dist, auto &&queue_exit_direct, auto &&sample_exit, auto &&advance_exit) {
+            const Float &entry_dist, auto &&evaluate_exit_direct, auto &&sample_exit, auto &&advance_exit) {
           const Bool exit_can_adv =
               !exit_hist.terminate_on_next_surface() &
               !exit_hist.terminate_after_transparent() &
@@ -351,7 +351,7 @@ private:
             exit_feat.has_bsdf = true;
             exit_feat.has_bssrdf = false;
             const auto exit_nee = [&] {
-              queue_exit_direct(walk.beta, UInt{kInvalidId});
+              evaluate_exit_direct(walk.beta, UInt{kInvalidId});
             };
             const auto exit_scatter = [&] {
               const auto bs_exit = sample_exit();
@@ -480,9 +480,7 @@ public:
 
   [[nodiscard]] std::uint64_t auxiliary_wavefront_frames(
       const AuxiliaryWavefrontRequest &request) const noexcept override {
-    return uses_wavefront_frames(request.memory)
-               ? nrc::auxiliary_wavefront_frames(request)
-               : 0ull;
+    return nrc::auxiliary_wavefront_frames(request);
   }
 
   [[nodiscard]] core::RenderMemoryPlan

@@ -175,6 +175,10 @@ void test_auxiliary_wavefront_provider_and_dedup(Device &device, bool is_cpu) {
     c::IntegratorConfig nrc_cfg{.plugin_name = "nrc", .nrc_mode = 1u};
     require(query_aux(nrc_cfg, b::PathScheduler::wavefront_staged, 16384u, all_replay, false, true) ==
                 std::min(16384u, bd::nrc::kMaxTrainRays) * std::uint64_t{kFrameBytes},
+            "NRC training replay pool mismatch");
+    require(query_aux(nrc_cfg, b::PathScheduler::wavefront_staged, 16384u, {}, false, true) ==
+                std::min(16384u, bd::nrc::kMaxTrainRays) * std::uint64_t{kFrameBytes} &&
+                query_aux(nrc_cfg, b::PathScheduler::megakernel, 16384u, {}, false, true) == 0ull,
             "NRC training auxiliary pool mismatch");
     nrc_cfg.nrc_mode = 2u;
     require(query_aux(nrc_cfg, b::PathScheduler::wavefront_staged, 16384u, all_replay, false, true) == 0ull,
@@ -186,6 +190,10 @@ void test_auxiliary_wavefront_provider_and_dedup(Device &device, bool is_cpu) {
     path_cfg.use_nrc = true;
     require(query_aux(path_cfg, b::PathScheduler::wavefront_staged, 16384u, all_replay, false, true) ==
                 std::min(16384u, bd::nrc::kMaxTrainRays) * std::uint64_t{kFrameBytes},
+            "Cached path replay pool mismatch");
+    require(query_aux(path_cfg, b::PathScheduler::wavefront_staged, 16384u, {}, false, true) ==
+                std::min(16384u, bd::nrc::kMaxTrainRays) * std::uint64_t{kFrameBytes} &&
+                query_aux(path_cfg, b::PathScheduler::megakernel, 16384u, {}, false, true) == 0ull,
             "Cached path must report NRC training auxiliary pool");
 
     c::IntegratorConfig ris_cfg{.plugin_name = "restir_pt"};
@@ -1720,6 +1728,7 @@ int main(int argc, char **argv) try {
       test_small_budget_multi_integrator_replay(device, is_cpu, plugin);
     }
     else if (check == "floor5tex") { test_multi_texture_sampling_floor_no_livelock(device, is_cpu); }
+    else if (check == "coro_nrc_training") { test_coro_nrc_training(device); }
     else if (check == "runner_memory_quote") { test_runner_memory_quote(device); }
     else { throw std::invalid_argument{"Unknown replay check " + std::string{check}}; }
     return EXIT_SUCCESS;
@@ -1727,6 +1736,7 @@ int main(int argc, char **argv) try {
   std::cout << std::unitbuf << "Running test_luisa_custom_integrators_residency_replay on "
             << backend << "...\n";
   test_auxiliary_wavefront_provider_and_dedup(device, is_cpu);
+  test_coro_nrc_training(device);
   test_replay_policy_and_live_planning(device, is_cpu);
   test_small_budget_multi_integrator_replay(device, is_cpu);
   test_cross_batch_reuse_and_ooc_trim(device, is_cpu);

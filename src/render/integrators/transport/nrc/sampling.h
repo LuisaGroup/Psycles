@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../bidir/shadow.h"
 #include "../bidir/traversal.h"
 #include "stream.h"
 #include "../../../samplers/pcg.h"
@@ -39,47 +38,6 @@ namespace psycles::render::detail::nrc {
 // Balance heuristic MIS weight (numerically stable across large dynamic ranges).
 [[nodiscard]] inline Float nrc_mis_weight(Float pdf_a, Float pdf_b) noexcept {
   return pdf_a / max(pdf_a + pdf_b, 1.0e-12f);
-}
-
-// Evaluate Next-Event Estimation (direct lighting with MIS) at a rough surface hit.
-[[nodiscard]] inline Float3 nrc_eval_nee(
-    const std::shared_ptr<SceneData> &scene,
-    const BidirLightMeta &light_meta,
-    const Var<RenderKernelParameters> &params,
-    const BidirSurfaceContext &surf_ctx,
-    shaders::ShaderData &sd,
-    const shaders::ClosurePool &pool,
-    Float3 hit_p,
-    Float3 hit_ng,
-    UInt hit_inst,
-    UInt hit_prim,
-    const bidir::SurfaceHistory &history,
-    NrcStream &rng,
-    const bidir::BidirLightReceiverContext *rcvr = nullptr) noexcept {
-  const auto light = rng.light();
-  Float3 L_nee = make_float3(0.0f);
-  if (light_meta.light_dist_count == 0u) {
-    return L_nee;
-  }
-  const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
-  const auto li = bidir_light_sample_li(
-      scene, light_meta, params, hit_p, light.choice, light.uv, nullptr, rcvr);
-  $if(li.valid & (li.pdf_solid > 0.0f)) {
-    const auto ev = bidir_bsdf_eval(
-        surf_ctx, sd, pool, li.wi, reduced_radiance, li.shader_flags, li.light_obj);
-    $if(!bidir::is_zero_radiance(ev.f_cos, allow_signed)) {
-      const Float3 tr = bidir::connection_transmittance(
-          scene, params, hit_p, hit_ng, hit_inst, hit_prim,
-          li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite, history,
-          surf_ctx.options.residency);
-      $if(!bidir::is_black(tr)) {
-        const Float mis_w = select(
-            nrc_mis_weight(li.pdf_solid, ev.pdf_w), 1.0f, li.is_delta | !li.use_mis);
-        L_nee = sanitize_radiance(ev.f_cos * tr * (li.Le / li.pdf_solid) * mis_w, allow_signed);
-      };
-    };
-  };
-  return L_nee;
 }
 
 } // namespace psycles::render::detail::nrc

@@ -2,6 +2,7 @@
 #include "coro_replay_checks.h"
 #include "custom_integrator_replay_fixture.h"
 
+#include "../src/render/integrators/transport/nrc/training.h"
 #include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/ooc/accel_cache.h"
 #include "../src/render/schedule/memory/ooc/instance_partition_cache.h"
@@ -141,6 +142,43 @@ void log_audit(std::string_view label, const bd::RunnerMemoryAuditSnapshot &a) {
 }
 
 } // namespace
+
+void test_coro_nrc_training(Device &device) {
+  constexpr std::uint32_t cap = bd::nrc::kMaxTrainRays + 17u;
+  const auto settings = make_render_settings("nrc", 3u);
+  b::Engine engine{Device{device.impl_shared()},
+                   b::EngineConfig{.scheduler = b::PathScheduler::wavefront_staged,
+                                   .wavefront_frame_capacity = cap,
+                                   .virtual_texture_cache = {.enabled = false}}};
+  const auto compiled = engine.compile_scene(make_quote_replay_scene(false), settings);
+  require(compiled.ok(), "NRC resident scene compile failed");
+  const auto *ds = dynamic_cast<const bd::DeviceScene *>(compiled.scene.get());
+  require(ds && ds->data(), "missing resident NRC DeviceScene");
+  const auto lights = bd::bidir::build_bidir_light_meta(ds->data());
+  const bd::PathKernelExecutorConfig execution{
+      .scheduler = b::PathScheduler::wavefront_staged,
+      .render_pixel_count = 1024u,
+      .wavefront_frame_capacity = cap,
+      .shader_option = {.enable_cache = true}};
+  const auto train = bd::nrc::compile_training(
+      ds->data(), c::CameraProjection::perspective, lights,
+      execution, execution.shader_option);
+  const auto usage = train.device_memory_usage();
+  require(!train.bound_residency().active(), "resident NRC unexpectedly bound replay");
+  if (psycles::platform::execution_policy(device).is_scalar_cpu()) {
+    require(train.subroutine_count() == 0u && train.capacity() == 0u &&
+                usage.resident_bytes() == 0ull,
+            "scalar NRC allocated scheduler buffers");
+  } else {
+    require(train.subroutine_count() > 1u && train.frame_bytes() != 0u &&
+                train.capacity() == bd::nrc::kMaxTrainRays &&
+                usage.frame_bytes != 0ull && usage.other_resident_bytes != 0ull,
+            "resident NRC training lost staged traversal or scheduler storage");
+  }
+  std::cout << "[PASS] resident NRC training stages=" << train.subroutine_count()
+            << " capacity=" << train.capacity() << " frame=" << train.frame_bytes()
+            << " storage=" << usage.frame_bytes << " other=" << usage.other_resident_bytes << '\n';
+}
 
 void test_runner_memory_quote(Device &device) {
   const bool is_cpu = psycles::platform::execution_policy(device).is_scalar_cpu();

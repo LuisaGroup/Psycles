@@ -15,25 +15,21 @@ TraceTrainShader compile_training(
   const bool is_cpu = platform::execution_policy(scene->device).is_scalar_cpu();
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
   const auto train_surf_opts = surf_opts.without_lod_telemetry();
-  const auto replay = bidir::scene_replay_stages(scene, exec_cfg.scheduler);
+  // Residency adds replay sites. The scheduler still owns the walk when
+  // every shader, image and acceleration structure is already resident.
   auto train_exec = exec_cfg;
-  if (replay.active()) {
-    train_exec.wavefront_frame_capacity =
-        std::min(std::max(1u, exec_cfg.wavefront_frame_capacity), kMaxTrainRays);
-    train_exec.tuning.wavefront_refill_threshold.reset();
-  } else {
-    train_exec.scheduler = PathScheduler::megakernel;
-    train_exec.shader_option = option;
-  }
+  train_exec.wavefront_frame_capacity =
+      std::min(std::max(1u, exec_cfg.wavefront_frame_capacity), kMaxTrainRays);
+  train_exec.tuning.wavefront_refill_threshold.reset();
+  train_exec.shader_option = option;
   TraceTrainShader program;
   bidir::compile_staged_subpath(
       program, scene, train_exec, "nrc_trace_train_paths",
-      [scene, light_meta, proj, train_surf_opts, block_sz,
-       use_scalar = !replay.active()](
+      [scene, light_meta, proj, train_surf_opts, block_sz](
           PathCoroutineCutPolicy cuts, scheduler::ReplayStages residency) {
         return [scene, light_meta = light_meta.with_residency(residency), proj,
                 train_surf_opts = train_surf_opts.with_residency(residency), cuts,
-                block_sz, use_scalar](
+                block_sz](
             BufferVar<NrcTrainVertexGpu> chains,
             BufferVar<NrcTrainChainMetaGpu> metas,
             BufferVar<NrcQueryRecordGpu> tail_queries,
@@ -48,7 +44,7 @@ TraceTrainShader compile_training(
             UInt pass_seed,
             Float tri_area_pdf,
             Float light_sel_pdf) noexcept {
-    if (use_scalar) { luisa::compute::set_block_size(block_sz); }
+    if (cuts == PathCoroutineCutPolicy::none) { luisa::compute::set_block_size(block_sz); }
     const UInt tid = dispatch_id().x;
     $if(tid == 0u) { sample_counter.write(0u, 0u); };
     $if(tid >= num_train_rays) { $return(); };
@@ -136,7 +132,7 @@ TraceTrainShader compile_training(
                     !bidir::is_black(feat.specular_albedo));
             $if(feat.has_bssrdf) {
               $if(feat.has_bsdf & !feat.is_delta_only) {
-                hit.queue_direct_radiance(walk.beta);
+                hit.prepare_direct_radiance(walk.beta);
               };
               const auto bs = hit.sample_or_subsurface(rng_hash, UInt{0u});
               $if(!hit.pending_sss.req.active & bs.valid &
@@ -164,7 +160,7 @@ TraceTrainShader compile_training(
                 vertex.diffuse_albedo = feat.diffuse_albedo;
                 vertex.specular_albedo = feat.specular_albedo;
                 vertex.direct_rad = make_float3(0.0f);
-                hit.queue_direct_training(chain_base + chain_len);
+                hit.prepare_direct_training(chain_base + chain_len);
                 vertex.edge_emit = make_float3(0.0f);
                 vertex.edge_beta = make_float3(0.0f);
                 chains.write(chain_base + chain_len, vertex);
@@ -195,7 +191,7 @@ TraceTrainShader compile_training(
             $elif(!feat.is_delta_only) {
               // Filter-glossy blur depends on the prior path PDF, so fold rather
               // than baking path-dependent roughness into the stationary cache.
-              hit.queue_direct_radiance(walk.beta);
+              hit.prepare_direct_radiance(walk.beta);
               const auto bs = hit.sample();
               $if(bs.valid & !bidir::is_zero_radiance(bs.weight, allow_signed)) {
                 walk.beta = sanitize_radiance(walk.beta * bs.weight, allow_signed);
@@ -229,7 +225,7 @@ TraceTrainShader compile_training(
         },
         rng_hash, UInt{0u}, UInt{0u}, false, true,
         [&](const bidir::BidirSubsurfaceExit &exit, const bidir::SurfaceHistory &exit_hist,
-            const Float &, auto &&queue_exit_direct, auto &&sample_exit, auto &&advance_exit) {
+            const Float &, auto &&evaluate_exit_direct, auto &&sample_exit, auto &&advance_exit) {
           const Bool exit_can_adv =
               !exit_hist.terminate_on_next_surface() &
               !exit_hist.terminate_after_transparent() &
@@ -238,7 +234,7 @@ TraceTrainShader compile_training(
               has_portal_lp ? (exit_hist.portal_bounce() > 0u) : Bool{false};
           $if(exit_portal_lp) {
             $if(exit_can_adv) {
-              queue_exit_direct(walk.beta, UInt{kInvalidId});
+              evaluate_exit_direct(walk.beta, UInt{kInvalidId});
               const auto bs_exit = sample_exit();
               $if(bs_exit.valid & !bidir::is_zero_radiance(bs_exit.weight, allow_signed)) {
                 walk.beta = sanitize_radiance(walk.beta * bs_exit.weight, allow_signed);
@@ -272,7 +268,7 @@ TraceTrainShader compile_training(
               vertex.diffuse_albedo = make_float3(1.0f);
               vertex.specular_albedo = make_float3(0.0f);
               vertex.direct_rad = make_float3(0.0f);
-              queue_exit_direct(make_float3(1.0f), chain_base + chain_len);
+              evaluate_exit_direct(make_float3(1.0f), chain_base + chain_len);
               vertex.edge_emit = make_float3(0.0f);
               vertex.edge_beta = make_float3(0.0f);
               chains.write(chain_base + chain_len, vertex);
