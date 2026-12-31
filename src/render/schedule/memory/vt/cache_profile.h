@@ -251,7 +251,6 @@ public:
           << "        \"non_deferred_frames\": " << b.snapshot.non_deferred_frames << ",\n"
           << "        \"non_deferred_largest\": " << b.snapshot.non_deferred_largest << ",\n"
           << "        \"deferred_blocker_frames\": " << b.snapshot.deferred_blocker_frames << ",\n"
-          << "        \"auxiliary_ready_frames\": " << b.snapshot.auxiliary_ready_frames << ",\n"
           << "        \"unspawned_threads\": " << b.snapshot.unspawned_threads << ",\n"
           << "        \"empty_frame_slots\": " << b.snapshot.empty_frame_slots << ",\n"
           << "        \"active_frame_capacity\": " << b.snapshot.active_frame_capacity << ",\n"

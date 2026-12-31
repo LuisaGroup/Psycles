@@ -330,7 +330,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   _current_epoch = _device.create_buffer<luisa::uint>(cfg_count);
   _demand_hist = _device.create_buffer<luisa::uint>(total_pages);
   _demand_id_limit = vt_demand_id_limit(total_pages, std::getenv("PSYCLES_VT_DEMAND_IDS"));
-  _aux_demand_hist = _device.create_buffer<luisa::uint>(total_pages);
+  _preflight_demand_hist = _device.create_buffer<luisa::uint>(total_pages);
 
   _copy_queue_mode = _options.copy_queue_mode;
   // A batched texture copy says nothing about list-end timeline signals.
@@ -583,11 +583,11 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
     if (rb_dh && rb_adh && rb_mb && rb_se && p_dh != nullptr &&
         p_adh != nullptr && p_mb != nullptr && p_se != nullptr) {
       _readback_demand_hist = std::move(rb_dh);
-      _readback_aux_demand_hist = std::move(rb_adh);
+      _readback_preflight_demand_hist = std::move(rb_adh);
       _readback_miss_bitset = std::move(rb_mb);
       _readback_slot_epoch = std::move(rb_se);
       _pinned_demand_hist_ptr = p_dh;
-      _pinned_aux_demand_hist_ptr = p_adh;
+      _pinned_preflight_demand_hist_ptr = p_adh;
       _pinned_miss_bitset_ptr = p_mb;
       _pinned_slot_epoch_ptr = p_se;
       _use_pinned_readback = true;
@@ -678,7 +678,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   _page_load_inflight_slot.assign(total_pages, PoolRuntime::kInvalidAsyncSlot);
   _host_page_table.assign(total_pages, 0u);
   _host_demand_hist.assign(total_pages, 0u);
-  _host_aux_demand_hist.assign(total_pages, 0u);
+  _host_preflight_demand_hist.assign(total_pages, 0u);
   _host_miss_bitset.assign(bitset_words, 0u);
   _host_slot_epoch.assign(total_slots, 0u);
   _host_current_epoch.assign(cfg_count, 0u);
@@ -692,8 +692,6 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
     pr.host_slot_meta.assign(pr.config.capacity, PoolSlotMeta{});
     pr.slot_inflight_owner.assign(pr.config.capacity, PoolRuntime::kInvalidAsyncSlot);
     pr.slot_pin_consumer_seq.assign(pr.config.capacity, 0ull);
-    pr.slot_pin_aux_seq.assign(pr.config.capacity, 0ull);
-    pr.slot_pin_by_aux.assign(pr.config.capacity, 0u);
     pr.slot_publish_epoch.assign(pr.config.capacity, 0ull);
     pr.last_readback_gpu_epoch = 0u;
     _host_current_epoch[p] = pr.config.eviction_possible ? 2u : 0u;
@@ -792,96 +790,9 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
          << _slot_epoch.copy_from(luisa::span{_host_slot_epoch})
          << _current_epoch.copy_from(luisa::span{_host_current_epoch})
          << _demand_hist.copy_from(luisa::span{_host_demand_hist})
-         << _aux_demand_hist.copy_from(luisa::span{_host_aux_demand_hist});
+         << _preflight_demand_hist.copy_from(luisa::span{_host_preflight_demand_hist});
 
   _clear_u32_shader = vt_clear::compile(_device);
-  _aux_pair_words = vt_aux_pair_words(total_pages, std::getenv("PSYCLES_VT_AUX_PAIRS"));
-  if (_aux_pair_words != 0u) {
-    const auto ws = static_cast<std::uint32_t>(_device.compute_warp_size());
-    if (ws >= 16u && ws <= 64u && (256u % ws) == 0u) {
-      // Two-level LDS privatization: each warp counts its nonzero pages,
-      // warp 0 prefix-sums the per-warp totals and issues one global atomic
-      // per 256-thread block per grid-stride iteration.
-      const std::uint32_t warp_shift =
-          static_cast<std::uint32_t>(std::countr_zero(ws));
-      const std::uint32_t warp_mask = ws - 1u;
-      const std::uint32_t num_warps = 256u / ws;
-      _collect_aux_pairs_shader = _device.compile<1>(
-          [ws, warp_shift, warp_mask, num_warps](
-              BufferVar<luisa::uint> histogram, BufferVar<luisa::uint> pairs,
-              UInt capacity, UInt total_pages) noexcept {
-            set_block_size(256u, 1u, 1u);
-            Shared<luisa::uint> warp_counts{num_warps};
-            Shared<luisa::uint> block_base{1u};
-            const auto tid = thread_x();
-            const auto warp_id = tid >> warp_shift;
-            const auto lane_id = tid & warp_mask;
-            const auto stride = dispatch_size().x;
-            UInt block_start = block_x() * 256u;
-            $while(block_start < total_pages) {
-              const UInt page_id = block_start + tid;
-              Bool active = false;
-              UInt count = 0u;
-              $if(page_id < total_pages) {
-                count = histogram.read(page_id);
-                active = count != 0u;
-              };
-              const auto lane_prefix = warp_prefix_count_bits(active);
-              $if(lane_id == ws - 1u) {
-                warp_counts[warp_id] =
-                    lane_prefix + select(0u, 1u, active);
-              };
-              sync_block();
-              $if(warp_id == 0u) {
-                UInt c = 0u;
-                $if(lane_id < num_warps) { c = warp_counts[lane_id]; };
-                const auto wp = warp_prefix_sum(c);
-                $if(lane_id < num_warps) { warp_counts[lane_id] = wp; };
-                $if(lane_id == num_warps - 1u) {
-                  const auto total = wp + c;
-                  $if(total != 0u) {
-                    block_base[0u] = pairs.atomic(0u).fetch_add(total);
-                  };
-                };
-              };
-              sync_block();
-              $if(active) {
-                const auto index =
-                    block_base[0u] + warp_counts[warp_id] + lane_prefix;
-                $if(index < capacity) {
-                  pairs.write(1u + index * 2u, page_id);
-                  pairs.write(2u + index * 2u, count);
-                };
-              };
-              // Compare the remaining distance before adding to avoid wraparound.
-              $if(total_pages - block_start <= stride) { $break; };
-              block_start += stride;
-            };
-          });
-    } else {
-      _collect_aux_pairs_shader = _device.compile<1>(
-          [](BufferVar<luisa::uint> histogram, BufferVar<luisa::uint> pairs,
-             UInt capacity, UInt total_pages) noexcept {
-            set_block_size(256u, 1u, 1u);
-            UInt page_id = dispatch_x();
-            const UInt stride = dispatch_size().x;
-            $while(page_id < total_pages) {
-              const auto count = histogram.read(page_id);
-              $if(count != 0u) {
-                const auto index = pairs.atomic(0u).fetch_add(1u);
-                $if(index < capacity) {
-                  pairs.write(1u + index * 2u, page_id);
-                  pairs.write(2u + index * 2u, count);
-                };
-              };
-              // Compare the remaining distance before adding to avoid wraparound.
-              $if(total_pages - page_id <= stride) { $break; };
-              page_id += stride;
-            };
-          });
-    }
-  }
-
   bool need_b4_shader = false;
   bool need_f4_shader = false;
   for (const auto &pr : _pools) {

@@ -214,8 +214,7 @@ struct OocInstancePartitionCache::Impl {
   struct ServiceMetrics {
     std::uint64_t batches{}, load_batches{}, requests{}, page_requests{};
     std::uint64_t missing_requests{}, missing_pages{}, admitted_requests{};
-    std::uint64_t admitted_pages{}, imports_other_cohort_only{}, imports_outside_selected_boundary{};
-    std::uint64_t imports_with_other_demand{}, other_demand_frames_at_import{}, retained_with_other_demand{};
+    std::uint64_t admitted_pages{}, imports_outside_selected_boundary{};
     std::uint64_t loads{}, evictions{}, records{}, builds{}, descriptors{}, identities{};
     std::uint64_t touched_slots{}, resident_slots_observed{}, mapping_upload_bytes{};
     double demand_read_reset_wait_ms{}, encode_ms{}, submit_ms{}, sync_ms{}, service_ms{};
@@ -224,36 +223,32 @@ struct OocInstancePartitionCache::Impl {
   };
   struct Eviction {
     std::uint64_t batch;
-    std::uint32_t page, evictor, requester{2u};
-    bool not_admitted{};
+    std::uint32_t page;
+    bool requested{}, not_admitted{};
   };
   struct Horizon {
     std::uint64_t exposed{};
-    std::array<std::uint64_t, 2> requested{}, not_admitted{};
+    std::uint64_t requested{}, not_admitted{};
   };
   struct DispatchMetrics {
     static constexpr std::array<unsigned, 3> horizons{1, 2, 4};
-    std::array<ServiceMetrics, 2> by;
-    std::array<std::array<Horizon, 3>, 2> windows{};
-    std::array<std::array<std::uint64_t, 2>, 2> transitions{};
+    ServiceMetrics service;
+    std::array<Horizon, horizons.size()> windows{};
     std::deque<Eviction> recent;
     std::uint64_t batch{};
-    unsigned source{2u};
     bool active{};
 
     void begin(unsigned cell_count) {
       *this = {};
-      for (auto &d : by) { d.pages_seen.resize(cell_count); }
+      service.pages_seen.resize(cell_count);
       active = true;
     }
 
-    void observe(unsigned domain, const luisa::vector<luisa::uint> &counts,
+    void observe(const luisa::vector<luisa::uint> &counts,
                  const luisa::vector<luisa::uint> &mapping, const luisa::vector<luisa::uint> &touched,
                  const luisa::vector<luisa::uint> &resident_flags) {
-      if (source < by.size()) { ++transitions[source][domain]; }
-      source = domain;
       ++batch;
-      auto &d = by[domain];
+      auto &d = service;
       ++d.batches;
       d.touched_slots += std::count_if(touched.begin(), touched.end(), [](auto n) { return n != 0u; });
       d.resident_slots_observed += std::count(resident_flags.begin(), resident_flags.end(), 1u);
@@ -274,17 +269,17 @@ struct OocInstancePartitionCache::Impl {
       for (auto &ev : recent) {
         const auto age = batch - ev.batch;
         if (!age) { continue; }
-        if (ev.requester == 2u && requests[ev.page]) {
-          ev.requester = source;
+        if (!ev.requested && requests[ev.page]) {
+          ev.requested = true;
           ev.not_admitted = mapping[ev.page] == ooc_part_invalid_id;
         }
         for (unsigned i = 0; i < horizons.size(); ++i) {
           if (age != horizons[i]) { continue; }
-          auto &h = windows[ev.evictor][i];
+          auto &h = windows[i];
           ++h.exposed;
-          if (ev.requester < 2u) {
-            ++h.requested[ev.requester];
-            h.not_admitted[ev.requester] += ev.not_admitted;
+          if (ev.requested) {
+            ++h.requested;
+            h.not_admitted += ev.not_admitted;
           }
         }
       }
@@ -314,29 +309,28 @@ struct OocInstancePartitionCache::Impl {
     if (!milestones) { return; }
     milestones->observe(read_begin, final,
         [&](const auto &ids, auto begin_us, auto lower_us, auto upper_us, bool end_of_batch) {
-      const auto &main = telemetry->by[0];
-      const auto &aux = telemetry->by[1];
-      const auto descriptors = main.descriptors + aux.descriptors;
+          const auto &d = telemetry->service;
+          const auto descriptors = d.descriptors;
       std::ostringstream j;
       j << "{\"sample_indices_zero_based\":[" << ids << "],\"batch_begin_us\":" << begin_us
         << ",\"previous_observation_begin_us\":" << lower_us << ",\"observation_end_us\":" << upper_us
         << ",\"final_observation\":" << (end_of_batch ? "true" : "false")
-        << ",\"overlapping_batch_cumulative\":{\"main_imports\":" << main.loads
-        << ",\"aux_imports\":" << aux.loads << ",\"evictions\":" << main.evictions + aux.evictions
-        << ",\"authored_records\":" << main.records + aux.records
-        << ",\"sub_tlas_builds\":" << main.builds + aux.builds
+            << ",\"overlapping_batch_cumulative\":{\"imports\":" << d.loads
+            << ",\"evictions\":" << d.evictions
+        << ",\"authored_records\":" << d.records
+        << ",\"sub_tlas_builds\":" << d.builds
         << ",\"transform_payload_bytes\":" << descriptors * 48ull
-        << ",\"identity_upload_bytes\":" << (main.identities + aux.identities) * sizeof(luisa::uint2)
-        << ",\"mapping_upload_bytes\":" << main.mapping_upload_bytes + aux.mapping_upload_bytes;
+        << ",\"identity_upload_bytes\":" << d.identities * sizeof(luisa::uint2)
+        << ",\"mapping_upload_bytes\":" << d.mapping_upload_bytes;
       append_update_metrics(j, descriptors);
-      j << ",\"demand_read_reset_and_sync_ms\":" << main.demand_read_reset_wait_ms + aux.demand_read_reset_wait_ms
-        << ",\"build_encode_ms\":" << main.encode_ms + aux.encode_ms
-        << ",\"build_submit_ms\":" << main.submit_ms + aux.submit_ms
-        << ",\"build_sync_ms\":" << main.sync_ms + aux.sync_ms
-        << ",\"gpu_timed_build_batches\":" << main.timed_gpu_batches + aux.timed_gpu_batches
+      j << ",\"demand_read_reset_and_sync_ms\":" << d.demand_read_reset_wait_ms
+        << ",\"build_encode_ms\":" << d.encode_ms
+        << ",\"build_submit_ms\":" << d.submit_ms
+        << ",\"build_sync_ms\":" << d.sync_ms
+        << ",\"gpu_timed_build_batches\":" << d.timed_gpu_batches
         << ",\"gpu_build_command_buffer_ns\":";
-      if (main.timed_gpu_batches || aux.timed_gpu_batches) {
-        j << main.gpu_command_buffer_ns + aux.gpu_command_buffer_ns;
+      if (d.timed_gpu_batches) {
+        j << d.gpu_command_buffer_ns;
       } else { j << "null"; }
       j << "}}";
       LUISA_INFO("PSYCLES_SPP_OBSERVED_JSON={}", j.str());
@@ -374,8 +368,8 @@ struct OocInstancePartitionCache::Impl {
   }
 
   void record_sub_tlas_build(std::uint64_t modified_records, std::uint64_t identity_records) {
-    if (telemetry && telemetry->active && telemetry->source < 2u) {
-      auto &d = telemetry->by[telemetry->source];
+    if (telemetry && telemetry->active) {
+      auto &d = telemetry->service;
       ++d.builds;
       d.descriptors += modified_records;
       d.identities += identity_records;
@@ -441,8 +435,8 @@ struct OocInstancePartitionCache::Impl {
   luisa::compute::Buffer<luisa::uint> cell_to_slot_gpu;
   luisa::compute::Buffer<luisa::uint> resident_flags_gpu;
   luisa::compute::Buffer<luisa::uint> demand_counts_gpu;
-  luisa::compute::Buffer<luisa::uint> aux_miss_counts_gpu;
-  luisa::compute::Buffer<luisa::uint> live_main_demand_gpu;
+  bool merge_live_demand{};
+  luisa::compute::Buffer<luisa::uint> live_demand_gpu;
   luisa::compute::Buffer<luisa::uint> slot_touched_gpu;
   std::uint32_t records_table_count{0u};
   luisa::vector<luisa::uint4> records_table_host;
@@ -521,6 +515,8 @@ struct OocInstancePartitionCache::Impl {
 
     const auto *use_lives = std::getenv("PSYCLES_OOC_PART_PAGE_LIFETIMES");
     const bool measure_page_lifetimes = telemetry && use_lives && std::string_view{use_lives} == "1";
+    const auto *merge = std::getenv("PSYCLES_OOC_PART_MERGED_DEMAND");
+    merge_live_demand = merge && std::string_view{merge} == "1";
     physical_banks = active_slots;
     if (paged()) {
       const auto enabled = [](const char *key) {
@@ -532,13 +528,13 @@ struct OocInstancePartitionCache::Impl {
       const auto plan = [&](bool request_host) {
         return plan_partition_pages(device, partition_set->coarse_cell_count,
             partition_set->coarse_max_records, physical_banks, cell_count, max_cell_records,
-            measure_page_lifetimes, request_host, [&](const PartitionPageBudget &candidate) {
+            measure_page_lifetimes, merge_live_demand, request_host, [&](const PartitionPageBudget &candidate) {
               return plan_host_banks(candidate.banks) &&
                      host_plan_fits(host_bank_starts, candidate, &host_footprint);
             });
       };
       if (allow_static && enabled("PSYCLES_OOC_PART_HOST_AS")) {
-        if (!enabled("PSYCLES_OOC_PART_MERGED_DEMAND")) {
+        if (!merge_live_demand) {
           page_budget = plan(true);
           mapped_banks = page_budget.banks != 0u;
         }
@@ -639,10 +635,8 @@ struct OocInstancePartitionCache::Impl {
     cell_to_slot_gpu = device.create_buffer<luisa::uint>(cell_count);
     resident_flags_gpu = device.create_buffer<luisa::uint>(cell_count);
     demand_counts_gpu = device.create_buffer<luisa::uint>(cell_count);
-    aux_miss_counts_gpu = device.create_buffer<luisa::uint>(cell_count);
-    if (const char *value = std::getenv("PSYCLES_OOC_PART_MERGED_DEMAND");
-        value && std::string_view{value} == "1") {
-      live_main_demand_gpu = device.create_buffer<luisa::uint>(cell_count);
+    if (merge_live_demand) {
+      live_demand_gpu = device.create_buffer<luisa::uint>(cell_count);
     }
     slot_touched_gpu = device.create_buffer<luisa::uint>(active_slots);
 
@@ -952,9 +946,8 @@ struct OocInstancePartitionCache::Impl {
       cmds << proxy_nodes.copy_from(proxy_rows.data());
     }
     cmds << demand_counts_gpu.copy_from(zero_cells_host.data())
-         << aux_miss_counts_gpu.copy_from(zero_cells_host.data())
          << slot_touched_gpu.copy_from(zero_slots_host.data());
-    if (live_main_demand_gpu) cmds << live_main_demand_gpu.copy_from(zero_cells_host.data());
+    if (live_demand_gpu) cmds << live_demand_gpu.copy_from(zero_cells_host.data());
     if (records_table_gpu) {
       cmds << records_table_gpu.copy_from(records_table_host.data());
     }
@@ -1065,7 +1058,7 @@ struct OocInstancePartitionCache::Impl {
     std::uint64_t target{};
     const auto heat_plan = plan_partition_pages(
         device, set.coarse_cell_count, set.coarse_max_records, coarse_banks,
-        cell_count, max_cell_records, measure_page_lifetimes, true,
+        cell_count, max_cell_records, measure_page_lifetimes, merge_live_demand, true,
         [&](PartitionPageBudget candidate) {
           if (candidate.banks < physical_banks ||
               candidate.reserved_bytes + 2u * extra_bytes > candidate.coarse_bytes) {
@@ -1323,11 +1316,8 @@ struct OocInstancePartitionCache::Impl {
     return !mapped_banks || build_host_banks(stream);
   }
 
-  void service_counts_locked(luisa::compute::Stream &stream,
-                             luisa::compute::Buffer<luisa::uint> &counts_buf,
-                             bool is_aux) {
+  void service_counts_locked(luisa::compute::Stream &stream) {
     auto *trace = telemetry && telemetry->active ? &*telemetry : nullptr;
-    const unsigned source = is_aux ? 1u : 0u;
     const auto service_start = trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     luisa::vector<luisa::uint> host_counts(cell_count, 0u);
     luisa::vector<luisa::uint> host_touched(active_slots, 0u);
@@ -1336,40 +1326,34 @@ struct OocInstancePartitionCache::Impl {
     if (!init_cmds.empty()) {
       stream << init_cmds.commit();
     }
-    luisa::vector<luisa::uint> live_main, live_aux;
-    if (live_main_demand_gpu) {
-      live_main.resize(cell_count);
-      stream << live_main_demand_gpu.copy_to(live_main.data());
-      if (!is_aux) {
-        live_aux.resize(cell_count);
-        stream << aux_miss_counts_gpu.copy_to(live_aux.data());
-      }
+    luisa::vector<luisa::uint> live_counts;
+    if (live_demand_gpu) {
+      live_counts.resize(cell_count);
+      stream << live_demand_gpu.copy_to(live_counts.data());
     }
     if (page_lifetimes) {
       stream << ray_metrics_gpu.view(0u, page_snapshot.size()).copy_to(page_snapshot.data());
     }
     if (trace && milestones) { milestones->enqueue_poll(stream, false); }
-    stream << counts_buf.copy_to(host_counts.data())
-           << slot_touched_gpu.copy_to(host_touched.data());
-    if (!live_main_demand_gpu || !is_aux) {
-      stream << counts_buf.copy_from(zero_cells_host.data());
-    }
-    stream << slot_touched_gpu.copy_from(zero_slots_host.data())
+    stream << demand_counts_gpu.copy_to(host_counts.data())
+           << slot_touched_gpu.copy_to(host_touched.data())
+           << demand_counts_gpu.copy_from(zero_cells_host.data())
+           << slot_touched_gpu.copy_from(zero_slots_host.data())
            << luisa::compute::synchronize();
     if (page_lifetimes) { page_lifetimes->observe(page_snapshot, false); }
     if (trace) {
-      trace->by[source].demand_read_reset_wait_ms += partition_storage::steady_ms_since(service_start);
+      trace->service.demand_read_reset_wait_ms += partition_storage::steady_ms_since(service_start);
       observe_sample_mask(service_start, false);
-      trace->observe(source, host_counts, cell_to_slot_host, host_touched, resident_flags_host);
+      trace->observe(host_counts, cell_to_slot_host, host_touched, resident_flags_host);
     }
     const auto finish_trace = [&] {
       if (trace) {
         trace->finish_batch(host_counts, cell_to_slot_host);
-        trace->by[source].service_ms += partition_storage::steady_ms_since(service_start);
+        trace->service.service_ms += partition_storage::steady_ms_since(service_start);
       }
     };
 
-    if (!is_aux && trace_primary_batch) {
+    if (trace_primary_batch) {
       std::uint64_t valid = 0u, resident = 0u;
       std::uint32_t busiest = 0u;
       for (std::uint32_t c = 0u; c < cell_count; ++c) {
@@ -1393,10 +1377,10 @@ struct OocInstancePartitionCache::Impl {
     };
     std::vector<DemandItem> missing;
     // A selected boundary must be able to advance. Reserve its most-wanted
-    // page and use the remaining slots for the largest live joint cohorts.
+    // page and use the remaining slots for the pages with the most live waits.
     // Keeping resident pages on equal demand avoids replacing a useful AS.
     luisa::vector<luisa::uint> desired;
-    if (live_main_demand_gpu) {
+    if (live_demand_gpu) {
       const auto required = std::max_element(host_counts.begin(), host_counts.end());
       if (*required == 0u) {
         finish_trace();
@@ -1406,9 +1390,7 @@ struct OocInstancePartitionCache::Impl {
       struct RankedPage { std::uint32_t page; std::uint64_t count; };
       std::vector<RankedPage> candidates;
       for (std::uint32_t c = 0u; c < cell_count; ++c) {
-        const auto main = is_aux ? live_main[c] : std::max(live_main[c], host_counts[c]);
-        const auto aux = is_aux ? host_counts[c] : live_aux[c];
-        const auto demand = static_cast<std::uint64_t>(main) + aux;
+        const auto demand = std::max(live_counts[c], host_counts[c]);
         if (demand != 0u) candidates.push_back({c, demand});
       }
       std::sort(candidates.begin(), candidates.end(), [&](const RankedPage &a, const RankedPage &b) {
@@ -1421,12 +1403,9 @@ struct OocInstancePartitionCache::Impl {
       for (std::size_t i = 0; i < std::min<std::size_t>(active_slots, candidates.size()); ++i) {
         const auto page = candidates[i].page;
         desired[page] = 1u;
-        if (trace && resident_flags_host[page] && (is_aux ? live_main[page] : live_aux[page])) {
-          ++trace->by[source].retained_with_other_demand;
-        }
       }
     }
-    const auto &service_counts = live_main_demand_gpu ? desired : host_counts;
+    const auto &service_counts = live_demand_gpu ? desired : host_counts;
     missing.reserve(cell_count);
     for (std::uint32_t c = 0u; c < cell_count; ++c) {
       if (service_counts[c] > 0u && cell_to_slot_host[c] == ooc_part_invalid_id) {
@@ -1438,11 +1417,7 @@ struct OocInstancePartitionCache::Impl {
       return;
     }
 
-    if (is_aux) {
-      ++stats.aux_miss_batches;
-    } else {
-      ++stats.demand_batches;
-    }
+    ++stats.demand_batches;
 
     std::sort(missing.begin(), missing.end(),
               [](const DemandItem &a, const DemandItem &b) noexcept {
@@ -1487,15 +1462,10 @@ struct OocInstancePartitionCache::Impl {
         break;
       }
       if (trace) {
-        auto &d = trace->by[source];
+        auto &d = trace->service;
         ++d.loads;
         d.admitted_pages += item.count != 0u;
-        if (live_main_demand_gpu) {
-          const auto opposite = is_aux ? live_main[item.cell] : live_aux[item.cell];
-          const auto same = is_aux ? item.count : std::max(item.count, live_main[item.cell]);
-          d.imports_with_other_demand += opposite != 0u;
-          d.other_demand_frames_at_import += opposite;
-          d.imports_other_cohort_only += opposite != 0u && same == 0u;
+        if (live_demand_gpu) {
           d.imports_outside_selected_boundary += item.count == 0u;
         }
         d.admitted_requests += item.count;
@@ -1503,18 +1473,18 @@ struct OocInstancePartitionCache::Impl {
         const auto previous = slots[victim].loaded_cell;
         if (previous != ooc_part_invalid_id) {
           ++d.evictions;
-          trace->recent.push_back({trace->batch, previous, source});
+          trace->recent.push_back({trace->batch, previous});
         }
       }
       load_cell_into_slot_locked(item.cell, victim, cmds,
-          is_aux ? PartitionPageLifetimes::auxiliary : PartitionPageLifetimes::main);
+                                 PartitionPageLifetimes::demand);
       slot_protected[victim] = true;
       loaded_any = true;
     }
     if (loaded_any) {
       upload_tables_locked(cmds);
       if (trace) {
-        auto &d = trace->by[source];
+        auto &d = trace->service;
         ++d.load_batches;
         d.mapping_upload_bytes += cell_to_slot_gpu.size_bytes() + resident_flags_gpu.size_bytes();
         d.encode_ms += partition_storage::steady_ms_since(t0);

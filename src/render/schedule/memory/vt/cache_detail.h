@@ -258,27 +258,22 @@ struct VirtualTextureCache::Impl final {
     std::uint64_t load_seq{};
     std::uint32_t hotness{};
     std::uint32_t initial_demand{};
-    bool loaded_by_aux{false};
   };
 
   struct PoolPinContext {
     std::span<const std::uint32_t> slot_inflight_owner{};
     std::span<const std::uint64_t> slot_pin_consumer_seq{};
-    std::span<const std::uint64_t> slot_pin_aux_seq{};
-    std::span<const std::uint8_t> slot_pin_by_aux{};
     std::span<const std::uint64_t> slot_publish_epoch{};
     std::uint64_t readback_publish_epoch{0ull};
     std::uint32_t readback_gpu_epoch{0u};
     bool has_readback_epoch{false};
     std::uint64_t retired_consumer_seq{0ull};
-    std::uint64_t retired_aux_seq{0ull};
     bool is_oldest{true};
     bool force_oldest_progress{false};
   };
 
   enum class MissSource {
     wavefront_demand,
-    aux_demand,
     bitset_only,
   };
 
@@ -371,7 +366,6 @@ struct VirtualTextureCache::Impl final {
     std::vector<PoolAdmissionPlan> plans;
     std::vector<std::uint32_t> src_hit_slots;
     std::vector<std::uint8_t> src_partner_hit;
-    std::vector<std::uint8_t> aux_streak_protected;
     std::vector<std::uint32_t> streak_slots;
     VtVictimSelection victims;
     struct SlotUpdate {
@@ -427,7 +421,6 @@ struct VirtualTextureCache::Impl final {
 
   struct PreparedAsyncBatch {
     bool has_work{false};
-    bool is_aux{false};
     bool any_miss_bit{false};
     bool any_epoch_advanced{false};
     bool any_epoch_wrapped{false};
@@ -538,8 +531,6 @@ struct VirtualTextureCache::Impl final {
     std::vector<PoolSlotMeta> host_slot_meta;
     std::vector<std::uint32_t> slot_inflight_owner;
     std::vector<std::uint64_t> slot_pin_consumer_seq;
-    std::vector<std::uint64_t> slot_pin_aux_seq;
-    std::vector<std::uint8_t> slot_pin_by_aux;
     std::vector<std::uint64_t> slot_publish_epoch;
     std::uint32_t last_readback_gpu_epoch{0u};
     std::uint32_t used_slots{0u};
@@ -550,8 +541,6 @@ struct VirtualTextureCache::Impl final {
     std::uint64_t pages_evicted{};
     std::uint64_t wavefront_seq{0ull};
     std::uint64_t load_seq{0ull};
-    std::uint64_t aux_streak_start_seq{
-        std::numeric_limits<std::uint64_t>::max()};
   };
   std::vector<PoolRuntime> _pools;
   std::vector<std::uint32_t> _page_evict_owner_mask;
@@ -570,7 +559,7 @@ struct VirtualTextureCache::Impl final {
   luisa::compute::Buffer<luisa::uint> _slot_epoch;
   luisa::compute::Buffer<luisa::uint> _current_epoch;
   luisa::compute::Buffer<luisa::uint> _demand_hist;
-  luisa::compute::Buffer<luisa::uint> _aux_demand_hist;
+  luisa::compute::Buffer<luisa::uint> _preflight_demand_hist;
 
   static constexpr std::size_t kSyncUploadRingSize = 2u;
   static constexpr std::size_t kMetaRingSize = 2u;
@@ -627,11 +616,11 @@ struct VirtualTextureCache::Impl final {
   std::vector<std::uint64_t> _meta_slot_async_fence;
 
   luisa::compute::Buffer<luisa::uint> _readback_demand_hist;
-  luisa::compute::Buffer<luisa::uint> _readback_aux_demand_hist;
+  luisa::compute::Buffer<luisa::uint> _readback_preflight_demand_hist;
   luisa::compute::Buffer<luisa::uint> _readback_miss_bitset;
   luisa::compute::Buffer<luisa::uint> _readback_slot_epoch;
   luisa::uint *_pinned_demand_hist_ptr{nullptr};
-  luisa::uint *_pinned_aux_demand_hist_ptr{nullptr};
+  luisa::uint *_pinned_preflight_demand_hist_ptr{nullptr};
   luisa::uint *_pinned_miss_bitset_ptr{nullptr};
   luisa::uint *_pinned_slot_epoch_ptr{nullptr};
 
@@ -654,10 +643,6 @@ struct VirtualTextureCache::Impl final {
                            luisa::compute::Buffer<luisa::uint2>,
                            luisa::uint>
       _apply_page_table_updates_shader;
-  luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>,
-                           luisa::compute::Buffer<luisa::uint>, luisa::uint,
-                           luisa::uint>
-      _collect_aux_pairs_shader;
 
   std::optional<SampleCallable> _sample_linear_repeat;
   std::optional<SampleCallable> _sample_linear_any_ext;
@@ -691,10 +676,10 @@ struct VirtualTextureCache::Impl final {
 
   std::deque<CollectShaderEntry> _collect_shader_cache;
 
-  // Persistent host state shared across all fault handlers and aux servicing.
+  // Persistent host state shared across all fault handlers.
   luisa::vector<luisa::uint> _host_page_table;
   luisa::vector<luisa::uint> _host_demand_hist;
-  luisa::vector<luisa::uint> _host_aux_demand_hist;
+  luisa::vector<luisa::uint> _host_preflight_demand_hist;
   luisa::vector<luisa::uint> _host_miss_bitset;
   luisa::vector<luisa::uint> _host_slot_epoch;
   luisa::vector<luisa::uint> _host_current_epoch;
@@ -712,13 +697,9 @@ struct VirtualTextureCache::Impl final {
   // Updated on submission only. Bytes exclude secondary bits and slot epochs.
   std::uint64_t _wf_collects{}, _wf_id_collects{}, _wf_collect_frames{};
   std::uint64_t _wf_dense_bytes{}, _wf_demand_bytes{};
-  VtAuxPairs _aux_pairs;
-  std::uint32_t _aux_pair_words{};
-  std::uint64_t _aux_collects{}, _aux_pair_collects{}, _aux_pair_pages{}, _aux_pair_overflows{};
-  std::uint64_t _aux_dense_bytes{}, _aux_demand_bytes{};
   // Synchronous service only. The asynchronous worker has its own timeline.
   std::uint64_t _sync_admissions{}, _sync_hint_scans{};
-  double _sync_hint_ms{}, _sync_rank_ms{}, _sync_aux_hint_ms{}, _sync_aux_rank_ms{};
+  double _sync_hint_ms{}, _sync_rank_ms{};
   std::unique_ptr<VtProfileRecorder> _profiler;
   bool _timeline_active{false};
   mutable bool _timeline_labels_registered{false};
@@ -742,10 +723,7 @@ struct VirtualTextureCache::Impl final {
   std::atomic<std::uint32_t> _async_backpressure_cooldown{0u};
   std::uint64_t _latest_consumer_seq{0ull};
   std::uint64_t _retired_consumer_seq{0ull};
-  std::uint64_t _latest_aux_seq{0ull};
-  std::uint64_t _retired_aux_seq{0ull};
   std::uint64_t _last_snapshot_consumer_seq{0ull};
-  std::uint64_t _last_snapshot_aux_seq{0ull};
   bool _has_snapshot_seq{false};
   std::uint64_t _publish_epoch{0ull};
   std::uint64_t _defer_retry_epoch{0ull};
@@ -830,17 +808,14 @@ struct VirtualTextureCache::Impl final {
       bool any_miss_bit,
       std::uint32_t bitset_words,
       const luisa::uint *demand_hist_read,
-      const luisa::uint *aux_demand_hist_read,
       const luisa::uint *miss_bitset_read,
       std::vector<std::vector<MissCandidate>> &pool_misses,
       std::vector<std::vector<MissCandidate>> &pool_sec_misses,
       bool track_inflight_deps = false,
       std::uint32_t *dep_slot_mask_out = nullptr,
-      std::span<const std::uint32_t> ordered_ids = {},
-      const VtAuxPairs *aux_pairs = nullptr) const noexcept;
+      std::span<const std::uint32_t> ordered_ids = {}) const noexcept;
 
   void compute_active_source_hints(
-      bool is_aux,
       const luisa::uint *slot_epoch_read,
       std::vector<std::uint32_t> &src_hit_slots,
       std::vector<std::uint8_t> &src_partner_hit,
@@ -851,7 +826,6 @@ struct VirtualTextureCache::Impl final {
       PoolRuntime &pool,
       std::vector<MissCandidate> &misses,
       std::vector<MissCandidate> &sec_misses,
-      bool is_aux,
       MissSource source,
       std::uint32_t max_batch_tiles,
       const luisa::uint *slot_epoch_read,
@@ -881,7 +855,6 @@ struct VirtualTextureCache::Impl final {
       luisa::uint2 *ep_upd_dst,
       luisa::vector<luisa::uint2> &ep_upd_vec,
       std::size_t &ep_upd_count,
-      bool is_aux,
       bool &gpu_state_dirty,
       std::uint32_t &prof_b4_loaded,
       std::uint32_t &prof_f4_loaded,
@@ -1149,7 +1122,6 @@ struct VirtualTextureCache::Impl final {
       luisa::compute::UInt *miss_page_out,
       bool record_bitset = true,
       VtLodSampleInfo *lod_out = nullptr) const noexcept;
-  void record_aux_miss(luisa::compute::Expr<luisa::uint> page_id) const noexcept;
   void record_preflight_demand_2d(
       luisa::compute::Expr<std::int32_t> image_texture_id,
       luisa::compute::Expr<luisa::float2> uv,
@@ -1215,7 +1187,6 @@ struct VirtualTextureCache::Impl final {
   [[nodiscard]] bool has_profiler() const noexcept {
     return _profiler != nullptr;
   }
-  void service_aux_misses(luisa::compute::Stream &stream) noexcept;
   void service_bitset_misses(luisa::compute::Stream &stream) noexcept;
   [[nodiscard]] std::uint32_t encode_wavefront_demand(
       luisa::compute::CommandList &cmd,

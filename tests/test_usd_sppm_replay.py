@@ -82,6 +82,8 @@ def run(args):
                             r"frame_bytes=(\d+) capacity=(\d+)", resident[3])
         assert program, "missing staged SPPM photon program"
         routines, stride, capacity = map(int, program.groups())
+        peak = re.search(r"Psycles subpath 'sppm_photons': .*scheduler_peak=(\d+) budget=(\d+)", resident[3])
+        assert peak and 0 < int(peak[1]) <= int(peak[2]), "photon scheduler exceeded its budget"
         assert routines >= 2 and stride and 0 < capacity <= 32768 < options["photons"]
         segment = re.search(r"Psycles Coro node 'sppm_photons' domain=0 index=(\d+) "
                             r"name='photon_segment' read=(\d+)", resident[3])

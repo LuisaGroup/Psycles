@@ -5,10 +5,10 @@ namespace psycles::render::detail::photon {
 
 BufferRequest BufferRequest::for_scene(
     const SceneData &data, const scene::SppmConfig &config, std::uint64_t pixels,
-    bool surface_pass, bool volume_pass, std::uint32_t staged_frames) noexcept {
+    bool surface_pass, bool volume_pass, std::uint32_t scheduler_capacity) noexcept {
     return {config, pixels, surface_pass, volume_pass,
             std::uint64_t{data.light_count} + data.photon_only_light_count,
-            data.caustics_caster_triangle_count, data.has_caustics_receivers, staged_frames};
+            data.caustics_caster_triangle_count, data.has_caustics_receivers, scheduler_capacity};
 }
 
 core::RenderMemoryPlan plan(const BufferRequest &request) noexcept {

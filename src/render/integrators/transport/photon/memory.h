@@ -21,7 +21,7 @@ struct BufferRequest {
     std::uint64_t lights;
     std::uint64_t caster_triangles;
     bool surface_receivers;
-    std::uint32_t staged_frames{};
+    std::uint32_t scheduler_capacity{};
 
     [[nodiscard]] bool valid() const noexcept {
         constexpr auto max_paths = 1u << 30u;
@@ -33,7 +33,7 @@ struct BufferRequest {
     [[nodiscard]] static BufferRequest for_scene(
         const SceneData &data, const scene::SppmConfig &config,
         std::uint64_t pixels, bool surface_pass, bool volume_pass,
-        std::uint32_t staged_frames) noexcept;
+        std::uint32_t scheduler_capacity) noexcept;
 };
 
 [[nodiscard]] core::RenderMemoryPlan plan(const BufferRequest &request) noexcept;

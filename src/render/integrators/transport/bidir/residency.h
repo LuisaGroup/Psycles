@@ -120,10 +120,7 @@ void compile_staged_subpath(
     std::initializer_list<const char *> refill = {path_transition::intersect_closest},
     scheduler::SubpathFrames frames = {}) {
   with_subpath_recording(scene, execution, recorder, [&](const auto &exec, auto adapt, auto replay) {
-    program.compile(scene->device, adapt, label, exec, refill, frames);
-    if (replay.active()) {
-      program.bind_residency(replay, *scene);
-    }
+    program.compile(*scene, adapt, label, exec, replay, refill, frames);
   });
 }
 
@@ -149,22 +146,6 @@ class ResidencyProgram1D {
     } else {
       return recorder;
     }
-  }
-
-  static typename Fused::Config fused_config(
-      const PathKernelExecutorConfig &execution, std::uint32_t block_size, std::uint32_t max_frames,
-      const std::optional<luisa::compute::ShaderOption> &scalar_option) {
-    typename Fused::Config cfg{};
-    cfg.thread_count = std::max(1u, std::min(execution.wavefront_frame_capacity, max_frames));
-    cfg.execution_block_size = std::max(32u, (block_size / 32u) * 32u);
-    cfg.block_size = luisa::make_uint3(cfg.execution_block_size, 1u, 1u);
-    cfg.shader_compile_threads =
-        execution.tuning.shader_compile_threads != 0u
-            ? execution.tuning.shader_compile_threads
-            : std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
-    cfg.shader_option = scalar_option.value_or(execution.shader_option);
-    cfg.shader_option.name = "";
-    return cfg;
   }
 
 public:
@@ -211,7 +192,7 @@ public:
       return {};
     }
     const Coro program{record(recorder, stages)};
-    const auto config = fused_config(execution, block_size, max_frames, scalar_option);
+    const auto config = scheduler::fused_config(execution, block_size, max_frames, scalar_option);
     return scheduler::quote_coro_scheduler_memory<Fused>(
         scene->device, program, config, stages.memory_bindings(*scene));
   }
@@ -247,7 +228,7 @@ public:
     // residency wait cut. Multi-bounce walks with PathCoroutineCutPolicy belong
     // on staged SubpathProgram instead.
     const Coro program{record(recorder, stages)};
-    const auto config = fused_config(execution, block_size, max_frames, scalar_option);
+    const auto config = scheduler::fused_config(execution, block_size, max_frames, scalar_option);
 
     _fused = scheduler::make_coro_scheduler<Fused>(scene->device, program, config);
     auto stream = scene->device.create_stream();

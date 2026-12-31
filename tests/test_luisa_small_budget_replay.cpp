@@ -95,14 +95,12 @@ void test_small_budget_multi_integrator_replay(
     std::uint64_t vt_faults{};
     bool ooc_full{true};
     std::uint64_t ooc_dem{};
-    std::uint64_t ooc_aux{};
     std::uint64_t ooc_imp{};
     std::uint64_t ooc_ev{};
     std::uint64_t part_loads{};
     std::uint32_t part_slots{};
     std::uint64_t part_ev{};
     std::uint64_t part_dem{};
-    std::uint64_t part_aux{};
   };
 
   auto run_cfg = [&](const b::EngineConfig &opts, const c::RenderSettings &settings,
@@ -131,14 +129,12 @@ void test_small_budget_multi_integrator_replay(
                  .vt_faults = vt.fault_frames_total,
                  .ooc_full = ooc.full_residency,
                  .ooc_dem = ooc.demand_service_passes,
-                 .ooc_aux = ooc.aux_service_passes,
                  .ooc_imp = ooc.blas_imports,
                  .ooc_ev = ooc.evictions,
                  .part_loads = part.loads,
                  .part_slots = part.active_slots,
                  .part_ev = part.evictions,
-                 .part_dem = part.demand_batches,
-                 .part_aux = part.aux_miss_batches};
+                 .part_dem = part.demand_batches};
       if (expect_vt_reload) {
         require(vt.unique_pages_loaded > 0ull && vt.tiles_reloaded > 0ull &&
                     vt.fault_frames_total > 0ull,
@@ -149,7 +145,7 @@ void test_small_budget_multi_integrator_replay(
       }
       if (expect_ooc_evict) {
         require(!ooc.full_residency &&
-                    (ooc.demand_service_passes + ooc.aux_service_passes > 0ull) &&
+                    ooc.demand_service_passes > 0ull &&
                     ooc.blas_imports > 0ull && ooc.evictions > 0ull,
                 std::string{tag} + ": expected active OOC BLAS import/eviction telemetry");
       } else {
@@ -273,11 +269,11 @@ void test_small_budget_multi_integrator_replay(
                 << " vt=(uniq=" << tight_tel.vt_uniq << ",reload=" << tight_tel.vt_reload
                 << ",faults=" << tight_tel.vt_faults << ")"
                 << " ooc=(full=" << tight_tel.ooc_full
-                << ",dem=" << tight_tel.ooc_dem << ",aux=" << tight_tel.ooc_aux
+                << ",dem=" << tight_tel.ooc_dem
                 << ",imp=" << tight_tel.ooc_imp << ",ev=" << tight_tel.ooc_ev << ")"
                 << " part=(loads=" << tight_tel.part_loads << ",slots=" << tight_tel.part_slots
                 << ",ev=" << tight_tel.part_ev << ",dem=" << tight_tel.part_dem
-                << ",aux=" << tight_tel.part_aux << ")\n";
+                << ")\n";
     } else {
       std::cout << "  [" << tc.label << " fallback] max_rgb=" << d.max_rgb_abs_diff
                 << " mean_rgb=" << d.mean_rgb_abs_diff

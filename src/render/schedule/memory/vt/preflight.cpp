@@ -894,7 +894,7 @@ void VirtualTextureCache::Impl::clear_preflight_demand_buffers(
     return;
   }
   const auto total_pages = static_cast<luisa::uint>(_pages.size());
-  cmd << clear_u32(_aux_demand_hist, total_pages);
+  cmd << clear_u32(_preflight_demand_hist, total_pages);
 }
 
 void VirtualTextureCache::Impl::enqueue_preflight_demand_readback(
@@ -902,7 +902,7 @@ void VirtualTextureCache::Impl::enqueue_preflight_demand_readback(
   if (_pages.empty() || !_use_pinned_readback) {
     return;
   }
-  cmd << _readback_aux_demand_hist.copy_from(_aux_demand_hist);
+  cmd << _readback_preflight_demand_hist.copy_from(_preflight_demand_hist);
 }
 
 void VirtualTextureCache::Impl::record_preflight_event(
@@ -963,17 +963,17 @@ void VirtualTextureCache::Impl::service_preflight_misses(
   const luisa::uint *hist_ptr = nullptr;
   if (_use_pinned_readback) {
     if (!readback_already_synced) {
-      stream << _readback_aux_demand_hist.copy_from(_aux_demand_hist)
+      stream << _readback_preflight_demand_hist.copy_from(_preflight_demand_hist)
              << synchronize();
     }
     _pinned_ext->flush_range(
-        _readback_aux_demand_hist.handle(), 0ull,
+        _readback_preflight_demand_hist.handle(), 0ull,
         static_cast<std::uint64_t>(total_pages) * sizeof(luisa::uint));
-    hist_ptr = _pinned_aux_demand_hist_ptr;
+    hist_ptr = _pinned_preflight_demand_hist_ptr;
   } else {
-    stream << _aux_demand_hist.copy_to(_host_aux_demand_hist.data())
+    stream << _preflight_demand_hist.copy_to(_host_preflight_demand_hist.data())
            << synchronize();
-    hist_ptr = _host_aux_demand_hist.data();
+    hist_ptr = _host_preflight_demand_hist.data();
   }
 
   std::vector<std::vector<MissCandidate>> pool_misses(_pools.size());
@@ -994,7 +994,7 @@ void VirtualTextureCache::Impl::service_preflight_misses(
 
   if (discovered_total == 0u) {
     CommandList clear_cmd;
-    clear_cmd << clear_u32(_aux_demand_hist, total_pages);
+    clear_cmd << clear_u32(_preflight_demand_hist, total_pages);
     stream << clear_cmd.commit() << synchronize();
     _stats.preflight_tiles_loaded = 0u;
     _stats.preflight_upload_bytes = 0ull;
@@ -1058,7 +1058,7 @@ void VirtualTextureCache::Impl::service_preflight_misses(
 
   if (last_active_pool == _pools.size()) {
     CommandList clear_cmd;
-    clear_cmd << clear_u32(_aux_demand_hist, total_pages);
+    clear_cmd << clear_u32(_preflight_demand_hist, total_pages);
     stream << clear_cmd.commit() << synchronize();
     _stats.preflight_tiles_loaded = 0u;
     _stats.preflight_upload_bytes = 0ull;
@@ -1182,7 +1182,7 @@ void VirtualTextureCache::Impl::service_preflight_misses(
           static_cast<std::uint32_t>(p), pool_rt, plan, chunk_begin, chunk_end,
           staging_cap, target, pt_upd_dst, _host_page_table_updates,
           pt_upd_count, ep_upd_dst, _host_slot_epoch_updates, ep_upd_count,
-          false, gpu_state_dirty, dummy_b4, dummy_f4, dummy_pool,
+          gpu_state_dirty, dummy_b4, dummy_f4, dummy_pool,
           _sync_planning_scratch);
 
       const auto chunk_u32 = packed.cpu_upload_count;
@@ -1291,7 +1291,7 @@ void VirtualTextureCache::Impl::service_preflight_misses(
   }
 
   CommandList finalize_cmd;
-  finalize_cmd << clear_u32(_aux_demand_hist, total_pages);
+  finalize_cmd << clear_u32(_preflight_demand_hist, total_pages);
   if (gpu_state_dirty && pt_upd_count > 0u) {
     std::uint32_t b4_resident = 0u;
     std::uint32_t f4_resident = 0u;

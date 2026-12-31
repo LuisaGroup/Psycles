@@ -2,6 +2,7 @@
 #pragma once
 
 #include "residency.h"
+#include "../executor.h"
 #include "residency_contract.h"
 
 #include <luisa/core/logging.h>
@@ -18,6 +19,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <thread>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -71,6 +74,22 @@ struct SchedulerFactoryConfig {
   std::vector<std::string> collect_continuations{};
   luisa::compute::ShaderOption shader_option{};
 };
+
+[[nodiscard]] inline luisa::compute::coro::FusedCoroSchedulerConfig fused_config(
+    const PathKernelExecutorConfig &execution, std::uint32_t block_size, std::uint32_t max_frames,
+    const std::optional<luisa::compute::ShaderOption> &scalar_option) {
+  luisa::compute::coro::FusedCoroSchedulerConfig cfg{};
+  cfg.thread_count = std::max(1u, std::min(execution.wavefront_frame_capacity, max_frames));
+  cfg.execution_block_size = std::max(32u, (block_size / 32u) * 32u);
+  cfg.block_size = luisa::make_uint3(cfg.execution_block_size, 1u, 1u);
+  cfg.shader_compile_threads =
+      execution.tuning.shader_compile_threads != 0u
+          ? execution.tuning.shader_compile_threads
+          : std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
+  cfg.shader_option = scalar_option.value_or(execution.shader_option);
+  cfg.shader_option.name = "";
+  return cfg;
+}
 
 // Typed callers keep the full native configuration, including sort and
 // admission policy. The dynamic entry point below uses the same creation and

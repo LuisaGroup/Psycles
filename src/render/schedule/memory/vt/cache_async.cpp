@@ -93,8 +93,6 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
   struct PoolPinSnapshot {
     std::vector<std::uint32_t> slot_inflight_owner;
     std::vector<std::uint64_t> slot_pin_consumer_seq;
-    std::vector<std::uint64_t> slot_pin_aux_seq;
-    std::vector<std::uint8_t> slot_pin_by_aux;
     std::vector<std::uint64_t> slot_publish_epoch;
   };
   std::vector<PoolPinSnapshot> pin_snapshots(_pools.size());
@@ -278,7 +276,6 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
     std::uint32_t dep_slot_mask = 0u;
     std::vector<std::uint64_t> dep_slot_gens(_async_slots.size(), 0ull);
     std::uint64_t retired_consumer_seq = 0ull;
-    std::uint64_t retired_aux_seq = 0ull;
     bool force_oldest_progress = false;
     pin_snapshots.resize(_pools.size());
     readback_gpu_epoch.clear();
@@ -288,7 +285,7 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
       readback_gpu_epoch = rb_slot.readback_gpu_epoch;
       readback_publish_epoch = rb_slot.readback_publish_epoch;
       scan_miss_candidates(MissSource::wavefront_demand, any_miss_bit,
-                           bitset_words, demand_hist_read, nullptr,
+                           bitset_words, demand_hist_read,
                            miss_bitset_read, pool_misses, pool_sec_misses,
                            true, &dep_slot_mask, ordered_ids);
       for (std::size_t other = 0u; other < _async_slots.size(); ++other) {
@@ -306,13 +303,10 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
         }
       }
       retired_consumer_seq = _retired_consumer_seq;
-      retired_aux_seq = _retired_aux_seq;
       force_oldest_progress = _force_oldest_progress;
       for (std::size_t p = 0u; p < _pools.size(); ++p) {
         pin_snapshots[p].slot_inflight_owner = _pools[p].slot_inflight_owner;
         pin_snapshots[p].slot_pin_consumer_seq = _pools[p].slot_pin_consumer_seq;
-        pin_snapshots[p].slot_pin_aux_seq = _pools[p].slot_pin_aux_seq;
-        pin_snapshots[p].slot_pin_by_aux = _pools[p].slot_pin_by_aux;
         pin_snapshots[p].slot_publish_epoch = _pools[p].slot_publish_epoch;
       }
     }
@@ -351,24 +345,17 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
       const std::uint64_t adm_start_ns =
           prof_on ? VtProfileRecorder::steady_ns() : 0ull;
 
-      for (auto &pr : _pools) {
-        pr.aux_streak_start_seq = std::numeric_limits<std::uint64_t>::max();
-      }
-
       pin_ctxs.resize(_pools.size());
       for (std::size_t p = 0u; p < _pools.size(); ++p) {
         const bool has_rb_ep = (p < readback_gpu_epoch.size());
         pin_ctxs[p] = PoolPinContext{
             .slot_inflight_owner = pin_snapshots[p].slot_inflight_owner,
             .slot_pin_consumer_seq = pin_snapshots[p].slot_pin_consumer_seq,
-            .slot_pin_aux_seq = pin_snapshots[p].slot_pin_aux_seq,
-            .slot_pin_by_aux = pin_snapshots[p].slot_pin_by_aux,
             .slot_publish_epoch = pin_snapshots[p].slot_publish_epoch,
             .readback_publish_epoch = readback_publish_epoch,
             .readback_gpu_epoch = has_rb_ep ? readback_gpu_epoch[p] : 0u,
             .has_readback_epoch = has_rb_ep,
             .retired_consumer_seq = retired_consumer_seq,
-            .retired_aux_seq = retired_aux_seq,
             .is_oldest = is_oldest,
             .force_oldest_progress =
                 (num_async_slots <= 1u) || force_oldest_progress};
@@ -376,7 +363,7 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
 
       auto &src_hit_slots = worker_scratch.src_hit_slots;
       auto &src_partner_hit = worker_scratch.src_partner_hit;
-      compute_active_source_hints(false, slot_epoch_read, src_hit_slots,
+      compute_active_source_hints(slot_epoch_read, src_hit_slots,
                                   src_partner_hit, pin_ctxs);
 
       bool slot_epoch_host_seeded = !use_slot_pinned;
@@ -395,7 +382,7 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
         bool pool_bp = false;
         plan_pool_misses_host(
             static_cast<std::uint32_t>(p), _pools[p], pool_misses[p],
-            pool_sec_misses[p], false, MissSource::wavefront_demand,
+            pool_sec_misses[p], MissSource::wavefront_demand,
             max_pool_tiles, slot_epoch_read, total_slots, src_hit_slots,
             src_partner_hit, slot_epoch_host_seeded, batch.any_epoch_advanced,
             batch.any_epoch_wrapped, plans[p], worker_scratch, &pin_ctxs[p],
@@ -544,7 +531,7 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
                 pool_idx, pool_rt, plan, chunk_begin, chunk_end, staging_cap,
                 target, pt_upd_dst, batch.fallback_pt_updates,
                 batch.pt_upd_count, ep_upd_dst, batch.fallback_ep_updates,
-                batch.ep_upd_count, false, gpu_state_dirty, batch.b4_loaded,
+                batch.ep_upd_count, gpu_state_dirty, batch.b4_loaded,
                 batch.f4_loaded, batch.pool_loaded[pool_idx], worker_scratch);
             const bool need_host_staging_upload =
                 chunk.used_device_staging
@@ -860,18 +847,10 @@ bool VirtualTextureCache::Impl::update_scheduler_progress_locked(
   if (!_has_snapshot_seq) {
     _has_snapshot_seq = true;
     _last_snapshot_consumer_seq = snapshot.async_consumer_dispatch_seq;
-    _last_snapshot_aux_seq = snapshot.auxiliary_dispatch_seq;
     if (snapshot.async_consumer_dispatch_seq > _latest_consumer_seq) {
       _latest_consumer_seq = snapshot.async_consumer_dispatch_seq;
       if (_latest_consumer_seq > _retired_consumer_seq) {
         _retired_consumer_seq = _latest_consumer_seq;
-        changed = true;
-      }
-    }
-    if (snapshot.auxiliary_dispatch_seq > _latest_aux_seq) {
-      _latest_aux_seq = snapshot.auxiliary_dispatch_seq;
-      if (_latest_aux_seq > _retired_aux_seq) {
-        _retired_aux_seq = _latest_aux_seq;
         changed = true;
       }
     }
@@ -888,21 +867,6 @@ bool VirtualTextureCache::Impl::update_scheduler_progress_locked(
           std::max(_retired_consumer_seq, _latest_consumer_seq);
       changed = true;
     }
-    if (snapshot.auxiliary_dispatch_seq != _last_snapshot_aux_seq) {
-      const std::uint64_t delta_a =
-          (snapshot.auxiliary_dispatch_seq > _last_snapshot_aux_seq)
-              ? (snapshot.auxiliary_dispatch_seq - _last_snapshot_aux_seq)
-              : (snapshot.auxiliary_dispatch_seq + 1ull);
-      _last_snapshot_aux_seq = snapshot.auxiliary_dispatch_seq;
-      _latest_aux_seq += delta_a;
-      _retired_aux_seq = std::max(_retired_aux_seq, _latest_aux_seq);
-      changed = true;
-    }
-  }
-  if (snapshot.auxiliary_ready_frames == 0ull &&
-      _retired_aux_seq <= _latest_aux_seq) {
-    _retired_aux_seq = _latest_aux_seq + 1ull;
-    changed = true;
   }
   if (waiting_for_progress && !_force_oldest_progress) {
     _force_oldest_progress = true;
@@ -1107,10 +1071,9 @@ bool VirtualTextureCache::Impl::wait_async_wavefront_any(
     }
     LUISA_WARNING(
         "wait_async_wavefront_any stalled >5s: defer_epoch={} pub_epoch={} "
-        "force_oldest={} latest_c={} retired_c={} latest_a={} retired_a={} slots={}",
+        "force_oldest={} latest_c={} retired_c={} slots={}",
         _defer_retry_epoch, _publish_epoch, _force_oldest_progress,
-        _latest_consumer_seq, _retired_consumer_seq,
-        _latest_aux_seq, _retired_aux_seq, dump);
+        _latest_consumer_seq, _retired_consumer_seq, dump);
   }
   const double w_ms = elapsed_ms_since(wait_t0);
   _stats.async_wait_ms += w_ms;
@@ -1400,9 +1363,6 @@ void VirtualTextureCache::Impl::publish_prepared_batch(
         pr.slot_pin_consumer_seq[v] =
             std::max(pr.slot_pin_consumer_seq[v], next_consumer_pin);
       }
-      if (v < pr.slot_pin_by_aux.size()) {
-        pr.slot_pin_by_aux[v] = 0u;
-      }
       if (v < pr.slot_publish_epoch.size()) {
         pr.slot_publish_epoch[v] = next_pub_epoch;
       }
@@ -1630,7 +1590,7 @@ void VirtualTextureCache::Impl::drain_async_if_in_flight(Stream &stream) noexcep
     }
     CommandList local_cmd;
     publish_prepared_batch(publish_slot, stream, local_cmd, true);
-    ++_stats.async_aux_drains;
+    ++_stats.async_drains;
   }
 }
 

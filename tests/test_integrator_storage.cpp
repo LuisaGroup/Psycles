@@ -401,7 +401,7 @@ void check_sppm(Device &device) {
   // Includes the last offset, one scan sum, 18 counters and an emitter sentinel.
   constexpr auto core_bytes = [](std::uint64_t photons, std::uint64_t cells,
                                  std::uint64_t scan, std::uint64_t emitters) {
-    return 13u * 12u + photons * (84u + 28u) +
+    return 13u * 12u + photons * (84u + 20u) +
            (2u * cells + 1u + scan + 18u) * 4u + emitters * 12u;
   };
   const auto simple = core_bytes(13u, 16u, 1u, 1u);
@@ -413,7 +413,7 @@ void check_sppm(Device &device) {
   // The staged map reuses one Coro arena across both domains. Retry IDs
   // stay in frames, so neither of the two legacy queues should be live.
   auto staged = request;
-  staged.staged_frames = 8u;
+  staged.scheduler_capacity = 8u;
   photon::Buffers photons{staged};
   photons.reserve(device);
   const auto plan = photons.frames;
@@ -422,14 +422,17 @@ void check_sppm(Device &device) {
               Frames::plan(1u, 13u, false).budget == 4096u &&
               Frames::plan(0u, 13u, true).budget == 0u,
           "Photon reservation changed with the camera frame layout");
-  require(plan.capacity == 8u && plan.admit(32u) == 8u && plan.admit(1024u) < 8u &&
-              plan.admit(1024u) && plan.live_bytes(plan.admit(1024u), 1024u) <= plan.budget,
-          "SPPM recorded frame width did not constrain admission");
-  require(!photons.retry_a && !photons.retry_b &&
-              photons.plan().current == simple - 2u * 13u * sizeof(std::uint32_t) &&
+  const auto quote = [](std::uint32_t count) { return 1024ull + count * 1024ull; };
+  const auto admitted = plan.admit(8u, quote);
+  require(plan.capacity == 8u && plan.admit(8u, [](auto n) { return n * 32ull; }) == 8u &&
+              admitted && admitted < 8u && quote(admitted) <= plan.budget &&
+              quote(admitted + 1u) > plan.budget && plan.admit(2u, quote) == 2u &&
+              !plan.admit(8u, [&](auto) { return plan.budget + 1u; }),
+          "Admission must include the full scheduler quote and never exceed the request");
+  require(photons.plan().current == simple &&
               photon::plan(staged).retained == photons.plan().current + plan.budget,
-          "SPPM charged both retry queues and staged frames");
-  staged.staged_frames = 16384u;
+          "SPPM allocated a second replay queue or omitted the scheduler reservation");
+  staged.scheduler_capacity = 16384u;
   require(photon::Buffers{staged}.frames.capacity == 13u,
           "SPPM capacity exceeds logical photon count");
   const auto first = minimal.progress.handle();

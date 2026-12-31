@@ -56,7 +56,6 @@ struct OocInstancePartitionStats {
   std::uint64_t loads{0ull};
   std::uint64_t evictions{0ull};
   std::uint64_t demand_batches{0ull};
-  std::uint64_t aux_miss_batches{0ull};
   std::uint64_t instances_uploaded{0ull};
   std::uint64_t portable_record_capacity{}; // One real page per slot without a native size query.
   std::uint32_t peak_slot_instances{0u};
@@ -172,8 +171,7 @@ public:
   [[nodiscard]] RaySpatialGrid ray_spatial_grid() const noexcept;
   [[nodiscard]] std::uint32_t active_slots() const noexcept;
   [[nodiscard]] bool uses_merged_demand() const noexcept;
-  void record_main_wait(luisa::compute::Expr<luisa::uint> cell, bool waiting) const noexcept;
-  void begin_aux_intersections(luisa::compute::CommandList &commands) const noexcept;
+  void record_wait(luisa::compute::Expr<luisa::uint> cell, bool waiting) const noexcept;
   // A separate closest-hit continuation is optional for resident banks.
   [[nodiscard]] bool split_partition_trace() const noexcept;
   [[nodiscard]] bool all_cells_resident_eager() const noexcept;
@@ -190,10 +188,6 @@ public:
 
   void preload_initial(luisa::compute::Stream &stream);
   void service_demands(luisa::compute::Stream &stream);
-  void service_aux_misses(luisa::compute::Stream &stream);
-
-  void record_aux_miss(
-      luisa::compute::Expr<luisa::uint> cell_index) const noexcept;
 
   void emit_trace_closest_step(
       const luisa::compute::Var<luisa::compute::Ray> &ray,

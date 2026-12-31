@@ -30,11 +30,11 @@ inline void wait_geometry(luisa::compute::Expr<luisa::uint> geometry) noexcept {
 inline void wait_partition(OocInstancePartitionCache &partitions,
                            luisa::compute::Expr<luisa::uint> index) noexcept {
   luisa::compute::UInt cell = index;
-  partitions.record_main_wait(cell, true);
+  partitions.record_wait(cell, true);
   $suspend(path_transition::accel_part_cache,
            luisa::compute::coro_stage(luisa::string{ooc_part_extension_schema})
                .read(luisa::string{ooc_part_extension_binding}, cell));
-  partitions.record_main_wait(cell, false);
+  partitions.record_wait(cell, false);
 }
 
 struct ReplayBindings {

@@ -1169,8 +1169,10 @@ void DeviceSession::initialize(const RenderSettings &settings,
             const auto request = photon::BufferRequest::for_scene(
                 *_scene, signature.sppm, signature.sppm_pixels,
                 signature.sppm_pass, signature.sppm_volume_pass,
-                scheduler::staged_subpath_capacity(_scene->device, _options.scheduler,
-                                                   signature.wavefront_frame_capacity));
+                scheduler::subpath_capacity(
+                    _scene->device, _options.scheduler, signature.wavefront_frame_capacity,
+                    _options.virtual_texture_cache.enabled || _options.ooc_accel_cache.enabled ||
+                        _options.ooc_instance_partition.enabled));
             upcoming_sppm_bytes = photon::replacement_growth(
                 request, _photon_map ? _photon_map->storage_bytes() : 0u);
         }

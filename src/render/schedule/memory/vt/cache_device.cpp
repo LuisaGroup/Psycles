@@ -499,18 +499,6 @@ Float4 VirtualTextureCache::Impl::sample_2d_dynamic(
   return result;
 }
 
-void VirtualTextureCache::Impl::record_aux_miss(
-    Expr<luisa::uint> page_id) const noexcept {
-  if (_pages.empty()) {
-    return;
-  }
-  const auto total_pages = static_cast<luisa::uint>(_pages.size());
-  $if(page_id < total_pages) {
-    emit_warp_aggregated_fetch_add(
-        _aux_demand_hist, page_id, 1u, _warp_size);
-  };
-}
-
 VirtualTextureCache::Impl::PreflightDemandCallable
 VirtualTextureCache::Impl::record_preflight_demand_callable(
     std::uint32_t logical_tile_size,
@@ -519,7 +507,7 @@ VirtualTextureCache::Impl::record_preflight_demand_callable(
   VirtualTextureCache::Impl::PreflightDemandCallable fn{
       [logical_tile_size, warp_size](
           BufferVar<VtImageDescGpu> descs,
-          BufferUInt aux_demand_hist,
+          BufferUInt preflight_demand_hist,
           UInt binding_id,
           Float2 uv,
           UInt weight) noexcept {
@@ -529,7 +517,7 @@ VirtualTextureCache::Impl::record_preflight_demand_callable(
           const UInt interp = desc.flags & vt_desc_interp_mask;
           const auto c = resolve_image(desc, uv, logical_tile_size, false, &interp);
           $if(!c.clipped) {
-            emit_warp_aggregated_fetch_add(aux_demand_hist, c.page_id, weight, warp_size);
+            emit_warp_aggregated_fetch_add(preflight_demand_hist, c.page_id, weight, warp_size);
           };
         };
       }};
@@ -547,7 +535,7 @@ void VirtualTextureCache::Impl::record_preflight_demand_2d(
   const auto count = static_cast<std::int32_t>(_descs.size());
   $if((image_texture_id >= 0) & (image_texture_id < count)) {
     (*_preflight_demand_callable)(
-        _image_descs_buffer, _aux_demand_hist,
+        _image_descs_buffer, _preflight_demand_hist,
         cast<luisa::uint>(image_texture_id), uv, weight);
   };
 }
@@ -629,7 +617,7 @@ VirtualTextureCache::Impl::record_preflight_mip_demand_callable(
       [logical_tile_size, warp_size](
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtMipLevelGpu> mip_levels,
-          BufferUInt aux_demand_hist,
+          BufferUInt preflight_demand_hist,
           UInt binding_id,
           Float2 uv,
           Float2 duv_dx,
@@ -652,7 +640,7 @@ VirtualTextureCache::Impl::record_preflight_mip_demand_callable(
               ml0.page_table_offset, logical_tile_size, dyn_ext, &dyn_interp);
           $if(!c0.clipped) {
             emit_warp_aggregated_fetch_add(
-                aux_demand_hist, c0.page_id, weight, warp_size);
+                preflight_demand_hist, c0.page_id, weight, warp_size);
           };
           $if(sel.mip1 != sel.mip0) {
             const auto ml1 = mip_levels.read(desc.mip_table_offset + sel.mip1);
@@ -661,7 +649,7 @@ VirtualTextureCache::Impl::record_preflight_mip_demand_callable(
                 ml1.page_table_offset, logical_tile_size, dyn_ext, &dyn_interp);
             $if((!c1.clipped) & ((c1.page_id != c0.page_id) | c0.clipped)) {
               emit_warp_aggregated_fetch_add(
-                  aux_demand_hist, c1.page_id, weight, warp_size);
+                  preflight_demand_hist, c1.page_id, weight, warp_size);
             };
           };
         };
@@ -807,7 +795,7 @@ void VirtualTextureCache::Impl::record_preflight_demand_2d(
   const auto count = static_cast<std::int32_t>(_descs.size());
   $if((image_texture_id >= 0) & (image_texture_id < count)) {
     (*_preflight_mip_demand_callable)(
-        _image_descs_buffer, _mip_levels_buffer, _aux_demand_hist,
+        _image_descs_buffer, _mip_levels_buffer, _preflight_demand_hist,
         cast<luisa::uint>(image_texture_id), uv, duv_dx, duv_dy, weight);
   };
 }
@@ -855,9 +843,6 @@ Float4 VirtualTextureCache::sample_2d_dynamic_mip(
     VtLodSampleInfo *lod_out) const noexcept {
   return _impl->sample_2d_dynamic_mip(
       image_texture_id, uv, duv_dx, duv_dy, direct_heap, miss_page_out, record_bitset, lod_out);
-}
-void VirtualTextureCache::record_aux_miss(Expr<luisa::uint> page_id) const noexcept {
-  _impl->record_aux_miss(page_id);
 }
 void VirtualTextureCache::record_preflight_demand_2d(
     Expr<std::int32_t> image_texture_id,
@@ -1114,7 +1099,7 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtPtexFaceGpu> ptex_faces,
           BufferVar<VtPtexMipGpu> ptex_mips,
-          BufferUInt aux_demand_hist,
+          BufferUInt preflight_demand_hist,
           UInt binding_id,
           UInt face_id,
           Float2 uv,
@@ -1154,7 +1139,7 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
               const auto mip0 = ptex_mips.read(face.mip_or_const_offset);
               const auto p0 = resolve_page_id_at(mip0, uv_clamped);
               emit_warp_aggregated_fetch_add(
-                  aux_demand_hist, p0, weight, warp_size);
+                  preflight_demand_hist, p0, weight, warp_size);
             } else {
               const auto is_closest = (desc.flags & vt_desc_interp_mask) == 0u;
               const auto base_w = 1u << (face.packed_res & 0xffu);
@@ -1171,13 +1156,13 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
                 if (eff_max_aniso <= 1u) {
                   const auto p = resolve_page_id_at(mip, uv_clamped);
                   emit_warp_aggregated_fetch_add(
-                      aux_demand_hist, p, weight, warp_size);
+                      preflight_demand_hist, p, weight, warp_size);
                   return;
                 }
                 const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
                 $if(is_shelf) {
                   emit_warp_aggregated_fetch_add(
-                      aux_demand_hist, mip.page_offset, weight, warp_size);
+                      preflight_demand_hist, mip.page_offset, weight, warp_size);
                 } $else {
                   UInt last_pid = vt_invalid_page;
                   const Float taps_f = cast<float>(max(fp.tap_count, 1u));
@@ -1190,7 +1175,7 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
                     const auto p = resolve_page_id_at(mip, tap_uv);
                     $if(p != last_pid) {
                       emit_warp_aggregated_fetch_add(
-                          aux_demand_hist, p, weight, warp_size);
+                          preflight_demand_hist, p, weight, warp_size);
                       last_pid = p;
                     };
                   };
@@ -1334,7 +1319,7 @@ void VirtualTextureCache::Impl::record_preflight_demand_ptex(
   const auto count = static_cast<std::int32_t>(_descs.size());
   $if((image_texture_id >= 0) & (image_texture_id < count)) {
     (*fn)(_image_descs_buffer, _ptex_faces_buffer, _ptex_mips_buffer,
-          _aux_demand_hist, cast<luisa::uint>(image_texture_id), face_id, uv,
+          _preflight_demand_hist, cast<luisa::uint>(image_texture_id), face_id, uv,
           duv_dx, duv_dy, weight);
   };
 }

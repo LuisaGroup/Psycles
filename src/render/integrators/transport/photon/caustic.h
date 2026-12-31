@@ -20,10 +20,6 @@ class CausticPhotonMap : public PhotonMap {
     using PhotonProgram = scheduler::SubpathProgram<
         RenderKernelParameters, luisa::uint, Buffer<luisa::uint>, Buffer<luisa::float2>,
         luisa::uint, luisa::uint, luisa::uint>;
-    using EmitShader = Shader1D<RenderKernelParameters, luisa::uint,
-                                Buffer<luisa::uint>, Buffer<luisa::float2>, luisa::uint,
-                                Buffer<luisa::uint>, Buffer<luisa::uint>, luisa::uint,
-                                luisa::uint, luisa::uint, luisa::uint>;
     std::shared_ptr<SceneData> _scene;
     scene::SppmConfig _settings;
     photon::Buffers _buffers;
@@ -33,13 +29,11 @@ class CausticPhotonMap : public PhotonMap {
     std::vector<luisa::uint> _light_indices;
     Shader1D<luisa::uint> _clear;
     Shader1D<> _clear_domain_scratch;
-    Shader1D<> _clear_retry;
     Shader1D<Buffer<luisa::uint>> _csr_scan_blocks;
     Shader1D<Buffer<luisa::uint>> _csr_scan_tops;
     Shader1D<Buffer<luisa::uint>> _csr_add_offsets;
     Shader1D<Buffer<luisa::float4>, Buffer<luisa::uint>> _csr_scatter;
-    EmitShader _emit;
-    std::optional<PhotonProgram> _staged;
+    PhotonProgram _walk;
     std::optional<Shader1D<RenderKernelParameters>> _init_prior;
     std::optional<Shader1D<Buffer<float>, Buffer<float>, Buffer<luisa::uint>, Buffer<luisa::uint>, Buffer<luisa::uint>, Buffer<float>, luisa::uint>> _reduce_blocks;
     std::optional<Shader1D<Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>, luisa::uint>> _build_super_cdf;
@@ -66,8 +60,7 @@ public:
     CausticPhotonMap(const PathKernelConfig &path, const PathKernelExecutorConfig &options,
                      bool record_pass, bool record_volume);
     [[nodiscard]] std::uint64_t storage_bytes() const noexcept override {
-        const auto frames = _staged ? _staged->device_memory_usage().resident_bytes() : 0ull;
-        return _buffers.plan().current + frames;
+        return _buffers.plan().current + _walk.device_memory_usage().resident_bytes();
     }
     [[nodiscard]] const Buffer<luisa::float4> *radiance(bool volume) const noexcept override {
         const auto &film = volume ? _buffers.volume_radiance : _buffers.radiance;

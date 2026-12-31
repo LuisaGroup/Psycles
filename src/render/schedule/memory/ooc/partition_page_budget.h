@@ -54,7 +54,7 @@ inline constexpr std::uint64_t partition_memory_margin = 512ull << 20u;
 [[nodiscard]] inline PartitionPageBudget plan_partition_pages(
     const luisa::compute::Device &device, std::uint32_t coarse_cells,
     std::uint32_t coarse_records, std::uint32_t banks,
-    std::uint32_t cells, std::uint32_t page_records, bool measure_page_lifetimes,
+    std::uint32_t cells, std::uint32_t page_records, bool measure_page_lifetimes, bool merge_live_demand,
     bool request_host, auto &&admit_host) {
   const bool known = luisa::compute::Accel::query_dynamic_sizes(device, 1u, false, false, false).storage_bytes != 0u;
   if (!known && !request_host) { return {}; }
@@ -63,9 +63,11 @@ inline constexpr std::uint64_t partition_memory_margin = 512ull << 20u;
                              std::uint32_t physical, std::uint32_t logical, bool update,
                              bool mapped = false) {
     PartitionPageBudget plan{physical, logical, update};
-    // One proxy AABB per page; mapping, residency and two demand words per page.
-    plan.fixed_bytes = (sizeof(luisa::compute::AABB) + 4 * sizeof(std::uint32_t)) *
-        std::uint64_t{page_count} + sizeof(std::uint32_t) * std::uint64_t{logical};
+    // Mapping, residency and demand are always present. Tracking waits
+    // across continuation boundaries adds one word per page.
+    const auto words = merge_live_demand ? 4u : 3u;
+    plan.fixed_bytes = (sizeof(luisa::compute::AABB) + words * sizeof(std::uint32_t)) *
+                           std::uint64_t{page_count} + sizeof(std::uint32_t) * std::uint64_t{logical};
     // Mapped TLAS use one tiny traversal binding per bank and a local
     // (bank, first, count, reserved) lookup per page. Account nonlocal AS,
     // build inputs, scratch and hit records separately in the runtime.

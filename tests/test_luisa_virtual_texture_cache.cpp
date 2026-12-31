@@ -20,7 +20,7 @@ void test_victim_selection() {
   using Slot = VtVictimSelection::Slot;
   using Key = std::array<std::uint64_t, 6>;
   // Independent full sort. Vary the final budget after collecting candidates
-  // and reuse scratch across empty, cold, protected and auxiliary batches.
+  // and reuse scratch across empty, cold and protected batches.
   auto key = [](const Slot &v) -> Key {
     switch (v.tier) {
     case 0u: return {0u, v.slot};
@@ -41,7 +41,7 @@ void test_victim_selection() {
   std::vector<Slot> candidates;
   std::vector<Slot *> hot;
   for (auto batch = 0u; batch < 2048u; ++batch) {
-    const bool aux = rnd(2u) != 0u;
+    const bool promote_sources = rnd(2u) != 0u;
     const auto cap = 1u + rnd(127u);
     const auto upper = 1u + rnd(cap);
     const auto budget = rnd(upper + 1u);
@@ -64,24 +64,22 @@ void test_victim_selection() {
     }
     require(selection.count() == candidates.size() && selection.safe_count() == safe,
             "VT safe or total victim count");
-    auto promote = [aux](auto slot) { return !aux && slot % 3u == 1u; };
-    selection.choose(chosen, budget, cap, 5u, aux, promote);
+    auto promote = [promote_sources](auto slot) { return promote_sources && slot % 3u == 1u; };
+    selection.choose(chosen, budget, cap, 5u, promote);
     for (auto &part : parts) { part.begin_range(upper, cap, 5u); }
     for (const auto &slot : candidates) { parts[slot.slot * parts.size() / cap].add<true>(slot); }
     for (std::size_t i = 1u; i < parts.size(); ++i) { parts[0].append_range(parts[i]); }
     require(parts[0].safe_count() == safe && parts[0].count() == candidates.size(),
             "VT parallel classification changed the admission budget");
-    parts[0].choose(merged, budget, cap, 5u, aux, promote);
-    if (!aux) {
-      for (auto &v : candidates) {
-        if (v.tier >= 2u && v.hotness >= 3u && v.last_hit_wf >= 3u) { hot.push_back(&v); }
-      }
-      auto hot_key = [](const Slot *v) -> Key {
-        return {v->hotness, v->last_hit_wf, v->initial_demand, v->load_seq, v->slot};
-      };
-      std::sort(hot.begin(), hot.end(), [&](auto a, auto b) { return hot_key(a) > hot_key(b); });
-      for (auto i = 0u; i < hot.size() && i < cap / 4u; ++i) { hot[i]->tier = 4u; }
+    parts[0].choose(merged, budget, cap, 5u, promote);
+    for (auto &v : candidates) {
+      if (v.tier >= 2u && v.hotness >= 3u && v.last_hit_wf >= 3u) { hot.push_back(&v); }
     }
+    auto hot_key = [](const Slot *v) -> Key {
+      return {v->hotness, v->last_hit_wf, v->initial_demand, v->load_seq, v->slot};
+    };
+    std::sort(hot.begin(), hot.end(), [&](auto a, auto b) { return hot_key(a) > hot_key(b); });
+    for (auto i = 0u; i < hot.size() && i < cap / 4u; ++i) { hot[i]->tier = 4u; }
     for (auto &v : candidates) {
       if (v.tier == 3u && promote(v.slot)) { v.tier = 4u; }
     }
@@ -118,58 +116,14 @@ void test_victim_selection() {
       for (std::size_t i = 1; i < parts.size(); ++i) { parts[0].append_range(parts[i]); }
       for (auto n = 1u; n <= 12u; ++n) {
         const auto never = [](auto) { return false; };
-        selection.choose(chosen, n, cap, wave, true, never);
-        parts[0].choose(merged, n, cap, wave, true, never);
+        selection.choose(chosen, n, cap, wave, never);
+        parts[0].choose(merged, n, cap, wave, never);
         std::sort(chosen.begin(), chosen.end());
         std::sort(merged.begin(), merged.end());
         require(chosen == merged, "VT compact keys lost bits or changed a cold victim on spill");
       }
     }
   }
-}
-
-void test_auxiliary_demand_pairs() {
-  require(vt_aux_pair_words(2u, "1") == 0u && vt_aux_pair_words(3u, "1") == 3u &&
-              vt_aux_pair_words(4096u, "0") == 0u &&
-              vt_aux_pair_words(4096u, "1") == 129u,
-          "Auxiliary demand scratch must fit the original allocation");
-  constexpr auto large = 1u << 20u;
-  require(vt_aux_pair_words(large - 1u, nullptr) == 0u &&
-              vt_aux_pair_words(large, nullptr) == 32769u &&
-              vt_aux_pair_words(large, "auto") == vt_aux_pair_words(large, "1") &&
-              vt_aux_pair_words(large, "0") == 0u &&
-              vt_aux_pair_words(large, "invalid") == 0u &&
-              vt_aux_pair_words(UINT32_MAX, nullptr) < UINT32_MAX / 16u,
-          "Auxiliary demand automatic readback threshold or override changed");
-  VtAuxPairs scratch;
-  using Entry = std::pair<std::uint32_t, std::uint32_t>;
-  // GPU appends can arrive in any order. Include a secondary-only miss
-  // below the first counted page and stale bits beyond the image.
-  constexpr std::uint32_t pages = 67u;
-  std::array<std::uint32_t, pages> dense{};
-  const std::array bits{0x80000009u, 0xc0000001u, 0xfffffffdu};
-  const std::array packed{4u, 66u, 0x80000002u, 32u, 6u, 3u, 1u, 33u, 2u};
-  const std::vector<Entry> expected{
-      {3u, 1u}, {32u, 6u}, {33u, 2u}, {66u, 0x80000002u},
-      {0u, 1u}, {31u, 1u}, {62u, 1u}, {63u, 1u}, {64u, 1u}};
-  for (std::size_t i = 0u; i < packed[0]; ++i) {
-    dense[packed[2u * i + 1u]] = packed[2u * i + 2u];
-  }
-  const auto check = [&](const VtAuxPairs *pairs, const auto &reference) {
-    std::vector<Entry> actual;
-    vt_visit_aux_demand(pages, pairs == nullptr ? dense.data() : nullptr, pairs, bits,
-                        [&](auto page, auto n) { actual.emplace_back(page, n); });
-    require(actual == reference, "Auxiliary miss count, ordering or secondary merge changed");
-  };
-  require(scratch.prepare(packed), "Exact fit in auxiliary demand scratch was rejected");
-  check(&scratch, expected);
-  require(!scratch.prepare(std::span{packed}.first(8u)) && scratch.entries.empty(),
-          "Truncated auxiliary demand must retry using the full source");
-  check(nullptr, expected);
-  const std::array<std::uint32_t, 3u> empty{0u, 5u, 77u};
-  require(scratch.prepare(empty), "Zero-count auxiliary demand should ignore stale payload");
-  check(&scratch, std::vector<Entry>{{0u, 1u}, {3u, 1u}, {31u, 1u}, {32u, 1u},
-                                     {62u, 1u}, {63u, 1u}, {64u, 1u}, {66u, 1u}});
 }
 
 void test_wavefront_demand_ids() {
@@ -216,20 +170,12 @@ void test_wavefront_demand_ids() {
   }
 }
 
-void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
-  // This entry runs in its own test process. Pack at most one distinct page
-  // per collection and force both forms of readback on the same allocation.
-#ifdef _WIN32
-  const auto error = _putenv_s("PSYCLES_VT_AUX_PAIRS", "1");
-#else
-  const auto error = setenv("PSYCLES_VT_AUX_PAIRS", "1", 1);
-#endif
-  require(error == 0, "failed to enable packed auxiliary demand");
+void test_preflight_demand_reuse(Device &device, Stream &stream) {
   constexpr std::uint32_t w = 256u, h = 128u;
   std::vector<std::uint8_t> pixels(w * h * 4u, 127u);
   const auto data = encode_png_rgba8(w, h, pixels);
   const auto info = probe_scene_image_info(data, "pages.png");
-  require(info.has_value(), "auxiliary page image probe failed");
+  require(info.has_value(), "preflight page image probe failed");
   const std::vector<VtProbedSceneImage> images{
       VtProbedSceneImage{.id = ImageId{1u}, .name = "pages.png",
                          .encoded_data = data, .alpha_type = ImageAlphaType::straight,
@@ -243,30 +189,32 @@ void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
       .enabled = true, .gpu_cache_budget_bytes = 8ull << 20u, .physical_tile_size = 64u};
   auto vt = VirtualTextureCache::create(device, stream, options, images, handles, gpu_bindings);
   const auto pages = vt->stats().byte4_virtual_pages;
-  require(pages >= 5u && vt_aux_pair_words(pages, "1") == 3u,
-          "unexpected capacity in auxiliary recovery test");
+  require(pages >= 5u, "too few pages for the preflight test");
   auto request = device.compile<1>([&](UInt start, UInt count) noexcept {
-    vt->record_aux_miss(start + dispatch_x() % count);
+    const UInt tile = start + dispatch_x() % count;
+    const auto uv = make_float2((cast<float>(tile % 4u) + 0.5f) * 0.25f,
+                                (cast<float>(tile / 4u) + 0.5f) * 0.5f);
+    vt->record_preflight_demand_2d(0, uv, 1u + dispatch_x());
   });
-  // Duplicate page requests from two outstanding dispatches, no secondary
-  // bits. Recover the complete primary list even on overflow.
-  stream << request(0u, 2u).dispatch(17u) << request(2u, 2u).dispatch(15u);
-  vt->service_aux_misses(stream);
-  stream << synchronize();
-  require(vt->stats().tiles_loaded == 4u, "auxiliary overflow lost a page");
-  stream << request(4u, 1u).dispatch(31u);
-  vt->service_aux_misses(stream);
-  stream << synchronize();
-  require(vt->stats().tiles_loaded == 5u, "single-page demand after overflow was lost");
-  vt->service_aux_misses(stream);
-  stream << synchronize();
-  const auto stats = vt->stats_json();
-  require(vt->stats().tiles_loaded == 5u &&
-              stats.find("\"aux_pair_overflows\":1,") != std::string::npos &&
-              stats.find("\"aux_pair_collects\":2,") != std::string::npos &&
-              stats.find("\"aux_pair_pages\":1,") != std::string::npos,
-          "auxiliary retry lost counts or retained stale pairs");
-  std::cout << "[PASS] VT auxiliary readback, overflow recovery, exact fit and empty batch\n";
+  // Repeated weighted requests may overlap. Only distinct missing pages
+  // are staged, and preflight must not leak into the render fault counts.
+  CommandList prepare;
+  vt->clear_preflight_demand_buffers(prepare);
+  prepare << request(0u, 3u).dispatch(17u) << request(2u, 2u).dispatch(15u);
+  vt->enqueue_preflight_demand_readback(prepare);
+  stream << prepare.commit() << synchronize();
+  vt->service_preflight_misses(stream, true);
+  require(vt->stats().preflight_tiles_discovered == 4u && vt->stats().preflight_tiles_loaded == 4u,
+          "preflight lost or duplicated overlapping requests");
+  stream << request(3u, 2u).dispatch(31u);
+  vt->service_preflight_misses(stream);
+  require(vt->stats().preflight_tiles_discovered == 1u && vt->stats().preflight_tiles_loaded == 1u,
+          "preflight rediscovered a resident page or lost a fresh page");
+  vt->service_preflight_misses(stream);
+  require(vt->stats().preflight_tiles_discovered == 0u && vt->stats().preflight_tiles_loaded == 0u &&
+              vt->stats().tiles_loaded == 0u && vt->stats().fault_batches == 0u,
+          "stale preflight demand or render statistics");
+  std::cout << "[PASS] VT weighted preflight, duplicate, resident and empty requests\n";
 }
 
 // A page can occupy a different atlas slot after a cache miss. Moving it
@@ -1611,7 +1559,6 @@ int main(int argc, char **argv) {
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
     const std::string_view filter{argc > 2 ? argv[2] : ""};
     test_victim_selection();
-    test_auxiliary_demand_pairs();
     test_wavefront_demand_ids();
     const bool test5_only = (filter == "test5");
     const bool test9_only = (filter == "test9");
@@ -1633,10 +1580,10 @@ int main(int argc, char **argv) {
       test_linear_slot_invariance(device, stream);
       return EXIT_SUCCESS;
     }
-    if (filter == "test_aux") {
-      test_auxiliary_demand_overflow(device, stream);
-      return EXIT_SUCCESS;
-    }
+  if (filter.empty() || filter == "preflight") {
+    test_preflight_demand_reuse(device, stream);
+    if (!filter.empty()) { return EXIT_SUCCESS; }
+  }
     if (filter == "test6") {
       test_dstorage_integration(device);
       return EXIT_SUCCESS;

@@ -1258,7 +1258,7 @@ int main(int argc, char **argv) {
                     full.stats.paging_proxies_built == 0ull &&
                     full.stats.resident_blas_bytes == cold_charged &&
                     full.stats.demand_service_passes == 0ull &&
-                    full.stats.aux_service_passes == 0ull && full.stats.tlas_rebuilds == 0ull,
+                    full.stats.tlas_rebuilds == 0ull,
                 "Test 2: admitted BLAS set still paged");
       } else {
         require(full.stats.initial_resident_geometries == 0ull &&

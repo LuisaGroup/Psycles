@@ -282,13 +282,11 @@ struct OocAccelCache::Impl {
   luisa::vector<luisa::uint> resident_flags_host;
   luisa::vector<luisa::uint> demand_counts_host;
   luisa::vector<luisa::uint> resident_used_bitset_host;
-  luisa::vector<luisa::uint> aux_demand_counts_host;
 
   luisa::compute::Buffer<luisa::float4> proxy_bounds_gpu;
   luisa::compute::Buffer<luisa::uint> resident_flags_gpu;
   luisa::compute::Buffer<luisa::uint> demand_counts_gpu;
   luisa::compute::Buffer<luisa::uint> resident_used_bitset_gpu;
-  luisa::compute::Buffer<luisa::uint> aux_demand_counts_gpu;
   luisa::compute::Buffer<luisa::float3> dummy_positions;
   luisa::compute::Buffer<luisa::compute::Triangle> dummy_triangles;
   luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>, luisa::uint>
@@ -710,8 +708,7 @@ struct OocAccelCache::Impl {
 
   void service_demands_locked(
       luisa::compute::Stream &stream,
-      std::vector<std::pair<std::uint32_t, std::uint32_t>> &demands,
-      bool from_aux) noexcept;
+      std::vector<std::pair<std::uint32_t, std::uint32_t>> &demands) noexcept;
 
   void ensure_all_resident_eager(SceneData &target_scene);
 };

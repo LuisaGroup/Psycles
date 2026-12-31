@@ -45,6 +45,19 @@ class OwnershipLint(unittest.TestCase):
                      '// $spawn and $job()', 'log("$await()");'):
             self.assertFalse(issues(code))
 
+    def test_per_path_work(self):
+        for text in ("class Jobs : public coro::WavefrontCoroAuxiliaryWork {};",
+                     "scheduler->register_auxiliary_work(shadows);", "service_aux_misses(scene);"):
+            with self.subTest(text=text):
+                self.assertEqual([x.rule for x in issues(text)], ["side-work"])
+        bind = "wf->register_extension_handler (stream, make_filter());"
+        self.assertEqual([x.rule for x in issues(bind)], ["stage-owner"])
+        self.assertFalse(issues(bind, "src/render/schedule/coro/residency.h"))
+        for text in ('// service_aux_misses(scene)', 'trace("register_extension_handler(");',
+                     'scheduler::record_with_replay(scene, stages, max, stats, attempt, report);',
+                     'stream << build_photon_grid().dispatch(count);'):
+            self.assertFalse(issues(text))
+
     def test_identifiers_not_literals(self):
         sample = r'''#include <vendor/cycles_math.h>
 // cycles_eval

@@ -160,7 +160,6 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     luisa::uint2 *ep_upd_dst,
     luisa::vector<luisa::uint2> &ep_upd_vec,
     std::size_t &ep_upd_count,
-    bool is_aux,
     bool &gpu_state_dirty,
     std::uint32_t &prof_b4_loaded,
     std::uint32_t &prof_f4_loaded,
@@ -729,8 +728,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
           .last_hit_wf = 0ull,
           .load_seq = plan.load_seq,
           .hotness = 0u,
-          .initial_demand = miss.primary_demand,
-          .loaded_by_aux = is_aux};
+          .initial_demand = miss.primary_demand};
     }
     const std::uint32_t old_page = host_slots[victim];
     if (old_page != vt_invalid_page) {

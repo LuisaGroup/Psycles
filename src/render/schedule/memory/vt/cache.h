@@ -195,7 +195,6 @@ struct VirtualTextureCacheStats {
   std::uint64_t gpu_allocated_atlas_bytes{};
   std::uint64_t gpu_allocated_metadata_bytes{};
   std::uint64_t fault_batches{};
-  std::uint64_t aux_fault_batches{};
   std::uint64_t tiles_loaded{};
   std::uint64_t tiles_evicted{};
   std::uint64_t secondary_misses_coalesced{};
@@ -222,7 +221,7 @@ struct VirtualTextureCacheStats {
   std::uint64_t async_wait_calls{};
   double async_wait_ms{};
   double async_worker_busy_ms{};
-  std::uint64_t async_aux_drains{};
+  std::uint64_t async_drains{};
   VirtualTextureCopyQueueMode active_copy_queue_mode{
       VirtualTextureCopyQueueMode::off};
   VirtualTextureCompressionMode active_compression_mode{
@@ -544,7 +543,6 @@ public:
       bool record_bitset = true,
       VtLodSampleInfo *lod_out = nullptr) const noexcept;
 
-  void record_aux_miss(luisa::compute::Expr<luisa::uint> page_id) const noexcept;
   void record_preflight_demand_2d(
       luisa::compute::Expr<std::int32_t> image_texture_id,
       luisa::compute::Expr<luisa::float2> uv,
@@ -604,7 +602,6 @@ public:
             .max_in_flight = async_batch_slots()};
   }
 
-  void service_aux_misses(luisa::compute::Stream &stream) noexcept;
   void service_bitset_misses(luisa::compute::Stream &stream) noexcept;
 
   void dispatch_wavefront_collect(

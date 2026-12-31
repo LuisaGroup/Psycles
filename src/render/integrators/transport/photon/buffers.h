@@ -107,8 +107,6 @@ struct Buffers {
     Buffer<luisa::uint> scan_block_sums;
     Buffer<luisa::uint> counters;
     scheduler::SubpathFrames frames;
-    Buffer<luisa::uint> retry_a;
-    Buffer<luisa::uint> retry_b;
     Buffer<luisa::uint> lights;
     Buffer<luisa::float2> light_meta;
     std::uint32_t pixels{};
@@ -124,7 +122,7 @@ struct Buffers {
         pixels = static_cast<std::uint32_t>(request.pixels);
         emitters = std::max(1u, static_cast<std::uint32_t>(request.lights));
         photons = config.photons_per_iteration ? config.photons_per_iteration : pixels;
-        frames = scheduler::SubpathFrames::plan(request.staged_frames, photons, config.volume);
+        frames = scheduler::SubpathFrames::plan(request.scheduler_capacity, photons, config.volume);
         const auto cells = std::bit_ceil(photons);
         hash_mask = cells - 1u;
         scan_block_count = 1u + (cells - 1u) / kCsrScanBlock;
@@ -180,10 +178,6 @@ private:
         request(b.cell_counts, cells);
         request(b.scan_block_sums, b.scan_block_count);
         request(b.counters, counter_count);
-        if (!b.frames.capacity) {
-            request(b.retry_a, b.photons);
-            request(b.retry_b, b.photons);
-        }
         request(b.lights, b.emitters);
         request(b.light_meta, b.emitters);
         if (b.radiance) { request(*b.radiance, b.pixels); }

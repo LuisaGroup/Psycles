@@ -452,7 +452,7 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       "\"budget_overhead_bytes\":%llu,\"budget_guard_bytes\":%llu,"
       "\"budget_adapter_known\":%s,\"budget_adapter_usage_bytes\":%llu,\"budget_capacity_bytes\":%llu,"
       "\"gpu_allocated_metadata_bytes\":%llu,\"fault_batches\":%llu,"
-      "\"aux_fault_batches\":%llu,\"tiles_loaded\":%llu,"
+      "\"tiles_loaded\":%llu,"
       "\"tiles_evicted\":%llu,\"secondary_misses_coalesced\":%llu,"
       "\"host_decode_evictions\":%llu,\"host_tail_evictions\":%llu,"
       "\"host_tail_hits\":%llu,\"native_fine_levels_skipped\":%llu,"
@@ -464,7 +464,7 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       "\"upload_ms\":%.3f,\"async_worker\":%s,\"async_batches\":%llu,"
       "\"async_poll_ready_hits\":%llu,\"async_wait_calls\":%llu,"
       "\"async_wait_ms\":%.3f,\"async_worker_busy_ms\":%.3f,"
-      "\"async_aux_drains\":%llu,\"async_batch_slots\":%u,"
+      "\"async_drains\":%llu,\"async_batch_slots\":%u,"
       "\"async_peak_in_flight\":%u,\"async_out_of_order_publishes\":%llu,"
       "\"async_deferred_admissions\":%llu,\"host_allocated_vt_bytes\":%llu,"
       "\"device_allocated_vt_bytes\":%llu,\"peak_host_decoded_bytes\":%llu,"
@@ -529,7 +529,6 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       static_cast<unsigned long long>(_stats.budget_capacity_bytes),
       static_cast<unsigned long long>(_stats.gpu_allocated_metadata_bytes),
       static_cast<unsigned long long>(_stats.fault_batches),
-      static_cast<unsigned long long>(_stats.aux_fault_batches),
       static_cast<unsigned long long>(_stats.tiles_loaded),
       static_cast<unsigned long long>(_stats.tiles_evicted),
       static_cast<unsigned long long>(_stats.secondary_misses_coalesced),
@@ -550,7 +549,7 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       static_cast<unsigned long long>(_stats.async_poll_ready_hits),
       static_cast<unsigned long long>(_stats.async_wait_calls),
       _stats.async_wait_ms, _stats.async_worker_busy_ms,
-      static_cast<unsigned long long>(_stats.async_aux_drains),
+      static_cast<unsigned long long>(_stats.async_drains),
       _stats.async_batch_slots, _stats.async_peak_in_flight,
       static_cast<unsigned long long>(_stats.async_out_of_order_publishes),
       static_cast<unsigned long long>(_stats.async_deferred_admissions),
@@ -607,15 +606,7 @@ std::string VirtualTextureCache::Impl::stats_json() const {
   out += ",\"sync_admissions\":" + std::to_string(_sync_admissions);
   out += ",\"sync_hint_scans\":" + std::to_string(_sync_hint_scans);
   out += ",\"sync_hint_ms\":" + std::to_string(_sync_hint_ms);
-  out += ",\"sync_aux_hint_ms\":" + std::to_string(_sync_aux_hint_ms);
   out += ",\"sync_rank_ms\":" + std::to_string(_sync_rank_ms);
-  out += ",\"sync_aux_rank_ms\":" + std::to_string(_sync_aux_rank_ms);
-  out += ",\"aux_collects\":" + std::to_string(_aux_collects);
-  out += ",\"aux_pair_collects\":" + std::to_string(_aux_pair_collects);
-  out += ",\"aux_pair_pages\":" + std::to_string(_aux_pair_pages);
-  out += ",\"aux_pair_overflows\":" + std::to_string(_aux_pair_overflows);
-  out += ",\"aux_dense_bytes\":" + std::to_string(_aux_dense_bytes);
-  out += ",\"aux_demand_bytes\":" + std::to_string(_aux_demand_bytes);
   out += ",\"demand_id_limit\":" + std::to_string(_demand_id_limit);
   out += ",\"pool_lifetime\":[";
   for (std::size_t i = 0u; i < _pools.size(); ++i) {

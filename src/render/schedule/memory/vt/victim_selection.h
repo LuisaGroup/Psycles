@@ -221,10 +221,10 @@ public:
 
   template<typename Promoted>
   void choose(std::vector<std::uint32_t> &slots, std::size_t requested,
-              std::uint32_t cap, std::uint64_t next_wf, bool aux, Promoted promote) {
+              std::uint32_t cap, std::uint64_t next_wf, Promoted promote) {
     const auto n = std::min<std::size_t>(requested, _count);
     if (n > _safe) {
-      if (!aux) { protect_hot(cap, next_wf); }
+      protect_hot(cap, next_wf);
       for (auto &v : _protected) {
         if (v.tier == 3u && promote(v.slot)) { v.tier = 4u; }
         _tiers[v.tier].push_back(v);

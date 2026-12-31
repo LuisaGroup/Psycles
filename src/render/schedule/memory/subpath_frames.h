@@ -1,7 +1,5 @@
 #pragma once
 
-#include "vram_residency_planner.h"
-
 #include <algorithm>
 #include <cstdint>
 
@@ -26,14 +24,21 @@ struct SubpathFrames {
     return {count, std::max<std::uint64_t>(4096u, count * per_lane)};
   }
 
-  [[nodiscard]] static constexpr std::uint64_t live_bytes(
-      std::uint32_t count, std::uint32_t frame_bytes) noexcept {
-    return count * estimate_coro_frame_bytes({.known_coro_frame_bytes = frame_bytes});
-  }
-
-  [[nodiscard]] constexpr std::uint32_t admit(std::uint32_t frame_bytes) const noexcept {
-    return static_cast<std::uint32_t>(
-        std::min<std::uint64_t>(capacity, budget / live_bytes(1u, frame_bytes)));
+  // The quote includes frame storage, queue indices, extension work and
+  // transient allocations. Never infer it from the parent frame stride.
+  template<typename Quote>
+  [[nodiscard]] constexpr std::uint32_t admit(
+      std::uint32_t requested, Quote quote) const noexcept {
+    if (!capacity) { return requested; }
+    auto hi = std::min(requested, capacity);
+    if (!hi || quote(hi) <= budget) { return hi; }
+    std::uint32_t lo = 0u;
+    while (hi - lo > 1u) {
+      const auto mid = lo + (hi - lo) / 2u;
+      if (quote(mid) <= budget) { lo = mid; }
+      else { hi = mid; }
+    }
+    return lo;
   }
 };
 

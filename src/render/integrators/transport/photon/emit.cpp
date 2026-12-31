@@ -2,6 +2,7 @@
 #include "../../../schedule/coro/coro_transitions.h"
 #include "../../../schedule/coro/residency.h"
 #include "../../../shaders/context/transform.h"
+#include "../../../schedule/coro/replay_walk.h"
 #include <psycles/core/device/warp_atomics.h>
 #include "../manifold/walk.h"
 #include "../ris/reservoir.h"
@@ -258,20 +259,12 @@ struct PhotonMediumEdge {
     explicit PhotonMediumEdge(std::size_t n) noexcept : stack{n} { stack.clear(); }
 };
 
-struct PhotonAttempt {
-    UInt vt{vt_invalid_page};
-    UInt geometry{ooc_invalid_geometry};
-    UInt partition{ooc_part_invalid_id};
+struct PhotonAttempt : scheduler::ReplayKeys {
     Bool through{false};
     Bool received{false};
     UInt2 medium{make_uint2(0u)};
     Bool attenuated{false};
     Bool unsupported{false};
-
-    [[nodiscard]] Bool missed() const noexcept {
-        return (vt != vt_invalid_page) | (geometry != ooc_invalid_geometry) |
-               (partition != ooc_part_invalid_id);
-    }
 };
 
 struct IncidentLight {
@@ -454,8 +447,8 @@ struct CasterChoice {
     return weight;
 }
 
-// Evaluate each segment once. Use the same shadow queue operations as the
-// eye paths, including transparent continuations and light/shadow linking.
+// Evaluate each segment once using the same visibility rules as the camera
+// paths, including transparent continuations and light/shadow linking.
 // A cache miss invalidates the whole attempt, never a fraction of its flux.
 [[nodiscard]] SampledSpectrum visibility_segment(
     const PathKernelConfig &path, const DirectLightTaskEvaluator &shadow,
@@ -1630,103 +1623,33 @@ void CausticPhotonMap::compile_emitter(
         };
     };
 
-    if (_buffers.frames.capacity) {
-        const scheduler::ReplayStages replay{
-            .textures = path.enable_virtual_texture_cache && _scene->virtual_texture_cache &&
-                        _scene->virtual_texture_cache->has_virtual_images(),
-            .geometry = path.enable_ooc_accel_cache && _scene->ooc_accel_cache &&
-                        _scene->ooc_accel_cache->has_ooc_geometries(),
-            .partitions = path.enable_ooc_instance_partition &&
-                          _scene->ooc_instance_partition_cache != nullptr};
-        auto &program = _staged.emplace();
-        program.compile(_scene->device, [&](PathCoroutineCutPolicy cuts) {
-            return [&, cuts](Var<RenderKernelParameters> parameters, UInt iteration,
-                             BufferUInt lights, BufferFloat2 light_meta, UInt light_count,
-                             UInt domain, UInt ris_candidates) noexcept {
-                const UInt id = dispatch_x();
-                const auto run = [&](PhotonAttempt &attempt) noexcept {
+    const scheduler::ReplayStages replay{
+        .textures = path.enable_virtual_texture_cache && _scene->virtual_texture_cache &&
+                    _scene->virtual_texture_cache->has_virtual_images() &&
+                    !_scene->virtual_texture_cache->eager_fallback_active(),
+        .geometry = path.enable_ooc_accel_cache && _scene->ooc_accel_cache &&
+                    _scene->ooc_accel_cache->has_ooc_geometries(),
+        .partitions = path.enable_ooc_instance_partition &&
+                      _scene->ooc_instance_partition_cache != nullptr};
+    _walk.compile(*_scene, [&](PathCoroutineCutPolicy cuts) {
+        return [&, cuts](Var<RenderKernelParameters> parameters, UInt iteration,
+                         BufferUInt lights, BufferFloat2 light_meta, UInt light_count,
+                         UInt domain, UInt ris_candidates) noexcept {
+            if (cuts == PathCoroutineCutPolicy::none) { set_block_size(64u); }
+            const UInt id = dispatch_x();
+            scheduler::record_with_replay(
+                *_scene, replay, max_replays, _settings.statistics,
+                [&]() -> scheduler::ReplayKeys {
+                    PhotonAttempt attempt;
                     record(cuts, attempt, parameters, iteration, lights, light_meta,
                            light_count, id, domain, ris_candidates);
-                };
-                if (!replay.active()) {
-                    PhotonAttempt attempt;
-                    run(attempt);
-                    return;
-                }
-                UInt rounds = 0u;
-                $loop {
-                    PhotonAttempt attempt;
-                    run(attempt);
-                    $if(!attempt.missed()) { $break; };
-                    rounds += 1u;
-                    if (_settings.statistics) {
-                        _buffers.counters->atomic(unsigned(retry)).fetch_max(rounds);
-                    }
-                    $if(rounds > max_replays) {
-                        _buffers.counters->atomic(unsigned(retry)).fetch_max(rounds);
-                        $break;
-                    };
-                    if (replay.textures) {
-                        $if(attempt.vt != vt_invalid_page) {
-                            scheduler::wait_texture(attempt.vt);
-                        };
-                    }
-                    if (replay.geometry) {
-                        $if(attempt.geometry != ooc_invalid_geometry) {
-                            scheduler::wait_geometry(attempt.geometry);
-                        };
-                    }
-                    if (replay.partitions) {
-                        $if(attempt.partition != ooc_part_invalid_id) {
-                            scheduler::wait_partition(*_scene->ooc_instance_partition_cache,
-                                                      attempt.partition);
-                        };
-                    }
-                };
-            };
-        }, "sppm_photons", options, {path_transition::photon_segment}, _buffers.frames);
-        if (replay.active() && options.on_before_register_extensions) {
-            options.on_before_register_extensions();
-        }
-        program.bind_residency(replay, *_scene);
-        return;
-    }
-
-    Kernel1D emitter = [&](Var<RenderKernelParameters> parameters, UInt iteration,
-                           BufferUInt lights, BufferFloat2 light_meta, UInt light_count,
-                           BufferUInt indices, BufferUInt out, UInt round,
-                           UInt active_count, UInt domain, UInt ris_candidates) noexcept {
-        set_block_size(64u);
-        UInt id = dispatch_x();
-        $if(id >= active_count) { $return(); };
-        $if(round != 0u) { id = indices.read(id); };
-        PhotonAttempt attempt;
-        record(PathCoroutineCutPolicy::none, attempt, parameters, iteration, lights, light_meta,
-               light_count, id, domain, ris_candidates);
-        $if(attempt.missed()) {
-            if (_scene->virtual_texture_cache) {
-                $if(attempt.vt != vt_invalid_page) {
-                    _scene->virtual_texture_cache->record_aux_miss(attempt.vt);
-                };
-            }
-            if (_scene->ooc_accel_cache) {
-                $if(attempt.geometry != ooc_invalid_geometry) {
-                    _scene->ooc_accel_cache->record_aux_miss(attempt.geometry);
-                };
-            }
-            if (_scene->ooc_instance_partition_cache) {
-                $if(attempt.partition != ooc_part_invalid_id) {
-                    _scene->ooc_instance_partition_cache->record_aux_miss(attempt.partition);
-                };
-            }
-            const auto index = core::device::warp_atomic_alloc_slot(
-                luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{_buffers.counters},
-                static_cast<std::uint32_t>(retry),
-                _scene->device.compute_warp_size());
-            out.write(index, id);
+                    return attempt;
+                },
+                [&](UInt rounds) {
+                    _buffers.counters->atomic(unsigned(retry)).fetch_max(rounds);
+                });
         };
-    };
-    _emit = _scene->device.compile(emitter, options.shader_option);
+    }, "sppm_photons", options, replay, {path_transition::photon_segment}, _buffers.frames);
 }
 
 } // namespace psycles::render::detail

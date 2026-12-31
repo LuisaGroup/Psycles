@@ -15,7 +15,7 @@ namespace psycles::render::detail {
 class PartitionPageLifetimes {
 public:
   static constexpr unsigned old_page_shards = 256u;
-  enum Source : unsigned { preload, main, auxiliary, empty };
+  enum Source : unsigned { preload, demand, empty };
   using Counts = std::array<std::uint64_t, 2>;
 
   static unsigned shards_for(unsigned slots) {
@@ -74,17 +74,15 @@ private:
   };
   std::vector<Life> _live;
   std::vector<Counts> _previous;
-  std::array<Group, 3> _evicted{};
+  std::array<Group, empty> _evicted{};
   unsigned _epoch{};
   bool _valid{true};
 
-  static void output_groups(std::ostream &out, const std::array<Group, 3> &g) {
+  static void output_groups(std::ostream &out, const std::array<Group, empty> &g) {
     out << "{\"preload\":";
     g[preload].json(out);
-    out << ",\"main\":";
-    g[main].json(out);
-    out << ",\"aux\":";
-    g[auxiliary].json(out);
+    out << ",\"demand\":";
+    g[demand].json(out);
     out << '}';
   }
 
@@ -122,7 +120,7 @@ public:
   }
 
   void json(std::ostream &out) const {
-    std::array<Group, 3> resident{};
+    std::array<Group, empty> resident{};
     for (const auto &life : _live) {
       if (life.source != empty) resident[life.source].add(life, _epoch);
     }

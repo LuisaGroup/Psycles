@@ -390,7 +390,11 @@ CompiledSceneDataResult compile_scene_data(
         data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u;
     const bool uses_photons = static_cast<bool>(selection.photons);
     const auto photon_capacity = uses_photons
-        ? scheduler::staged_subpath_capacity(data->device, options.scheduler, frames) : 0u;
+        ? scheduler::subpath_capacity(
+              data->device, options.scheduler, frames ? frames : options.wavefront_frame_capacity,
+              options.virtual_texture_cache.enabled || options.ooc_accel_cache.enabled ||
+                  options.ooc_instance_partition.enabled)
+        : 0u;
     const bool caustics_active = uses_photons ||
         (!selection.manifold.empty() &&
          (initial_render.integrator.reflective_caustics ||
@@ -485,7 +489,7 @@ CompiledSceneDataResult compile_scene_data(
                 .lights = snapshot.lights.size(),
                 .caster_triangles = caustics_caster_tri_count,
                 .surface_receivers = true,
-                .staged_frames = photon_capacity,
+                .scheduler_capacity = photon_capacity,
             }).retained;
         }
     }

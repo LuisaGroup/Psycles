@@ -3,6 +3,8 @@
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/path_scheduler.h>
 
+#include <algorithm>
+
 namespace psycles::render::detail::scheduler {
 
 enum class SubpathMode { scalar, queued, staged };
@@ -21,10 +23,12 @@ enum class SubpathMode { scalar, queued, staged };
   }
 }
 
-[[nodiscard]] inline std::uint32_t staged_subpath_capacity(
+// A serial program with residency cuts still needs a fused scheduler.
+[[nodiscard]] inline std::uint32_t subpath_capacity(
     const luisa::compute::Device &device, PathScheduler scheduler,
-    std::uint32_t capacity) noexcept {
-  return select_subpath_mode(device, scheduler) == SubpathMode::staged ? capacity : 0u;
+    std::uint32_t capacity, bool replay) noexcept {
+  if (select_subpath_mode(device, scheduler) == SubpathMode::staged) { return capacity; }
+  return replay ? std::max(1u, capacity) : 0u;
 }
 
 } // namespace psycles::render::detail::scheduler

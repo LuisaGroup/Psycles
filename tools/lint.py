@@ -32,6 +32,11 @@ LEGACY_NAMESPACE = re.compile(
 SCHEDULER_OWNERSHIP = re.compile(
     r"\b(?:GraphWavefront|Wavefront|StateMachine|Fused|PersistentThreads)CoroScheduler\b"
     r"|::\s*quote_device_memory\s*\(")
+# Per-path work belongs in the recorded continuation. Backend extensions
+# own residency and ordering and can only be bound by the schedule layer.
+SIDE_WORK = re.compile(
+    r"\b(?:WavefrontCoroAuxiliaryWork|register_auxiliary_work|service_aux_misses)\b")
+BIND_STAGE = re.compile(r"\b(?:register_extension_handler|register_extension_handlers)\s*\(")
 OLD_TASK_API = re.compile(
     r"\$(?:spawn|jobs?|spawn_with_name|job_with_name)\b"
     r"|\b(?:spawn_|job_)\s*\(|\.\s*job\s*\(")
@@ -96,6 +101,14 @@ def scan(path: Path, source: str) -> list[Finding]:
         for match in SCHEDULER_OWNERSHIP.finditer(code):
             report(match.start(), "scheduler-factory",
                    "Resolve scheduler types, construction and memory quotes through scheduler_factory.h")
+    if rel.parts[0] == "render":
+        for match in SIDE_WORK.finditer(code):
+            report(match.start(), "side-work",
+                   "Record per-path work as suspendable tasks and use the shared replay stages")
+        if rel.parts[:2] != ("render", "schedule"):
+            for match in BIND_STAGE.finditer(code):
+                report(match.start(), "stage-owner",
+                       "Bind backend extensions in render/schedule")
     for match in OLD_TASK_API.finditer(code):
         report(match.start(), "task-api", "Use $await with named $async tasks or dsl::await_ and dsl::async_")
     for match in TASK_SCOPE.finditer(code):

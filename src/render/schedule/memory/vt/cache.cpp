@@ -236,14 +236,11 @@ void VirtualTextureCache::Impl::register_timeline_labels_if_active() const noexc
   if (_clear_u32_shader) { lbl("shader", _clear_u32_shader.handle(), "vt_clear_u32"); }
   if (_upload_byte4_shader) { lbl("shader", _upload_byte4_shader.handle(), "vt_upload_byte4"); }
   if (_upload_float4_shader) { lbl("shader", _upload_float4_shader.handle(), "vt_upload_float4"); }
-  if (_collect_aux_pairs_shader) {
-    lbl("shader", _collect_aux_pairs_shader.handle(), "vt_collect_aux_pairs");
-  }
   if (_apply_page_table_updates_shader) {
     lbl("shader", _apply_page_table_updates_shader.handle(), "vt_apply_pt_or_epoch");
   }
   lbl("buffer", _demand_hist.handle(), "vt_demand_hist");
-  lbl("buffer", _aux_demand_hist.handle(), "vt_aux_demand_hist");
+  lbl("buffer", _preflight_demand_hist.handle(), "vt_preflight_demand_hist");
   lbl("buffer", _miss_bitset.handle(), "vt_miss_bitset");
   lbl("buffer", _slot_epoch.handle(), "vt_slot_epoch");
   lbl("buffer", _current_epoch.handle(), "vt_current_epoch");
@@ -252,7 +249,7 @@ void VirtualTextureCache::Impl::register_timeline_labels_if_active() const noexc
   lbl("buffer", _image_descs_buffer.handle(), "vt_image_descs");
   if (_use_pinned_readback) {
     lbl("buffer", _readback_demand_hist.handle(), "vt_readback_demand_hist");
-    lbl("buffer", _readback_aux_demand_hist.handle(), "vt_readback_aux_demand_hist");
+    lbl("buffer", _readback_preflight_demand_hist.handle(), "vt_readback_preflight_demand_hist");
     lbl("buffer", _readback_miss_bitset.handle(), "vt_readback_miss_bitset");
     lbl("buffer", _readback_slot_epoch.handle(), "vt_readback_slot_epoch");
   }
@@ -673,11 +670,11 @@ std::uint32_t VirtualTextureCache::Impl::evict_pages_below_mip_for_test(
   const std::uint32_t bitset_words = (total_pages + 31u) / 32u;
   std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
   std::fill(_host_demand_hist.begin(), _host_demand_hist.end(), 0u);
-  std::fill(_host_aux_demand_hist.begin(), _host_aux_demand_hist.end(), 0u);
+  std::fill(_host_preflight_demand_hist.begin(), _host_preflight_demand_hist.end(), 0u);
   stream << _page_table.view(0u, _host_page_table.size()).copy_from(luisa::span{_host_page_table})
          << clear_u32(_miss_bitset, bitset_words)
          << clear_u32(_demand_hist, total_pages)
-         << clear_u32(_aux_demand_hist, total_pages)
+         << clear_u32(_preflight_demand_hist, total_pages)
          << synchronize();
   return evicted;
 }
@@ -728,11 +725,11 @@ void VirtualTextureCache::Impl::invalidate_host_cache_for_test(Stream &stream) {
   const std::uint32_t bitset_words = (total_pages + 31u) / 32u;
   std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
   std::fill(_host_demand_hist.begin(), _host_demand_hist.end(), 0u);
-  std::fill(_host_aux_demand_hist.begin(), _host_aux_demand_hist.end(), 0u);
+  std::fill(_host_preflight_demand_hist.begin(), _host_preflight_demand_hist.end(), 0u);
   stream << _page_table.view(0u, _host_page_table.size()).copy_from(luisa::span{_host_page_table})
          << clear_u32(_miss_bitset, bitset_words)
          << clear_u32(_demand_hist, total_pages)
-         << clear_u32(_aux_demand_hist, total_pages)
+         << clear_u32(_preflight_demand_hist, total_pages)
          << synchronize();
 }
 std::uint32_t VirtualTextureCache::evict_pages_below_mip_for_test(

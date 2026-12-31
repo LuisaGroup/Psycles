@@ -251,7 +251,6 @@ std::string OocAccelCacheStats::stats_json() const {
      << ",\"archive_cache_builds\":" << archive_cache_builds
      << ",\"archive_exports\":" << archive_exports
      << ",\"demand_service_passes\":" << demand_service_passes
-     << ",\"aux_service_passes\":" << aux_service_passes
      << ",\"blas_imports\":" << blas_imports
      << ",\"direct_file_imports\":" << direct_file_imports
      << ",\"pinned_staging_imports\":" << pinned_staging_imports
@@ -651,10 +650,8 @@ void OocAccelCache::Impl::upload_device_tables(luisa::compute::Stream &stream) {
   demand_counts_gpu = device.create_buffer<luisa::uint>(n);
   const auto bitset_words = std::max<std::size_t>((n + 31u) / 32u, 1u);
   resident_used_bitset_gpu = device.create_buffer<luisa::uint>(bitset_words);
-  aux_demand_counts_gpu = device.create_buffer<luisa::uint>(n);
   demand_counts_host.assign(n, 0u);
   resident_used_bitset_host.assign(bitset_words, 0u);
-  aux_demand_counts_host.assign(n, 0u);
 
   clear_u32_buffer_shader = vt_clear::compile(
       device, "ooc_accel_clear_u32");
@@ -665,9 +662,7 @@ void OocAccelCache::Impl::upload_device_tables(luisa::compute::Stream &stream) {
                                static_cast<luisa::uint>(n))
          << vt_clear::dispatch(clear_u32_buffer_shader,
                                resident_used_bitset_gpu,
-                               static_cast<luisa::uint>(bitset_words))
-         << vt_clear::dispatch(clear_u32_buffer_shader, aux_demand_counts_gpu,
-                               static_cast<luisa::uint>(n));
+                              static_cast<luisa::uint>(bitset_words));
   gpu_tables_uploaded = true;
 }
 
@@ -696,18 +691,13 @@ void OocAccelCache::Impl::apply_resident_used_bitset_locked(std::uint64_t stamp_
 
 void OocAccelCache::Impl::service_demands_locked(
     luisa::compute::Stream &stream,
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> &demands,
-    bool from_aux) noexcept {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> &demands) noexcept {
   [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.ooc.service_geometry");
   if (scene == nullptr || geometries.empty() || demands.empty()) {
     return;
   }
   ++service_step;
-  if (from_aux) {
-    ++stats.aux_service_passes;
-  } else {
-    ++stats.demand_service_passes;
-  }
+  ++stats.demand_service_passes;
   if ((service_step & 7ull) == 0ull) {
     for (auto &entry : geometries) {
       entry.recent_use_hits = (entry.recent_use_hits * 3u) / 4u;
@@ -952,14 +942,14 @@ void OocAccelCache::Impl::service_demands_locked(
     LUISA_INFO(
         "[VRAM] ooc_service step={} missing={} incoming_mib={:.1f} victims={} "
         "free_mib={:.1f} resident_mib={:.1f} os_usage_mib={:.1f} "
-        "os_hard_cap_mib={:.1f} auxiliary={}",
+        "os_hard_cap_mib={:.1f}",
         service_step, missing.size(),
         static_cast<double>(incoming_bytes) / (1024.0 * 1024.0),
         victims.size(),
         static_cast<double>(planned_free_bytes) / (1024.0 * 1024.0),
         static_cast<double>(stats.resident_blas_bytes) / (1024.0 * 1024.0),
         static_cast<double>(os_usage_bytes) / (1024.0 * 1024.0),
-        static_cast<double>(os_hard_cap) / (1024.0 * 1024.0), from_aux);
+        static_cast<double>(os_hard_cap) / (1024.0 * 1024.0));
   }
   bool touched_main = false;
   bool touched_ao = false;
@@ -1253,50 +1243,7 @@ void OocAccelCache::service_demands(luisa::compute::Stream &stream) {
     LUISA_INFO("OOC queue valid demand count={}", valid_count);
   }
   if (any_nonzero) {
-    _impl->service_demands_locked(stream, demands, false);
-  } else {
-    bool any_used = false;
-    for (const auto w : _impl->resident_used_bitset_host) {
-      any_used |= (w != 0u);
-    }
-    if (any_used) {
-      ++_impl->service_step;
-      _impl->apply_resident_used_bitset_locked(_impl->service_step);
-    }
-  }
-}
-
-void OocAccelCache::service_aux_misses(luisa::compute::Stream &stream) {
-  std::lock_guard lock{_impl->mutex};
-  if (_impl->stats.full_residency ||
-      !_impl->gpu_tables_uploaded || _impl->geometries.empty()) {
-    return;
-  }
-  const auto n = _impl->geometries.size();
-  const auto bitset_words = _impl->resident_used_bitset_host.size();
-  luisa::compute::CommandList cmds;
-  cmds << _impl->aux_demand_counts_gpu.copy_to(
-            _impl->aux_demand_counts_host.data())
-       << _impl->resident_used_bitset_gpu.copy_to(
-              _impl->resident_used_bitset_host.data())
-       << vt_clear::dispatch(_impl->clear_u32_buffer_shader,
-                             _impl->aux_demand_counts_gpu,
-                             static_cast<luisa::uint>(n))
-       << vt_clear::dispatch(_impl->clear_u32_buffer_shader,
-                             _impl->resident_used_bitset_gpu,
-                             static_cast<luisa::uint>(bitset_words));
-  stream << cmds.commit() << luisa::compute::synchronize();
-
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> demands;
-  demands.resize(n);
-  bool any_set = false;
-  for (std::size_t g = 0u; g < n; ++g) {
-    const luisa::uint weight = _impl->aux_demand_counts_host[g];
-    demands[g] = {static_cast<std::uint32_t>(g), weight};
-    any_set |= (weight != 0u);
-  }
-  if (any_set) {
-    _impl->service_demands_locked(stream, demands, true);
+    _impl->service_demands_locked(stream, demands);
   } else {
     bool any_used = false;
     for (const auto w : _impl->resident_used_bitset_host) {
@@ -1341,17 +1288,6 @@ void OocAccelCache::record_resident_hit(
               _impl->resident_used_bitset_gpu},
           word, bit, _impl->warp_size);
     };
-  };
-}
-
-void OocAccelCache::record_aux_miss(
-    luisa::compute::Expr<luisa::uint> geometry_index) const noexcept {
-  const auto n = static_cast<luisa::uint>(_impl->geometries.size());
-  $if(geometry_index < n) {
-    warp_aggregated_increment(
-        luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
-            _impl->aux_demand_counts_gpu},
-        geometry_index, _impl->warp_size);
   };
 }
 

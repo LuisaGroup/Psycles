@@ -83,7 +83,6 @@ struct OocAccelCacheStats {
   std::uint64_t archive_cache_builds{0ull};
   std::uint64_t archive_exports{0ull};
   std::uint64_t demand_service_passes{0ull};
-  std::uint64_t aux_service_passes{0ull};
   std::uint64_t blas_imports{0ull};
   std::uint64_t direct_file_imports{0ull};
   std::uint64_t pinned_staging_imports{0ull};
@@ -200,8 +199,8 @@ public:
   [[nodiscard]] const luisa::compute::ProceduralPrimitive &
   proxy_primitive(std::uint32_t geometry_index) const noexcept;
 
-  // Creates & uploads GPU proxy bounds, residency flags, demand counters, and
-  // auxiliary shadow miss bitset after all scene instances have been registered.
+  // Upload proxy bounds, residency flags and demand counters after all
+  // scene instances have been registered.
   void upload_device_tables(luisa::compute::Stream &stream);
 
   // Eagerly restores every evicted geometry into VRAM and rebuilds TLASes
@@ -211,16 +210,13 @@ public:
 
   // Services accumulated primary/surface/shadow misses from the device tables.
   void service_demands(luisa::compute::Stream &stream);
-  void service_aux_misses(luisa::compute::Stream &stream);
 
-  // Device-side DSL emission helpers used by traversal and shadow queue stages.
+  // Device-side DSL emission helpers for traversal and shadow tasks.
   [[nodiscard]] luisa::compute::Bool
   is_resident(luisa::compute::Expr<luisa::uint> geometry_index) const noexcept;
   [[nodiscard]] std::pair<luisa::compute::Float3, luisa::compute::Float3>
   proxy_bounds(luisa::compute::Expr<luisa::uint> geometry_index) const noexcept;
   void record_resident_hit(
-      luisa::compute::Expr<luisa::uint> geometry_index) const noexcept;
-  void record_aux_miss(
       luisa::compute::Expr<luisa::uint> geometry_index) const noexcept;
 
   [[nodiscard]] bool prefer_deferred_entry_drain() const noexcept;
