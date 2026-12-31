@@ -294,6 +294,16 @@ if(PSYCLES_ENABLE_LUISA_CUDA AND
         "luisa-compute-backend-cuda. Install the CUDA toolkit or "
         "configure with PSYCLES_ENABLE_LUISA_CUDA=OFF.")
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # NVIDIA's libnvrtc_static.a rejects valid -arch=compute_* flags at runtime
+    # when linked with lld on Linux. Force GNU ld for static NVRTC host tools.
+    foreach(_nvrtc_tool IN ITEMS luisa-cuda-nvrtc-standalone-compiler luisa-cuda-tile-compiler)
+        if(TARGET ${_nvrtc_tool})
+            target_link_options(${_nvrtc_tool} PRIVATE -fuse-ld=bfd)
+        endif()
+    endforeach()
+    unset(_nvrtc_tool)
+endif()
 if(PSYCLES_ENABLE_LUISA_DX AND
    NOT TARGET luisa-compute-backend-dx)
     message(FATAL_ERROR

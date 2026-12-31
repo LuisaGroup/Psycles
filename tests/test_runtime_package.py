@@ -19,6 +19,18 @@ def check_cuda_compiler(folder, env):
     version = subprocess.check_output([folder / NVRTC, "--version"], cwd=folder, env=env)
     if not version.strip().isdigit():
         raise ValueError(f"Unexpected NVRTC compiler version: {version!r}")
+    name = b"smoke.cu\x00"
+    src = b'extern "C" __global__ void smoke_kernel() {}\n\x00'
+    payload = f"{len(name):016x}".encode() + name + f"{len(src):016x}".encode() + src
+    result = subprocess.run(
+        [folder / NVRTC, "-arch=compute_75"],
+        input=payload, cwd=folder, env=env, capture_output=True,
+    )
+    if result.returncode != 0 or b".entry smoke_kernel" not in result.stdout:
+        raise ValueError(
+            f"NVRTC smoke compile failed (rc={result.returncode}): "
+            f"{result.stderr.decode(errors='replace').strip()}"
+        )
 
 
 def check_blender_cuda(archive, work, env):
