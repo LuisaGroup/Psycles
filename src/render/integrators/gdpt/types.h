@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../transport/shift/prefix.h"
 #include "../../samplers/pcg.h"
 #include "../transport/bidir/common.h"
 
@@ -40,11 +41,6 @@ inline constexpr std::uint32_t kGdptRcHasBsdfCont = 1u << 1u;
 inline constexpr std::uint32_t kGdptRcNeeIsDelta = 1u << 2u;
 
 // Bit flags for prev_flags in walk structs
-inline constexpr std::uint32_t kGdptPrevDelta = 1u << 0u;
-inline constexpr std::uint32_t kGdptPrevRough = 1u << 1u;
-inline constexpr std::uint32_t kGdptPrevTransBg = 1u << 2u;
-inline constexpr std::uint32_t kGdptPrevHasTrans = 1u << 3u;
-inline constexpr std::uint32_t kGdptPrevValidMis = 1u << 4u;
 inline constexpr std::uint32_t kGdptPrevSameDepth = 1u << 5u;
 
 // Reconstruction modes

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../transport/bidir/continuation.h"
 #include "../../samplers/pcg.h"
 #include "../../sensors/pixel_index.h"
 #include "../transport/bidir/shadow.h"
@@ -206,14 +207,10 @@ inline Float3 veach_trace_direct_sample(
                 };
 
                 const Bool ht0 = bidir_pool_has_transmission(pool);
-                const Bool term_on_next = eval_hist0.terminate_on_next_surface();
-                const Bool term_after_trans = eval_hist0.terminate_after_transparent();
                 const Bool can_advance0 =
-                    allow_bounce1 & !term_on_next & !term_after_trans &
-                    (eval_hist0.bounce() < params.max_bounces);
+                    allow_bounce1 & can_continue_surface(eval_hist0, eval_hist0.bounce(), params.max_bounces);
                 const Bool can_pass0 =
-                    !term_on_next & (bidir_pool_has_transparent(pool) | allow_portals);
-
+                    can_continue_through(eval_hist0, bidir_pool_has_transparent(pool), allow_portals);
                 $if(can_advance0) {
                   if (light_meta.light_dist_count > 0u) {
                     $if(bidir_pool_has_connectable_bsdf(pool)) {
@@ -246,24 +243,19 @@ inline Float3 veach_trace_direct_sample(
                     const Float3 cb = sanitize_radiance(cur_beta * bs.weight, allow_signed);
                     $if(bs.valid & (bs.pdf_w > 0.0f) & is_finite3(cb) &
                         !is_zero_radiance(cb, allow_signed)) {
-                      const Bool is_tr =
-                          bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
-                      const Bool non_adv = is_tr | bs.is_portal;
+                      const Bool non_adv = retains_depth(bs);
                       const SurfaceHistory nh = eval_hist0.scatter(bs.label, sd.flag, limits);
                       const Float n_min_pdf = select(
                           cur_min_bsdf_pdf, min(cur_min_bsdf_pdf, bs.pdf_w),
                           !bs.is_delta & (bs.pdf_w > 0.0f));
                       $if(non_adv) {
-                        ray_o = select(
-                            offset_ray_origin_dir(hit_p0, dg.ng, bs.wo),
-                            bs.portal_p, bs.is_portal);
+                        ray_o = continuation_origin(bs, hit_p0, dg.ng);
                         ray_d = bs.wo;
                         cur_beta = cb;
                         advance_bidir_ray_cone(
                             cur_dP, cur_dD, hit_t0, bs.roughness_sq,
                             Bool{true}, bs.is_delta, cur_dP, cur_dD);
-                        skip_inst0 = select(inst0, UInt{kInvalidId}, bs.is_portal & bs.portal_teleported);
-                        skip_prim0 = select(prim0, UInt{kInvalidId}, bs.is_portal & bs.portal_teleported);
+                        continuation_skip(bs, inst0, prim0, skip_inst0, skip_prim0);
                         cur_min_bsdf_pdf = n_min_pdf;
                         camera_history = nh;
                         passed_through = true;
@@ -581,37 +573,26 @@ inline Float3 veach_trace_direct_sample(
                   };
                 }
                 const Bool can_pass1 =
-                    !eval_hist1.terminate_on_next_surface() &
-                    (bidir_pool_has_transparent(pool) | allow_portals);
+                    can_continue_through(eval_hist1, bidir_pool_has_transparent(pool), allow_portals);
                 $if(can_pass1 & (pool.count() > 0u)) {
                   const Float3 u3 = rng.next_float3();
                   const auto bs = bidir_bsdf_sample(
                       surf_ctx, sd, pool, u3, physical_radiance, &transforms);
-                  const Bool is_tr =
-                      bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
-                  const Bool non_adv = is_tr | bs.is_portal;
+                  const Bool non_adv = retains_depth(bs);
                   const Float3 cb = sanitize_radiance(next_beta * bs.weight, allow_signed);
                   $if(bs.valid & non_adv & (bs.pdf_w > 0.0f) &
                       is_finite3(cb) & !is_zero_radiance(cb, allow_signed)) {
-                    const SurfaceHistory nh1 = eval_hist1.scatter(bs.label, sd.flag, limits);
-                    const Bool portal_skip =
-                        bs.is_portal | (nh1.portal_bounce() > eval_hist1.portal_bounce());
+                    const auto step = SurfaceContinuation::scatter(eval_hist1, bs, sd.flag, limits, non_adv);
                     next_d = bs.wo;
-                    next_o = select(
-                        offset_ray_origin_dir(next_o + next_d * hit_t1, dg.ng, next_d),
-                        bs.portal_p, bs.is_portal);
+                    next_o = continuation_origin(bs, next_o + next_d * hit_t1, dg.ng);
                     next_beta = cb;
-                    next_pdf = select(
-                        0.0f, next_pdf * bs.pdf_w, !portal_skip & !next_is_delta);
-                    next_is_delta = next_is_delta | portal_skip;
-                    cont_skip_inst = select(
-                        hit1.inst, UInt{kInvalidId}, bs.is_portal & bs.portal_teleported);
-                    cont_skip_prim = select(
-                        hit1.prim, UInt{kInvalidId}, bs.is_portal & bs.portal_teleported);
+                    next_pdf = step.edge_pdf(bs.pdf_w, next_pdf, next_is_delta);
+                    next_is_delta = next_is_delta | step.reset_mis;
+                    continuation_skip(bs, hit1.inst, hit1.prim, cont_skip_inst, cont_skip_prim);
                     advance_bidir_ray_cone(
                         next_dP, next_dD, hit_t1, bs.roughness_sq,
                         Bool{true}, bs.is_delta, next_dP, next_dD);
-                    bounce_history = nh1;
+                    bounce_history = step.history;
                     cont1 = true;
                   };
                 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "continuation.h"
 #include "common.h"
 #include "history.h"
 #include "light.h"
@@ -264,20 +265,11 @@ private:
                         $if(bs.valid & (bs.pdf_w > 0.0f)) {
                           const auto nh = shade_hist.scatter(bs.label, sd.flag, limits);
                           $if(nh.transparent_background()) {
-                            const Bool is_trans_pass =
-                                bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                            const Bool is_trans_pass = transparent_delta(bs);
                             const Float3 wb = sanitize_radiance(beta * bs.weight);
                             $if(!is_black(wb)) {
-                              $if(bs.is_portal) {
-                                next_o = bs.portal_p;
-                                $if(bs.portal_teleported) {
-                                  next_skip_inst = kInvalidId;
-                                  next_skip_prim = kInvalidId;
-                                };
-                              }
-                              $else {
-                                next_o = offset_ray_origin_dir(dg.p, dg.ng, bs.wo);
-                              };
+                              next_o = continuation_origin(bs, dg.p, dg.ng);
+                              continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                               next_d = bs.wo;
                               next_beta = wb;
                               next_min_bsdf_pdf = select(

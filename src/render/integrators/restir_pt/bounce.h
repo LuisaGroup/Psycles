@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../transport/shift/prefix.h"
 #include "../../samplers/pcg.h"
 #include "../../sensors/raster_layout.h"
 #include "../../schedule/coro/residency.h"
@@ -72,12 +73,12 @@ struct IndirectBounce {
     const Float cur_min_bsdf_pdf = as<float>(ws.hist_min_pdf_pad.y);
     const UInt depth = cur_hist.bounce() + 1u;
     const UInt cur_rng_depth =
-        depth + cur_hist.transparent_bounce() * 17u + cur_hist.portal_bounce() * 31u;
+        continuation_rng_depth(depth, cur_hist);
     const UInt path_seed = as<luisa::uint>(ws.beta_after_rc_seed.w);
-    const Bool prev_is_delta = (prev_flags & kWalkPrevDelta) != 0u;
-    const Bool prev_is_rough = (prev_flags & kWalkPrevRough) != 0u;
-    const Bool prev_has_trans = (prev_flags & kWalkPrevHasTrans) != 0u;
-    const Bool prev_valid_mis = (prev_flags & kWalkPrevValidMis) != 0u;
+    const Bool prev_is_delta = (prev_flags & shift::MisPrefix::delta) != 0u;
+    const Bool prev_is_rough = (prev_flags & shift::MisPrefix::rough) != 0u;
+    const Bool prev_has_trans = (prev_flags & shift::MisPrefix::has_transmission) != 0u;
+    const Bool prev_valid_mis = (prev_flags & shift::MisPrefix::valid) != 0u;
     const Bool crossed_sss = (prev_flags & kWalkCrossedSubsurface) != 0u;
     const Bool prev_trans_bg = cur_hist.transparent_background();
     const Bool opaque_bg = params.transparent_background == 0u;
@@ -348,8 +349,6 @@ struct IndirectBounce {
           surf_opts.ambient_occlusion_bounce_approximation
               ? cur_hist.with_flags(ao_def_flags)
               : cur_hist;
-      const Bool eval_term_on_next = eval_hist.terminate_on_next_surface();
-      const Bool eval_term_after_trans = eval_hist.terminate_after_transparent();
       const Float3 wi = -ws.ray_d_skip_inst.xyz();
       BidirSurfaceContext surf_ctx{scene, params, proj, surf_opts};
       const UInt full_px = sensors::full_raster_pixel(params, pix);
@@ -423,10 +422,10 @@ struct IndirectBounce {
             };
 
             const Bool can_advance =
-                !eval_term_on_next & !eval_term_after_trans & !ao_bounce &
-                (eval_hist.bounce() < params.max_bounces) & (depth <= max_depth);
+                can_continue_surface(eval_hist, eval_hist.bounce(), params.max_bounces) &
+                !ao_bounce & (depth <= max_depth);
             const Bool can_pass_through =
-                !eval_term_on_next & (bidir_pool_has_transparent(pool) | Bool{allow_signed});
+                can_continue_through(eval_hist, bidir_pool_has_transparent(pool), Bool{allow_signed});
             $if(can_advance | can_pass_through) {
               Bool has_bsdf = false;
               Bool has_bssrdf = false;
@@ -735,9 +734,7 @@ struct IndirectBounce {
                     };
                   };
                 }
-                const Bool is_trans_pass =
-                    bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
-                const Bool is_non_adv = is_trans_pass | bs.is_portal;
+                const Bool is_non_adv = retains_depth(bs);
                 $if((can_advance | is_non_adv) & bs.valid & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
                   // Use live bounce_flags_pad values: landing_primary may update prim_bounce above.
                   const UInt cur_prim_bounce = restir_walk_prim_bounce(ws.bounce_flags_pad.x);
@@ -808,22 +805,17 @@ struct IndirectBounce {
 
                   $if(alive) {
                     const Float prev_ray_pdf = ws.ray_o_pdf.w;
-                    Float3 no = offset_ray_origin_dir(sp, dg.ng, bs.wo);
-                    UInt next_skip_inst = hit.inst;
-                    UInt next_skip_prim = hit.prim;
-                    $if(bs.is_portal) {
-                      no = bs.portal_p;
-                      $if(bs.portal_teleported) {
-                        next_skip_inst = kInvalidId;
-                        next_skip_prim = kInvalidId;
-                      };
-                    };
-                    const auto next_hist = eval_hist.scatter(bs.label, sd.flag, limits);
-                    const Bool portal_skip =
-                        bs.is_portal | (next_hist.portal_bounce() > eval_hist.portal_bounce());
+                    const Float3 no = continuation_origin(bs, sp, dg.ng);
+                    UInt next_skip_inst, next_skip_prim;
+                    continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
+                    const auto step = SurfaceContinuation::scatter(eval_hist, bs, sd.flag, limits, is_non_adv);
+                    const auto &next_hist = step.history;
+                    const auto mis = shift::MisPrefix{prev_flags, ws.mis_origin_pad.xyz(),
+                                                      ws.bounce_flags_pad.y, ws.bounce_flags_pad.z}
+                        .advance(step, bs, sp, dg.ns, hit_obj, has_trans_cur);
                     store_continuation(ws, no, bs, nb, hit);
-                    ws.ray_o_pdf.w = select(
-                        bs.pdf_w, select(prev_ray_pdf * bs.pdf_w, 0.0f, portal_skip), is_non_adv);
+                    // The reservoir stores the conditional scatter PDF even for delta events.
+                    ws.ray_o_pdf.w = step.edge_pdf(bs.pdf_w, prev_ray_pdf, Bool{false});
                     ws.ray_d_skip_inst.w = as<float>(next_skip_inst);
                     ws.beta_skip_prim.w = as<float>(next_skip_prim);
                     ws.beta_after_rc_seed = make_float4(nb_after, ws.beta_after_rc_seed.w);
@@ -836,35 +828,10 @@ struct IndirectBounce {
                                            is_non_adv, bs.is_delta, next_dP, next_dD);
                     ws.bary_flags_dist = make_float4(
                         next_rc_bary, next_dD, ws.bary_flags_dist.w + hit.t);
-                    const Bool next_has_trans = select(
-                        has_trans_cur, select(prev_has_trans, Bool{false}, portal_skip), is_non_adv);
-                    const Bool next_valid_mis = select(
-                        Bool{true}, select(prev_valid_mis, Bool{false}, portal_skip), is_non_adv);
-                    $if(!is_non_adv) {
-                      ws.mis_origin_pad = make_float4(sp, next_dP);
-                    }
-                    $elif(portal_skip) {
-                      ws.mis_origin_pad = make_float4(0.0f, 0.0f, 0.0f, next_dP);
-                    }
-                    $else {
-                      ws.mis_origin_pad.w = next_dP;
-                    };
-                    const UInt next_mis_ns = select(
-                        bidir_pack_octahedral_normal(dg.ns),
-                        select(ws.bounce_flags_pad.y, UInt{0u}, portal_skip), is_non_adv);
-                    const UInt next_mis_obj = select(
-                        hit_obj,
-                        select(ws.bounce_flags_pad.z, UInt{kInvalidId}, portal_skip), is_non_adv);
-                    const Bool next_prev_delta = select(
-                        bs.is_delta, select(prev_is_delta, Bool{true}, portal_skip), is_non_adv);
-                    const Bool next_prev_rough = select(
-                        bs.is_rough, select(prev_is_rough, Bool{false}, portal_skip), is_non_adv);
-                    const UInt next_prev_flags =
-                        select(0u, kWalkPrevDelta, next_prev_delta) |
-                        select(0u, kWalkPrevRough, next_prev_rough) |
-                        select(0u, kWalkPrevTransBg, next_hist.transparent_background()) |
-                        select(0u, kWalkPrevHasTrans, next_has_trans) |
-                        select(0u, kWalkPrevValidMis, next_valid_mis) |
+                    ws.mis_origin_pad = make_float4(mis.position, next_dP);
+                    const UInt next_mis_ns = mis.normal;
+                    const UInt next_mis_obj = mis.receiver;
+                    const UInt next_prev_flags = mis.flags |
                         select(0u, kWalkCrossedSubsurface, crossed_sss) |
                         select(0u, kWalkPrevSameDepth, is_non_adv);
                     const Float next_min_pdf = select(
@@ -1013,9 +980,9 @@ struct IndirectBounce {
                     ws.bary_flags_dist.xy(), next_dD, ws.bary_flags_dist.w + hit.t);
                 ws.mis_origin_pad = make_float4(exit.p, next_dP);
                 const UInt next_prev_flags =
-                    kWalkPrevValidMis |
+                    shift::MisPrefix::valid |
                     kWalkCrossedSubsurface |
-                    select(0u, kWalkPrevTransBg, next_hist.transparent_background());
+                    select(0u, shift::MisPrefix::transparent_background, next_hist.transparent_background());
                 const Float next_tmax =
                     surf_opts.ambient_occlusion_bounce_approximation
                         ? bidir_ao_ray_tmax(

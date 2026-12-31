@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "../transport/shift/prefix.h"
 #include "../../schedule/coro/residency.h"
 #include "../../sensors/pixel_index.h"
 #include "../transport/bidir/traversal.h"
@@ -75,7 +76,7 @@ inline void start_base(
     ws.path_seed = seed;
     ws.pixel_idx = pix;
     ws.rc_state = 0u;
-    ws.prev_flags = kGdptPrevDelta | kGdptPrevTransBg;
+    ws.prev_flags = shift::MisPrefix::delta | shift::MisPrefix::transparent_background;
     ws.history = SurfaceHistory::camera(params.max_bounces).bits;
     ws.mis_receiver_obj = kInvalidId;
     ws.ray_dP = cr.dP;
@@ -103,10 +104,10 @@ inline void step_base(
   const Float3 ray_d = ws.ray_d;
   const Float3 beta = ws.beta;
   const Float3 beta_sub = ws.beta_sub;
-  const Bool prev_is_delta = (ws.prev_flags & kGdptPrevDelta) != 0u;
-  const Bool prev_is_rough = (ws.prev_flags & kGdptPrevRough) != 0u;
-  const Bool prev_has_trans = (ws.prev_flags & kGdptPrevHasTrans) != 0u;
-  const Bool prev_valid_mis = (ws.prev_flags & kGdptPrevValidMis) != 0u;
+  const Bool prev_is_delta = (ws.prev_flags & shift::MisPrefix::delta) != 0u;
+  const Bool prev_is_rough = (ws.prev_flags & shift::MisPrefix::rough) != 0u;
+  const Bool prev_has_trans = (ws.prev_flags & shift::MisPrefix::has_transmission) != 0u;
+  const Bool prev_valid_mis = (ws.prev_flags & shift::MisPrefix::valid) != 0u;
   const SurfaceHistory cur_history{ws.history};
   const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
   const auto limits = bidir_state_limits(params, surf_opts.surface_reflection_limit);
@@ -287,7 +288,6 @@ inline void step_base(
             ? cur_history.with_flags(ao_def_flags)
             : cur_history;
     const Bool term_on_next = eval_hist.terminate_on_next_surface();
-    const Bool term_after_trans = eval_hist.terminate_after_transparent();
     $if(!ao_term_imm) {
     const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
     Float3 hit_p = ray_o + ray_d * hit.t;
@@ -383,48 +383,25 @@ inline void step_base(
               .with_history(eval_hist);
 
           const auto record_mis_step = [&](const Var<partitioned_bsdf::Sample> &bs,
-                                           Bool is_non_adv,
-                                           Bool portal_skip,
-                                           const SurfaceHistory &nh,
-                                           UInt &out_flags,
-                                           Float3 &out_p, UInt &out_ns, UInt &out_obj) noexcept {
-            const Bool is_trans_pass =
-                bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
+                                           Bool same_depth) noexcept {
+            const auto step = SurfaceContinuation::scatter(eval_hist, bs, sd.flag, limits, same_depth);
+            const auto mis = shift::MisPrefix{
+                ws.prev_flags, ws.mis_origin_p, ws.packed_mis_ns, ws.mis_receiver_obj}
+                .advance(step, bs, hit_p, dg.ns, hit_obj, has_trans);
             advance_bidir_ray_cone(ws.ray_dP, ws.ray_dD, hit.t, bs.roughness_sq,
-                                   is_trans_pass | bs.is_portal, bs.is_delta, next_dP, next_dD);
-            $if(is_non_adv) {
-              $if(portal_skip) {
-                out_flags = kGdptPrevDelta | kGdptPrevSameDepth |
-                            select(0u, kGdptPrevTransBg, nh.transparent_background());
-                out_p = make_float3(0.0f);
-                out_ns = 0u;
-                out_obj = kInvalidId;
-              }
-              $else {
-                out_flags = select(0u, kGdptPrevDelta, prev_is_delta) |
-                            select(0u, kGdptPrevRough, prev_is_rough) |
-                            select(0u, kGdptPrevTransBg, nh.transparent_background()) |
-                            select(0u, kGdptPrevHasTrans, prev_has_trans) |
-                            select(0u, kGdptPrevValidMis, prev_valid_mis) |
-                            kGdptPrevSameDepth;
-              };
-            }
-            $else {
-              out_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                          select(0u, kGdptPrevRough, bs.is_rough) |
-                          select(0u, kGdptPrevTransBg, nh.transparent_background()) |
-                          kGdptPrevValidMis | select(0u, kGdptPrevHasTrans, has_trans);
-              out_p = hit_p;
-              out_ns = bidir_pack_octahedral_normal(dg.ns);
-              out_obj = hit_obj;
-            };
+                                   retains_depth(bs), bs.is_delta, next_dP, next_dD);
+            next_pdf = step.edge_pdf(bs.pdf_w, ws.prev_bsdf_pdf, prev_is_delta);
+            next_prev_flags = mis.flags | select(0u, kGdptPrevSameDepth, same_depth);
+            next_mis_p = mis.position;
+            next_mis_ns = mis.normal;
+            next_mis_obj = mis.receiver;
+            next_history = step.history.bits;
           };
-
           const UInt cur_rng_depth =
-              depth + eval_hist.transparent_bounce() * 17u + eval_hist.portal_bounce() * 31u;
-          const Bool can_advance = !term_on_next & !term_after_trans & (depth < max_d);
+              continuation_rng_depth(depth, eval_hist);
+          const Bool can_advance = can_continue_surface(eval_hist, depth, max_d);
           const Bool can_pass_through =
-              !term_on_next & (bidir_pool_has_transparent(pool) | Bool{allow_signed});
+              can_continue_through(eval_hist, bidir_pool_has_transparent(pool), Bool{allow_signed});
 
           const Bool do_rc = (rc_state == 0u) & (depth >= 1u) & !term_on_next &
                              shift::reconnect_surface(prev_is_rough, is_pure_rough, is_curve,
@@ -510,14 +487,8 @@ inline void step_base(
                   next_o = offset_ray_origin_dir(hit_p, dg.ng, next_d);
                   next_beta = cb;
                   next_beta_sub = make_float3(1.0f);
-                  next_pdf = bs.pdf_w;
                   next_min_pdf = min(ws.min_bsdf_pdf, bs.pdf_w);
-                  const auto nh = eval_hist.scatter(bs.label, sd.flag, limits);
-                  next_prev_flags = select(0u, kGdptPrevDelta, bs.is_delta) |
-                                    select(0u, kGdptPrevRough, bs.is_rough) |
-                                    select(0u, kGdptPrevTransBg, nh.transparent_background());
-                  record_mis_step(bs, Bool{false}, Bool{false}, nh, next_prev_flags, next_mis_p, next_mis_ns, next_mis_obj);
-                  next_history = nh.bits;
+                  record_mis_step(bs, Bool{false});
                   next_rc_state = 2u;
                   keep_going = true;
                 };
@@ -571,39 +542,21 @@ inline void step_base(
             const Float3 u3 = gdpt_rand_bsdf(ws.path_seed, cur_rng_depth);
             const auto bs = partitioned_bsdf::sample(surf_ctx, sd, pool, u3, tau_r, &transforms);
             $if(bs.valid) {
-              const Bool is_trans_pass =
-                  bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
-              const Bool is_non_adv = is_trans_pass | bs.is_portal;
+              const Bool is_non_adv = retains_depth(bs);
               const auto emit_bsdf_cont = [&]() noexcept {
                 $if((can_advance | is_non_adv) & (bs.pdf_w > 0.0f)) {
                   const Float3 cb = sanitize_radiance(beta * bs.weight, allow_signed);
                   $if(is_finite3(cb) & !is_zero_radiance(cb, allow_signed)) {
                     next_d = bs.wo;
-                    $if(bs.is_portal) {
-                      next_o = bs.portal_p;
-                      $if(bs.portal_teleported) {
-                        next_skip_inst = kInvalidId;
-                        next_skip_prim = kInvalidId;
-                      };
-                    }
-                    $else {
-                      next_o = offset_ray_origin_dir(hit_p, dg.ng, next_d);
-                    };
+                    next_o = continuation_origin(bs, hit_p, dg.ng);
+                    continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                     next_beta = cb;
                     next_beta_sub = select(
                         beta_sub,
                         select(beta_sub, sanitize_radiance(beta_sub * bs.weight, allow_signed), rc_state >= 2u),
                         !is_non_adv);
-                    const auto nh = eval_hist.scatter(bs.label, sd.flag, limits);
-                    const Bool portal_skip =
-                        bs.is_portal | (nh.portal_bounce() > eval_hist.portal_bounce());
-                    next_pdf = select(
-                        bs.pdf_w,
-                        select(0.0f, ws.prev_bsdf_pdf * bs.pdf_w, !portal_skip & !prev_is_delta),
-                        is_non_adv);
                     next_min_pdf = select(ws.min_bsdf_pdf, min(ws.min_bsdf_pdf, bs.pdf_w), !is_non_adv);
-                    record_mis_step(bs, is_non_adv, portal_skip, nh, next_prev_flags, next_mis_p, next_mis_ns, next_mis_obj);
-                    next_history = nh.bits;
+                    record_mis_step(bs, is_non_adv);
                     next_rc_state = select(select(rc_state, UInt{3u}, rc_state == 2u), rc_state, is_non_adv);
                     next_same_depth = is_non_adv;
                     keep_going = true;

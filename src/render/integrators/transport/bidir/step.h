@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "continuation.h"
 #include "connection_surface.h"
 #include "pdf.h"
 #include "subsurface.h"
@@ -342,18 +343,9 @@ struct SurfaceStep {
                 direction = bs.wo;
                 is_portal = bs.is_portal;
                 portal_teleported = bs.portal_teleported;
-                is_transparent =
-                    bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
-                $if(bs.is_portal) {
-                  origin = bs.portal_p;
-                  $if(bs.portal_teleported) {
-                    next_skip_inst = kInvalidId;
-                    next_skip_prim = kInvalidId;
-                  };
-                }
-                $else {
-                  origin = offset_ray_origin_dir(vertex.p, vertex.ng, direction);
-                };
+                is_transparent = transparent_delta(bs);
+                origin = continuation_origin(bs, vertex.p, vertex.ng);
+                continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                 beta = weight;
                 step_weight = sanitize_radiance(bs.weight, allow_signed);
                 pdf = bs.pdf_w;

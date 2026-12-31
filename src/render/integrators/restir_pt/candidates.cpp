@@ -1,3 +1,4 @@
+#include "../transport/shift/prefix.h"
 #include "candidates.h"
 #include "bounce.h"
 
@@ -490,13 +491,10 @@ void CandidateKernels::compile(
                 };
               };
 
-              const Bool can_advance = (params.max_bounces >= 1u) & (max_depth >= 1u) &
-                                       !cam_hist.terminate_on_next_surface() &
-                                       !cam_hist.terminate_after_transparent();
+              const Bool can_advance =
+                  (max_depth >= 1u) & can_continue_surface(cam_hist, 0u, params.max_bounces);
               const Bool can_pass_through =
-                  !cam_hist.terminate_on_next_surface() &
-                  (bidir_pool_has_transparent(pool) | Bool{allow_signed});
-
+                  can_continue_through(cam_hist, bidir_pool_has_transparent(pool), Bool{allow_signed});
               // If d==1 has rough lobes, record PrimaryHit right here; otherwise defer to d==2..3 (MistBox/Water/Glass)!
               UInt prim_bounce = 0u;
               $if(has_rough & can_advance) {
@@ -556,23 +554,14 @@ void CandidateKernels::compile(
                     };
                   };
                 }
-                const Bool is_trans_pass =
-                    bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
-                const Bool is_non_adv = is_trans_pass | bs.is_portal;
+                const Bool is_non_adv = retains_depth(bs);
                 $if((can_advance | is_non_adv) & bs.valid & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
                   const Float3 nb = sanitize_radiance(bs.weight, allow_signed);
                   $if(!is_zero_radiance(nb, allow_signed)) {
                     Var<RestirInitWalkGpu> ws{};
-                    Float3 next_o = offset_ray_origin_dir(sp, dg.ng, bs.wo);
-                    UInt next_skip_inst = hit.inst;
-                    UInt next_skip_prim = hit.prim;
-                    $if(bs.is_portal) {
-                      next_o = bs.portal_p;
-                      $if(bs.portal_teleported) {
-                        next_skip_inst = kInvalidId;
-                        next_skip_prim = kInvalidId;
-                      };
-                    };
+                    const Float3 next_o = continuation_origin(bs, sp, dg.ng);
+                    UInt next_skip_inst, next_skip_prim;
+                    continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                     ws.ray_o_pdf = make_float4(next_o, select(bs.pdf_w, 0.0f, is_non_adv));
                     ws.ray_d_skip_inst = make_float4(bs.wo, as<float>(next_skip_inst));
                     ws.beta_skip_prim = make_float4(nb, as<float>(next_skip_prim));
@@ -580,23 +569,19 @@ void CandidateKernels::compile(
                     ws.rc_p_q0 = make_float4(0.0f); // rc_p = 0, rc_q0_times_pgen = 0
                     ws.rc_ng_inst = make_float4(make_float3(0.0f), as<float>(kInvalidId));
                     ws.rc_wo_prim = make_float4(make_float3(0.0f), as<float>(kInvalidId));
-                    const auto next_hist = cam_hist.scatter(bs.label, sd.flag, limits);
+                    const auto step = SurfaceContinuation::scatter(cam_hist, bs, sd.flag, limits, is_non_adv);
+                      const auto &next_hist = step.history;
                     Float next_dP = cam_diff.x;
                     Float next_dD = cam_diff.y;
                     advance_bidir_ray_cone(cam_diff.x, cam_diff.y, hit.t, bs.roughness_sq,
                                            is_non_adv, bs.is_delta, next_dP, next_dD);
                     ws.bary_flags_dist = make_float4(0.0f, 0.0f, next_dD, hit.t);
-                    const Bool has_trans = !is_non_adv & bidir_pool_has_transmission(pool);
-                    const UInt walk_prev_flags =
-                        select(0u, kWalkPrevDelta, is_non_adv | bs.is_delta) |
-                        select(0u, kWalkPrevRough, bs.is_rough & !is_non_adv) |
-                        select(0u, kWalkPrevTransBg, next_hist.transparent_background()) |
-                        select(0u, kWalkPrevHasTrans, has_trans) |
-                        select(0u, kWalkPrevValidMis, !is_non_adv) |
-                        select(0u, kWalkPrevSameDepth, is_non_adv);
-                    ws.mis_origin_pad = make_float4(
-                        select(make_float3(0.0f), sp, !is_non_adv), next_dP);
-                    const UInt next_mis_obj = select(UInt{kInvalidId}, hit_obj, !is_non_adv);
+                    const auto mis = shift::MisPrefix{UInt{shift::MisPrefix::delta}, make_float3(0.0f),
+                                                      UInt{0u}, UInt{kInvalidId}}
+                        .advance(step, bs, sp, dg.ns, hit_obj, bidir_pool_has_transmission(pool));
+                    const UInt walk_prev_flags = mis.flags | select(0u, kWalkPrevSameDepth, is_non_adv);
+                    ws.mis_origin_pad = make_float4(mis.position, next_dP);
+                    const UInt next_mis_obj = mis.receiver;
                     const Float next_min_pdf = select(
                         std::numeric_limits<float>::max(), bs.pdf_w, !is_non_adv);
                     const Float next_tmax =
@@ -606,7 +591,7 @@ void CandidateKernels::compile(
                             : Float{kInfDist};
                     ws.bounce_flags_pad = make_uint4(
                         restir_walk_pack_state(UInt{0u}, prim_bounce, walk_prev_flags, UInt{0u}),
-                        select(UInt{0u}, bidir_pack_octahedral_normal(dg.ns), !is_non_adv),
+                        mis.normal,
                         next_mis_obj,
                         next_hist.bits.x);
                     ws.hist_min_pdf_pad = make_uint4(
@@ -699,9 +684,9 @@ void CandidateKernels::compile(
                                          Bool{false}, Bool{false}, next_dP, next_dD);
                   ws.bary_flags_dist = make_float4(0.0f, 0.0f, next_dD, hit.t);
                   const UInt walk_prev_flags =
-                      kWalkPrevValidMis |
+                      shift::MisPrefix::valid |
                       kWalkCrossedSubsurface |
-                      select(0u, kWalkPrevTransBg, next_hist.transparent_background());
+                      select(0u, shift::MisPrefix::transparent_background, next_hist.transparent_background());
                   ws.mis_origin_pad = make_float4(exit.p, next_dP);
                   const Float next_tmax =
                       surf_opts.ambient_occlusion_bounce_approximation

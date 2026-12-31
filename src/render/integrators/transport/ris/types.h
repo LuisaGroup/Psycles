@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../shift/prefix.h"
 #include "../../../samplers/pcg.h"
 #include "../bidir/common.h"
 #include "reservoir.h"
@@ -50,11 +51,6 @@ inline constexpr std::uint32_t kRcFlagTargetIsEnv = 1u << 10u;
 inline constexpr std::uint32_t kRcFlagNoMis = 1u << 11u;
 
 // Walk prev_flags
-inline constexpr std::uint32_t kWalkPrevDelta = 1u << 0u;
-inline constexpr std::uint32_t kWalkPrevRough = 1u << 1u;
-inline constexpr std::uint32_t kWalkPrevTransBg = 1u << 2u;
-inline constexpr std::uint32_t kWalkPrevHasTrans = 1u << 3u;
-inline constexpr std::uint32_t kWalkPrevValidMis = 1u << 4u;
 inline constexpr std::uint32_t kWalkCrossedSubsurface = 1u << 5u;
 inline constexpr std::uint32_t kWalkPrevSameDepth = 1u << 6u;
 

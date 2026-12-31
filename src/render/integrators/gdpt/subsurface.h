@@ -371,7 +371,7 @@ inline void scatter_base(
       nws.path_seed = it.path_seed;
       nws.pixel_idx = it.pixel_idx;
       nws.rc_state = select(it.rc_state, UInt{3u}, it.rc_state == 2u);
-      nws.prev_flags = kGdptPrevValidMis;
+      nws.prev_flags = shift::MisPrefix::valid;
       nws.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_normal);
       nws.mis_origin_p = res.exit_p;
       nws.mis_receiver_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);
@@ -470,7 +470,7 @@ inline void scatter_shift(
         nsw.skip_inst = res.exit_inst;
         nsw.skip_prim = res.exit_prim;
         nsw.base_lane = b;
-        nsw.prev_flags = kGdptPrevValidMis;
+        nsw.prev_flags = shift::MisPrefix::valid;
         nsw.packed_mis_ns = bidir::bidir_pack_octahedral_normal(res.exit_normal);
         nsw.mis_origin_p = res.exit_p;
         nsw.mis_receiver_obj = bidir::bidir_instance_source_object(scene, res.exit_inst);

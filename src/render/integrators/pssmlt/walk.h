@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../transport/bidir/continuation.h"
 #include "../transport/bidir/traversal.h"
 
 #include "../../samplers/dimensions.h"
@@ -349,41 +350,31 @@ struct Walk {
               hit_light(beta * em * mis_w);
             };
 
-            const Bool term_on_next = eval_hist.terminate_on_next_surface();
-            const Bool term_after_trans = eval_hist.terminate_after_transparent();
             const Bool can_advance =
-                !term_on_next & !term_after_trans & (eval_hist.bounce() < params.max_bounces);
+                can_continue_surface(eval_hist, eval_hist.bounce(), params.max_bounces);
             const Bool can_pass_through =
-                !term_on_next & (bidir_pool_has_transparent(pool) | allow_portals);
+                can_continue_through(eval_hist, bidir_pool_has_transparent(pool), allow_portals);
             const auto record_bsdf_step = [&](const Var<BidirBsdfSample> &bs, Float p_B) noexcept {
               $if(bs.valid & (bs.pdf_w > 0.0f)) {
                 const Float3 cb = sanitize_radiance(beta * bs.weight, allow_signed);
                 $if(is_finite3(cb) & !is_zero_radiance(cb, allow_signed)) {
-                  const Bool is_trans_pass =
-                      bs.is_delta & ((bs.label & shaders::closure::label_transparent) != 0u);
-                  const Bool non_advancing_pass = is_trans_pass | bs.is_portal;
+                  const Bool non_advancing_pass = retains_depth(bs);
                   $if(can_advance | non_advancing_pass) {
-                    const auto next_hist = eval_hist.scatter(bs.label, sd.flag, limits);
-                    const Bool portal_skip =
-                        bs.is_portal | (next_hist.portal_bounce() > eval_hist.portal_bounce());
+                    const auto step = SurfaceContinuation::scatter(
+                        eval_hist, bs, sd.flag, limits, non_advancing_pass);
                     next_d = bs.wo;
-                    next_o = select(
-                        offset_ray_origin_dir(hit_p, dg.ng, next_d),
-                        bs.portal_p, bs.is_portal);
+                    next_o = continuation_origin(bs, hit_p, dg.ng);
+                    continuation_skip(bs, hit.inst, hit.prim, next_skip_inst, next_skip_prim);
                     next_beta = cb;
                     next_same_depth = non_advancing_pass;
                     next_min_bsdf_pdf = select(
                         ws.min_bsdf_pdf, min(ws.min_bsdf_pdf, bs.pdf_w),
                         !bs.is_delta & (bs.pdf_w > 0.0f));
-                    next_history = next_hist.bits;
-                    $if(bs.is_portal & bs.portal_teleported) {
-                      next_skip_inst = kInvalidId;
-                      next_skip_prim = kInvalidId;
-                    };
+                    next_history = step.history.bits;
                     advance_bidir_ray_cone(ws.ray_dP, ws.ray_dD, hit.t, bs.roughness_sq,
                                            non_advancing_pass, bs.is_delta, next_dP, next_dD);
                     $if(non_advancing_pass) {
-                      $if(portal_skip) {
+                      $if(step.reset_mis) {
                         next_pdf = 0.0f;
                         next_spec = true;
                         next_mis_p = make_float3(0.0f);
@@ -392,7 +383,7 @@ struct Walk {
                         next_prev_flags = 0u;
                       }
                       $else {
-                        next_pdf = select(0.0f, ws.prev_bsdf_pdf * bs.pdf_w, !spec_bounce);
+                        next_pdf = step.edge_pdf(bs.pdf_w, ws.prev_bsdf_pdf, spec_bounce);
                         next_spec = spec_bounce;
                       };
                     }
