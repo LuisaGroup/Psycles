@@ -30,7 +30,8 @@ class PathBounceSetupStageImpl final
 
     PathBounceContext
     emit(PathSampleContext &sample,
-         const UInt &path_step) const noexcept override {
+         const UInt &path_step,
+         const std::function<void()> &before_closest_trace = {}) const noexcept override {
         auto &invocation = sample.invocation;
         const auto &config = invocation.config;
         const auto &scene = config.scene;
@@ -58,73 +59,86 @@ class PathBounceSetupStageImpl final
             "path_bounce_subsurface_exit");
         Var<luisa::compute::CommittedHit> hit;
         hit.set_name("path_bounce_hit");
-        const auto trace = [&](const Var<luisa::compute::Ray> &trace_ray) {
-            if (_has_subsurface) {
-                subsurface_exit = pending_subsurface_exit;
-                $if(subsurface_exit) {
-                    // The local BSSRDF traversal has already selected the
-                    // exact intersection. Preserve it directly, as Cycles
-                    // does between INTERSECT_SUBSURFACE and SHADE_SURFACE.
-                    hit = pending_subsurface_hit.materialize_surface();
-                    pending_subsurface_exit = false;
-                }
-                $else {
-                    hit = _traversal->closest(
-                        scene, trace_ray, ray_visibility,
-                        {.object = ray_source_object,
-                         .primitive = ray_source_primitive}, static_cast<bool>(sample.ooc_wait_resident));
+        std::optional<Float> effective_tmax;
+        if (scene && scene->ooc_instance_partition_cache) {
+            effective_tmax.emplace(0.0f);
+        }
+        const auto run_trace = [&]() noexcept {
+            // Emit the coroutine `intersect_closest` cut inside the same
+            // non-subsurface branch as `_traversal->closest`, so traversal is
+            // strictly dominated by the suspend and never leaks ray-tracing
+            // (OptiX) requirements into non-tracing continuations such as
+            // `shade_surface` buckets or `raygen`.
+            if (before_closest_trace) {
+                before_closest_trace();
+            }
+            if (effective_tmax.has_value()) {
+                *effective_tmax = ray->t_max();
+            }
+            if (_ambient_occlusion_bounce_approximation) {
+                const auto &parameters = invocation.parameters;
+                const auto ambient_occlusion_bounce =
+                    integrators::transport::state::ambient_occlusion_bounce(
+                        sample.path_depth,
+                        sample.transmission_depth,
+                        sample.glossy_depth,
+                        parameters.ambient_occlusion_bounces);
+                Float ambient_occlusion_distance =
+                    parameters.ambient_occlusion_distance;
+                const auto has_object_distance =
+                    (parameters.ambient_occlusion_object_distance_count != 0u) &
+                    (ray_source_object != surface_ray::invalid_primitive) &
+                    (ray_source_object <
+                     parameters.ambient_occlusion_object_distance_count);
+                $if(ambient_occlusion_bounce & has_object_distance) {
+                    const Expr<Buffer<float>> object_distances{
+                        scene->ambient_occlusion_object_distance_buffer};
+                    const auto object_distance =
+                        object_distances->read(ray_source_object);
+                    ambient_occlusion_distance = select(
+                        ambient_occlusion_distance,
+                        object_distance,
+                        object_distance != 0.0f);
                 };
+                Var<luisa::compute::Ray> traversal_ray = make_ray(
+                    ray->origin(), ray->direction(), ray->t_min(), ray->t_max());
+                $if(ambient_occlusion_bounce) {
+                    traversal_ray->set_t_max(ambient_occlusion_distance);
+                    if (effective_tmax.has_value()) {
+                        *effective_tmax = ambient_occlusion_distance;
+                    }
+                };
+                hit = _traversal->closest(
+                    scene, traversal_ray, ray_visibility,
+                    {.object = ray_source_object,
+                     .primitive = ray_source_primitive},
+                    static_cast<bool>(sample.ooc_wait_resident));
             } else {
                 // Match Cycles' RaySelfPrimitives contract: the previous
                 // committed primitive is rejected by identity during
                 // traversal. This remains independent of the geometric
                 // origin offset.
                 hit = _traversal->closest(
-                    scene, trace_ray, ray_visibility,
+                    scene, ray, ray_visibility,
                     {.object = ray_source_object,
-                     .primitive = ray_source_primitive}, static_cast<bool>(sample.ooc_wait_resident));
+                     .primitive = ray_source_primitive},
+                    static_cast<bool>(sample.ooc_wait_resident));
             }
         };
-        std::optional<Float> effective_tmax;
-        if (scene && scene->ooc_instance_partition_cache) {
-            effective_tmax = Float{ray->t_max()};
-        }
-        if (_ambient_occlusion_bounce_approximation) {
-            const auto &parameters = invocation.parameters;
-            const auto ambient_occlusion_bounce =
-                integrators::transport::state::ambient_occlusion_bounce(
-                    sample.path_depth,
-                    sample.transmission_depth,
-                    sample.glossy_depth,
-                    parameters.ambient_occlusion_bounces);
-            Float ambient_occlusion_distance =
-                parameters.ambient_occlusion_distance;
-            const auto has_object_distance =
-                (parameters.ambient_occlusion_object_distance_count != 0u) &
-                (ray_source_object != surface_ray::invalid_primitive) &
-                (ray_source_object <
-                 parameters.ambient_occlusion_object_distance_count);
-            $if(ambient_occlusion_bounce & has_object_distance) {
-                const Expr<Buffer<float>> object_distances{
-                    scene->ambient_occlusion_object_distance_buffer};
-                const auto object_distance =
-                    object_distances->read(ray_source_object);
-                ambient_occlusion_distance = select(
-                    ambient_occlusion_distance,
-                    object_distance,
-                    object_distance != 0.0f);
+        if (_has_subsurface) {
+            subsurface_exit = pending_subsurface_exit;
+            $if(subsurface_exit) {
+                // The local BSSRDF traversal has already selected the
+                // exact intersection. Preserve it directly, as Cycles
+                // does between INTERSECT_SUBSURFACE and SHADE_SURFACE.
+                hit = pending_subsurface_hit.materialize_surface();
+                pending_subsurface_exit = false;
+            }
+            $else {
+                run_trace();
             };
-            Var<luisa::compute::Ray> traversal_ray = make_ray(
-                ray->origin(), ray->direction(), ray->t_min(), ray->t_max());
-            $if(ambient_occlusion_bounce) {
-                traversal_ray->set_t_max(ambient_occlusion_distance);
-                if (effective_tmax.has_value()) {
-                    *effective_tmax = ambient_occlusion_distance;
-                }
-            };
-            trace(traversal_ray);
         } else {
-            trace(ray);
+            run_trace();
         }
 
         return {

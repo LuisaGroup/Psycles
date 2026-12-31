@@ -270,38 +270,38 @@ void PathKernelPipeline::emit(
       };
     }
     $while(search_events & !path_terminated) {
-      suspend_before_closest_intersection(
-          cut_policy, static_cast<bool>(_impl->subsurface_transport),
-          sample.pending_subsurface_exit, main_ray_annotation);
-      if (prof != nullptr) {
-        prof->enter(MegakernelStageProfileState::stage_closest_trace);
-      }
-      const auto next = _impl->bounce_setup->emit(sample, path_step);
+      const auto before_closest_trace = [&]() noexcept {
+        emit_closest_intersection_cut(cut_policy, main_ray_annotation);
+        if (prof != nullptr) {
+          prof->enter(MegakernelStageProfileState::stage_closest_trace);
+        }
+      };
+      const auto next = _impl->bounce_setup->emit(
+          sample, path_step, before_closest_trace);
       bounce.hit = next.hit;
       bounce.subsurface_exit = next.subsurface_exit;
+      if (pipeline_config.scene &&
+          pipeline_config.scene->ooc_instance_partition_cache) {
+        // Reset the placement and its three transform rows at the query.
+        // A new search, including a retry, never borrows the previous winner.
+        bounce.partition_hit.emplace();
+      }
+      $if(bounce.subsurface_exit) { $break; };
       if (pipeline_config.scene &&
           pipeline_config.scene->ooc_instance_partition_cache) {
         const auto &part_cache =
             *pipeline_config.scene->ooc_instance_partition_cache;
         if (is_coro && part_cache.split_partition_trace()) {
-          $if(!bounce.subsurface_exit) {
-            maybe_suspend(true, path_transition::intersect_partitions);
-          };
+          maybe_suspend(true, path_transition::intersect_partitions);
         }
-        // Reset the placement and its three transform rows at the query.
-        // A new search, including a retry, never borrows the previous winner.
-        bounce.partition_hit.emplace();
-        $if(!bounce.subsurface_exit) {
-          const Float limit = select(next.effective_tmax.value_or(sample.ray->t_max()),
-                                     bounce.hit->committed_ray_t, !bounce.hit->miss());
-          const auto candidate = part_cache.trace_closest(
-              sample.ray, sample.traversal_ray_visibility(),
-              sample.ray_source_object, sample.ray_source_primitive,
-              limit, sample.part_wait_resident);
-          candidate.commit_template(bounce.hit, *bounce.partition_hit);
-        };
+        const Float limit = select(next.effective_tmax.value_or(sample.ray->t_max()),
+                                   bounce.hit->committed_ray_t, !bounce.hit->miss());
+        const auto candidate = part_cache.trace_closest(
+            sample.ray, sample.traversal_ray_visibility(),
+            sample.ray_source_object, sample.ray_source_primitive,
+            limit, sample.part_wait_resident);
+        candidate.commit_template(bounce.hit, *bounce.partition_hit);
       }
-      $if(bounce.subsurface_exit) { $break; };
       if (prof != nullptr) {
         prof->bump(MegakernelStageProfileState::count_closest_traces);
       }

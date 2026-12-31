@@ -84,6 +84,51 @@ bool run(const char *program, const char *backend) {
       }
     }
   }
+  // Regression test: emitting `emit_closest_intersection_cut` inside the
+  // non-subsurface `$else` branch strictly dominates `accel->trace_closest`,
+  // preventing ray-tracing (OptiX) requirements from leaking into `entry` or
+  // `shade_surface` when `has_subsurface` is true.
+  {
+    auto accel = device.create_accel();
+    Coroutine<void(Buffer<unsigned>)> rt_coro{
+        [&accel](BufferUInt out) {
+          Bool pending_exit = false;
+          UInt hits = 0u;
+          $for(step, 2u) {
+            $if(pending_exit) {
+              pending_exit = false;
+            }
+            $else {
+              emit_closest_intersection_cut(PathCoroutineCutPolicy::staged);
+              const auto ray = make_ray(
+                  make_float3(0.f, 0.f, -1.f), make_float3(0.f, 0.f, 1.f), 0.f, 10.f);
+              const auto h = accel->intersect(ray, {});
+              hits += ite(h->miss(), 0u, 1u);
+            };
+            $suspend(path_transition::shade_surface);
+            $if(step == 0u) {
+              $suspend(path_transition::intersect_subsurface);
+              pending_exit = true;
+            };
+          };
+          out.write(dispatch_x(), hits);
+        }};
+    const auto *closest_node = rt_coro.graph().node_by_name(path_transition::intersect_closest);
+    const auto *shade_node = rt_coro.graph().node_by_name(path_transition::shade_surface);
+    if (!closest_node || !shade_node) {
+      std::cerr << "Missing expected coroutine nodes in raytracing isolation check\n";
+      passed = false;
+    } else {
+      const bool entry_rt = rt_coro[0u].function().requires_raytracing();
+      const bool shade_rt = rt_coro[shade_node->index].function().requires_raytracing();
+      const bool closest_rt = rt_coro[closest_node->index].function().requires_raytracing();
+      if (entry_rt || shade_rt || !closest_rt) {
+        std::cerr << "Subsurface closest cut leaked raytracing: entry_rt=" << entry_rt
+                  << " shade_rt=" << shade_rt << " closest_rt=" << closest_rt << '\n';
+        passed = false;
+      }
+    }
+  }
   return passed;
 }
 } // namespace

@@ -2,6 +2,8 @@
 
 #include "contexts.h"
 
+#include <functional>
+
 namespace psycles::render::detail {
 
 class PathBounceSetupStage {
@@ -9,7 +11,8 @@ class PathBounceSetupStage {
   public:
     virtual ~PathBounceSetupStage() noexcept = default;
     [[nodiscard]] virtual PathBounceContext
-    emit(PathSampleContext &sample, const UInt &path_step) const noexcept = 0;
+    emit(PathSampleContext &sample, const UInt &path_step,
+         const std::function<void()> &before_closest_trace = {}) const noexcept = 0;
 };
 
 class PathBounceRandomStage {
