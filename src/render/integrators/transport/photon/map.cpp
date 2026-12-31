@@ -1,6 +1,6 @@
 #include "caustic.h"
 #include "../../../schedule/coro/subpath_mode.h"
-#include "../../../schedule/queues/warp_append_task_queue.h"
+#include <psycles/core/device/warp_atomics.h>
 
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
@@ -211,7 +211,7 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
         $if(id >= _buffers.photons) { $return(); };
         const auto b = _buffers.unsorted_cell->read(id);
         $if(b != ~0u) {
-            const auto dst = warp_atomic_alloc_slot(
+            const auto dst = core::device::warp_atomic_alloc_slot(
                 luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
                     _buffers.cell_counts},
                 b, ws);
@@ -432,7 +432,7 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
                     $if((pb & 0x80000000u) == 0u) {
                         const auto old_pb = _buffers.guiding[0]->photon_block->atomic(curr_id).fetch_or(0x80000000u);
                         $if((old_pb & 0x80000000u) == 0u) {
-                            warp_atomic_histogram_add(
+                            core::device::warp_atomic_histogram_add(
                                 luisa::compute::Expr<
                                     luisa::compute::Buffer<luisa::uint>>{
                                     _buffers.guiding[0]->block_hits},

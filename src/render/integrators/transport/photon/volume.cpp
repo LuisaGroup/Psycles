@@ -1,6 +1,6 @@
 #include "caustic.h"
 
-#include "../../../schedule/queues/warp_append_task_queue.h"
+#include <psycles/core/device/warp_atomics.h>
 
 #include "../direct/task.h"
 #include "../volume/shadow.h"
@@ -63,7 +63,7 @@ void CausticPhotonMap::gather_volume(PathSampleContext &sample, Float3 position,
                     $if((pb & 0x80000000u) == 0u) {
                         const auto old_pb = _buffers.guiding[1]->photon_block->atomic(curr_id).fetch_or(0x80000000u);
                         $if((old_pb & 0x80000000u) == 0u) {
-                            warp_atomic_histogram_add(
+                            core::device::warp_atomic_histogram_add(
                                 luisa::compute::Expr<
                                     luisa::compute::Buffer<luisa::uint>>{
                                     _buffers.guiding[1]->block_hits},

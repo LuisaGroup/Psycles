@@ -3,7 +3,7 @@
 #include "../registry/runner.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/host_profiler_hook.h"
-#include "../../schedule/queues/buffer_clear.h"
+#include "../../schedule/memory/buffer_clear.h"
 
 namespace psycles::render::detail {
 namespace {

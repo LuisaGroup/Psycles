@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../src/render/schedule/queues/command_batch.h"
+#include "../src/render/schedule/command_batch.h"
 
 #include <utility>
 #include <vector>

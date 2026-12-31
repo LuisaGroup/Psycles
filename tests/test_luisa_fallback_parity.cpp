@@ -6,8 +6,8 @@
 // branches:
 //   1. fast_math turn-based trig (sine_turns/cosine_turns/
 //      sine_cosine_turns) portable vs CUDA shader_sin_2pi.
-//   2. warp leader checks (warp_is_first_active_lane) and queue aggregation
-//      (warp_append_slot / warp_atomic_add_token_count) warp vs scalar.
+//   2. warp leader checks (warp_is_first_active_lane) and keyed aggregation
+//      (warp_atomic_alloc_slot / warp_atomic_histogram_add) warp vs scalar.
 //   3. maybe_prefetch_l2 off vs on bitwise-identical kernel output.
 //   4. CUDA stream memory ops (write / atomic add) vs tiny clear kernel exact
 //      counter state equivalence and non-CUDA fail-closed behavior.
@@ -37,7 +37,7 @@
 
 #include "../src/render/world/lights/environment.h"
 #include "../src/render/world/compiled_scene.h"
-#include "../src/render/schedule/queues/warp_append_task_queue.h"
+#include <psycles/core/device/warp_atomics.h>
 
 #include <luisa/luisa-compute.h>
 #include <luisa/runtime/command_list.h>
@@ -300,7 +300,7 @@ void test_cyclic_trig(Device &device, Stream &stream,
 }
 
 // ---------------------------------------------------------------------------
-// 2. Warp leader / queue aggregation equivalence
+// 2. Warp leader / keyed aggregation equivalence
 // ---------------------------------------------------------------------------
 
 void test_warp_aggregation(Device &device, Stream &stream,
@@ -338,15 +338,15 @@ void test_warp_aggregation(Device &device, Stream &stream,
           const auto mode = mode_buffer.read(x);
           UInt slot = kSentinel;
           $if(mode == 1u) {
-            slot = psycles::render::detail::warp_append_slot(
+            slot = psycles::core::device::warp_atomic_alloc_slot(
                 counter_buffer, 0u, warp_size);
           }
           $elif(mode == 2u) {
-            slot = psycles::render::detail::warp_append_slot(
+            slot = psycles::core::device::warp_atomic_alloc_slot(
                 counter_buffer, 1u, warp_size);
           }
           $elif(mode == 3u) {
-            slot = psycles::render::detail::warp_append_slot(
+            slot = psycles::core::device::warp_atomic_alloc_slot(
                 counter_buffer, 0u, warp_size);
           };
           $if(mode != 0u) { slot_buffer.write(x, slot); };
@@ -354,7 +354,7 @@ void test_warp_aggregation(Device &device, Stream &stream,
     auto shader = device.compile(
         kernel, ShaderOption{.enable_cache = false});
     if (!shader) {
-      fail(std::string{backend} + ": warp_append_slot shader compile");
+      fail(std::string{backend} + ": warp_atomic_alloc_slot shader compile");
     }
     std::vector<std::uint32_t> counters(4u, 0u);
     std::vector<std::uint32_t> slots(input.size(), kSentinel);
@@ -419,14 +419,19 @@ void test_warp_aggregation(Device &device, Stream &stream,
   }
 
   // Token counter aggregation: uniform and divergent warps mixed.
-  std::vector<std::uint32_t> tokens(128u, 0u);
+  std::vector<std::uint32_t> tokens(128u + 19u, 0u);
   for (auto lane = 0u; lane < 32u; ++lane) {
     tokens[0u * 32u + lane] = 1u;               // uniform token 1
     tokens[1u * 32u + lane] = 2u;               // uniform token 2
     tokens[2u * 32u + lane] = lane % 3u;        // divergent 0/1/2
     tokens[3u * 32u + lane] = 0u;               // uniform ignored token
   }
-  std::array<std::uint32_t, 4u> expected_tokens{};
+  // The last partial warp exceeds the four coalescing rounds.
+  constexpr auto buckets = 7u;
+  for (auto i = 128u; i < tokens.size(); ++i) {
+    tokens[i] = 1u + (i - 128u) % buckets;
+  }
+  std::array<std::uint32_t, buckets> expected_tokens{};
   for (const auto token : tokens) {
     if (token != 0u) {
       ++expected_tokens[token - 1u];
@@ -436,23 +441,25 @@ void test_warp_aggregation(Device &device, Stream &stream,
     auto input = tokens;
     auto token_buffer =
         device.create_buffer<std::uint32_t>(input.size());
-    auto counter_buffer = device.create_buffer<std::uint32_t>(4u);
-    std::vector<std::uint32_t> zero_counters(4u, 0u);
+    auto counter_buffer = device.create_buffer<std::uint32_t>(buckets);
+    std::vector<std::uint32_t> zero_counters(buckets, 0u);
     Kernel1D kernel =
         [warp_size](BufferUInt token_buffer,
                     BufferUInt counter_buffer) noexcept {
           set_block_size(32u);
           const auto x = dispatch_x();
           const auto token = token_buffer.read(x);
-          psycles::render::detail::warp_atomic_add_token_count(
-              counter_buffer, token, warp_size, false);
+          $if(token != 0u) {
+            psycles::core::device::warp_atomic_histogram_add(
+                counter_buffer, token - 1u, warp_size);
+          };
         };
     auto shader = device.compile(
         kernel, ShaderOption{.enable_cache = false});
     if (!shader) {
       fail(std::string{backend} + ": token counter shader compile");
     }
-    std::vector<std::uint32_t> counters(4u, 0u);
+    std::vector<std::uint32_t> counters(buckets, 0u);
     stream << token_buffer.copy_from(luisa::span{input})
            << counter_buffer.copy_from(luisa::span{zero_counters})
            << shader(token_buffer, counter_buffer)
@@ -463,7 +470,7 @@ void test_warp_aggregation(Device &device, Stream &stream,
   };
   const auto warp_tokens = run_tokens(32u);
   const auto scalar_tokens = run_tokens(1u);
-  for (auto i = 0u; i < 4u; ++i) {
+  for (auto i = 0u; i < buckets; ++i) {
     expect(warp_tokens[i] == expected_tokens[i] &&
                scalar_tokens[i] == expected_tokens[i] &&
                warp_tokens[i] == scalar_tokens[i],

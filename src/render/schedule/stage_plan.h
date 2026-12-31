@@ -19,7 +19,7 @@
 #include "../integrators/transport/lighting/tree.h"
 #include "../integrators/transport/mis/light.h"
 #include "../integrators/transport/surface/context.h"
-#include "queues/ray_spatial_order.h"
+#include "sorting/ray_key.h"
 
 #include <psycles/render/integrators/integrator.h>
 #include <psycles/render/samplers/sampler.h>

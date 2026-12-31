@@ -16,8 +16,6 @@
 #include "trace.h"
 #include "../../../sensors/film/accumulator.h"
 #include "../traversal/scene.h"
-#include "../../../schedule/queues/surface_buckets.h"
-#include "../../../schedule/queues/surface_queue.h"
 #include "../../../schedule/transitions.h"
 #include "../surface/population.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"

@@ -421,6 +421,17 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertIn(PUBLIC / f"core/device/{name}.h", self.graph[device_src / f"{name}.cpp"])
         self.assertIn(PUBLIC / "core/transform.h", self.graph[SOURCE / "core/transform.cpp"])
 
+    def test_scheduler_sorting_owns_no_transport_queues(self):
+        schedule = SOURCE / "render/schedule"
+        self.assertFalse(any(relative(p).startswith("render/schedule/queues/") for p in self.files))
+        for name in ("resume.cpp", "surface_buckets.cpp"):
+            self.assertIn(schedule / "sorting" / name, self.files)
+        for source, deps in self.graph.items():
+            if relative(source).startswith("render/integrators/"):
+                for header in deps:
+                    self.assertFalse(relative(header).startswith("render/schedule/sorting/"),
+                                     f"{relative(source)} -> {relative(header)}")
+
     def test_session_ownership(self):
         render = SOURCE / "render"
         session = render / "schedule/session.h"
@@ -578,7 +589,8 @@ class ModuleBoundaries(unittest.TestCase):
                         not target.startswith("render/integrators/transport/")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/integrators/transport/nrc/") and target.startswith(
-                        ("render/integrators/transport/photon/", "render/schedule/queues/")):
+                        ("render/integrators/transport/photon/", "render/schedule/sorting/",
+                         "render/schedule/command_batch.h", "render/schedule/memory/buffer_clear.h")):
                     errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 

@@ -2,7 +2,7 @@
 #include "candidates.h"
 #include "walk.h"
 
-#include "../../schedule/queues/buffer_clear.h"
+#include "../../schedule/memory/buffer_clear.h"
 #include "../../sensors/raster_layout.h"
 #include "../transport/bidir/subsurface.h"
 #include "../transport/ris/init.h"

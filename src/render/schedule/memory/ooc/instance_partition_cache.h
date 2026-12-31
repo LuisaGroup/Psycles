@@ -3,7 +3,7 @@
 #include "../residency_keys.h"
 
 #include <psycles/core/device/lookup3.h>
-#include "../../queues/ray_spatial_order.h"
+#include "../../sorting/ray_key.h"
 
 #include <psycles/scene/scene.h>
 #include <psycles/render/schedule/memory/options.h>

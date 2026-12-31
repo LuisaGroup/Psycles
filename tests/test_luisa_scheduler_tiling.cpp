@@ -1,5 +1,6 @@
 #include "../src/render/schedule/scheduler_tiling.h"
-#include "../src/render/schedule/queues/ray_spatial_order.h"
+#include "../src/render/schedule/sorting/resume.h"
+#include "../src/render/schedule/sorting/ray_key.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
@@ -33,6 +34,11 @@ void require(bool condition, std::string_view message) {
 }
 
 void verify_spatial_ray_keys(Device &device) {
+  using b::detail::parse_main_ray_order;
+  static_assert(parse_main_ray_order("off") == false);
+  static_assert(parse_main_ray_order("main") == true);
+  static_assert(!parse_main_ray_order("shadow").has_value());
+  static_assert(!parse_main_ray_order("both").has_value());
   using luisa::make_float3;
   const std::array origins{
       make_float3(-20.f), make_float3(-20.f), make_float3(-20.f), make_float3(-20.f),

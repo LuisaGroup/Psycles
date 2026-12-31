@@ -1,7 +1,6 @@
 #include "../src/render/shaders/context/shader_identity.h"
-#include "../src/render/schedule/queues/surface_sort.h"
-#include "../src/render/schedule/queues/surface_buckets.h"
-#include "../src/render/schedule/queues/surface_queue.h"
+#include "../src/render/schedule/sorting/surface_buckets.h"
+#include "../src/render/schedule/sorting/resume.h"
 #include "../src/render/schedule/transitions.h"
 #include "psycles_kernel_bench_support.h"
 
@@ -1018,18 +1017,17 @@ int main(int argc, char **argv) {
   auto output = device.create_buffer<unsigned>(hits.size());
   std::array<unsigned, hits.size()> actual{};
   bool ok = check_partition_policy();
-  if (surface_queue_key_range(*scene) != oracle.shaders) {
+  if (surface_key_range(*scene) != oracle.shaders) {
     std::cerr << "Native key range must preserve sparse shader-table identity\n";
     ok = false;
   }
   for (const auto plan :
        {ScenePrimitiveStagePlan{true, false}, ScenePrimitiveStagePlan{false, true},
         ScenePrimitiveStagePlan{true, true}}) {
-    const auto stage = make_surface_queue_key_stage(plan);
     Kernel1D kernel = [&](Var<Buffer<CommittedHit>> input, BufferUInt out, UInt first) {
       const auto row = first + dispatch_x();
       const Var<CommittedHit> hit = input.read(row);
-      out.write(row, stage->emit(scene, hit));
+      out.write(row, surface_shader_key(*scene, hit, plan));
     };
     auto shader = device.compile(kernel);
     const auto first = plan.triangles ? 0u : 4u;

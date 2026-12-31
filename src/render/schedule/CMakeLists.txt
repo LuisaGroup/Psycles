@@ -1,5 +1,6 @@
 psycles_engine_component(memory
     memory/attribute_residency.cpp
+    memory/buffer_clear.cpp
     memory/oidn3_readback.cpp
     memory/render_memory.cpp)
 
@@ -9,10 +10,9 @@ psycles_engine_component(ooc
     memory/ooc/instance_partition_cache.cpp
     memory/ooc/instance_trace.cpp)
 
-psycles_engine_component(queues
-    queues/buffer_clear.cpp
-    queues/surface_buckets.cpp
-    queues/surface_queue.cpp)
+psycles_engine_component(sorting
+    sorting/resume.cpp
+    sorting/surface_buckets.cpp)
 
 psycles_engine_component(schedule
     coro/frame_io.cpp

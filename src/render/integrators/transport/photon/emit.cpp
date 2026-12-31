@@ -2,7 +2,7 @@
 #include "../../../schedule/coro/coro_transitions.h"
 #include "../../../schedule/coro/residency.h"
 #include "../../../shaders/context/transform.h"
-#include "../../../schedule/queues/warp_append_task_queue.h"
+#include <psycles/core/device/warp_atomics.h>
 #include "../manifold/walk.h"
 #include "../ris/reservoir.h"
 #include "../surface/mixture.h"
@@ -1394,7 +1394,7 @@ void CausticPhotonMap::compile_emitter(
                         _buffers.unsorted_hot->write(
                             id, make_float4(hit_p, caster.shader_object.bitcast<float>()));
                         _buffers.unsorted_cell->write(id, bucket);
-                        warp_atomic_histogram_add(
+                        core::device::warp_atomic_histogram_add(
                             luisa::compute::Expr<
                                 luisa::compute::Buffer<luisa::uint>>{
                                 _buffers.cell_counts},
@@ -1574,7 +1574,7 @@ void CausticPhotonMap::compile_emitter(
                         _buffers.unsorted_hot->write(
                             id, make_float4(track_point, attempt.medium.x.bitcast<float>()));
                         _buffers.unsorted_cell->write(id, bucket);
-                        warp_atomic_histogram_add(
+                        core::device::warp_atomic_histogram_add(
                             luisa::compute::Expr<
                                 luisa::compute::Buffer<luisa::uint>>{
                                 _buffers.cell_counts},
@@ -1595,7 +1595,7 @@ void CausticPhotonMap::compile_emitter(
         $if(!attempt.missed()) {
             const auto record_emitted = [&](const GuidingDomainBuffers &g) noexcept {
                 $if(has_guiding_block) {
-                    warp_atomic_histogram_add(
+                    core::device::warp_atomic_histogram_add(
                         luisa::compute::Expr<
                             luisa::compute::Buffer<luisa::uint>>{
                             g.block_emitted},
@@ -1719,8 +1719,9 @@ void CausticPhotonMap::compile_emitter(
                     _scene->ooc_instance_partition_cache->record_aux_miss(attempt.partition);
                 };
             }
-            const auto index = warp_append_slot(
-                _buffers.counters, static_cast<std::uint32_t>(retry),
+            const auto index = core::device::warp_atomic_alloc_slot(
+                luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{_buffers.counters},
+                static_cast<std::uint32_t>(retry),
                 _scene->device.compute_warp_size());
             out.write(index, id);
         };

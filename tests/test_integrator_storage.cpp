@@ -4,7 +4,7 @@
 #include "../src/render/integrators/transport/ris/candidate.h"
 #include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/render_memory.h"
-#include "../src/render/schedule/queues/buffer_clear.h"
+#include "../src/render/schedule/memory/buffer_clear.h"
 
 #include <luisa/runtime/context.h>
 

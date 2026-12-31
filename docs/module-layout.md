@@ -38,7 +38,8 @@ directory shared by both trees unless the public column says otherwise.
 | `world` | Private | Prepare and update geometry, instances, resources and acceleration structures |
 | `world/shaders` | Private | Compile scene shader tables, pack object and geometry attributes after displacement, and upload runtime data |
 | `schedule` | Engine, recording options, diagnostics and scheduler policies | Select an execution mode and manage submission, tiles and retries |
-| `schedule/coro`, `schedule/queues` | Private | Frames, continuations, compaction, ordering, storage and dispatch |
+| `schedule/coro` | Private | Frame and residency bindings for Luisa continuations and task groups |
+| `schedule/sorting` | Private | Material buckets, shader and ray keys, and typed resume sorting handlers. `PSYCLES_WAVEFRONT_RAY_ORDER` accepts `off` (the default) or `main` for partitioned traversal. |
 | `schedule/memory` | Portable OOC and VT options and the memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses. `oidn3_stripes.h` schedules feature and output rows. `OidnReadback` manages the mapped output frame, copy stream and staging slot events. |
 | `integrators` | Host plugin contract | Estimators, phase boundaries and a standalone NRC reference entry |
 | `integrators/registry` | Private | Built-in factories, runner adapters and registration |

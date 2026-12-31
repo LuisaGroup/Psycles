@@ -3,25 +3,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/dsl/sugar.h>
 
-#include <cstdlib>
-#include <string_view>
-
 namespace psycles::render::detail {
-
-struct RaySpatialOrder {
-  bool main{};
-  bool shadow{};
-};
-
-[[nodiscard]] inline RaySpatialOrder ray_spatial_order_from_env() noexcept {
-  const char *setting = std::getenv("PSYCLES_WAVEFRONT_RAY_ORDER");
-  if (setting == nullptr) { return {}; }
-  const std::string_view mode{setting};
-  if (mode == "off") { return {}; }
-  LUISA_ASSERT(mode == "main" || mode == "shadow" || mode == "both",
-               "Invalid PSYCLES_WAVEFRONT_RAY_ORDER '{}'.", mode);
-  return {.main = mode != "shadow", .shadow = mode != "main"};
-}
 
 struct RaySpatialGrid {
   luisa::float3 minimum{};

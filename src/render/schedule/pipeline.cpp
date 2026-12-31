@@ -15,8 +15,8 @@
 #include "../integrators/transport/direct/trace.h"
 #include "../sensors/film/accumulator.h"
 #include "../integrators/transport/traversal/scene.h"
-#include "queues/surface_buckets.h"
-#include "queues/surface_queue.h"
+#include "sorting/surface_buckets.h"
+#include "sorting/resume.h"
 #include "transitions.h"
 #include "../integrators/transport/surface/population.h"
 #include "memory/ooc/accel_cache.h"
@@ -101,7 +101,7 @@ public:
   std::unique_ptr<PathVolumeSegmentStage> volume_segment;
   std::unique_ptr<BackgroundEventStage> background;
   std::unique_ptr<SurfaceGeometryStage> surface_geometry;
-  std::unique_ptr<SurfaceQueueKeyStage> surface_queue_key;
+  bool uses_surface_keys{};
   std::unique_ptr<SurfaceShadingStage> surface_shading;
   std::vector<std::unique_ptr<SurfaceShadingStage>> bucket_surface_shading;
   PathSurfaceBucketPlan surface_buckets;
@@ -136,10 +136,8 @@ public:
     }
     if (!primitive_plan.empty()) {
       surface_geometry = make_surface_geometry_stage(primitive_plan);
-      if (config.staged_surface_sorting &&
-          surface_queue_key_range(*config.scene) != 0u) {
-        surface_queue_key = make_surface_queue_key_stage(primitive_plan);
-      }
+      uses_surface_keys = config.staged_surface_sorting &&
+                          surface_key_range(*config.scene) != 0u;
       const auto ao_traversal =
           config.scene->has_ambient_occlusion
               ? std::shared_ptr<const SceneTraversalComponent>{
@@ -457,7 +455,7 @@ void PathKernelPipeline::emit(
           config.tuning.post_closure_order.value_or(cpu_post_closure_bssrdf);
       const bool use_multi_bucket =
           is_coro && config.staged_surface_sort_annotation &&
-          _impl->surface_queue_key && bucket_plan.multi_bucket();
+          _impl->uses_surface_keys && bucket_plan.multi_bucket();
       const bool use_post_substage =
           is_coro && fast_post_closure && bucket_plan.post_closure_substage;
 
@@ -757,28 +755,28 @@ void PathKernelPipeline::emit(
           if (_impl->subsurface_transport != nullptr) {
             UInt resolved = cached_surface_shader_id;
             $if(bounce.subsurface_exit) {
-              resolved = _impl->surface_queue_key->emit(scene, bounce.hit);
+              resolved = surface_shader_key(*scene, bounce.hit, _impl->primitive_plan);
             };
             return resolved;
           }
           return cached_surface_shader_id;
         }
-        return _impl->surface_queue_key->emit(scene, bounce.hit);
+        return surface_shader_key(*scene, bounce.hit, _impl->primitive_plan);
       };
 
       const auto emit_single_surface_suspend = [&]() noexcept {
         if (!is_coro) {
           return;
         }
-        if (_impl->surface_queue_key) {
-          const auto surface_queue_key = emit_surface_shader_id();
+        if (_impl->uses_surface_keys) {
+          const auto shader_key = emit_surface_shader_id();
           if (config.staged_surface_sort_annotation) {
             const auto dense_key =
-                bucket_plan.emit_dense_sort_key(0u, surface_queue_key);
+                bucket_plan.emit_dense_sort_key(0u, shader_key);
             const auto key_range =
                 bucket_plan.native_specialized && !bucket_plan.buckets.empty()
                     ? bucket_plan.buckets[0u].key_count
-                    : surface_queue_key_range(*scene);
+                    : surface_key_range(*scene);
             $suspend(path_transition::shade_surface,
                      make_surface_sort_annotation(
                          dense_key, key_range,
@@ -786,7 +784,7 @@ void PathKernelPipeline::emit(
           } else {
             $suspend(path_transition::shade_surface,
                      coro_frame_export(path_transition::scheduler_hint,
-                                       surface_queue_key));
+                                       shader_key));
           }
         } else {
           $suspend(path_transition::shade_surface);

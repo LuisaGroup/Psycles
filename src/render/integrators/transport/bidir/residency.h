@@ -6,7 +6,7 @@
 #include "../../../schedule/coro/subpath_mode.h"
 #include "../../../schedule/coro/subpath_program.h"
 #include "../../../schedule/memory/render_memory.h"
-#include "../../../schedule/queues/command_batch.h"
+#include "../../../schedule/command_batch.h"
 #include "../../../schedule/transitions.h"
 
 #include <luisa/coro/coro_scheduler.h>

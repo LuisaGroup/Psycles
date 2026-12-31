@@ -16,7 +16,7 @@ void BufferClear<T>::compile(Device &device, bool enable_cache) {
     const UInt id = dispatch_x();
     $if(id < count) { buffer.write(id, T{}); };
   };
-  clear.function()->set_name(counter ? "queue_clear_u32" : "queue_clear_f32");
+  clear.function()->set_name(counter ? "buffer_clear_u32" : "buffer_clear_f32");
   _kernel = device.compile(clear, ShaderOption{.enable_cache = enable_cache});
 }
 

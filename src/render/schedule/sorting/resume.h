@@ -2,40 +2,40 @@
 
 #include "../builder.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 #include <luisa/coro/schedulers/wavefront_extension.h>
 
 namespace psycles::render::detail {
 
-// Resolves the Cycles shader identity (or the topology tag for the legacy
-// diagnostic evaluator) at the traversal-to-surface boundary. This is
-// scheduler metadata only; surface geometry, graph evaluation, closures, and
-// sampling remain in their existing
-// PathKernelPipeline stages.
-class SurfaceQueueKeyStage {
-
-public:
-  virtual ~SurfaceQueueKeyStage() noexcept = default;
-
-  [[nodiscard]] virtual UInt
-  emit(const std::shared_ptr<SceneData> &scene,
-       const Var<luisa::compute::CommittedHit> &hit) const noexcept = 0;
-};
-
-[[nodiscard]] std::unique_ptr<SurfaceQueueKeyStage>
-make_surface_queue_key_stage(ScenePrimitiveStagePlan plan);
-
-[[nodiscard]] std::uint32_t surface_queue_key_range(const SceneData &scene) noexcept;
+// Cycles 5.2.1 DeviceQueue::num_sort_partitions(), followed by
+// PathTraceWorkGPU::alloc_integrator_sorting(). HIP inherits this policy.
+// The frame-index partition is the outer key; shader identity is the inner
+// key. A single partition is still represented by its exact divisor.
+[[nodiscard]] constexpr std::uint32_t
+surface_sort_partition_size(std::uint32_t capacity,
+                            std::uint32_t shader_count) noexcept {
+  const auto partitions = shader_count < 300u ? std::max(capacity / 65536u, 1u) : 1u;
+  return capacity / partitions + (capacity % partitions != 0u);
+}
 
 [[nodiscard]] luisa::compute::CoroSuspendExtensionPtr
 make_surface_sort_annotation(
     UInt shader, std::uint32_t shader_count, bool native_path,
     std::optional<std::uint32_t> min_sort_frames = std::nullopt) noexcept;
 
+[[nodiscard]] constexpr std::optional<bool> parse_main_ray_order(std::string_view mode) noexcept {
+  if (mode == "off") { return false; }
+  if (mode == "main") { return true; }
+  return std::nullopt;
+}
+
+[[nodiscard]] bool main_ray_sort_enabled() noexcept;
 [[nodiscard]] bool supports_main_ray_sort(const luisa::compute::Device &device) noexcept;
 
 [[nodiscard]] luisa::compute::CoroSuspendExtensionPtr

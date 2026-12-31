@@ -1,7 +1,8 @@
 #include <psycles/platform/device_execution.h>
 #include "surface_buckets.h"
 
-#include "surface_queue.h"
+#include "../../shaders/context/shader_identity.h"
+#include "../../world/geometry/indexed_quad_access.h"
 #include "../svm_compilation_policy.h"
 #include "../transitions.h"
 #include "../../shaders/context/kernel_globals.h"
@@ -22,6 +23,51 @@
 #include <luisa/core/logging.h>
 
 namespace psycles::render::detail {
+
+UInt surface_shader_key(
+    const SceneData &scene, const Var<luisa::compute::CommittedHit> &hit,
+    ScenePrimitiveStagePlan primitives) noexcept {
+  const UInt instance_id = hit->inst;
+  Var<InstanceGpu> instance = scene.instance_buffer->read(instance_id);
+
+  LUISA_ASSERT(scene.shader_runtime && scene.shader_runtime->geometry,
+               "Surface sorting requires finalized shader geometry.");
+  const auto &native = *scene.shader_runtime->geometry;
+  UInt shader = 0u;
+  const auto triangle_shader = [&] noexcept {
+    shader = indexed::shader(scene,
+        instance.source_primitive_offset + hit->prim);
+  };
+  const auto curve_shader = [&] noexcept {
+    Var<GeometryGpu> geometry =
+        scene.geometry_buffer->read(instance.geometry_index);
+    const auto segment =
+        scene.heap->buffer<CurveSegmentGpu>(geometry.bindless_base).read(hit->prim);
+    shader = native.curve_buffer
+                 .read(geometry.source_primitive_offset +
+                       curve_segment_curve_index(segment))
+                 .shader_id.cast<std::uint32_t>();
+  };
+  if (primitives.mixed()) {
+    $if(hit->is_procedural()) { curve_shader(); }
+    $else { triangle_shader(); };
+  } else if (primitives.curves) {
+    curve_shader();
+  } else {
+    triangle_shader();
+  }
+  return shader & shaders::identity::shader_mask;
+}
+
+std::uint32_t surface_key_range(const SceneData &scene) noexcept {
+  LUISA_ASSERT(scene.shader_runtime,
+               "Surface sorting requires a shader table.");
+  const auto count = scene.shader_runtime->compilation.kernel_shaders.size();
+  LUISA_ASSERT(count <= std::numeric_limits<std::uint32_t>::max(),
+               "Surface sort key range {} exceeds the uint32 scheduler ABI.", count);
+  return static_cast<std::uint32_t>(count);
+}
+
 namespace {
 
 namespace abi = compiler::svm;
@@ -367,7 +413,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   if (!can_specialize_native) {
     PathSurfaceBucketSpec single{};
     single.continuation_name = path_transition::shade_surface;
-    single.key_count = std::max(surface_queue_key_range(scene), 1u);
+    single.key_count = std::max(surface_key_range(scene), 1u);
     single.max_surface_closures =
         scene.shader_runtime
             ? std::clamp<std::uint32_t>(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "program.h"
 #include "reduction.h"
-#include "../../schedule/queues/buffer_clear.h"
+#include "../../schedule/memory/buffer_clear.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 #include "../../schedule/host_profiler_hook.h"

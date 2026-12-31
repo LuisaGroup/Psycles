@@ -148,6 +148,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/core/device/transform.h
         include/psycles/core/device/types.h
         include/psycles/core/device/vector_math.h
+        include/psycles/core/device/warp_atomics.h
         include/psycles/platform/cost_model.h
         include/psycles/platform/device_execution.h
         include/psycles/platform/device_feature_dsl.h

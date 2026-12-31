@@ -1,10 +1,7 @@
 #include <psycles/platform/host_profiler.h>
-#include "../../world/geometry/indexed_quad_access.h"
-#include "surface_queue.h"
+#include "resume.h"
 
-#include "../../shaders/context/shader_identity.h"
-#include "surface_sort.h"
-#include "warp_append_task_queue.h"
+#include <psycles/core/device/warp_atomics.h>
 
 #include <psycles/core/parallel.h>
 #include <psycles/platform/cost_model.h>
@@ -494,7 +491,7 @@ public:
                                           word_idx == 2u);
                     packed_keys3 = select(packed_keys3, packed_keys3 | key_bits,
                                           word_idx == 3u);
-                    warp_atomic_histogram_add_lds(hist, s_key, ws);
+                    core::device::warp_atomic_histogram_add_lds(hist, s_key, ws);
                   };
                 };
                 base_pos += 256u;
@@ -530,7 +527,7 @@ public:
                   const auto packed =
                       select(word_lo, word_hi, (iter & 8u) != 0u);
                   const auto s_key = (packed >> ((iter & 3u) << 3u)) & 0xFFu;
-                  const auto dst = warp_atomic_alloc_slot_lds(hist, s_key, ws);
+                  const auto dst = core::device::warp_atomic_alloc_slot_lds(hist, s_key, ws);
                   indices_out.write(dst, base_pos + tid);
                 };
                 base_pos += 256u;
@@ -597,7 +594,7 @@ public:
                   $if(tok == source_queue) {
                     const auto s_key = min(read_shader(pos, storage, capacity),
                                            shader_range - 1u);
-                    warp_atomic_histogram_add_lds(local_hist, s_key, ws);
+                    core::device::warp_atomic_histogram_add_lds(local_hist, s_key, ws);
                   };
                 };
                 count_match(pos0, tok0);
@@ -837,7 +834,7 @@ public:
                     const auto s_key = min(read_shader(pos, storage, capacity),
                                            shader_range - 1u);
                   const auto dst =
-                      warp_atomic_alloc_slot_lds(local_offsets, s_key, ws);
+                      core::device::warp_atomic_alloc_slot_lds(local_offsets, s_key, ws);
                     indices_out.write(dst, pos);
                   };
                 };
@@ -1073,7 +1070,7 @@ public:
                            partition_arg);
               k = min(k, buckets - 1u);
               keys_out.write(slot, k);
-              warp_atomic_histogram_add_lds(local_hist, k, ws);
+              core::device::warp_atomic_histogram_add_lds(local_hist, k, ws);
             };
             sync_block();
             bin = tid;
@@ -1091,7 +1088,7 @@ public:
                            partition_arg);
               k = min(k, buckets - 1u);
               keys_out.write(slot, k);
-              warp_atomic_histogram_add(global_hist, k, ws);
+              core::device::warp_atomic_histogram_add(global_hist, k, ws);
             };
           };
         };
@@ -1103,7 +1100,7 @@ public:
           $if(slot < count) {
             const auto k = keys_in.read(slot);
             const auto rank =
-                warp_atomic_alloc_slot(global_offsets, k, ws);
+                core::device::warp_atomic_alloc_slot(global_offsets, k, ws);
             indices_out.write(rank, indices_in.read(slot));
           };
         };
@@ -1182,7 +1179,7 @@ public:
   }
   [[nodiscard]] luisa::compute::BufferView<luisa::uint>
   dispatch_queue(const Dispatch &context) noexcept override {
-    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.queue.surface_sort");
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.sorting.surface");
     if (!context.ungathered_scan &&
         (_fused_lds_bins > compact_fused_shader_range ||
          context.scan_count > single_block_max_scan) &&
@@ -1469,7 +1466,7 @@ public:
 
   [[nodiscard]] luisa::compute::BufferView<luisa::uint> dispatch_queue(
       const Dispatch &context) noexcept override {
-    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.queue.ray_sort");
+    [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.sorting.ray");
     LUISA_ASSERT(!context.ungathered_scan, "Main ray sort needs gathered resume indices.");
     if (context.frame_count < main_ray_sort_min_frames) {
       ++_skips;
@@ -1494,55 +1491,6 @@ public:
     ++_sorts;
     _sorted_frames += context.frame_count;
     return indices;
-  }
-};
-
-class SurfaceQueueKeyStageImpl final : public SurfaceQueueKeyStage {
-
-private:
-  ScenePrimitiveStagePlan _plan;
-
-public:
-  explicit SurfaceQueueKeyStageImpl(ScenePrimitiveStagePlan plan) noexcept
-      : _plan{plan} {}
-
-  [[nodiscard]] UInt
-  emit(const std::shared_ptr<SceneData> &scene,
-       const Var<luisa::compute::CommittedHit> &hit) const noexcept override {
-    const UInt instance_id = hit->inst;
-    Var<InstanceGpu> instance = scene->instance_buffer->read(instance_id);
-
-    // Cycles intersection_get_shader_from_isect_prim(): the native
-    // interpreter's identity is the shader-table index, not the deduped
-    // graph topology. Material overrides are already resolved in this
-    // geometry image.
-    LUISA_ASSERT(scene->shader_runtime && scene->shader_runtime->geometry,
-                 "Native surface sorting requires finalized Cycles geometry.");
-    const auto &native = *scene->shader_runtime->geometry;
-    UInt shader = 0u;
-    const auto triangle_shader = [&] noexcept {
-      shader = indexed::shader(*scene,
-          instance.source_primitive_offset + hit->prim);
-    };
-    const auto curve_shader = [&] noexcept {
-      Var<GeometryGpu> geometry =
-          scene->geometry_buffer->read(instance.geometry_index);
-      const auto segment =
-          scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base).read(hit->prim);
-      shader = native.curve_buffer
-                   .read(geometry.source_primitive_offset +
-                         curve_segment_curve_index(segment))
-                   .shader_id.cast<std::uint32_t>();
-    };
-    if (_plan.mixed()) {
-      $if(hit->is_procedural()) { curve_shader(); }
-      $else { triangle_shader(); };
-    } else if (_plan.curves) {
-      curve_shader();
-    } else {
-      triangle_shader();
-    }
-    return shader & shaders::identity::shader_mask;
   }
 };
 
@@ -1605,18 +1553,13 @@ make_surface_sort_handler_with_cache(
 
 } // namespace
 
-std::unique_ptr<SurfaceQueueKeyStage>
-make_surface_queue_key_stage(ScenePrimitiveStagePlan plan) {
-  return std::make_unique<SurfaceQueueKeyStageImpl>(plan);
-}
-
-std::uint32_t surface_queue_key_range(const SceneData &scene) noexcept {
-  LUISA_ASSERT(scene.shader_runtime,
-               "Native surface sorting requires a Cycles shader table.");
-  const auto count = scene.shader_runtime->compilation.kernel_shaders.size();
-  LUISA_ASSERT(count <= std::numeric_limits<std::uint32_t>::max(),
-               "Surface queue key range {} exceeds the uint32 scheduler ABI.", count);
-  return static_cast<std::uint32_t>(count);
+bool main_ray_sort_enabled() noexcept {
+  const char *setting = std::getenv("PSYCLES_WAVEFRONT_RAY_ORDER");
+  if (setting == nullptr) { return false; }
+  const auto enabled = parse_main_ray_order(setting);
+  LUISA_ASSERT(enabled.has_value(),
+               "Invalid PSYCLES_WAVEFRONT_RAY_ORDER '{}'. Expected off or main.", setting);
+  return enabled.value_or(false);
 }
 
 bool supports_main_ray_sort(const luisa::compute::Device &device) noexcept {

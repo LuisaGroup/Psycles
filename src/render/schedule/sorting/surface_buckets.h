@@ -11,6 +11,13 @@
 
 namespace psycles::render::detail {
 
+// Use the shader-table identity for scheduling, including per-instance
+// overrides. Multiple shaders can share a compiled graph.
+[[nodiscard]] UInt surface_shader_key(
+    const SceneData &scene, const Var<luisa::compute::CommittedHit> &hit,
+    ScenePrimitiveStagePlan primitives) noexcept;
+[[nodiscard]] std::uint32_t surface_key_range(const SceneData &scene) noexcept;
+
 struct PathSurfaceBucketSpec {
   const char *continuation_name{nullptr};
   std::vector<std::uint8_t> active_shader_mask;

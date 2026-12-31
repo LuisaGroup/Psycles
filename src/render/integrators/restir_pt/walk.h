@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../schedule/queues/command_batch.h"
+#include "../../schedule/command_batch.h"
 #include "../../sensors/bidirectional.h"
 #include "../../sensors/raster_layout.h"
 

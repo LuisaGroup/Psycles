@@ -7,10 +7,9 @@
 #include "../integrators/transport/traversal/shadow_intersection.h"
 #include "subpath_policy.h"
 #include "../sensors/film/film.h"
-#include "queues/surface_buckets.h"
-#include "queues/surface_queue.h"
+#include "sorting/surface_buckets.h"
+#include "sorting/resume.h"
 #include "transitions.h"
-#include "queues/surface_sort.h"
 #include "backend_policy.h"
 #include <psycles/core/fast_div.h>
 #include <psycles/platform/device_execution.h>
@@ -225,7 +224,7 @@ void verify_path_wavefront(
                live.other_resident_bytes, live.dispatch_transient_peak_bytes);
 }
 
-void validate_surface_queue_hint_abi(
+void validate_surface_sort_hint_abi(
     const RenderCoroutine &coroutine) noexcept {
     const auto *surface_node =
       coroutine.graph().node_by_name(path_transition::shade_surface);
@@ -244,16 +243,16 @@ void validate_surface_queue_hint_abi(
 }
 
 template<typename SchedulerConfig>
-[[nodiscard]] bool configure_surface_queue_hint(
+[[nodiscard]] bool configure_surface_sort_hint(
     const PathKernelConfig &path, const RenderCoroutine &coroutine,
     SchedulerConfig &scheduler_config) noexcept {
-    const auto surface_count = surface_queue_key_range(*path.scene);
+    const auto surface_count = surface_key_range(*path.scene);
     const auto enabled = path.staged_surface_sorting &&
                          surface_count != 0u &&
                          (!path.scene->geometries.empty() ||
                           !path.scene->curve_geometries.empty());
     if (!enabled) { return false; }
-    validate_surface_queue_hint_abi(coroutine);
+    validate_surface_sort_hint_abi(coroutine);
     scheduler_config.hint_range = surface_count;
     scheduler_config.hint_fields = {path_transition::shade_surface};
     scheduler_config.hint_partition_size = surface_sort_partition_size(
@@ -1036,10 +1035,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
                     1u : config.wavefront_counter_readback_pipeline_depth;
             scheduler_config.tail_megakernel_threshold =
                 config.wavefront_tail_megakernel_threshold;
-            const auto has_surface_queue_hint =
+            const auto has_surface_sort_hint =
                 caps.supports_surface_sorting &&
                 config.wavefront_graph_selective_scheduling &&
-                configure_surface_queue_hint(
+                configure_surface_sort_hint(
                     shadow_path, coroutine, scheduler_config);
             scheduler_config.shader_option = platform::with_cost_model_option(
                 device, config.shader_option, "path_wavefront_graph");
@@ -1063,7 +1062,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 config.wavefront_counter_readback_batch_size,
                 config.wavefront_counter_readback_pipeline_depth,
                 config.wavefront_tail_megakernel_threshold,
-                has_surface_queue_hint,
+                has_surface_sort_hint,
                 scheduler_config.hint_range);
             return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
                 config.scheduler, std::move(scheduler))};
@@ -1073,7 +1072,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 "Staged wavefront frame capacity must be positive.");
     auto staged_path = make_local_shadow_path(path, vt_active, ooc_active);
     staged_path.staged_surface_sort_annotation = caps.supports_surface_sorting;
-    if (ooc_part_active && ray_spatial_order_from_env().main) {
+    if (ooc_part_active && main_ray_sort_enabled()) {
       // The indexed multi-pass radix sort in the pinned scheduler uses 32 lanes.
       if (supports_main_ray_sort(device)) {
         staged_path.staged_main_ray_order = path.scene->ooc_instance_partition_cache->ray_spatial_grid();
@@ -1226,7 +1225,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     LUISA_INFO("Psycles staged surface queue: keys={} buckets={} "
                "bucket0_groups={} bucket0_jit_weight={} shade_block={} "
                "requested={} typed_annotation={} parallel_surface_tasks={}",
-               surface_queue_key_range(*path.scene),
+               surface_key_range(*path.scene),
                surface_buckets.buckets.size(),
                surface_buckets.buckets.empty() ? 0u : surface_buckets.buckets[0].unique_routine_groups,
                surface_buckets.buckets.empty() ? 0u : surface_buckets.buckets[0].jit_weight,
