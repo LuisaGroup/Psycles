@@ -3,6 +3,7 @@
 #include "../src/render/world/image_decode.h"
 #include "../src/render/world/scene_data.h"
 #include "../src/render/schedule/memory/vt/cache.h"
+#include "../src/render/schedule/memory/vt/feedback.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/scene.h>
@@ -466,6 +467,40 @@ public:
     _state.store(BatchState::Idle, std::memory_order_release);
   }
 };
+
+void test_vt_feedback_contention(Device &device, Stream &stream) {
+  // Duplicate page ids, adjacent bits, divergent words and an incomplete
+  // last workgroup. Reuse the same slots across a disabled and a new epoch.
+  constexpr auto lanes = 65539u;
+  constexpr auto words = 9u;
+  auto misses = device.create_buffer<luisa::uint>(words);
+  auto epochs = device.create_buffer<luisa::uint>(4u);
+  const auto warp = static_cast<std::uint32_t>(device.compute_warp_size());
+  Kernel1D sample = [warp](BufferUInt bits, BufferUInt slots, UInt epoch) {
+    const auto id = dispatch_x();
+    vt_feedback::record_miss(bits, def(31u), warp);
+    vt_feedback::record_miss(bits, 32u + (id % 241u), warp);
+    vt_feedback::stamp_slot(slots, id % 3u, epoch);
+  };
+  auto shader = device.compile(sample);
+  std::array<luisa::uint, words> zero{}, actual{};
+  std::array<luisa::uint, 4u> timestamps{13u, 14u, 15u, 16u};
+  stream << epochs.copy_from(timestamps.data()) << synchronize();
+  for (auto epoch : {17u, 0u, 19u}) {
+    stream << misses.copy_from(zero.data())
+           << shader(misses, epochs, epoch).dispatch(lanes)
+           << misses.copy_to(actual.data())
+           << epochs.copy_to(timestamps.data()) << synchronize();
+    require(actual[0] == 0x80000000u && actual.back() == 0x1ffffu,
+            "VT contention lost a shared page or a partial miss word");
+    for (auto i = 1u; i + 1u < words; ++i) {
+      require(actual[i] == ~0u, "VT contention lost adjacent page ids");
+    }
+    const auto stamp = epoch == 0u ? 17u : epoch;
+    require(timestamps == std::array<luisa::uint, 4u>{stamp, stamp, stamp, 16u},
+            "VT feedback stamped stale or unrelated slots");
+  }
+}
 
 void test_coro_graph_blocking_async_overlap_and_rw_parity(Device &device,
                                                           Stream &stream) {
@@ -1520,6 +1555,7 @@ int main(int argc, char **argv) {
     std::cout << "Running Psycles VT async overlap tests on backend: "
               << backend << '\n';
 
+    test_vt_feedback_contention(device, stream);
     test_coro_graph_blocking_async_overlap_and_rw_parity(device, stream);
     test_vt_cache_async_worker_parity_and_joined_reads(device, stream);
     test_vt_cache_async_multichunk_joined_interleave_parity(device, stream);

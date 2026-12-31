@@ -3,6 +3,7 @@
 
 #include "../../../shaders/context/texture_sampling.h"
 #include "cache_lod.h"
+#include "feedback.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -55,42 +56,6 @@ void emit_warp_aggregated_fetch_add(
   };
 }
 
-// Warp-coalesced global atomic fetch_or for the miss bitset. Same 2-level
-// aggregation scheme as emit_warp_aggregated_fetch_add.
-void emit_warp_aggregated_fetch_or(
-    const BufferUInt &buffer,
-    const Expr<luisa::uint> &key,
-    const Expr<luisa::uint> &value,
-    std::uint32_t warp_size) noexcept {
-  if (warp_size <= 1u) {
-    static_cast<void>(buffer.atomic(key).fetch_or(value));
-    return;
-  }
-  $if (warp_active_all_equal(key)) {
-    const auto merged = warp_active_bit_or(value);
-    $if (warp_is_first_active_lane()) {
-      static_cast<void>(buffer.atomic(key).fetch_or(merged));
-    };
-  } $else {
-    Bool remaining = true;
-    for (std::uint32_t round = 0u; round < 4u; ++round) {
-      $if (remaining) {
-        const auto peer_key = warp_read_first_active_lane(key);
-        const auto match = key == peer_key;
-        const auto merged =
-            warp_active_bit_or(select(def(0u), value, match));
-        $if (match & warp_is_first_active_lane()) {
-          static_cast<void>(buffer.atomic(peer_key).fetch_or(merged));
-        };
-        remaining = remaining & (!match);
-      };
-    }
-    $if (remaining) {
-      static_cast<void>(buffer.atomic(key).fetch_or(value));
-    };
-  };
-}
-
 void emit_vt_stamp_slot_epoch(
     const Var<VtPoolConfigGpu> &cfg,
     const BufferUInt &slot_epoch,
@@ -99,12 +64,7 @@ void emit_vt_stamp_slot_epoch(
     const UInt &entry) noexcept {
   const auto slot = entry & vt_page_slot_mask;
   const auto epoch = current_epoch.read(pool_idx);
-  $if(epoch != 0u) {
-    const auto epoch_idx = cfg.epoch_offset + slot;
-    $if(slot_epoch.read(epoch_idx) != epoch) {
-      slot_epoch.write(epoch_idx, epoch);
-    };
-  };
+  vt_feedback::stamp_slot(slot_epoch, cfg.epoch_offset + slot, epoch);
 }
 
 void emit_vt_pool_hit_coords(
@@ -179,16 +139,6 @@ void emit_vt_pool_hit_coords(
   return value;
 }
 
-void emit_vt_record_miss_bitset(const BufferUInt &miss_bitset,
-                                 const UInt &page_id,
-                                 std::uint32_t warp_size) noexcept {
-  const auto word = page_id >> 5u;
-  const auto bit = 1u << (page_id & 31u);
-  $if((miss_bitset.read(word) & bit) == 0u) {
-    emit_warp_aggregated_fetch_or(miss_bitset, word, bit, warp_size);
-  };
-}
-
 // The page map chooses a virtual page and a footprint. Everything from
 // the page-table lookup to the physical access is shared by 2D and Ptex.
 // These are recording-time views. They never escape a recorded callable.
@@ -238,7 +188,7 @@ struct PageReader {
         // Preserve the first miss for the suspended path. Report the
         // complete footprint so that all missing pages can load together.
         $if(out.miss_page == vt_invalid_page) { out.miss_page = page; };
-        emit_vt_record_miss_bitset(miss_bitset, page, warp_size);
+        vt_feedback::record_miss(miss_bitset, page, warp_size);
       }
     };
     return hit;
