@@ -170,7 +170,6 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/integrators/transport/surface/ray.h
         include/psycles/render/integrators/transport/volume/analytic_light_sampling.h
         include/psycles/render/integrators/transport/volume/boundary.h
-        include/psycles/render/integrators/transport/volume/coefficients.h
         include/psycles/render/integrators/transport/volume/direct_sampling.h
         include/psycles/render/integrators/transport/volume/evaluator.h
         include/psycles/render/integrators/transport/volume/guiding.h
@@ -205,6 +204,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/sensors/sensor.h
         include/psycles/render/shaders/closures/bsdf_tables.h
         include/psycles/render/shaders/closures/closure.h
+        include/psycles/render/shaders/closures/coefficients.h
         include/psycles/render/shaders/closures/dispatch.h
         include/psycles/render/shaders/closures/fresnel.h
         include/psycles/render/shaders/closures/microfacet_energy.h

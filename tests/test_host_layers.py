@@ -481,6 +481,15 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertNotRegex(self.files[source], r"\b(?:compiler\.add_node|SVMNodeOslScript)\b",
                                 relative(source))
 
+    def test_volume_material_boundary(self):
+        """Local medium outputs are independent of traversal and the stack."""
+        shader = SOURCE / "render/shaders/context/volume.cpp"
+        self.assertIn(shader, self.graph)
+        self.assertNotRegex(self.files[shader], r"\b(?:VolumeStack|VolumeStackEntry|PathVolumeShader)\b")
+        for path in sources(SOURCE / "render/integrators/transport/volume"):
+            self.assertNotRegex(self.files[path], r"\b(?:CLOSURE_VOLUME_\w+|volume_common|"
+                                                 r"translate_svm_nodes_assume_valid)\b", relative(path))
+
     def test_local_scattering_ownership(self):
         """The path integrator consumes model responses. It never supplies their implementation."""
         for owner, entry, symbols in [
@@ -548,7 +557,8 @@ class ModuleBoundaries(unittest.TestCase):
                             allowed.add("render/shaders/closures/pool.h")
                         if target not in allowed:
                             violations.append(f"{name} -> {target}")
-                    elif volume and target == "render/shaders/phases/mixture.h":
+                    elif volume and target in {"render/shaders/phases/mixture.h",
+                                               "render/shaders/closures/coefficients.h"}:
                         continue
                     elif target.startswith("render/shaders/") and (
                             volume or dep.is_relative_to(SOURCE) or

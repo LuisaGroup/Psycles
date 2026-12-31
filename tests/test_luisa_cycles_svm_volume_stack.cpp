@@ -1,5 +1,6 @@
 #include "cycles_svm_volume_stack_fixture.h"
 #include "../src/render/integrators/transport/volume/path_shader.h"
+#include "../src/render/shaders/context/volume.h"
 #include "../src/render/shaders/phases/projection.h"
 
 #include <array>

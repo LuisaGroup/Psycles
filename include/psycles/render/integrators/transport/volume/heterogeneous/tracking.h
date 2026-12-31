@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/integrators/transport/volume/coefficients.h>
+#include <psycles/render/shaders/closures/coefficients.h>
 
 namespace psycles::render {
 

@@ -6,7 +6,7 @@
 #include <psycles/render/spectra/spectrum.h>
 
 #include <optional>
-#include <psycles/render/integrators/transport/volume/coefficients.h>
+#include <psycles/render/shaders/closures/coefficients.h>
 #include <psycles/render/shaders/phases/mixture.h>
 #include <psycles/render/integrators/transport/volume/stack.h>
 #include <psycles/render/integrators/transport/volume/evaluator.h>
@@ -23,28 +23,11 @@ struct VolumeScratchSizes {
     std::uint32_t max_closures, std::uint32_t stack_size,
     const char *mode) noexcept;
 
-[[nodiscard]] shaders::ShaderData setup_volume_shader_data(
-    Float3 origin, Float3 direction, Float minimum, Float time,
-    UInt object = shaders::object_none,
-    shaders::ClosurePool *closures = nullptr) noexcept;
-
-// Returns false only at SHADER_NONE. An invisible shadow entry remains in
-// the stack and returns true without executing the shader.
-[[nodiscard]] Bool evaluate_volume_entry(
-    const std::shared_ptr<SceneData> &scene,
-    const Var<RenderKernelParameters> &parameters,
-    const VolumeStackEntry &entry, shaders::ShaderData &sd,
-    const shaders::PathState &state, bool shadow,
-    std::uint32_t node_feature_mask = shaders::kernel_feature_node_mask_volume) noexcept;
-
 void evaluate_volume_stack(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters, const VolumeStack &stack,
     shaders::ShaderData &sd, const shaders::PathState &state,
     bool shadow) noexcept;
-
-[[nodiscard]] VolumeCoefficients extract_volume_coefficients(
-    const shaders::ShaderData &sd) noexcept;
 
 [[nodiscard]] Bool volume_is_homogeneous(
     const std::shared_ptr<SceneData> &scene,

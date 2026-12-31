@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/integrators/transport/volume/coefficients.h>
+#include <psycles/render/shaders/closures/coefficients.h>
 #include <psycles/render/shaders/phases/mixture.h>
 #include <psycles/render/integrators/transport/volume/stack.h>
 

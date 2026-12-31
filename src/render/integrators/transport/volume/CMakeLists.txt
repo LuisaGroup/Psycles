@@ -1,6 +1,5 @@
 psycles_device_component(volume
     analytic_light_sampling.cpp
-    coefficients.cpp
     direct_sampling.cpp
     guiding.cpp
     heterogeneous/candidate.cpp

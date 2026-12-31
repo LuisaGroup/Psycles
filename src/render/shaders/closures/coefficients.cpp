@@ -1,4 +1,4 @@
-#include <psycles/render/integrators/transport/volume/coefficients.h>
+#include <psycles/render/shaders/closures/coefficients.h>
 #include <psycles/render/spectra/spectrum.h>
 
 namespace psycles::render {

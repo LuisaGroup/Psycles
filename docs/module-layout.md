@@ -185,6 +185,9 @@ Bounce updates to ray differentials belong to transport.
   scaled samples alongside the RGB proxy to preserve their spectrum.
 * Use the [medium setup functions](../src/render/shaders/closures/medium.h)
   for native nodes and [OSL entries](../src/render/shaders/osl/volume.cpp).
+  [Volume evaluation](../src/render/shaders/context/volume.cpp) produces
+  extinction, scattering and emission. The volume stack supplies object and
+  shader IDs, controls the order of entries and requests an optional phase set.
   Accumulate extinction even when the phase pool is full. Store scattering
   and its spectral weight only after successfully allocating a phase.
   Copy the merged phase prefix and its sample weights into the bounded phase

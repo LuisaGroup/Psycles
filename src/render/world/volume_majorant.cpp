@@ -10,7 +10,8 @@
 #include "../schedule/svm_compilation_policy.h"
 #include "../shaders/context/kernel_globals.h"
 #include "volume_majorant_prepass.h"
-#include "../integrators/transport/volume/path_shader.h"
+#include "../shaders/context/volume.h"
+#include <psycles/render/integrators/transport/volume/stack.h>
 
 #include <luisa/core/logging.h>
 #include <luisa/runtime/command_list.h>

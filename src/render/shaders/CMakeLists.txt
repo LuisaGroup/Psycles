@@ -11,6 +11,7 @@ psycles_device_component(closures
     closures/bssrdf.cpp
     closures/closure.cpp
     closures/closure_dispatch.cpp
+    closures/coefficients.cpp
     closures/fresnel.cpp
     closures/medium.cpp
     closures/microfacet.cpp
@@ -94,4 +95,5 @@ psycles_engine_component(shader_services
     context/image_services.cpp
     context/kernel_globals.cpp
     context/shader_data.cpp
-    context/shadow.cpp)
+    context/shadow.cpp
+    context/volume.cpp)
