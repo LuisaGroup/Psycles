@@ -199,6 +199,23 @@ counts under `shader_files` in `PSYCLES_USD_LOAD_PROFILE_JSON`. A fresh CLI
 process starts a new import session. Exercise parallel reads with `psycles.usd_shader_assets`
 and real OpenUSD reloads with `psycles.luisa_usd_import_fallback`.
 
+### Source lifetime during scene compilation
+
+A single-frame client can transfer a shared snapshot with
+`Engine::compile_owned_scene`. The USD and Smaray renderers alias the
+session snapshot so the database, geometry and adapter lookup tables have
+one lifetime. The Blender CLI transfers its imported snapshot after
+recording the counts used for reporting.
+Animation, Ptex verification and incremental callers keep their source
+through the borrowing `compile_scene` API.
+
+The mesh light table consumes the final upload geometry. The compiler
+finishes host transfers, releases the owner and upload copies, then preloads
+the partitions. The cache owns its records and publishes its own tables.
+An unsuccessful static build releases partial banks before retrying the
+page layout. The memory planner sees the resulting allocation before
+committing texture storage.
+
 ## Recording transport
 
 `SampleWaves` keeps the original plane order and caps BDPT at 131072 lanes
@@ -221,16 +238,21 @@ A rejected light sample only commits the scatter. Direct Lighting can
 have two independent visibility queries, one for an environment sample
 and one for a light sample. It issues a group when both are valid.
 
-The visibility cut depends on the compiled graph. When surface buckets
-share visibility, a constant light goes straight to `intersect_shadow`.
-The resident path evaluates other emitters at the surface and sends only
-surviving proposals to that same intersection stage. With texture replay,
-`shade_light_nee` evaluates the emitter separately and a fault retries the
-uncommitted proposal. Without a shared visibility stage, the producer can
-run the first query itself. Occlusion-only queries
-can finish without a suspension. Transparent hits may visit `shade_shadow`
-and continue tracing. Texture, geometry and partition misses retain their
-own replay points. Count actual queries separately from resumptions.
+When several material buckets share a visibility stage, constant emitters
+go straight to `intersect_shadow`. The resident path evaluates other
+emitters at the surface. With texture replay, `shade_light_nee` retries
+uncommitted proposals on a fault. Only surviving samples reach the
+intersection stage. The closure pool stays local to each bucket.
+The shared stage preserves
+the incident direction for subsurface scattering and the hit instance
+for paths that may cross a volume boundary.
+
+Without that shared stage, a producer can trace the first shadow segment
+itself. An opaque blocker or a miss can finish the query before any
+`intersect_shadow` dispatch. A transparent hit enters `shade_shadow` and
+can request another intersection. Texture, geometry and partition misses
+keep their own replay points. Count queries in the collector separately
+from scheduler resumptions.
 
 The staged scheduler can collect ready rays from several producers before
 launching an intersection batch. `PSYCLES_WAVEFRONT_COLLECT_INTERSECT`

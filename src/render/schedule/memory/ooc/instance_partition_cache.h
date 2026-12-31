@@ -189,7 +189,6 @@ public:
   [[nodiscard]] std::string end_dispatch_telemetry_json(luisa::compute::Stream &stream);
 
   void preload_initial(luisa::compute::Stream &stream);
-  void upload_device_tables(luisa::compute::Stream &stream);
   void service_demands(luisa::compute::Stream &stream);
   void service_aux_misses(luisa::compute::Stream &stream);
 

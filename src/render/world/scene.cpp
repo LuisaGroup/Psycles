@@ -114,12 +114,17 @@ namespace {
 CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
     const EngineConfig &options,
-    const scene::SceneSnapshot &snapshot,
+    SceneUploadInput input,
     const scene::RenderSettings &initial_render) {
     platform::host_profiler::register_dump();
     [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.compile");
     const auto selection = IntegratorRegistry::instance().select(initial_render.integrator);
     CompiledSceneDataResult result;
+    if (!input.get()) {
+        diagnose(result.diagnostics, "Scene compilation requires a snapshot.");
+        return result;
+    }
+    const auto &snapshot = *input.get();
     if (!device) {
         diagnose(result.diagnostics, "Luisa device is invalid.");
         return result;
@@ -523,10 +528,15 @@ CompiledSceneDataResult compile_scene_data(
             {.maximum = initial_render.integrator.max_bounces},
             initial_render.integrator.maximum_bounces_include_direct).maximum,
         data->has_subsurface, data->kernel_shader_count()});
+    // The post-upload quote runs after the source snapshot is released.
+    // Keep only the two source facts. Re-evaluate device-dependent state.
+    const bool source_has_curves = !snapshot.curve_geometries.empty();
+    const bool transparent_or_holdout =
+        initial_render.transparent_background || data->may_have_holdout(&snapshot);
     const auto compute_stage0_aux =
-        [&](const scheduler::ReplayStages &replay) noexcept {
-          const bool pure_diff =
-              data->has_pure_diffuse_surfaces_only(!snapshot.curve_geometries.empty());
+        [&data, &initial_render, &options, frames, film_pixels,
+         source_has_curves, transparent_or_holdout](const scheduler::ReplayStages &replay) noexcept {
+          const bool pure_diff = data->has_pure_diffuse_surfaces_only(source_has_curves);
           return planned_auxiliary_coro_frame_bytes(
               AuxiliaryCoroFrameRequest{
                   .memory = {data->device, initial_render.integrator.integrator_config,
@@ -539,8 +549,7 @@ CompiledSceneDataResult compile_scene_data(
                   .primary_frame_capacity = frames,
                   .frame_bytes = data->ooc_wavefront_frame_bytes,
                   .replay = replay,
-                  .transparent_or_holdout =
-                      initial_render.transparent_background || data->may_have_holdout(&snapshot),
+                  .transparent_or_holdout = transparent_or_holdout,
                   .has_non_lambertian = !pure_diff,
                   .has_transparent_surfaces = data->may_have_transparent_surfaces()});
         };
@@ -754,8 +763,9 @@ CompiledSceneDataResult compile_scene_data(
         plan.initial_ledger = plan.current_ledger(0u, 0u, 0u);
         data->ooc_post_geometry_reserve = plan.initial_ledger.post_blas_steady_bytes();
     }
+    PartitionPreloadProfile preload_profile;
     if (!upload_scene_geometry(state, snapshot) ||
-        !upload_scene_instances(state, snapshot)) {
+        !upload_scene_instances(state, snapshot, preload_profile)) {
         result.diagnostics = std::move(state.diagnostics);
         return result;
     }
@@ -764,6 +774,14 @@ CompiledSceneDataResult compile_scene_data(
         result.diagnostics = std::move(state.diagnostics);
         return result;
     }
+    // The mesh light table is the last snapshot reader. Finish host-backed
+    // transfers before dropping the source and upload copies. The partition
+    // cache owns its records and delta updates retain their emissive meshes.
+    *state.stream << synchronize();
+    input.release();
+    state.uploads.clear();
+    trace_vram(data->device, "scene_inputs_released", nullptr);
+    preload_scene_partitions(state, preload_profile);
     if (data->vram_plan.initialized) {
         data->vram_plan.stage_d_inputs.pending_vt_bytes = 0u;
         data->vram_plan.stage_d_inputs.environment_cdf = data->background_equal_area_frame
@@ -846,11 +864,6 @@ CompiledSceneDataResult compile_scene_data(
         frame.auto_tile = false;
     }
     if (state.stream) {
-        *state.stream << synchronize();
-        // The last geometry consumers (including the light tables) are done.
-        // Incremental light updates own their emissive meshes. Drop the remaining
-        // position and index copies before allocating the texture atlas.
-        state.uploads.clear();
         if (vt && vt->storage_pending()) {
             auto &plan = data->vram_plan;
             frame.adaptive_frames = data->ooc_wavefront_capacity;
@@ -900,10 +913,20 @@ scene::SceneCompilation Engine::compile_scene(
 
 scene::SceneCompilation Engine::compile_scene(
     const SceneSnapshot &snapshot, const scene::RenderSettings &initial_render) {
+    return compile_scene_impl(snapshot, initial_render);
+}
+
+scene::SceneCompilation Engine::compile_owned_scene(
+    std::shared_ptr<const SceneSnapshot> snapshot, const scene::RenderSettings &initial_render) {
+    return compile_scene_impl(detail::SceneUploadInput{std::move(snapshot)}, initial_render);
+}
+
+scene::SceneCompilation Engine::compile_scene_impl(
+    detail::SceneUploadInput input, const scene::RenderSettings &initial_render) {
     [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     scene::SceneCompilation result;
     auto compiled = detail::compile_scene_data(
-        luisa::compute::Device{_device.impl_shared()}, _options, snapshot, initial_render);
+        luisa::compute::Device{_device.impl_shared()}, _options, std::move(input), initial_render);
     result.diagnostics = std::move(compiled.diagnostics);
     if (!result.diagnostics.empty() || !compiled.data) {
         return result;

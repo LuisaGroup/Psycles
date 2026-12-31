@@ -1,5 +1,8 @@
 #include "usd_import_fixture.h"
 
+#include <memory>
+#include <utility>
+
 namespace psycles::test_support::usd_import {
 
 #ifdef PSYCLES_HAS_OPENUSD
@@ -403,18 +406,23 @@ def Xform "World"
     Engine backend_part_s1{
         luisa::compute::Device{device.impl_shared()}, opts_part_s1};
 
-    auto comp_unpart_a = backend_unpart.compile_scene(db_unpart_a.snapshot());
-    auto comp_part_a = backend_part_s1.compile_scene(db_part_a.snapshot());
-    expect(comp_unpart_a.ok() && comp_unpart_a.scene != nullptr &&
-               comp_part_a.ok() && comp_part_a.scene != nullptr,
-           "Test I Parity A compile failed");
-
     RenderSettings rset_a{
         .full_extent = {.width = 64u, .height = 64u},
         .seed = 31u,
         .pixel_filter = PixelFilter::box,
         .filter_width = 1.0f,
         .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+
+    auto comp_unpart_a = backend_unpart.compile_scene(db_unpart_a.snapshot());
+    auto owner = std::make_shared<SceneSnapshot>(db_part_a.snapshot());
+    std::weak_ptr<const SceneSnapshot> lifetime = owner;
+    auto comp_part_a = backend_part_s1.compile_owned_scene(std::move(owner), rset_a);
+    expect(lifetime.expired(), "Partition compile retained the input snapshot");
+    expect(!backend_part_s1.compile_owned_scene(nullptr, {}).ok(),
+           "An empty source must not compile");
+    expect(comp_unpart_a.ok() && comp_unpart_a.scene != nullptr &&
+               comp_part_a.ok() && comp_part_a.scene != nullptr,
+           "Test I Parity A compile failed");
 
     auto sess_unpart_a = backend_unpart.create_session(*comp_unpart_a.scene, rset_a);
     auto sess_part_a = backend_part_s1.create_session(*comp_part_a.scene, rset_a);

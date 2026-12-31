@@ -40,7 +40,8 @@ namespace {
 }// namespace
 
 bool upload_scene_instances(SceneUploadBuildState &state,
-                            const scene::SceneSnapshot &snapshot) {
+                            const scene::SceneSnapshot &snapshot,
+                            PartitionPreloadProfile &preload_profile) {
     [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.scene.upload_instances");
     static_assert((emissive_geom_shader_mask & emissive_geom_sampling_mask) == 0u);
     static_assert((emissive_geom_shader_mask & emissive_geom_constant_bit) == 0u);
@@ -616,26 +617,21 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         if (data->has_shadow_links) {
             data->ooc_instance_partition_cache->bind_shadow_scene(data);
         }
-        const auto cache_ready = Clock::now();
-        data->ooc_instance_partition_cache->preload_initial(*state.stream);
         if (profile) {
-            const auto done = Clock::now();
-            LUISA_INFO(
-                "PSYCLES_PART_PRELOAD_JSON={{\"fast\":{},\"instances\":{},"
-                "\"emission_materials\":{},\"candidate_triangle_visits\":{},"
-                "\"skipped_triangle_visits\":{},\"skipped_instance_scans\":{},"
-                "\"emissive_triangles\":{},\"instances_ms\":{:.3f},"
-                "\"emission_in_instances_ms\":{:.3f},\"resolve_templates_ms\":{:.3f},"
-                "\"cache_constructor_ms\":{:.3f},\"preload_initial_ms\":{:.3f},"
-                "\"wall_ms\":{:.3f}}}",
-                fast_preload, snapshot.instances.size(), material_may_emit.size(),
-                candidate_triangles, skipped_triangles, skipped_instances,
-                state.emissive_triangles.size(), elapsed_ms(instance_start, instances_done),
-                emission_ms, elapsed_ms(instances_done, templates_done),
-                elapsed_ms(templates_done, cache_ready), elapsed_ms(cache_ready, done),
-                elapsed_ms(instance_start, done));
+            preload_profile = {
+                .enabled = true,
+                .fast = fast_preload,
+                .instances = snapshot.instances.size(),
+                .materials = material_may_emit.size(),
+                .candidates = candidate_triangles,
+                .skipped = skipped_triangles,
+                .skipped_instances = skipped_instances,
+                .emitters = state.emissive_triangles.size(),
+                .instances_ms = elapsed_ms(instance_start, instances_done),
+                .emission_ms = emission_ms,
+                .templates_ms = elapsed_ms(instances_done, templates_done),
+                .constructor_ms = elapsed_ms(templates_done, Clock::now())};
         }
-        trace_vram(data->device, "ooc_part_preload_initial", nullptr);
     }
 
     upload_caustics_caster_buffers(state);
@@ -675,6 +671,30 @@ bool upload_scene_instances(SceneUploadBuildState &state,
     }
     trace_vram(data->device, "instances_emplaced", nullptr);
     return true;
+}
+
+void preload_scene_partitions(SceneUploadBuildState &state, const PartitionPreloadProfile &p) {
+    auto &data = state.data;
+    if (!data->ooc_instance_partition_cache) { return; }
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    data->ooc_instance_partition_cache->preload_initial(*state.stream);
+    if (p.enabled) {
+        const double preload_ms =
+            std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        LUISA_INFO(
+            "PSYCLES_PART_PRELOAD_JSON={{\"fast\":{},\"instances\":{},"
+            "\"emission_materials\":{},\"candidate_triangle_visits\":{},"
+            "\"skipped_triangle_visits\":{},\"skipped_instance_scans\":{},"
+            "\"emissive_triangles\":{},\"instances_ms\":{:.3f},"
+            "\"emission_in_instances_ms\":{:.3f},\"resolve_templates_ms\":{:.3f},"
+            "\"cache_constructor_ms\":{:.3f},\"preload_initial_ms\":{:.3f},"
+            "\"wall_ms\":{:.3f}}}",
+            p.fast, p.instances, p.materials, p.candidates, p.skipped, p.skipped_instances,
+            p.emitters, p.instances_ms, p.emission_ms, p.templates_ms, p.constructor_ms,
+            preload_ms, p.instances_ms + p.templates_ms + p.constructor_ms + preload_ms);
+    }
+    trace_vram(data->device, "ooc_part_preload_initial", nullptr);
 }
 
 }// namespace psycles::render::detail

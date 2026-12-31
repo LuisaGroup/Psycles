@@ -118,10 +118,29 @@ struct CompiledSceneDataResult {
     std::vector<scene::RenderDiagnostic> diagnostics;
 };
 
+// Delta updates borrow their source. One-shot callers can transfer ownership
+// without copying the mesh arrays or the adapter's partition records.
+class SceneUploadInput {
+    std::shared_ptr<const scene::SceneSnapshot> _owner;
+    const scene::SceneSnapshot *_snapshot;
+
+public:
+    SceneUploadInput(const scene::SceneSnapshot &snapshot) noexcept
+        : _snapshot{&snapshot} {}
+    explicit SceneUploadInput(std::shared_ptr<const scene::SceneSnapshot> owner) noexcept
+        : _owner{std::move(owner)}, _snapshot{_owner.get()} {}
+
+    [[nodiscard]] const scene::SceneSnapshot *get() const noexcept { return _snapshot; }
+    void release() noexcept {
+        _snapshot = nullptr;
+        _owner.reset();
+    }
+};
+
 [[nodiscard]] CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
     const EngineConfig &options,
-    const scene::SceneSnapshot &snapshot,
+    SceneUploadInput input,
     const scene::RenderSettings &initial_render = {});
 
 }// namespace psycles::render::detail

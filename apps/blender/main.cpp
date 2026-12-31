@@ -18,6 +18,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -449,8 +450,12 @@ int psycles::apps::blender::Command::run() {
                                .name = "Depth", .channels = 1u});
   }
 
+    const auto geometry_count = imported.scene->geometries.size();
+    const auto instance_count = imported.scene->instances.size();
+    const auto material_count = imported.scene->materials.size();
     const auto compile_begin = std::chrono::steady_clock::now();
-    auto compilation = renderer.compile_scene(*imported.scene, settings);
+    auto compilation = renderer.compile_owned_scene(
+        std::make_shared<psycles::scene::SceneSnapshot>(std::move(*imported.scene)), settings);
     if (memory) {
         const auto current = memory->sample_now();
         std::cout << "PSYCLES_VRAM compiled_mib=" << current.vram_usage_mib
@@ -584,9 +589,9 @@ int psycles::apps::blender::Command::run() {
                                           : render_call_seconds;
     std::cout << "Luisa/" << backend_name << '/'
               << psycles::render::path_scheduler_name(scheduler)
-              << " compiled " << imported.scene->geometries.size()
-              << " geometries, " << imported.scene->instances.size()
-              << " instances, " << imported.scene->materials.size()
+              << " compiled " << geometry_count
+              << " geometries, " << instance_count
+              << " instances, " << material_count
               << " materials in " << compile_seconds << " s\n"
               << "Luisa shader JIT completed in " << session_seconds << " s\n"
             << "Captured " << records.size()
@@ -845,9 +850,9 @@ int psycles::apps::blender::Command::run() {
     std::cout
         << "Luisa/" << backend_name << '/'
         << psycles::render::path_scheduler_name(scheduler)
-        << " compiled " << imported.scene->geometries.size() << " geometries, "
-        << imported.scene->instances.size() << " instances, "
-        << imported.scene->materials.size() << " materials in "
+        << " compiled " << geometry_count << " geometries, "
+        << instance_count << " instances, "
+        << material_count << " materials in "
         << compile_seconds << " s\n"
         << "Luisa shader JIT completed in " << session_seconds << " s\n"
         << "Rendered " << combined->extent.width << 'x' << combined->extent.height

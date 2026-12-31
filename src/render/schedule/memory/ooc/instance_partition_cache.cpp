@@ -280,15 +280,6 @@ void OocInstancePartitionCache::preload_initial(
   _impl->stats.tlas_build_ms += partition_storage::steady_ms_since(t0);
 }
 
-void OocInstancePartitionCache::upload_device_tables(
-    luisa::compute::Stream &stream) {
-  std::lock_guard lock{_impl->mutex};
-  luisa::compute::CommandList cmds;
-  _impl->ensure_device_initialized_locked(cmds);
-  _impl->upload_tables_locked(cmds);
-  stream << cmds.commit() << luisa::compute::synchronize();
-}
-
 void OocInstancePartitionCache::service_demands(
     luisa::compute::Stream &stream) {
   [[maybe_unused]] auto zone = platform::host_profiler::zone("psycles.ooc.service_partitions");

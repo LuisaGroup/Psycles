@@ -13,6 +13,7 @@ namespace psycles::render {
 
 namespace detail {
 class FilmPassCache;
+class SceneUploadInput;
 } // namespace detail
 
 class Engine final : public scene::RendererBackend {
@@ -21,6 +22,10 @@ private:
   luisa::compute::Device _device;
   EngineConfig _options;
   std::shared_ptr<detail::FilmPassCache> _film_pass_cache;
+
+  [[nodiscard]] scene::SceneCompilation
+  compile_scene_impl(detail::SceneUploadInput input,
+                     const scene::RenderSettings &initial_render);
 
 public:
   explicit Engine(luisa::compute::Device device, EngineConfig options = {}) noexcept;
@@ -34,6 +39,12 @@ public:
   [[nodiscard]] scene::SceneCompilation
   compile_scene(const scene::SceneSnapshot &snapshot,
                 const scene::RenderSettings &initial_render);
+
+  // Transfer the caller's reference for a one-shot import. When it is
+  // the last reference, release the source after host uploads complete.
+  [[nodiscard]] scene::SceneCompilation
+  compile_owned_scene(std::shared_ptr<const scene::SceneSnapshot> snapshot,
+                      const scene::RenderSettings &initial_render);
 
   [[nodiscard]] std::unique_ptr<scene::RenderSession>
   create_session(const scene::CompiledScene &scene,

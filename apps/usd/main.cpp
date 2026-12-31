@@ -63,11 +63,13 @@
 #endif
 #include <charconv>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -559,7 +561,8 @@ int main(int argc, char **argv) {
 
     const auto cpu_load0 = process_cpu_ms();
     const auto t_load0 = std::chrono::steady_clock::now();
-    UsdSceneSession usd_session;
+    auto source = std::make_shared<UsdSceneSession>();
+    auto &usd_session = *source;
     const auto loaded = [&] {
         [[maybe_unused]] auto zone = psycles::platform::host_profiler::zone("psycles.app.load_usd");
 #ifdef PSYCLES_HAS_OPENUSD
@@ -914,7 +917,21 @@ int main(int argc, char **argv) {
 
     const auto cpu_comp0 = process_cpu_ms();
     const auto t_comp0 = std::chrono::steady_clock::now();
-    auto compilation = backend.compile_scene(snap, rset);
+    const auto cameras = snap.cameras;
+    const auto initial_camera = *snap.active_camera;
+    const auto *parity_source = args.verify_ptex_parity_dir.empty() ? nullptr : &snap;
+    auto compilation = [&] {
+        if (anim_spec || parity_source) { return backend.compile_scene(snap, rset); }
+        if (auto_framed) {
+            source.reset();
+            return backend.compile_owned_scene(
+                std::make_shared<SceneSnapshot>(std::move(*auto_framed)), rset);
+        }
+        // Alias the session's database so all adapter storage is freed when
+        // the compiler finishes reading the snapshot. No geometry is copied.
+        return backend.compile_owned_scene(
+            std::shared_ptr<const SceneSnapshot>{std::move(source), &snap}, rset);
+    }();
     const auto t_comp1 = std::chrono::steady_clock::now();
     const double compile_ms =
         std::chrono::duration<double, std::milli>(t_comp1 - t_comp0).count();
@@ -934,18 +951,6 @@ int main(int argc, char **argv) {
     if (!compilation.ok()) {
         std::cerr << "ERROR: Scene compilation failed\n";
         return EXIT_FAILURE;
-    }
-
-    // Compiled scenes own their render inputs. Retain authoring data only
-    // for the optional reference Ptex pass, which traces the source meshes.
-    const auto cameras = snap.cameras;
-    const auto initial_camera = *snap.active_camera;
-    const SceneSnapshot *parity_source = nullptr;
-    if (!args.verify_ptex_parity_dir.empty()) {
-        parity_source = &snap;
-    } else if (!anim_spec) {
-        usd_session = UsdSceneSession{};
-        auto_framed.reset();
     }
 
     const auto cpu_sess0 = process_cpu_ms();

@@ -5,7 +5,6 @@
 #include "../schedule/memory/geometry_residency_plan.h"
 #include "../schedule/memory/vram_residency_planner.h"
 #include "../schedule/memory/ooc/accel_cache.h"
-#include "../schedule/memory/ooc/instance_partition_cache.h"
 #include <psycles/platform/device_execution.h>
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/runtime/rhi/device_memory_info.h>
@@ -1244,9 +1243,6 @@ SceneTableUploadComponent::upload(const std::shared_ptr<SceneData> &scene,
     }
     if (scene->ooc_accel_cache) {
         scene->ooc_accel_cache->upload_device_tables(stream);
-    }
-    if (scene->ooc_instance_partition_cache) {
-        scene->ooc_instance_partition_cache->upload_device_tables(stream);
     }
     stream << scene->texture_heap.update() << scene->heap.update();
     trace_vram(scene->device, "tables_uploaded_pre_tlas", &stream);
