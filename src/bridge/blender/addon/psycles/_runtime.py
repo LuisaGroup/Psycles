@@ -9,7 +9,8 @@ import sys
 def prepare_cuda_compiler(runtime_dir: Path) -> None:
     compiler = runtime_dir / ("luisa_nvrtc.exe" if sys.platform == "win32" else "luisa_nvrtc")
     if not compiler.is_file():
-        raise FileNotFoundError(f"Missing CUDA runtime compiler: {compiler}")
+        # CUDA LLVM codegen builds do not ship a standalone luisa_nvrtc binary.
+        return
     if os.name != "posix" or os.access(compiler, os.X_OK):
         return
 

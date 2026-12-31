@@ -54,8 +54,7 @@ def check_blender_cuda(archive, work, env):
 
 
 def exercise(args):
-    cuda = any(Path(name).stem in {"libluisa-backend-cuda", "luisa-backend-cuda"}
-               for name in args.runtime)
+    cuda = NVRTC in args.runtime
     clean = os.environ.copy()
     for key in list(clean):
         if key.startswith(("DYLD_", "LD_")):

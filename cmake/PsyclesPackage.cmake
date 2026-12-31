@@ -18,9 +18,9 @@ function(psycles_runtime_package component)
     endif()
     if(TARGET psycles_engine)
         list(APPEND roots ${_psycles_backend_targets})
-        # The CUDA backend launches this helper from the runtime directory.
-        # Shared-library dependency discovery cannot see a subprocess.
-        if(TARGET luisa-compute-backend-cuda)
+        # The CUDA backend launches this helper from the runtime directory when
+        # NVRTC is enabled. Shared-library dependency discovery cannot see a subprocess.
+        if(TARGET luisa-cuda-nvrtc-standalone-compiler)
             list(APPEND roots luisa-cuda-nvrtc-standalone-compiler)
         endif()
         foreach(backend IN ITEMS hip metal metal4)
