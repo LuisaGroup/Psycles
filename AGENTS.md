@@ -22,6 +22,16 @@ when changing rendering behavior.
 
 ## Place code with its owner
 
+- Keep the existing project structure by default. Create, rename, move or
+  split directories, CMake targets, namespaces and public include paths only
+  when the user explicitly requests the change or the task requires it.
+  First check whether an existing owner can take the code. If a structural
+  change is necessary, state the concrete dependency, build or ownership
+  problem, why the existing location cannot solve it, and which callers
+  will move. Make the smallest change that solves that problem.
+- Avoid temporary categories and catch-all directories. Keep experiments
+  outside the tracked source layout. Review the final tree for unrelated
+  moves, aliases and temporary files before publishing.
 - Pair public declarations under `include/psycles/<module>/` with
   `src/<module>/`. Keep private implementation headers in `src/`. Use a
   direct include of the owner. Remove obsolete paths and forwarding headers.
