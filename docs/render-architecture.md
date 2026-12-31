@@ -223,9 +223,11 @@ and one for a light sample. It issues a group when both are valid.
 
 The visibility cut depends on the compiled graph. When surface buckets
 share visibility, a constant light goes straight to `intersect_shadow`.
-A light that needs shader evaluation first visits `shade_light_nee` and
-sends a surviving sample to the same intersection stage. Without a shared
-stage, the producer can run the first query itself. Occlusion-only queries
+The resident path evaluates other emitters at the surface and sends only
+surviving proposals to that same intersection stage. With texture replay,
+`shade_light_nee` evaluates the emitter separately and a fault retries the
+uncommitted proposal. Without a shared visibility stage, the producer can
+run the first query itself. Occlusion-only queries
 can finish without a suspension. Transparent hits may visit `shade_shadow`
 and continue tracing. Texture, geometry and partition misses retain their
 own replay points. Count actual queries separately from resumptions.

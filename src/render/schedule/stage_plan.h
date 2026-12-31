@@ -184,6 +184,7 @@ struct PathKernelConfig {
     [[nodiscard]] bool tracks_caustic_receivers() const noexcept {
         return caustics && caustics->tracks_receiver();
     }
+    [[nodiscard]] bool has_paged_textures() const noexcept;
     [[nodiscard]] bool inline_constant_background() const noexcept {
         if (!staged_surface_sort_annotation || path_trace_enabled || !scene) {
             return false;
@@ -311,6 +312,14 @@ make_path_kernel_scene_stage_plan(
       scene.emissive_triangle_count, scene.light_count,
       scene.geometries.size(), scene.curve_geometries.size(),
       scene.intersectable_light_count, ooc_accel_cache);
+}
+
+// Keep resident emitter evaluation at the vertex. A rejected candidate
+// then needs no continuation. A pageable shader keeps a separate retry
+// boundary. Ready visibility rays still share the intersection stage.
+[[nodiscard]] constexpr bool stage_emitter_evaluation(
+    bool shared_visibility, bool occlusion_only, bool texture_replay) noexcept {
+  return shared_visibility && !occlusion_only && texture_replay;
 }
 
 // Diagnostic path tracing observes events in order in the parent.

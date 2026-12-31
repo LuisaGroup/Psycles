@@ -483,7 +483,9 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
             const auto run_shade_light_nee =
                 [&](Bool &active, bool is_coro) noexcept {
                   $if(task.constant_light_shader == 0u) {
-                    if (shared_visibility && is_coro && !terminal_query) {
+                    if (is_coro && stage_emitter_evaluation(
+                                       shared_visibility, terminal_query,
+                                       static_cast<bool>(sample.vt_wait_resident))) {
                         $suspend(path_transition::shade_light_nee);
                     }
                     if (sample.vt_wait_resident) {

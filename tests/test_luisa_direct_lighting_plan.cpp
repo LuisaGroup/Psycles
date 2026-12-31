@@ -21,6 +21,7 @@ namespace {
 
 using namespace luisa::compute;
 using psycles::render::detail::can_split_surface_tasks;
+using psycles::render::detail::stage_emitter_evaluation;
 using psycles::render::detail::DirectLightSampleState;
 using psycles::render::detail::DirectLightingStagePlan;
 using psycles::render::detail::finalize_direct_light_sample;
@@ -103,6 +104,11 @@ expected_mask(const PlanCase &test) noexcept {
          (test.triangle_geometries != 0u ? triangle_primitive_bit : 0u) |
          (test.curve_geometries != 0u ? curve_primitive_bit : 0u);
 }
+
+static_assert(!stage_emitter_evaluation(true, false, false));
+static_assert(stage_emitter_evaluation(true, false, true));
+static_assert(!stage_emitter_evaluation(true, true, true));
+static_assert(!stage_emitter_evaluation(false, false, true));
 
 static_assert(
     plan_mask(make_direct_lighting_stage_plan(true, true, 7u, 0u)) ==

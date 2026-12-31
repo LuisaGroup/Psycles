@@ -40,6 +40,11 @@
 
 namespace psycles::render::detail {
 
+bool PathKernelConfig::has_paged_textures() const noexcept {
+  return enable_virtual_texture_cache && scene && scene->virtual_texture_cache &&
+         scene->virtual_texture_cache->has_virtual_images();
+}
+
 namespace {
 
 struct LoopControl {
@@ -198,13 +203,7 @@ void PathKernelPipeline::emit(
                          ? sample.invocation.stage_profile.get()
                          : nullptr;
   const auto &pipeline_config = sample.invocation.config;
-  const auto pipeline_vt =
-      (is_coro && pipeline_config.enable_virtual_texture_cache &&
-       pipeline_config.scene && pipeline_config.scene->virtual_texture_cache &&
-       pipeline_config.scene->virtual_texture_cache->has_virtual_images())
-          ? pipeline_config.scene->virtual_texture_cache
-          : std::shared_ptr<VirtualTextureCache>{};
-  if (pipeline_vt) {
+  if (is_coro && pipeline_config.has_paged_textures()) {
     // The faulting operation rechecks residency on replay and publishes its
     // result only on success. Suspend once on this attempt's actual miss.
     sample.vt_wait_resident = scheduler::wait_texture;
