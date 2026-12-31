@@ -38,8 +38,6 @@ class PathBounceSetupStageImpl final
         auto &continuation_probability =
             sample.continuation_probability;
         auto &ray = sample.ray;
-        const auto ray_visibility =
-            sample.traversal_ray_visibility();
         auto &ray_source_object =
             sample.ray_source_object;
         auto &ray_source_primitive =
@@ -72,6 +70,9 @@ class PathBounceSetupStageImpl final
             if (before_closest_trace) {
                 before_closest_trace();
             }
+            // Project the retained path flags here to avoid carrying a second
+            // visibility mask across the closest-hit suspension.
+            const auto ray_visibility = sample.traversal_ray_visibility();
             if (effective_tmax.has_value()) {
                 *effective_tmax = ray->t_max();
             }
