@@ -5,11 +5,14 @@
 #pragma once
 
 #include <psycles/platform/host_profiler.h>
+#include <luisa/core/logging.h>
 #include "../sensors/film/grid.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <memory>
+#include <string_view>
 #include <optional>
 #include <vector>
 
@@ -22,6 +25,19 @@ class TiledFrameSession final : public scene::RenderSession {
   class WindowSink final : public scene::OutputSink {
     scene::OutputSink &_out;
     std::vector<float> _packed;
+
+    // Measure the rectangle delivered to the client, after clipping halo
+    // and padding. The per-sample audit covers the larger work window.
+    void publish(const scene::PassTile &tile) {
+      _out.write(tile);
+      if (tile.pass.kind != scene::PassKind::combined) return;
+      if (const auto *audit = std::getenv("PSYCLES_SAMPLE_AUDIT");
+          audit && std::string_view{audit} == "1") {
+        const auto &r = tile.window;
+        LUISA_INFO("Film output: combined x={} y={} width={} height={} full={}x{}",
+                   r.x, r.y, r.width, r.height, tile.full_extent.width, tile.full_extent.height);
+      }
+    }
 
   public:
     scene::PixelWindow core{};
@@ -42,7 +58,7 @@ class TiledFrameSession final : public scene::RenderSession {
         return;
       }
       if (core.width == work.width && core.height == work.height) {
-        _out.write(pass);
+        publish(pass);
         return;
       }
       const auto row = std::size_t{core.width} * channels;
@@ -52,7 +68,7 @@ class TiledFrameSession final : public scene::RenderSession {
       for (std::uint32_t y = 0; y < core.height; ++y) {
         std::copy_n(pass.pixels.data() + offset + y * stride, row, _packed.data() + y * row);
       }
-      _out.write({pass.pass, core, pass.full_extent, _packed});
+      publish({pass.pass, core, pass.full_extent, _packed});
     }
   };
 
