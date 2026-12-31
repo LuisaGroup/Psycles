@@ -207,7 +207,7 @@ void test_pool_budget() {
             "free space could not complete a large donor");
   }
 
-  // Preserve ordinary quotas when the world is absent, already covered,
+  // Preserve mixed-pool quotas when the world is absent, already covered,
   // too large for one share, or the potential donor needs its own slots.
   const VtPoolDemand local{10000, 16, 0, 8, 0};
   const VtPoolDemand environment{160, 32, 0, 8, 0};
@@ -230,6 +230,28 @@ void test_pool_budget() {
   hot.world_pages = 1;
   require(vt_plan_pools({local, hot}, available, 2).slots == base.slots,
           "a covered world changed the proportional allocation");
+
+  // A large environment in its own format competes with many sparse local
+  // textures. A full mip chain is larger than the budget, but an equal share
+  // can hold a useful subset. Charge row padding and metadata on both sides.
+  {
+    const VtPoolDemand sky{1280, 32, 8, 8, 0, 1280};
+    constexpr auto budget = available + 22u;
+    const auto split = vt_plan_pools({local, sky}, budget, 2);
+    const auto count = split.slots[1];
+    require(count == 192u && sky.resident_bytes(count) <= budget / 2 &&
+                sky.resident_bytes(count + 1) > budget / 2 &&
+                split.slots[0] >= 480u && split.resident_bytes <= budget,
+            "dedicated world format starved by the local virtual page count");
+    const auto reversed = vt_plan_pools({sky, local}, budget, 2);
+    require(reversed.slots[0] == count && reversed.slots[1] == split.slots[0],
+            "world allocation depended on format enumeration order");
+    auto pinned = local;
+    pinned.simultaneous_pages = 544u;
+    const auto guarded_split = vt_plan_pools({pinned, sky}, budget, 2);
+    require(guarded_split.slots[0] >= 544u && guarded_split.resident_bytes <= budget,
+            "world allocation consumed a simultaneous sampling floor");
+  }
 
   // One page past an atlas row, including a small per-slot decode range.
   const auto tight = vt_plan_pools({partial}, 17 * 24, 2);

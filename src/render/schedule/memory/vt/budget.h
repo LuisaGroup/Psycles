@@ -120,17 +120,20 @@ inline void vt_complete_pools(std::span<const VtPoolDemand> pools,
     const auto bytes = pool.resident_bytes(n);
     used += bytes;
     if (!n || n >= pool.pages) continue;
-    const auto full = pool.resident_bytes(pool.pages);
     const auto fair = budget / pools.size();
-    // World texture reads span unrelated directions even in a small film
-    // tile. After ordinary completion, cover a larger working set only if
-    // the world alone exceeds its slots and the entire format fits one
-    // equal share. Never take from a complete pool or a smaller share.
     const bool world = goal == VtCompletion::world;
-    const bool request = world ? (n < pool.world_pages && full <= fair)
+    // An environment can be sampled across the sphere even in one film tile.
+    // In a dedicated pool every extra slot serves that footprint. Let it
+    // reach a row-aligned fair share even when the full pyramid cannot fit.
+    // In a mixed pool, only completing the format guarantees world coverage.
+    const auto target = world && pool.world_pages == pool.pages
+                            ? pool.fitting_slots(0u, pool.pages, fair)
+                            : pool.pages;
+    const auto cost = pool.resident_bytes(target);
+    const bool request = world ? (n < std::min(target, pool.world_pages) && cost <= fair)
                                : (std::uint64_t{n} * 2u >= pool.pages);
     if (request) {
-      requests.push_back({i, full - bytes, pool.pages});
+      requests.push_back({i, cost - bytes, target});
       if (world || bytes <= fair) continue;
     }
     // Even a nearly resident pool can have a large surplus. Let it
@@ -147,7 +150,7 @@ inline void vt_complete_pools(std::span<const VtPoolDemand> pools,
     reclaimable += slack;
   }
   if (requests.empty() || used - reclaimable > budget) return;
-  // Finish the most pools with the available bytes. Use stable ordering
+  // Fund the most requests with the available bytes. Use stable ordering
   // for equally sized formats and avoid touching a donor unnecessarily.
   std::stable_sort(requests.begin(), requests.end(),
                    [](auto a, auto b) {
