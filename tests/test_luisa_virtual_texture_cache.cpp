@@ -333,6 +333,111 @@ void test_transfer_views(Device &device, Stream &stream) {
   }
 }
 
+void test_filter_slots_mip(Device &device, Stream &stream) {
+  using namespace compiler::svm;
+  constexpr auto w = 128u, h = 64u;
+  std::vector<float> pixels(w * h * 4u);
+  for (auto i = 0u; i < w * h; ++i) {
+    const auto x = i % w, y = i / w;
+    pixels[i * 4u] = 0.75f * float(x & 1u) + 0.25f * float(((x >> 1u) ^ (y >> 2u)) & 1u);
+    pixels[i * 4u + 1u] = 0.75f * float(y & 1u) + 0.25f * float(((y >> 1u) ^ (x >> 2u)) & 1u);
+    pixels[i * 4u + 3u] = 1.0f;
+  }
+  const auto a = encode_exr_rgba32f(w, h, pixels);
+  pixels[2] = 1.0f;
+  const auto b = encode_exr_rgba32f(w, h, pixels);
+  const auto info = probe_scene_image_info(a, "slots.exr");
+  require(info.has_value(), "cannot probe EXR for slot test");
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "slot_a.exr", .encoded_data = a,
+       .alpha_type = ImageAlphaType::straight, .color_space = ImageColorSpace::data,
+       .probed = *info},
+      {.id = ImageId{2u}, .name = "slot_b.exr", .encoded_data = b,
+       .alpha_type = ImageAlphaType::straight, .color_space = ImageColorSpace::data,
+       .probed = *info}};
+  const VirtualTextureCacheOptions options{
+      .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u,
+      .mip_mode = TextureMipMode::isotropic};
+  // This first set also probes the off-diagonal positions used for Ptex.
+  // The remaining sets straddle a tile edge, a four-page corner, the
+  // second mip's tile edge and the image repeat boundary.
+  constexpr auto steps = 256u * 32u;
+  constexpr auto n = 5u * steps;
+  std::vector<luisa::float2> uv(n);
+  for (auto i = 0u; i < steps; ++i) {
+    const auto t = (static_cast<float>(i / 32u) + 0.5f) / 256.0f +
+                   (static_cast<float>(i % 32u) - 16.0f) * 0x1p-20f;
+    uv[i] = luisa::make_float2((4.5f + t) / w, (3.5f + t) / h);
+    uv[i + steps] = luisa::make_float2((59.5f + t) / w, (3.5f + t) / h);
+    uv[i + 2u * steps] = luisa::make_float2((59.5f + t) / w, (60.5f - t) / h);
+    uv[i + 3u * steps] = luisa::make_float2((119.0f + 2.f * t) / w, (30.5f - t) / h);
+    uv[i + 4u * steps] = luisa::make_float2((127.5f + t) / w, (0.5f - t) / h);
+  }
+  auto coords = device.create_buffer<luisa::float2>(n);
+  auto results = device.create_buffer<luisa::float4>(2u * n);
+  auto misses = device.create_buffer<luisa::uint>(1u);
+  auto heap = device.create_bindless_array(8u);
+  stream << coords.copy_from(luisa::span{uv});
+  for (const auto mode : {ImageInterpolation::linear, ImageInterpolation::cubic}) {
+    std::vector<ImageBinding> handles;
+    std::vector<ImageBindingGpu> bindings;
+    for (auto i = 0u; i < 2u; ++i) {
+      handles.push_back(ImageBinding{.resource_id = i + 1u, .interpolation = mode,
+                                     .extension = ImageExtension::repeat});
+      bindings.push_back(make_image_binding(i, mode, ImageExtension::repeat));
+    }
+    auto cache = VirtualTextureCache::create(device, stream, options, images, handles, bindings);
+    require(cache != nullptr, "cannot allocate VT for slot test");
+    auto sample = device.compile<1>(
+        [&](BufferVar<luisa::float2> points, BufferVar<luisa::float4> values,
+            BufferVar<luisa::uint> count, Int binding) noexcept {
+          const auto i = dispatch_x();
+          const auto pos = points.read(i % n);
+          const Float width = ite(i < n, 0.f, 1.5f);
+          const auto dx = make_float2(width / float(w), 0.f);
+          const auto dy = make_float2(0.f, width / float(h));
+          UInt miss = vt_invalid_page;
+          VtLodSampleInfo lod;
+          const auto ca = cache->sample_2d_const_mip(0, pos, dx, dy, &miss, true, &lod);
+          const auto cb = cache->sample_2d_dynamic_mip(binding, pos, dx, dy, heap, &miss);
+          $if(miss != vt_invalid_page) { count.atomic(0u).fetch_add(1u); };
+          const auto correct_lod = ite(i < n, abs(lod.sampled_mip) <= 0.f,
+                                      (lod.sampled_mip > 0.f) & (lod.sampled_mip < 1.f));
+          values.write(i, ite(lod.valid & correct_lod, make_float4(ca.x, ca.y, cb.x, cb.y),
+                              make_float4(-1.f)));
+        });
+    std::uint32_t pending = n;
+    const std::uint32_t zero = 0u;
+    for (auto round = 0u; pending && round < 4u; ++round) {
+      stream << misses.copy_from(&zero)
+             << sample(coords, results, misses, 1).dispatch(2u * n)
+             << misses.copy_to(&pending) << synchronize();
+      if (pending) { cache->service_bitset_misses(stream); }
+    }
+    require(!pending && cache->stats().tiles_loaded >= 12u, "two images must span pages in both levels");
+    std::vector<luisa::float4> values(2u * n);
+    stream << results.copy_to(luisa::span{values}) << synchronize();
+    std::size_t changed = 0u;
+    float peak = 0.f;
+    std::array<float, 2u> low{1.f, 1.f}, high{};
+    for (std::size_t i = 0u; i < values.size(); ++i) {
+      const auto &v = values[i];
+      low[i / n] = std::min(low[i / n], v.x);
+      high[i / n] = std::max(high[i / n], v.x);
+      const auto delta = std::max(std::abs(v.x - v.z), std::abs(v.y - v.w));
+      require(std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) &&
+                  std::isfinite(v.w) && v.x >= 0.f, "invalid filtered texel or LOD");
+      changed += delta != 0.f;
+      peak = std::max(peak, delta);
+    }
+    std::cout << "VT filtered slot changes=" << changed << " max=" << peak
+              << " samples=" << values.size() << " cubic=" << (mode == ImageInterpolation::cubic)
+              << " pages=" << cache->stats().tiles_loaded << '\n';
+    require(high[0] > low[0] && high[1] > low[1], "both filter footprints must retain contrast");
+    require(changed == 0u, "mipmapped VT depends on page placement or binding strategy");
+  }
+}
+
 void test_linear_slot_invariance(Device &device, Stream &stream) {
   using namespace compiler::svm;
   constexpr std::uint32_t size = 128u;
@@ -439,6 +544,7 @@ void test_linear_slot_invariance(Device &device, Stream &stream) {
             << " max=" << peak << " samples=" << n << '\n';
   require(low && high && changed == 0u, "Linear VT sampling depends on atlas placement");
   require(disagree == 0u && flips == 0u, "Linear VT weights differ from the direct sampler");
+  test_filter_slots_mip(device, stream);
 }
 
 void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
