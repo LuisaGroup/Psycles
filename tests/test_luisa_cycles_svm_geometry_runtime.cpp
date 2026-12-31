@@ -469,6 +469,64 @@ void test_segmented_object_storage(Device &device) {
   }
 }
 
+void test_banked_storage_shader_hash_invariance(Device &device) {
+  auto stream = device.create_stream();
+  auto make_banked_f32 = [&](std::size_t s0, std::size_t s1, std::size_t s2) {
+    BankedSvmBuffer<float> buf;
+    buf.primary = device.create_buffer<float>(s0);
+    buf.additional.emplace_back(device.create_buffer<float>(s1));
+    buf.additional.emplace_back(device.create_buffer<float>(s2));
+    return buf;
+  };
+  auto b_small = make_banked_f32(3u, 3u, 1u);
+  auto b_large = make_banked_f32(5u, 5u, 2u);
+  Kernel1D k_small = [&](BufferFloat out) noexcept {
+    out.write(dispatch_x(), b_small.read(dispatch_x()));
+  };
+  Kernel1D k_large = [&](BufferFloat out) noexcept {
+    out.write(dispatch_x(), b_large.read(dispatch_x()));
+  };
+  require(k_small.function()->hash() == k_large.function()->hash(),
+          "BankedSvmBuffer::read baked bank sizes into shader AST hash");
+
+  // Verify dynamic bank boundary indexing returns exact values across all banks.
+  const std::array<float, 5> p0{10.f, 11.f, 12.f, 13.f, 14.f};
+  const std::array<float, 5> p1{20.f, 21.f, 22.f, 23.f, 24.f};
+  const std::array<float, 2> p2{30.f, 31.f};
+  auto out_buf = device.create_buffer<float>(12u);
+  std::array<float, 12> got{};
+  auto shader = device.compile(k_large);
+  stream << b_large.primary.copy_from(p0.data())
+         << b_large.additional[0].copy_from(p1.data())
+         << b_large.additional[1].copy_from(p2.data())
+         << shader(out_buf).dispatch(12u)
+         << out_buf.copy_to(got.data())
+         << synchronize();
+  const std::array<float, 12> expected{
+      10.f, 11.f, 12.f, 13.f, 14.f, 20.f, 21.f, 22.f, 23.f, 24.f, 30.f, 31.f};
+  for (std::size_t i = 0u; i < expected.size(); ++i) {
+    require(got[i] == expected[i], "BankedSvmBuffer::read dynamic bank mismatch");
+  }
+
+  auto make_objects = [&](std::size_t s0, std::size_t s1, std::size_t s2) {
+    ObjectRuntime o;
+    o.object_buffer = device.create_buffer<KernelObject>(s0);
+    o.additional_object_buffers.emplace_back(device.create_buffer<KernelObject>(s1));
+    o.additional_object_buffers.emplace_back(device.create_buffer<KernelObject>(s2));
+    return o;
+  };
+  auto o_small = make_objects(3u, 3u, 1u);
+  auto o_large = make_objects(5u, 5u, 2u);
+  Kernel1D ko_small = [&](BufferUInt out) noexcept {
+    out.write(dispatch_x(), o_small.read_object(dispatch_x()).attribute_map_offset);
+  };
+  Kernel1D ko_large = [&](BufferUInt out) noexcept {
+    out.write(dispatch_x(), o_large.read_object(dispatch_x()).attribute_map_offset);
+  };
+  require(ko_small.function()->hash() == ko_large.function()->hash(),
+          "ObjectRuntime::with_object baked bank sizes into shader AST hash");
+}
+
 [[nodiscard]] ShaderGraph named_attribute_shader(std::string_view name) {
   ShaderGraph graph;
   const auto attribute = graph.add_node(node_type::attribute, "Attribute");
@@ -934,6 +992,7 @@ int main(int argc, char **argv) {
   test_indexed_leaf_mask(device, true);
   test_mapped_table_identity();
   test_segmented_object_storage(device);
+  test_banked_storage_shader_hash_invariance(device);
   test_runtime(device);
   test_geometry_feature_projection(device);
   return EXIT_SUCCESS;

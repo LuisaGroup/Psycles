@@ -15,7 +15,7 @@ inline void traverse_subsurface_impl(const SceneData &scene, const Var<luisa::co
     UInt local = ~0u;
     UInt mask = ~0u;
     if (direct) {
-        $if(primary < static_cast<luisa::uint>(scene.primary_to_subsurface_local_host.size())) {
+        $if(primary < (*scene.primary_to_subsurface_local_buffer)->size()) {
             local = (*scene.primary_to_subsurface_local_buffer)->read(primary);
         };
         mask = 1u << (local & 7u);

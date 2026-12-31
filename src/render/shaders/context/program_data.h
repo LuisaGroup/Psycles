@@ -54,15 +54,16 @@ struct BankedSvmBuffer {
         if (additional.empty()) { return primary->read(index); }
         using Result = decltype(primary->read(index));
         Result result;
-        const auto capacity = primary.size();
-        const auto cap_u = static_cast<luisa::uint>(capacity);
+        const UInt cap_u = primary->size();
         $if (index < cap_u) {
             result = primary->read(index);
         };
         for (std::size_t i = 0u; i < additional.size(); ++i) {
             const auto &part = additional[i];
-            const UInt local = index - static_cast<luisa::uint>((i + 1u) * capacity);
-            $if (local < static_cast<luisa::uint>(part.size())) {
+            const UInt bank_offset =
+                i == 0u ? cap_u : static_cast<luisa::uint>(i + 1u) * cap_u;
+            const UInt local = index - bank_offset;
+            $if (local < part->size()) {
                 result = part->read(local);
             };
         }
@@ -116,14 +117,16 @@ struct ObjectRuntime {
         if (additional_object_buffers.empty()) { return load(object_buffer, index); }
         using Result = decltype(load(object_buffer, index));
         Result result;
-        const auto capacity = static_cast<luisa::uint>(object_buffer.size());
+        const UInt capacity = object_buffer->size();
         $if ((index < capacity) | (index == ~luisa::uint{0u})) {
             result = load(object_buffer, index);
         };
         for (std::size_t i = 0u; i < additional_object_buffers.size(); ++i) {
             const auto &part = additional_object_buffers[i];
-            const UInt local = index - static_cast<luisa::uint>((i + 1u) * capacity);
-            $if (local < static_cast<luisa::uint>(part.size())) {
+            const UInt bank_offset =
+                i == 0u ? capacity : static_cast<luisa::uint>(i + 1u) * capacity;
+            const UInt local = index - bank_offset;
+            $if (local < part->size()) {
                 result = load(part, local);
             };
         }
