@@ -38,7 +38,7 @@ Float3 CausticsTaskEvaluator::evaluate(
 }
 
 void CausticsTaskEvaluator::evaluate_and_accumulate(
-    const FilmAccumulator &film, const Var<CausticTaskCall> &task,
+    PathSampleContext &sample, const Var<CausticTaskCall> &task,
     const Var<RenderKernelParameters> &parameters,
     const SampledSpectrum *ext_path_throughput,
     const SampledSpectrum *ext_light_shader,
@@ -58,20 +58,8 @@ void CausticsTaskEvaluator::evaluate_and_accumulate(
     should_accumulate = should_accumulate & (*ooc_miss_geom == ooc_invalid_geometry);
   }
   $if(should_accumulate) {
-    accumulate_caustic_to_film(film, task, contrib, diff_w, gloss_w);
+    accumulate_caustic_to_film(sample, task, contrib, diff_w, gloss_w);
   };
-}
-
-void CausticsTaskEvaluator::evaluate_and_accumulate_atomic(
-    const Var<CausticTaskCall> &task, const DirectLightTaskFilm &film,
-    const Var<RenderKernelParameters> &parameters,
-    const SampledSpectrum *ext_path_throughput,
-    const SampledSpectrum *ext_light_shader,
-    UInt *vt_miss_page,
-    UInt *ooc_miss_geom) const noexcept {
-  const AtomicBufferFilmAccumulator acc{film, volume_guiding};
-  evaluate_and_accumulate(acc, task, parameters, ext_path_throughput,
-                          ext_light_shader, vt_miss_page, ooc_miss_geom);
 }
 
 void CausticsTaskEvaluator::evaluate_and_accumulate_sample(
@@ -79,11 +67,10 @@ void CausticsTaskEvaluator::evaluate_and_accumulate_sample(
     const Var<RenderKernelParameters> &parameters,
     const SampledSpectrum *ext_path_throughput,
     const SampledSpectrum *ext_light_shader) const noexcept {
-  const LocalRegisterFilmAccumulator acc{sample};
   const bool vt = static_cast<bool>(sample.vt_wait_resident);
   const bool ooc = static_cast<bool>(sample.ooc_wait_resident);
   if (!vt && !ooc) {
-    evaluate_and_accumulate(acc, task, parameters, ext_path_throughput,
+    evaluate_and_accumulate(sample, task, parameters, ext_path_throughput,
                             ext_light_shader);
     return;
   }
@@ -92,7 +79,7 @@ void CausticsTaskEvaluator::evaluate_and_accumulate_sample(
   $loop {
     UInt page = vt_invalid_page;
     UInt geometry = ooc_invalid_geometry;
-    evaluate_and_accumulate(acc, task, parameters, ext_path_throughput,
+    evaluate_and_accumulate(sample, task, parameters, ext_path_throughput,
                             ext_light_shader, vt ? &page : nullptr, ooc ? &geometry : nullptr);
     if (vt) {
       $if(page != vt_invalid_page) {
@@ -120,7 +107,6 @@ make_caustics_task_evaluator(const PathKernelConfig &config) noexcept {
               config.reflective_caustics, config.refractive_caustics),
           .spectrum = config.spectrum,
           .camera_projection = config.camera.projection,
-          .volume_guiding = config.volume_state != nullptr,
           .reflective_caustics = config.reflective_caustics,
           .refractive_caustics = config.refractive_caustics,
           .solver = config.caustics ? config.caustics->create() : nullptr,

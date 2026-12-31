@@ -16,7 +16,6 @@ inline constexpr float kMaxSmsAlpha = 0.25f;
 inline constexpr float kMaxSmsAlphaSquared = kMaxSmsAlpha * kMaxSmsAlpha;
 
 class CausticsSolver;
-class FilmAccumulator;
 struct PathKernelConfig;
 struct PathSampleContext;
 
@@ -80,7 +79,6 @@ struct CausticsTaskEvaluator {
   std::shared_ptr<const DirectLightEmissionComponent> light_emission;
   std::shared_ptr<const SpectrumInstance> spectrum;
   CameraProjection camera_projection{CameraProjection::perspective};
-  bool volume_guiding{false};
   bool reflective_caustics{true};
   bool refractive_caustics{true};
   std::shared_ptr<const CausticsSolver> solver;
@@ -103,17 +101,8 @@ struct CausticsTaskEvaluator {
       luisa::compute::UInt *ooc_miss_geom = nullptr) const noexcept;
 
   void evaluate_and_accumulate(
-      const FilmAccumulator &film,
+      PathSampleContext &sample,
       const Var<CausticTaskCall> &task,
-      const Var<RenderKernelParameters> &parameters,
-      const SampledSpectrum *ext_path_throughput = nullptr,
-      const SampledSpectrum *ext_light_shader = nullptr,
-      luisa::compute::UInt *vt_miss_page = nullptr,
-      luisa::compute::UInt *ooc_miss_geom = nullptr) const noexcept;
-
-  void evaluate_and_accumulate_atomic(
-      const Var<CausticTaskCall> &task,
-      const DirectLightTaskFilm &film,
       const Var<RenderKernelParameters> &parameters,
       const SampledSpectrum *ext_path_throughput = nullptr,
       const SampledSpectrum *ext_light_shader = nullptr,

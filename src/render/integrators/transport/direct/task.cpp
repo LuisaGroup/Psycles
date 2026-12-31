@@ -4,6 +4,7 @@
 #include "../../../sensors/film/film.h"
 #include "../../../sensors/film/accumulator.h"
 #include "../../../schedule/transitions.h"
+#include "../../../schedule/coro/coro_transitions.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../../schedule/memory/vt/cache.h"
@@ -459,7 +460,6 @@ make_direct_light_task_evaluator(const PathKernelConfig &config,
                            : nullptr,
           .defer_mis = config.scene && config.scene->needs_shadow_mis(),
           .photon_scene = config.photon_map ? config.scene : nullptr,
-          .volume_guiding = config.volume_state != nullptr,
           .nee_ris_table = config.nee_ris_table};
 }
 

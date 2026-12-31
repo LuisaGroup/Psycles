@@ -82,12 +82,6 @@ static_assert(std::is_trivially_copyable_v<DirectLightTaskCall>);
 // optimization instead of relying on aggregate DCE.
 static_assert(sizeof(DirectLightTaskCall) == 224u);
 
-struct DirectLightTaskFilm {
-  const BufferFloat4 &combined;
-  const BufferFloat4 &light_passes;
-  const BufferFloat4 &volume_guiding_raw;
-};
-
 // The SHADE_SHADOW transition is a total, disjoint state transition:
 //
 //   transparent hit -> continue_shadow
@@ -132,7 +126,6 @@ struct DirectLightTaskEvaluator {
   std::shared_ptr<const OocInstancePartitionCache> ooc_part_cache;
   bool defer_mis{};
   std::shared_ptr<const SceneData> photon_scene;
-  bool volume_guiding{};
   NeeRisTileTableBinding nee_ris_table{};
 
   [[nodiscard]] bool is_spectral() const noexcept {

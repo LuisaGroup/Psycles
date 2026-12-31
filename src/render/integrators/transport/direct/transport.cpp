@@ -584,9 +584,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     if (!deferred) {
                         _trace->record_contribution(bounce, contribution);
                     }
-                    const LocalRegisterFilmAccumulator film_acc{sample};
-                    accumulate_direct_light_to_film(
-                        film_acc, task, contribution);
+                    accumulate_direct_light_to_film(sample, task, contribution);
                 };
             } else {
                 Bool active = true;
@@ -674,9 +672,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                                     invocation.parameters);
                             };
                         }
-                        const LocalRegisterFilmAccumulator film_acc{sample};
-                        accumulate_direct_light_to_film(
-                            film_acc, task, contribution);
+                        accumulate_direct_light_to_film(sample, task, contribution);
                     };
                     };
                 };
