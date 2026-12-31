@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "../../sensors/pixel_index.h"
 #include "../../schedule/coro/residency.h"
+#include "../../sensors/pixel_index.h"
 #include "../transport/bidir/traversal.h"
 #include "subsurface.h"
 #include "../transport/shift/measure.h"

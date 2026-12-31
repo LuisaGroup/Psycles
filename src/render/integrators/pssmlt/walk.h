@@ -6,6 +6,7 @@
 #include "../../samplers/pcg.h"
 #include "../../sensors/pixel_index.h"
 #include "state.h"
+#include "../../schedule/coro/coro_transitions.h"
 #include "../../schedule/coro/residency.h"
 #include "../transport/bidir/pdf.h"
 #include "../transport/bidir/visibility.h"

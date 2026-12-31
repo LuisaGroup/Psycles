@@ -103,6 +103,15 @@ if(pxr_FOUND)
     endif()
     target_link_libraries(psycles_bridge_usd_import PRIVATE
         usd usdGeom usdShade usdLux usdVol usdRender sdf gf tf vt ar plug work)
+    if(UNIX AND NOT APPLE AND TARGET Python3::Python)
+        # Python-enabled OpenUSD packages (e.g. conda-forge) omit DT_NEEDED for
+        # libpython on libusd_python.so. Retain Python3::Python under --as-needed
+        # linkers so standalone C++ executables and relocatable packages resolve it.
+        target_link_libraries(psycles_bridge_usd_import PRIVATE
+            -Wl,--push-state,--no-as-needed
+            Python3::Python
+            -Wl,--pop-state)
+    endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         set_source_files_properties(
             ${PSYCLES_OPENUSD_STAGE_SOURCES}
