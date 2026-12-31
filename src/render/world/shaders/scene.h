@@ -49,7 +49,9 @@ void upload_shader_runtime(Stream &stream,
         &triangle_primitive_offsets,
     const std::map<scene::GeometryId, std::uint32_t>
         &curve_primitive_offsets,
-    std::string &diagnostic);
+    std::string &diagnostic,
+    std::span<GeometryUpload> release_uploads = {},
+    scene::SceneSnapshot *mutable_snapshot = nullptr);
 
 void upload_shader_scene(Stream &stream,
                                      ShaderRuntime &runtime) noexcept;

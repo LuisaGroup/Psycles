@@ -926,10 +926,11 @@ int main(int argc, char **argv) {
             return backend.compile_owned_scene(
                 std::make_shared<SceneSnapshot>(std::move(*auto_framed)), rset);
         }
-        // Alias the session's database so all adapter storage is freed when
-        // the compiler finishes reading the snapshot. No geometry is copied.
+        // Alias the session's database so all adapter storage is freed as
+        // stage-2 consumes each mesh and finishes compiling. No geometry is copied.
+        auto *mutable_snap = &usd_session.mutable_snapshot();
         return backend.compile_owned_scene(
-            std::shared_ptr<const SceneSnapshot>{std::move(source), &snap}, rset);
+            std::shared_ptr<SceneSnapshot>{std::move(source), mutable_snap}, rset);
     }();
     const auto t_comp1 = std::chrono::steady_clock::now();
     const double compile_ms =

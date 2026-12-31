@@ -726,8 +726,21 @@ template <typename Geometry>
             [](luisa::float3 value) { return pack(value); })});
   }
   if (requests_attribute(input, ATTR_STD_GENERATED_TRANSFORM)) {
-    const auto generated_transform = geometry.generated_transform.value_or(
-        make_generated_coordinate_mapping(geometry).object_to_generated);
+    const auto generated_transform = [&] {
+      if (geometry.generated_transform) {
+        return *geometry.generated_transform;
+      }
+      if (!geometry.positions.empty()) {
+        return make_generated_coordinate_mapping(geometry).object_to_generated;
+      }
+      Mat4f mapping{};
+      for (unsigned col = 0; col < 4; ++col) {
+        for (unsigned row = 0; row < 4; ++row) {
+          mapping.elements[4 * col + row] = upload.generated_transform[col][row];
+        }
+      }
+      return mapping;
+    }();
     input.attributes.emplace_back(GeometryAttributeSource{
         .standard = ATTR_STD_GENERATED_TRANSFORM,
         .named_id = std::nullopt,
@@ -1218,7 +1231,9 @@ GeometrySceneImage build_geometry_scene_image(
     const std::map<scene::GeometryId, std::uint32_t>
         &triangle_primitive_offsets,
     const std::map<scene::GeometryId, std::uint32_t>
-        &curve_primitive_offsets) {
+        &curve_primitive_offsets,
+    std::span<GeometryUpload> release_uploads,
+    scene::SceneSnapshot *mutable_snapshot) {
   if (!compilation.table.valid) {
     return reject("Cycles geometry image received an invalid shader table");
   }
@@ -1399,19 +1414,49 @@ GeometrySceneImage build_geometry_scene_image(
   if (!order.empty() && order.size() - 1u > std::numeric_limits<std::uint32_t>::max()) {
     return reject("Cycles geometry image exceeds the uint32 geometry domain");
   }
-  std::vector<GeometryAttributeInput> inputs(order.size());
+  const auto *fast_env = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
+  const bool fast = fast_env && std::string_view{fast_env} == "1";
+
   GeometrySceneImage result;
+  result.attributes.geometries.reserve(order.size());
+  if (fast) {
+    std::size_t keys = 0;
+    for (const auto &[id, curve] : snapshot.curve_geometries) {
+      static_cast<void>(id);
+      const auto k = curve.keys.size();
+      if (k > result.attributes.curve_keys.max_size() - keys) {
+        keys = 0;
+        break;
+      }
+      keys += k;
+    }
+    if (keys) {
+      result.attributes.curve_keys.reserve(keys);
+    }
+  }
+
   GeometryPackingStats packing_stats{};
-  // Each worker owns one input. Keep the error order, volume grid indices
-  // and geometry indices deterministic by registering them on the caller.
+  // Stream finalized geometry inputs in small batches straight into
+  // `result.attributes`, releasing per-mesh shading upload storage and owned
+  // snapshot attribute arrays as each prototype finishes packing.
   struct InputStatus {
     std::string diagnostic;
     GeometryPackingStats stats{};
     std::thread::id worker;
   };
-  const auto make_input = [&](std::size_t index, InputStatus &status) {
-    const auto item = order[index];
-    auto &input = inputs[index];
+  const auto release_vec = [](auto &vec) {
+    std::remove_reference_t<decltype(vec)>{}.swap(vec);
+  };
+  const auto batch_size = parallel ? 32u : 1u;
+  std::vector<GeometryAttributeInput> batch_inputs(
+      std::min<std::size_t>(order.size(), batch_size));
+  std::vector<InputStatus> statuses(batch_inputs.size());
+  const auto make_input = [&](std::size_t order_index,
+                              GeometryAttributeInput &input,
+                              InputStatus &status) {
+    const auto item = order[order_index];
+    input = {};
+    status = {};
     auto &diagnostic = status.diagnostic;
     status.worker = std::this_thread::get_id();
     switch (item.kind) {
@@ -1483,11 +1528,12 @@ GeometrySceneImage build_geometry_scene_image(
     }
   };
   std::unordered_set<std::thread::id> input_workers;
-  const auto batch_size = parallel ? 1024u : 1u;
-  std::vector<InputStatus> statuses(std::min<std::size_t>(order.size(), batch_size));
+  Clock::duration attr_duration{};
   for (std::size_t base = 0; base < order.size(); base += batch_size) {
-    const auto count = std::min(statuses.size(), order.size() - base);
-    const auto prepare = [&](std::size_t i) { make_input(base + i, statuses[i]); };
+    const auto count = std::min(batch_inputs.size(), order.size() - base);
+    const auto prepare = [&](std::size_t i) {
+      make_input(base + i, batch_inputs[i], statuses[i]);
+    };
     if (parallel) psycles::parallel_for(count, prepare);
     else prepare(0);
     for (std::size_t i = 0; i < count; ++i) {
@@ -1506,14 +1552,66 @@ GeometrySceneImage build_geometry_scene_image(
       } else {
         const scene::GeometryId id{item.id};
         if (item.kind == OrderedGeometryKind::mesh &&
-            !append_mesh_volume_grid_sources(inputs[base + i], snapshot.geometries.at(id),
+            !append_mesh_volume_grid_sources(batch_inputs[i], snapshot.geometries.at(id),
                                              named_ids, result, id, diagnostic)) {
           return reject(std::move(diagnostic));
         }
         result.attribute_geometry_indices.emplace(id, image_index);
       }
+      const auto attr_step_begin = Clock::now();
+      std::string append_diag;
+      if (!append_geometry_attribute_input(
+              result.attributes, std::move(batch_inputs[i]), append_diag)) {
+        return reject(std::move(append_diag));
+      }
+      attr_duration += Clock::now() - attr_step_begin;
+      if (item.kind == OrderedGeometryKind::mesh) {
+        const scene::GeometryId id{item.id};
+        const auto &mesh = snapshot.geometries.at(id);
+        if (!release_uploads.empty()) {
+          const auto resource = resource_geometry_indices.find(id);
+          if (resource != resource_geometry_indices.end() &&
+              resource->second < release_uploads.size()) {
+            auto &upload = release_uploads[resource->second];
+            if (!mesh.authoritative_vertex_normals) {
+              release_vec(upload.normals);
+            }
+            release_vec(upload.uv);
+            release_vec(upload.uv_tangents);
+            release_vec(upload.undisplaced_positions);
+            release_vec(upload.undisplaced_normals);
+            release_vec(upload.undisplaced_uv_tangents);
+            release_vec(upload.generated);
+            release_vec(upload.triangle_random_per_island);
+            release_vec(upload.triangle_ptex_face_id);
+            release_vec(upload.ptex_uv_corner);
+            release_vec(upload.attributes);
+            release_vec(upload.uv_tangent_layers);
+          }
+        }
+        if (mutable_snapshot != nullptr && !mesh.refinement) {
+          if (const auto mit = mutable_snapshot->geometries.find(id);
+              mit != mutable_snapshot->geometries.end()) {
+            auto &m = mit->second;
+            release_vec(m.positions);
+            release_vec(m.triangles);
+            release_vec(m.triangle_material_slots);
+            release_vec(m.triangle_smooth);
+            release_vec(m.uv_layers);
+            release_vec(m.color_attributes);
+            release_vec(m.float_attributes);
+            release_vec(m.float2_attributes);
+            release_vec(m.float3_attributes);
+            release_vec(m.volume_grids);
+            if (!m.authoritative_vertex_normals) {
+              release_vec(m.normals.values);
+            }
+          }
+        }
+      }
     }
   }
+  result.attributes.valid = true;
 
   if (const char *vram_trace = std::getenv("PSYCLES_VRAM_TRACE");
       vram_trace != nullptr && std::strcmp(vram_trace, "1") == 0) {
@@ -1526,13 +1624,7 @@ GeometrySceneImage build_geometry_scene_image(
         packing_stats.vertex_normal_meshes, packing_stats.vertex_normal_verts,
         packing_stats.corner_normal_meshes, packing_stats.corner_normal_corners);
   }
-  const auto *fast_env = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
-  const bool fast = fast_env && std::string_view{fast_env} == "1";
-  const auto attr_begin = Clock::now();
-  result.attributes = build_geometry_attribute_table(std::move(inputs));
-  if (!result.attributes.valid) {
-    return reject(result.attributes.diagnostic);
-  }
+  const auto attr_begin = Clock::now() - attr_duration;
 
   // Keep ordinary attributes and every existing offset unchanged. Append
   // optional full precision scalar weights to the same paged 32-bit buffer.
@@ -1624,8 +1716,14 @@ GeometrySceneImage build_geometry_scene_image(
       return reject("Cycles mesh geometry " + std::to_string(id.value) +
                     " has no primitive offset");
     }
+    const auto resource = resource_geometry_indices.find(id);
+    const auto tri_count =
+        (resource != resource_geometry_indices.end() &&
+         resource->second < mesh_uploads.size())
+            ? mesh_uploads[resource->second].triangles.size()
+            : geometry.triangles.size();
     const auto offset = offset_iter->second;
-    if (!checked_resize(offset, geometry.triangles.size(), triangle_extent)) {
+    if (!checked_resize(offset, tri_count, triangle_extent)) {
       return reject("Cycles triangle vertex-index extent overflows size_t");
     }
   }
@@ -1641,7 +1739,8 @@ GeometrySceneImage build_geometry_scene_image(
                     " has no finalized upload while packing triangles");
     }
     const auto &upload = mesh_uploads[resource->second];
-    if (upload.triangles.size() != geometry.triangles.size()) {
+    if (!geometry.triangles.empty() &&
+        upload.triangles.size() != geometry.triangles.size()) {
       return reject(
           "Cycles mesh finalized topology differs from its primitive interval");
     }

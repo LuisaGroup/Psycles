@@ -51,8 +51,18 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     struct MeshPrepEntry {
         scene::GeometryId id{};
         const scene::TriangleMeshDesc *geometry{};
+        scene::TriangleMeshDesc *mutable_geometry{};
         std::uint32_t primitive_offset{};
     };
+    bool any_disp_material = false;
+    for (const auto &[mat_id, mat] : snapshot.materials) {
+        static_cast<void>(mat_id);
+        if (scene::uses_true_displacement(mat.displacement_method) &&
+            mat.shader.root(scene::ShaderDomain::displacement)) {
+            any_disp_material = true;
+            break;
+        }
+    }
     std::vector<MeshPrepEntry> mesh_entries;
     mesh_entries.reserve(snapshot.geometries.size());
     PrimitiveIntervalResolver primitive_intervals;
@@ -82,9 +92,17 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         }
         state.source_primitive_offsets.emplace(
             geometry_id, *primitive_interval.offset);
+        scene::TriangleMeshDesc *mutable_geom = nullptr;
+        if (state.mutable_snapshot != nullptr) {
+            if (const auto mit = state.mutable_snapshot->geometries.find(geometry_id);
+                mit != state.mutable_snapshot->geometries.end()) {
+                mutable_geom = &mit->second;
+            }
+        }
         mesh_entries.push_back(MeshPrepEntry{
             .id = geometry_id,
             .geometry = &geometry,
+            .mutable_geometry = mutable_geom,
             .primitive_offset = *primitive_interval.offset});
     }
     if (!state.diagnostics.empty()) {
@@ -407,6 +425,28 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         recompute_tangent_space(
             upload, geometry_attribute_residency.default_tangents_needed);
         initialize_undisplaced_tangent_space(upload);
+        if (diags.empty() && entry.mutable_geometry != nullptr &&
+            !entry.mutable_geometry->refinement &&
+            !entry.mutable_geometry->authoritative_vertex_normals) {
+            auto release = [](auto &vec) {
+                std::remove_reference_t<decltype(vec)>{}.swap(vec);
+            };
+            auto &mg = *entry.mutable_geometry;
+            release(mg.normals.values);
+            release(mg.uv.values);
+            release(mg.uv_tangents.values);
+            release(mg.generated.values);
+            release(mg.triangle_ptex_face_id);
+            release(mg.triangle_ptex_face_data);
+            release(mg.ptex_uv.values);
+            mg.pointiness_source.reset();
+            if (!any_disp_material) {
+                release(mg.positions);
+                release(mg.triangles);
+                release(mg.triangle_material_slots);
+                release(mg.triangle_smooth);
+            }
+        }
     });
     for (auto &diags : mesh_diags) {
         for (auto &msg : diags) {
@@ -473,36 +513,25 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     }
 
     bool has_any_shader_displacement = false;
-    if (can_release_redundant_mesh_buffers) {
-        bool any_disp_material = false;
-        for (const auto &[mat_id, mat] : snapshot.materials) {
-            static_cast<void>(mat_id);
-            if (scene::uses_true_displacement(mat.displacement_method) &&
-                mat.shader.root(scene::ShaderDomain::displacement)) {
-                any_disp_material = true;
-                break;
-            }
+    if (can_release_redundant_mesh_buffers && any_disp_material) {
+        std::unordered_map<std::uint64_t, const scene::InstanceDesc *>
+            first_obj;
+        for (const auto &[inst_id, inst] : snapshot.instances) {
+            static_cast<void>(inst_id);
+            first_obj.try_emplace(inst.geometry.value, &inst);
         }
-        if (any_disp_material) {
-            std::unordered_map<std::uint64_t, const scene::InstanceDesc *>
-                first_obj;
-            for (const auto &[inst_id, inst] : snapshot.instances) {
-                static_cast<void>(inst_id);
-                first_obj.try_emplace(inst.geometry.value, &inst);
-            }
-            for (const auto &entry : mesh_entries) {
-                const auto obj_it = first_obj.find(entry.id.value);
-                const auto overrides =
-                    obj_it != first_obj.end() && obj_it->second != nullptr
-                        ? std::span<const scene::MaterialId>{
-                              obj_it->second->material_overrides}
-                        : std::span<const scene::MaterialId>{};
-                if (!make_mesh_displacement_plan(
-                         *entry.geometry, snapshot.materials, overrides)
-                         .empty()) {
-                    has_any_shader_displacement = true;
-                    break;
-                }
+        for (const auto &entry : mesh_entries) {
+            const auto obj_it = first_obj.find(entry.id.value);
+            const auto overrides =
+                obj_it != first_obj.end() && obj_it->second != nullptr
+                    ? std::span<const scene::MaterialId>{
+                          obj_it->second->material_overrides}
+                    : std::span<const scene::MaterialId>{};
+            if (!make_mesh_displacement_plan(
+                     *entry.geometry, snapshot.materials, overrides)
+                     .empty()) {
+                has_any_shader_displacement = true;
+                break;
             }
         }
     }
@@ -900,7 +929,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             state.geometry_indices,
             state.source_primitive_offsets,
             state.curve_upload.source_curve_offsets,
-            geometry_diagnostic)) {
+            geometry_diagnostic,
+            state.uploads,
+            state.mutable_snapshot)) {
         diagnose(state.diagnostics, std::move(geometry_diagnostic));
         return false;
     }

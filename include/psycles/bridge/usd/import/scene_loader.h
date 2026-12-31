@@ -216,6 +216,13 @@ public:
         return _database.snapshot();
     }
 
+    // Consume-only accessor for one-shot compiles that transfer ownership of
+    // this session. _database and its SceneSnapshot member are non-const.
+    [[nodiscard]] scene::SceneSnapshot &mutable_snapshot() noexcept {
+        _retained_openusd.reset();
+        return const_cast<scene::SceneSnapshot &>(_database.snapshot());
+    }
+
     [[nodiscard]] const UsdStageSpace &stage_space() const noexcept {
         return _space;
     }

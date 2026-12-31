@@ -114,9 +114,12 @@ namespace {
 
 [[nodiscard]] std::optional<scene::MaterialId> triangle_material(
     const scene::TriangleMeshDesc &geometry,
+    const GeometryUpload &upload,
     const scene::InstanceDesc &instance,
     std::size_t primitive) noexcept {
-    const auto slot = primitive < geometry.triangle_material_slots.size()
+    const auto slot = primitive < upload.triangle_material_slots.size()
+                          ? upload.triangle_material_slots[primitive]
+                      : primitive < geometry.triangle_material_slots.size()
                           ? geometry.triangle_material_slots[primitive]
                           : 0u;
     if (slot < instance.material_overrides.size()) {
@@ -267,19 +270,29 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                            triangles[b].primitive_index;
                 });
 
+            const auto tri_count = !upload.triangles.empty()
+                                       ? upload.triangles.size()
+                                       : geometry.triangles.size();
+            const auto tri_indices = [&](std::size_t primitive) -> std::array<std::uint32_t, 3u> {
+                if (primitive < upload.triangles.size()) {
+                    const auto &t = upload.triangles[primitive];
+                    return {t.i0, t.i1, t.i2};
+                }
+                return geometry.triangles[primitive];
+            };
             std::vector<InstanceTriangle> local_triangles;
             local_triangles.reserve(emitter_ids.size());
             for (const auto emitter_id : emitter_ids) {
                 const auto &triangle = triangles[emitter_id];
                 if (triangle.instance_index != instance_index ||
                     triangle.geometry_index != geometry_index ||
-                    triangle.primitive_index >= geometry.triangles.size()) {
+                    triangle.primitive_index >= tri_count) {
                     result.diagnostic =
                         "inconsistent emissive mesh-instance triangle identity";
                     return result;
                 }
                 const auto material = triangle_material(
-                    geometry, instance, triangle.primitive_index);
+                    geometry, upload, instance, triangle.primitive_index);
                 if (!material) {
                     result.diagnostic =
                         "emissive triangle has no effective material";
@@ -302,7 +315,7 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                  ++local) {
                 const auto &entry = local_triangles[local];
                 const auto primitive = entry.triangle->primitive_index;
-                const auto indices = geometry.triangles[primitive];
+                const auto indices = tri_indices(primitive);
                 if (indices[0u] >= light_positions.size() ||
                     indices[1u] >= light_positions.size() ||
                     indices[2u] >= light_positions.size()) {
@@ -360,7 +373,7 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                          ++local) {
                         const auto &entry = local_triangles[local];
                         const auto indices =
-                            geometry.triangles[entry.triangle->primitive_index];
+                            tri_indices(entry.triangle->primitive_index);
                         const auto world = make_triangle_light_tree_emitter(
                             static_cast<std::uint32_t>(local),
                             instance.transform,

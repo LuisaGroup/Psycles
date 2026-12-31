@@ -186,6 +186,7 @@ CompiledSceneDataResult compile_scene_data(
     SceneUploadBuildState state;
     state.device = device;
     state.options = options;
+    state.mutable_snapshot = input.mutable_owned();
     state.data = std::make_shared<SceneData>();
     state.delta_state = std::make_shared<SceneDeltaHostState>();
     state.delta_state->options = options;
@@ -782,6 +783,7 @@ CompiledSceneDataResult compile_scene_data(
     // transfers before dropping the source and upload copies. The partition
     // cache owns its records and delta updates retain their emissive meshes.
     *state.stream << synchronize();
+    state.mutable_snapshot = nullptr;
     input.release();
     state.uploads.clear();
     trace_vram(data->device, "scene_inputs_released", nullptr);
@@ -922,6 +924,11 @@ scene::SceneCompilation Engine::compile_scene(
 
 scene::SceneCompilation Engine::compile_owned_scene(
     std::shared_ptr<const SceneSnapshot> snapshot, const scene::RenderSettings &initial_render) {
+    return compile_scene_impl(detail::SceneUploadInput{std::move(snapshot)}, initial_render);
+}
+
+scene::SceneCompilation Engine::compile_owned_scene(
+    std::shared_ptr<SceneSnapshot> snapshot, const scene::RenderSettings &initial_render) {
     return compile_scene_impl(detail::SceneUploadInput{std::move(snapshot)}, initial_render);
 }
 

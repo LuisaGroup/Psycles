@@ -655,6 +655,68 @@ void test_invalid_relations_reject_the_whole_transaction() {
   }
 }
 
+void test_streaming_release_matches_retained_scene_image() {
+  const auto baseline_fixture = make_fixture();
+  const auto baseline = baseline_fixture.build();
+  require(baseline.valid, baseline.diagnostic);
+
+  auto streaming_fixture = make_fixture();
+  const auto plans = streaming_fixture.intersection_plans();
+  const auto identities = plan_object_identities(streaming_fixture.snapshot);
+  require(identities.valid, identities.diagnostic);
+  const auto streamed = build_geometry_scene_image(
+      streaming_fixture.snapshot, streaming_fixture.compilation,
+      streaming_fixture.material_shader_indices, identities, plans,
+      streaming_fixture.uploads, streaming_fixture.resource_geometry_indices,
+      streaming_fixture.triangle_primitive_offsets,
+      streaming_fixture.curve_primitive_offsets,
+      streaming_fixture.uploads, &streaming_fixture.snapshot);
+  require(streamed.valid, streamed.diagnostic);
+
+  const auto bytes_equal = [](const auto &a, const auto &b) {
+    return a.size() == b.size() &&
+           (a.empty() ||
+            std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+  };
+  require(bytes_equal(streamed.attributes.attribute_map,
+                      baseline.attributes.attribute_map),
+          "streamed attribute_map mismatch");
+  require(bytes_equal(streamed.attributes.tri_verts,
+                      baseline.attributes.tri_verts),
+          "streamed tri_verts mismatch");
+  require(bytes_equal(streamed.attributes.attributes_float,
+                      baseline.attributes.attributes_float),
+          "streamed attributes_float mismatch");
+  require(bytes_equal(streamed.attributes.attributes_float2,
+                      baseline.attributes.attributes_float2),
+          "streamed attributes_float2 mismatch");
+  require(bytes_equal(streamed.attributes.attributes_float3,
+                      baseline.attributes.attributes_float3),
+          "streamed attributes_float3 mismatch");
+  require(bytes_equal(streamed.attributes.attributes_float4,
+                      baseline.attributes.attributes_float4),
+          "streamed attributes_float4 mismatch");
+  require(bytes_equal(streamed.attributes.attributes_normal,
+                      baseline.attributes.attributes_normal),
+          "streamed attributes_normal mismatch");
+  require(bytes_equal(streamed.triangle_vertex_indices,
+                      baseline.triangle_vertex_indices),
+          "streamed triangle_vertex_indices mismatch");
+  require(bytes_equal(streamed.triangle_shaders, baseline.triangle_shaders),
+          "streamed triangle_shaders mismatch");
+
+  const auto &up = streaming_fixture.uploads.at(0u);
+  require(up.normals.empty() && up.uv.empty() && up.uv_tangents.empty() &&
+              up.generated.empty() && up.attributes.empty(),
+          "streaming release did not free consumed upload shading arrays");
+  require(!up.positions.empty() && !up.triangles.empty(),
+          "streaming release unexpectedly dropped positions/triangles needed by objects/lights");
+  const auto &mg = streaming_fixture.snapshot.geometries.at(mesh_id);
+  require(mg.positions.empty() && mg.triangles.empty() &&
+              mg.uv_layers.empty() && mg.color_attributes.empty(),
+          "streaming release did not free consumed mutable snapshot arrays");
+}
+
 } // namespace
 
 int main() {
@@ -664,6 +726,7 @@ int main() {
   test_dense_object_image_uses_exact_post_geometry_state();
   test_object_image_rejects_unpreserved_relations();
   test_invalid_relations_reject_the_whole_transaction();
+  test_streaming_release_matches_retained_scene_image();
   std::cout << "Luisa Cycles SVM geometry scene tests passed\n";
   return 0;
 }

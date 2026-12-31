@@ -554,6 +554,86 @@ packed_normal pack_transformed_geometry_normal(
                                transformed.z * inverse_length});
 }
 
+template <typename GeometryInput>
+static bool append_attribute_input(GeometryAttributeTableImage &result,
+                                   GeometryInput &geometry,
+                                   std::string &diagnostic) {
+  if ((geometry.kind == GeometryAttributeKind::mesh ||
+       geometry.kind == GeometryAttributeKind::volume) &&
+      (geometry.primitive_count >
+           std::numeric_limits<std::size_t>::max() / 3u ||
+       geometry.corner_count != geometry.primitive_count * 3u)) {
+    diagnostic = label(geometry) +
+                 " does not have three corners per triangle primitive";
+    return false;
+  }
+  if (!validate_source_identities(geometry, diagnostic)) {
+    return false;
+  }
+  auto requests = collect_requests(geometry, diagnostic);
+  if (!diagnostic.empty()) {
+    return false;
+  }
+  const auto map_offset = result.attribute_map.size();
+  if (requests.size() == std::numeric_limits<std::size_t>::max()) {
+    diagnostic = label(geometry) +
+                 " attribute request count overflows size_t";
+    return false;
+  }
+  std::size_t map_entries{};
+  if (!checked_product(requests.size() + 1u,
+                       static_cast<std::uint32_t>(ATTR_PRIM_TYPES),
+                       map_entries)) {
+    diagnostic = label(geometry) + " attribute map size overflows size_t";
+    return false;
+  }
+  if (map_offset > std::numeric_limits<std::uint32_t>::max() ||
+      map_entries > std::numeric_limits<std::uint32_t>::max() - map_offset) {
+    diagnostic = label(geometry) + " attribute map exceeds uint32";
+    return false;
+  }
+  result.attribute_map.resize(map_offset + map_entries);
+  auto cursor = map_offset;
+  for (const auto id : requests) {
+    AttributeDescriptor descriptor{
+        .element = ATTR_ELEMENT_NONE, .type = NODE_ATTR_FLOAT, .offset = 0};
+    if (const auto *source = find_source(geometry, id)) {
+      if (!append_attribute(result, geometry, *source, descriptor,
+                            diagnostic)) {
+        return false;
+      }
+    }
+    result.attribute_map[cursor] = AttributeMap{
+        .id = id,
+        .offset = descriptor.offset,
+        .element = static_cast<std::uint16_t>(descriptor.element),
+        .type = static_cast<std::uint8_t>(descriptor.type),
+        .pad = 0u};
+    cursor += static_cast<std::size_t>(ATTR_PRIM_TYPES);
+  }
+  // resize() value-initialized both terminator lanes. This is exactly the
+  // unchained Cycles geometry terminator: id NONE, element false, offset 0.
+  const auto begin = static_cast<std::uint32_t>(map_offset);
+  auto normal =
+      find_map_offset(result.attribute_map, begin, ATTR_STD_CORNER_NORMAL);
+  if (normal == ATTR_STD_NOT_FOUND) {
+    normal =
+        find_map_offset(result.attribute_map, begin, ATTR_STD_VERTEX_NORMAL);
+  }
+  result.geometries.emplace_back(FinalizedGeometryAttribute{
+      .attribute_map_offset = begin,
+      .position_offset =
+          find_map_offset(result.attribute_map, begin, ATTR_STD_POSITION),
+      .normal_offset = normal});
+
+  // Positions and radii can depend on another source on the same
+  // geometry. Drop the payloads only once every request is finalized.
+  if constexpr (!std::is_const_v<GeometryInput>) {
+    std::vector<GeometryAttributeSource>{}.swap(geometry.attributes);
+  }
+  return true;
+}
+
 template<typename Inputs>
 static GeometryAttributeTableImage build_attribute_table(Inputs &geometries) {
   GeometryAttributeTableImage result;
@@ -581,74 +661,8 @@ static GeometryAttributeTableImage build_attribute_table(Inputs &geometries) {
 
   for (auto &geometry : geometries) {
     std::string diagnostic;
-    if ((geometry.kind == GeometryAttributeKind::mesh ||
-         geometry.kind == GeometryAttributeKind::volume) &&
-        (geometry.primitive_count >
-             std::numeric_limits<std::size_t>::max() / 3u ||
-         geometry.corner_count != geometry.primitive_count * 3u)) {
-      return reject(label(geometry) +
-                    " does not have three corners per triangle primitive");
-    }
-    if (!validate_source_identities(geometry, diagnostic)) {
+    if (!append_attribute_input(result, geometry, diagnostic)) {
       return reject(std::move(diagnostic));
-    }
-    auto requests = collect_requests(geometry, diagnostic);
-    if (!diagnostic.empty()) {
-      return reject(std::move(diagnostic));
-    }
-    const auto map_offset = result.attribute_map.size();
-    if (requests.size() == std::numeric_limits<std::size_t>::max()) {
-      return reject(label(geometry) +
-                    " attribute request count overflows size_t");
-    }
-    std::size_t map_entries{};
-    if (!checked_product(requests.size() + 1u,
-                         static_cast<std::uint32_t>(ATTR_PRIM_TYPES),
-                         map_entries)) {
-      return reject(label(geometry) + " attribute map size overflows size_t");
-    }
-    if (map_offset > std::numeric_limits<std::uint32_t>::max() ||
-        map_entries > std::numeric_limits<std::uint32_t>::max() - map_offset) {
-      return reject(label(geometry) + " attribute map exceeds uint32");
-    }
-    result.attribute_map.resize(map_offset + map_entries);
-    auto cursor = map_offset;
-    for (const auto id : requests) {
-      AttributeDescriptor descriptor{
-          .element = ATTR_ELEMENT_NONE, .type = NODE_ATTR_FLOAT, .offset = 0};
-      if (const auto *source = find_source(geometry, id)) {
-        if (!append_attribute(result, geometry, *source, descriptor,
-                              diagnostic)) {
-          return reject(std::move(diagnostic));
-        }
-      }
-      result.attribute_map[cursor] = AttributeMap{
-          .id = id,
-          .offset = descriptor.offset,
-          .element = static_cast<std::uint16_t>(descriptor.element),
-          .type = static_cast<std::uint8_t>(descriptor.type),
-          .pad = 0u};
-      cursor += static_cast<std::size_t>(ATTR_PRIM_TYPES);
-    }
-    // resize() value-initialized both terminator lanes. This is exactly the
-    // unchained Cycles geometry terminator: id NONE, element false, offset 0.
-    const auto begin = static_cast<std::uint32_t>(map_offset);
-    auto normal =
-        find_map_offset(result.attribute_map, begin, ATTR_STD_CORNER_NORMAL);
-    if (normal == ATTR_STD_NOT_FOUND) {
-      normal =
-          find_map_offset(result.attribute_map, begin, ATTR_STD_VERTEX_NORMAL);
-    }
-    result.geometries.emplace_back(FinalizedGeometryAttribute{
-        .attribute_map_offset = begin,
-        .position_offset =
-            find_map_offset(result.attribute_map, begin, ATTR_STD_POSITION),
-        .normal_offset = normal});
-
-    // Positions and radii can depend on another source on the same
-    // geometry. Drop the payloads only once every request is finalized.
-    if constexpr (!std::is_const_v<Inputs>) {
-      geometry.attributes.clear();
     }
   }
   result.valid = true;
@@ -663,6 +677,12 @@ GeometryAttributeTableImage build_geometry_attribute_table(
 GeometryAttributeTableImage build_geometry_attribute_table(
     std::vector<GeometryAttributeInput> &&geometries) {
   return build_attribute_table(geometries);
+}
+
+bool append_geometry_attribute_input(
+    GeometryAttributeTableImage &table, GeometryAttributeInput &&geometry,
+    std::string &diagnostic) {
+  return append_attribute_input(table, geometry, diagnostic);
 }
 
 } // namespace psycles::compiler::svm

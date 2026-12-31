@@ -106,4 +106,11 @@ struct GeometryAttributeTableImage {
 [[nodiscard]] GeometryAttributeTableImage build_geometry_attribute_table(
     std::vector<GeometryAttributeInput> &&geometries);
 
+// Stream one finalized geometry directly into `table` and release its scratch
+// attribute payloads before returning. Callers set `table.valid = true` once
+// all geometries have been appended without error.
+[[nodiscard]] bool append_geometry_attribute_input(
+    GeometryAttributeTableImage &table, GeometryAttributeInput &&geometry,
+    std::string &diagnostic);
+
 } // namespace psycles::compiler::svm

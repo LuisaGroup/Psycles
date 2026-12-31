@@ -75,6 +75,7 @@ struct SceneDeltaHostState {
 struct SceneUploadBuildState {
     luisa::compute::Device device;
     EngineConfig options{};
+    scene::SceneSnapshot *mutable_snapshot{nullptr};
     std::shared_ptr<SceneData> data;
     std::shared_ptr<SceneDeltaHostState> delta_state;
     std::optional<Stream> stream;
@@ -122,6 +123,7 @@ struct CompiledSceneDataResult {
 // without copying the mesh arrays or the adapter's partition records.
 class SceneUploadInput {
     std::shared_ptr<const scene::SceneSnapshot> _owner;
+    std::shared_ptr<scene::SceneSnapshot> _mutable_owner;
     const scene::SceneSnapshot *_snapshot;
 
 public:
@@ -129,11 +131,19 @@ public:
         : _snapshot{&snapshot} {}
     explicit SceneUploadInput(std::shared_ptr<const scene::SceneSnapshot> owner) noexcept
         : _owner{std::move(owner)}, _snapshot{_owner.get()} {}
+    explicit SceneUploadInput(std::shared_ptr<scene::SceneSnapshot> owner) noexcept
+        : _mutable_owner{std::move(owner)}, _snapshot{_mutable_owner.get()} {}
 
     [[nodiscard]] const scene::SceneSnapshot *get() const noexcept { return _snapshot; }
+    [[nodiscard]] scene::SceneSnapshot *mutable_owned() const noexcept {
+        return (_mutable_owner && _mutable_owner.use_count() == 1)
+                   ? _mutable_owner.get()
+                   : nullptr;
+    }
     void release() noexcept {
         _snapshot = nullptr;
         _owner.reset();
+        _mutable_owner.reset();
     }
 };
 

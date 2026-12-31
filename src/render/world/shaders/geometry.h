@@ -31,6 +31,8 @@ struct InstanceIntersectionPlan;
     const std::map<scene::GeometryId, std::uint32_t>
         &triangle_primitive_offsets,
     const std::map<scene::GeometryId, std::uint32_t>
-        &curve_primitive_offsets);
+        &curve_primitive_offsets,
+    std::span<GeometryUpload> release_uploads = {},
+    scene::SceneSnapshot *mutable_snapshot = nullptr);
 
 } // namespace psycles::render::detail

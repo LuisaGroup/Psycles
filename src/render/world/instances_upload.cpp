@@ -269,11 +269,19 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 transform_applied
                     ? luisa::transpose(core::device::pack(intersection_plan.world_to_object))
                     : luisa::transpose(luisa::inverse(o2w));
+            const auto tri_count =
+                !upload.triangles.empty() ? upload.triangles.size()
+                                          : geometry.triangles.size();
+            const auto pos_count =
+                !upload.positions.empty() ? upload.positions.size()
+                                          : geometry.positions.size();
             for (std::size_t primitive_index = 0u;
-                 primitive_index < geometry.triangles.size();
+                 primitive_index < tri_count;
                  ++primitive_index) {
                 const auto material_slot =
-                    primitive_index < geometry.triangle_material_slots.size()
+                    primitive_index < upload.triangle_material_slots.size()
+                        ? upload.triangle_material_slots[primitive_index]
+                    : primitive_index < geometry.triangle_material_slots.size()
                         ? geometry.triangle_material_slots[primitive_index]
                         : 0u;
                 std::optional<scene::MaterialId> material_id;
@@ -286,10 +294,16 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 if (!material_id || !material_may_emit.contains(*material_id)) {
                     continue;
                 }
-                const auto &triangle = geometry.triangles[primitive_index];
-                if (triangle[0u] >= geometry.positions.size() ||
-                    triangle[1u] >= geometry.positions.size() ||
-                    triangle[2u] >= geometry.positions.size()) {
+                const std::array<std::uint32_t, 3u> triangle =
+                    primitive_index < upload.triangles.size()
+                        ? std::array<std::uint32_t, 3u>{
+                              upload.triangles[primitive_index].i0,
+                              upload.triangles[primitive_index].i1,
+                              upload.triangles[primitive_index].i2}
+                        : geometry.triangles[primitive_index];
+                if (triangle[0u] >= pos_count ||
+                    triangle[1u] >= pos_count ||
+                    triangle[2u] >= pos_count) {
                     diagnose(
                         state.diagnostics,
                         "Instance '" + instance.name +
@@ -306,8 +320,10 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     break;
                 }
                 const auto smooth =
-                    primitive_index < geometry.triangle_smooth.size() &&
-                    geometry.triangle_smooth[primitive_index] != 0u;
+                    primitive_index < upload.triangle_smooth.size()
+                        ? (upload.triangle_smooth[primitive_index] != 0u)
+                        : (primitive_index < geometry.triangle_smooth.size() &&
+                           geometry.triangle_smooth[primitive_index] != 0u);
                 const auto base_shader_index =
                     tag_iter->second.source_shader_index !=
                             shaders::identity::invalid_index
@@ -422,11 +438,15 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             }
         }
         if (profile && light_visible) {
+            const auto &up_for_profile = state.uploads[geometry_iter->second];
+            const auto n_tris = !up_for_profile.triangles.empty()
+                                    ? up_for_profile.triangles.size()
+                                    : geometry.triangles.size();
             emission_ms += elapsed_ms(emission_start, Clock::now());
-            candidate_triangles += geometry.triangles.size();
+            candidate_triangles += n_tris;
             if (skip_emission) {
                 ++skipped_instances;
-                skipped_triangles += geometry.triangles.size();
+                skipped_triangles += n_tris;
             }
         }
         }

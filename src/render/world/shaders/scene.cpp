@@ -647,7 +647,9 @@ bool finalize_shader_scene(
         &triangle_primitive_offsets,
     const std::map<scene::GeometryId, std::uint32_t>
         &curve_primitive_offsets,
-    std::string &diagnostic) {
+    std::string &diagnostic,
+    std::span<GeometryUpload> release_uploads,
+    scene::SceneSnapshot *mutable_snapshot) {
   diagnostic.clear();
   if (!scene || !scene->shader_runtime) {
     diagnostic = "Cycles geometry finalization requires an SVM runtime";
@@ -663,7 +665,7 @@ bool finalize_shader_scene(
       snapshot, runtime.compilation, runtime.material_shader_indices,
       runtime.object_identities, intersection_plans, mesh_uploads,
       resource_geometry_indices, triangle_primitive_offsets,
-      curve_primitive_offsets);
+      curve_primitive_offsets, release_uploads, mutable_snapshot);
   if (!geometry_image.valid) {
     diagnostic = std::move(geometry_image.diagnostic);
     return false;

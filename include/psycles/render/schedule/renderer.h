@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -45,6 +46,20 @@ public:
   [[nodiscard]] scene::SceneCompilation
   compile_owned_scene(std::shared_ptr<const scene::SceneSnapshot> snapshot,
                       const scene::RenderSettings &initial_render);
+
+  // Transfer exclusive mutable ownership for a one-shot import. When this is
+  // the last reference, stage-2 upload may release each mesh's raw source
+  // arrays once copied into upload storage, cutting peak host memory.
+  [[nodiscard]] scene::SceneCompilation
+  compile_owned_scene(std::shared_ptr<scene::SceneSnapshot> snapshot,
+                      const scene::RenderSettings &initial_render);
+
+  [[nodiscard]] scene::SceneCompilation
+  compile_owned_scene(std::nullptr_t,
+                      const scene::RenderSettings &initial_render) {
+    return compile_owned_scene(std::shared_ptr<const scene::SceneSnapshot>{},
+                               initial_render);
+  }
 
   [[nodiscard]] std::unique_ptr<scene::RenderSession>
   create_session(const scene::CompiledScene &scene,

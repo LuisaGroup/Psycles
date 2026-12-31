@@ -73,7 +73,11 @@ void accumulate_caustics_caster_instance(
         return;
     }
 
-    const auto &caster_positions = state.uploads[geometry_index].positions;
+    const auto &caster_upload = state.uploads[geometry_index];
+    const auto &caster_positions = caster_upload.positions;
+    const auto tri_count = !caster_upload.triangles.empty()
+                               ? caster_upload.triangles.size()
+                               : geometry.triangles.size();
     const std::uint32_t obj_tri_offset =
         static_cast<std::uint32_t>(state.caustics_caster_tris.size());
     double obj_area = 0.0;
@@ -102,9 +106,15 @@ void accumulate_caustics_caster_instance(
         return world_verts[v_idx];
     };
     for (std::size_t primitive_index = 0u;
-         primitive_index < geometry.triangles.size();
+         primitive_index < tri_count;
          ++primitive_index) {
-        const auto &triangle = geometry.triangles[primitive_index];
+        const std::array<std::uint32_t, 3u> triangle =
+            primitive_index < caster_upload.triangles.size()
+                ? std::array<std::uint32_t, 3u>{
+                      caster_upload.triangles[primitive_index].i0,
+                      caster_upload.triangles[primitive_index].i1,
+                      caster_upload.triangles[primitive_index].i2}
+                : geometry.triangles[primitive_index];
         if (triangle[0u] >= caster_positions.size() ||
             triangle[1u] >= caster_positions.size() ||
             triangle[2u] >= caster_positions.size()) {
