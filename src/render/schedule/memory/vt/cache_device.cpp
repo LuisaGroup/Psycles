@@ -1290,6 +1290,26 @@ VirtualTextureCache::Impl::record_ptex_sampler(
               return PtexMipCoords{std::move(pid), std::move(lx), std::move(ly)};
             };
 
+            const auto sample_ptex_tap = [&](const UInt &bindless_base,
+                                              const Float &ox_f, const Float &oy_f,
+                                              const Float &inv_w, const Float &inv_h,
+                                              const Float &lx, const Float &ly) noexcept {
+              // The resolved coordinates already include the shelf offset
+              // or tile border. Compute weights before adding the physical
+              // page origin, just like regular virtual images.
+              Float4 raw = def(make_float4(0.0f));
+              $if(is_closest) {
+                const auto coord =
+                    make_float2((ox_f + lx) * inv_w, (oy_f + ly) * inv_h);
+                raw = atlas_heap.tex2d(bindless_base + 1u).sample(coord);
+              } $else {
+                raw = emit_vt_sample_linear(
+                    atlas_heap, bindless_base, ox_f, oy_f, lx, ly,
+                    UInt(0u), UInt(0u), UInt(physical_tile_size), UInt(physical_tile_size), 0u);
+              };
+              return apply_vt_pool_swizzle(raw, cfg.channel_swizzle);
+            };
+
             auto sample_resident_ptex = [&](const UInt &entry,
                                             const PtexMipCoords &c,
                                             bool stamp_epoch = true) noexcept {
@@ -1302,15 +1322,7 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                   cfg, slot_epoch, current_epoch, pool_idx, entry,
                   physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h,
                   virtual_mode && stamp_epoch);
-              const auto coord =
-                  make_float2((ox_f + c.lx) * inv_w, (oy_f + c.ly) * inv_h);
-              Float4 raw = def(make_float4(0.0f));
-              $if(is_closest) {
-                raw = atlas_heap.tex2d(bindless_base + 1u).sample(coord);
-              } $else {
-                raw = atlas_heap.tex2d(bindless_base).sample(coord);
-              };
-              return apply_vt_pool_swizzle(raw, cfg.channel_swizzle);
+              return sample_ptex_tap(bindless_base, ox_f, oy_f, inv_w, inv_h, c.lx, c.ly);
             };
 
             const auto base_w = 1u << (face.packed_res & 0xffu);
@@ -1417,15 +1429,7 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                         lx = cast<float>(mip.tiles_x) + px;
                         ly = cast<float>(mip.tiles_y) + py;
                       };
-                      const auto coord = make_float2(
-                          (ox_f + lx) * inv_w, (oy_f + ly) * inv_h);
-                      Float4 raw = def(make_float4(0.0f));
-                      $if(is_closest) {
-                        raw = atlas_heap.tex2d(bindless_base + 1u).sample(coord);
-                      } $else {
-                        raw = atlas_heap.tex2d(bindless_base).sample(coord);
-                      };
-                      accum += apply_vt_pool_swizzle(raw, cfg.channel_swizzle);
+                      accum += sample_ptex_tap(bindless_base, ox_f, oy_f, inv_w, inv_h, lx, ly);
                     };
                     mip_col_out = accum / taps_f;
                     mip_ok_out = true;

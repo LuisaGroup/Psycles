@@ -1298,6 +1298,7 @@ struct DirectPtexStore::Impl final {
   std::vector<luisa::float4> _ptex_const_faces;
   std::vector<VirtualTextureCache::Impl::PoolConfig> _pools;
 
+  luisa::compute::Image<float> _linear_weights;
   luisa::compute::BindlessArray _atlas_heap;
   luisa::compute::Buffer<VtPoolConfigGpu> _pool_configs;
   luisa::compute::Buffer<VtImageDescGpu> _image_descs_buffer;

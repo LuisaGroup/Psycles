@@ -71,6 +71,101 @@ void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path)
   require(cancelled->storage_pending(), "missing cancellable hint preparation");
 }
 
+// A retry can place the same logical page in a different atlas slot. Exercise
+// both sides of sampler rounding thresholds on a tiled face and on a
+// shelf-packed face in the anisotropic sampler.
+static bool ptex_slot_invariant(Device &device, const std::filesystem::path &path, bool shelf) {
+  using namespace compiler::svm;
+  auto stream = device.create_stream();
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "multi.ptx", .source_path = path.string(), .is_ptex = true}};
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::linear,
+       .extension = ImageExtension::repeat}};
+  const VirtualTextureCacheOptions opts{
+      .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u,
+      .mip_mode = shelf ? TextureMipMode::anisotropic : TextureMipMode::mip0,
+      .ptex_max_anisotropy = 8u};
+  constexpr auto n = 256u * 32u;
+  std::vector<luisa::float2> uv(n);
+  for (auto i = 0u; i < n; ++i) {
+    const auto t = (static_cast<float>(i / 32u) + 0.5f) / 256.0f +
+                   (static_cast<float>(i % 32u) - 16.0f) * 0x1p-20f;
+    uv[i] = luisa::make_float2((4.5f + t) / (shelf ? 16.0f : 128.0f),
+                               (3.5f + t) / (shelf ? 16.0f : 64.0f));
+  }
+  auto coords = device.create_buffer<luisa::float2>(n);
+  auto values = device.create_buffer<luisa::float4>(n);
+  auto misses = device.create_buffer<luisa::uint>(1u);
+  stream << coords.copy_from(luisa::span{uv});
+  std::uint64_t expected_pages = 0u;
+  const auto read_page = [&](bool prefill) {
+    std::vector<ImageBindingGpu> bindings{
+        make_image_binding(0u, handles[0].interpolation, handles[0].extension)};
+    bindings.front().sampler |= image_ptex_flag;
+    const auto cache = VirtualTextureCache::create(device, stream, opts, images, handles, bindings);
+    require(cache && cache->has_ptex_images(), "Slot test needs Ptex storage");
+    auto sample = device.compile<1>(
+        [&](BufferVar<luisa::float2> points, BufferVar<luisa::float4> result,
+            BufferVar<luisa::uint> count, UInt warmup) noexcept {
+          const auto i = dispatch_x();
+          const auto preloading = warmup != 0u;
+          const auto pos = ite(preloading, make_float2(0.8f, 0.4f), points.read(i));
+          UInt page = vt_invalid_page;
+          const auto zero = make_float2(0.0f);
+          const auto face = ite(preloading, 4u, shelf ? 5u : 4u);
+          // Orthogonal derivatives with a major axis spanning several taps
+          // and a minor axis strictly between the first two mip levels.
+          const auto filtered = (!preloading) & Bool{shelf};
+          const auto dx = ite(filtered, make_float2(3.f, 2.f) / 16.f, zero);
+          const auto dy = ite(filtered, make_float2(-0.75f, 1.125f) / 16.f, zero);
+          VtLodSampleInfo lod;
+          const auto color = cache->sample_ptex_const(0, face, pos, dx, dy, &page, true, &lod);
+          $if(page != vt_invalid_page) { count.atomic(0u).fetch_add(1u); };
+          result.write(i, make_float4(color.x, color.y, lod.tap_count, lod.sampled_mip));
+        });
+    const auto resolve = [&](std::uint32_t warmup) {
+      const std::uint32_t zero = 0u;
+      std::uint32_t pending = n;
+      for (auto attempt = 0u; attempt < 4u && pending; ++attempt) {
+        stream << misses.copy_from(&zero)
+               << sample(coords, values, misses, warmup).dispatch(warmup ? 1u : n)
+               << misses.copy_to(&pending) << synchronize();
+        if (pending) { cache->service_bitset_misses(stream); }
+      }
+      require(!pending, "Ptex slot test did not resolve its page");
+    };
+    if (prefill) { resolve(1u); }
+    resolve(0u);
+    if (!prefill) { expected_pages = cache->stats().tiles_loaded; }
+    require(expected_pages > 0u && cache->stats().tiles_loaded == expected_pages + (prefill ? 1u : 0u),
+            "Ptex test must have a different first page");
+    std::vector<luisa::float4> out(n);
+    stream << values.copy_to(luisa::span{out}) << synchronize();
+    return out;
+  };
+  const auto first = read_page(false);
+  const auto second = read_page(true);
+  if (shelf) {
+    const auto footprint = [](luisa::float4 v) { return v.z > 1.f && v.w > 0.f && v.w < 1.f; };
+    require(footprint(first.front()) && footprint(second.front()),
+            "Ptex shelf test must blend two mips across multiple taps");
+  }
+  std::uint32_t changed = 0u;
+  float peak = 0.0f;
+  for (auto i = 0u; i < n; ++i) {
+    const auto delta = std::max(std::abs(first[i].x - second[i].x),
+                                std::abs(first[i].y - second[i].y));
+    peak = std::max(peak, delta);
+    changed += delta != 0.0f;
+  }
+  std::cout << "Ptex slot changes=" << changed << " max=" << peak << " samples=" << n
+            << " shelf=" << shelf << " taps=" << first.front().z << " lod=" << first.front().w << '\n';
+  require(first.front().x != first.back().x && first.front().y != first.back().y,
+          "Ptex slot test must span the gradient");
+  return changed == 0u;
+}
+
 void test_ptex_native_parity_and_eviction(Device &device) {
   std::cout << "[VT Test 8] Native Ptex multi-face/seam/tiled/gamma/sRGB + eviction test...\n";
   const TempDirGuard tmp{"psycles_vt_ptex_test"};
@@ -304,6 +399,9 @@ void test_ptex_native_parity_and_eviction(Device &device) {
   };
 
   test_deferred_ptex_hints(device, ptx_path);
+  const bool tiled_ok = ptex_slot_invariant(device, ptx_path, false);
+  const bool shelf_ok = ptex_slot_invariant(device, ptx_path, true);
+  require(tiled_ok && shelf_ok, "Ptex interpolation depends on the physical atlas slot");
 
   // (a) Raw OpenPtex parity (Gamma=1.0, Non-Color) + rotated/straight seams + constant + tiled.
   {

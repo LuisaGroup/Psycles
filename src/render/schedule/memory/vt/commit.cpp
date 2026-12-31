@@ -54,6 +54,21 @@ namespace {
 
 using namespace luisa::compute;
 
+// One constant footprint in slot zero supplies the device sampler's native
+// sub-texel weights without translating a fraction across a large atlas.
+[[nodiscard]] Image<float> bind_filter_basis(Device &device, BindlessArray &heap) {
+  auto image = device.create_image<float>(PixelStorage::FLOAT4, 2u, 2u);
+  heap.emplace_on_update(vt_linear_weights_slot, image, Sampler::linear_point_edge());
+  return image;
+}
+
+void upload_filter_basis(Stream &stream, const Image<float> &image) {
+  static const std::array<luisa::float4, 4u> weights{
+      luisa::make_float4(1.f, 0.f, 0.f, 0.f), luisa::make_float4(0.f, 1.f, 0.f, 0.f),
+      luisa::make_float4(0.f, 0.f, 1.f, 0.f), luisa::make_float4(0.f, 0.f, 0.f, 1.f)};
+  stream << image.copy_from(weights.data());
+}
+
 using VtUploadByte4Shader =
     Shader3D<Image<float>, Buffer<luisa::uint>, Buffer<luisa::uint4>,
              luisa::uint, luisa::uint>;
@@ -173,7 +188,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   }
 
   const auto need_weights = std::any_of(_descs.begin(), _descs.end(), [](const auto &desc) {
-    return (desc.flags & (vt_desc_flag_virtual | vt_desc_flag_ptex)) == vt_desc_flag_virtual;
+    return (desc.flags & (vt_desc_flag_virtual | vt_desc_flag_ptex)) != 0u;
   });
   std::uint32_t next_bindless_slot = need_weights ? vt_linear_weights_slot + 1u : 0u;
   const auto total_pages = std::max<std::size_t>(_pages.size(), 1u);
@@ -254,10 +269,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   const auto heap_slots = std::max<std::uint32_t>(next_bindless_slot, 1u);
   _atlas_heap = _device.create_bindless_array(heap_slots);
   if (need_weights) {
-    // One constant footprint in slot zero lets the device supply its native
-    // sub-texel weights without translating a fraction across a large atlas.
-    _linear_weights = _device.create_image<float>(PixelStorage::FLOAT4, 2u, 2u);
-    _atlas_heap.emplace_on_update(vt_linear_weights_slot, _linear_weights, Sampler::linear_point_edge());
+    _linear_weights = bind_filter_basis(_device, _atlas_heap);
   }
   for (const auto &pr : _pools) {
     const auto &pc = pr.config;
@@ -766,10 +778,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
            sizeof(std::uint64_t) * 2u + sizeof(std::uint8_t));
 
   if (need_weights) {
-    static const std::array<luisa::float4, 4u> weights{
-        luisa::make_float4(1.f, 0.f, 0.f, 0.f), luisa::make_float4(0.f, 1.f, 0.f, 0.f),
-        luisa::make_float4(0.f, 0.f, 1.f, 0.f), luisa::make_float4(0.f, 0.f, 0.f, 1.f)};
-    stream << _linear_weights.copy_from(weights.data());
+    upload_filter_basis(stream, _linear_weights);
   }
   stream << _atlas_heap.update()
          << _pool_configs.copy_from(luisa::span{pool_cfg_upload})
@@ -1429,7 +1438,7 @@ DirectPtexStore::Impl::Impl(
   _total_pages = ptex_pages.size();
   _total_const_faces = _ptex_const_faces.size();
 
-  std::uint32_t next_bindless_slot = 0u;
+  std::uint32_t next_bindless_slot = vt_linear_weights_slot + 1u;
   std::vector<luisa::uint> page_table_host(
       std::max<std::size_t>(page_cursor, 1u), 0u);
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
@@ -1444,6 +1453,8 @@ DirectPtexStore::Impl::Impl(
 
   const auto heap_slots = std::max<std::uint32_t>(next_bindless_slot, 1u);
   _atlas_heap = _device.create_bindless_array(heap_slots);
+  _linear_weights = bind_filter_basis(_device, _atlas_heap);
+  _allocated_vram_bytes += 4u * sizeof(luisa::float4);
   for (const auto &pc : _pools) {
     for (std::size_t a = 0u; a < pc.atlases.size(); ++a) {
       const auto slot_base =
@@ -1488,6 +1499,7 @@ DirectPtexStore::Impl::Impl(
   _dummy_u32 = _device.create_buffer<luisa::uint>(1u);
   const luisa::uint zero_u32 = 0u;
 
+  upload_filter_basis(stream, _linear_weights);
   stream << _atlas_heap.update()
          << _pool_configs.copy_from(luisa::span{cfg_upload})
          << _image_descs_buffer.copy_from(luisa::span{desc_upload})
