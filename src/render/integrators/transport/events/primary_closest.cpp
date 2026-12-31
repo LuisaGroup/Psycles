@@ -83,43 +83,16 @@ PathBounceContext PrimaryProgram::trace_closest_bounce(
   if (pipeline_config.scene &&
       pipeline_config.scene->ooc_instance_partition_cache) {
     const auto &part_cache = *pipeline_config.scene->ooc_instance_partition_cache;
-    bounce.partition_hit = PartitionHitPayload{
-        .global_part_id = ooc_part_invalid_id,
-        .o2w_r0 = make_float4(1.0f, 0.0f, 0.0f, 0.0f),
-        .o2w_r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f),
-        .o2w_r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f)};
     maybe_suspend(is_coro && part_cache.split_partition_trace(),
                   path_transition::intersect_partitions);
-    Float best_t = select(bounce.effective_tmax.value_or(sample.ray->t_max()),
-                          bounce.hit->committed_ray_t,
-                          !bounce.hit->miss());
-    UInt4 tested_lo = make_uint4(0u);
-    UInt4 tested_hi = make_uint4(0u);
-    Bool hit_is_part = false;
-    UInt part_tpl_inst = 0u;
-    UInt part_prim = 0u;
-    UInt part_gid = ooc_part_invalid_id;
-    Float2 part_bary = make_float2(0.0f);
-    Float4 r0 = make_float4(1.0f, 0.0f, 0.0f, 0.0f);
-    Float4 r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f);
-    Float4 r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f);
-    part_cache.emit_trace_closest_step(
+    bounce.partition_hit.emplace();
+    const Float limit = select(bounce.effective_tmax.value_or(sample.ray->t_max()),
+                               bounce.hit->committed_ray_t, !bounce.hit->miss());
+    const auto candidate = part_cache.trace_closest(
         sample.ray, sample.traversal_ray_visibility(),
         sample.ray_source_object, sample.ray_source_primitive,
-        tested_lo, tested_hi, best_t, hit_is_part, part_tpl_inst,
-        part_prim, part_gid, part_bary, r0, r1, r2,
-        sample.part_wait_resident);
-    $if(hit_is_part) {
-      bounce.hit->inst = part_tpl_inst;
-      bounce.hit->prim = part_prim;
-      bounce.hit->bary = part_bary;
-      bounce.hit->hit_type = static_cast<std::uint32_t>(HitType::Surface);
-      bounce.hit->committed_ray_t = best_t;
-      bounce.partition_hit->global_part_id = part_gid;
-      bounce.partition_hit->o2w_r0 = r0;
-      bounce.partition_hit->o2w_r1 = r1;
-      bounce.partition_hit->o2w_r2 = r2;
-    };
+        limit, sample.part_wait_resident);
+    candidate.commit_template(bounce.hit, *bounce.partition_hit);
   }
   return bounce;
 }

@@ -20,6 +20,8 @@
 #include "psycles_kernel_bench_support.h"
 
 #include <luisa/coro/coro_frame_storage.h>
+#include <luisa/coro/schedulers/wavefront.h>
+#include <luisa/dsl/coro_func.h>
 
 #include <algorithm>
 #include <array>
@@ -48,6 +50,69 @@ using namespace luisa::compute;
 void require(bool cond, std::string_view msg) {
   if (!cond) {
     throw std::runtime_error{std::string{msg}};
+  }
+}
+
+void test_partition_candidate(Device &device) {
+  using namespace luisa::compute::coro;
+  using namespace psycles::render::detail;
+  constexpr unsigned count = 39u;
+  Coroutine<void(Buffer<luisa::uint>)> paths = [](BufferUInt result) {
+    const UInt id = dispatch_x();
+    UInt step = 0u;
+    $while(step < 2u) {
+      $suspend("intersect_partitions");
+      Var<CommittedHit> full;
+      Var<CommittedHit> compact;
+      full->inst = 41u;
+      full->prim = 42u;
+      full->bary = make_float2(0.0f);
+      full->hit_type = static_cast<unsigned>(luisa::compute::HitType::Surface);
+      full->committed_ray_t = 10.0f;
+      compact = full;
+      PartitionHitPayload winner{};
+      PartitionCandidate candidate{.distance = 2.5f};
+      const Bool use_part = ((id + step) & 1u) != 0u;
+      candidate.found = use_part;
+      candidate.template_instance = 15u;
+      candidate.placement = 0x01000002u + id;
+      candidate.primitive = 7u;
+      candidate.bary = make_float2(0.25f, 0.5f);
+      candidate.payload.global_part_id = 70u + id;
+      candidate.payload.o2w_r1 = make_float4(0.0f, 1.0f, 0.0f, -2.0f);
+      candidate.commit_template(full, winner);
+      candidate.commit_placement(compact);
+      $suspend("read_partition_hit");
+      Bool ok = (full->prim == compact->prim) &
+                (full->committed_ray_t == compact->committed_ray_t);
+      $if(use_part) {
+        ok = ok & (full->inst == 15u) & (full->prim == 7u) &
+             (compact->inst == (ooc_part_source_object_bit | (0x01000002u + id))) &
+             (full->committed_ray_t == 2.5f) &
+             (full->bary.x == 0.25f) & (compact->bary.y == 0.5f) &
+             (winner.global_part_id == 70u + id) & (winner.o2w_r1.w == -2.0f);
+      }
+      $else {
+        ok = ok & (full->inst == 41u) & (compact->inst == 41u) &
+             (full->prim == 42u) & (full->committed_ray_t == 10.0f) &
+             !winner.is_partitioned() & (winner.o2w_r0.x == 1.0f) &
+             (winner.o2w_r1.y == 1.0f) & (winner.o2w_r1.w == 0.0f) &
+             (winner.o2w_r2.z == 1.0f);
+      };
+      result.write(id * 2u + step, select(0u, id * 2u + step + 1u, ok));
+      step += 1u;
+    };
+  };
+  WavefrontCoroScheduler scheduler{
+      device, paths, WavefrontCoroSchedulerConfig{.thread_count = 16u, .execution_block_size = 32u}};
+  auto stream = device.create_stream();
+  std::array<unsigned, 2u * count> values{};
+  auto buffer = device.create_buffer<unsigned>(values.size());
+  stream << buffer.copy_from(luisa::span{values}) << synchronize();
+  stream << scheduler(buffer).dispatch(count)
+         << buffer.copy_to(luisa::span{values}) << synchronize();
+  for (unsigned i = 0u; i < values.size(); ++i) {
+    require(values[i] == i + 1u, "Partition query lost a hit or reused the previous placement");
   }
 }
 
@@ -1136,6 +1201,7 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     Device device = context.create_device(backend_name);
     test_partition_random(device);
+    test_partition_candidate(device);
     const auto execution = psycles::platform::execution_policy(device);
     require(execution.is_gpu() || execution.is_cpu(), "Device execution model not reported");
     require(execution.width == device.compute_warp_size(), "Execution width mismatch");

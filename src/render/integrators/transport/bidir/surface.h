@@ -83,11 +83,7 @@ struct ResolvedBidirInstance {
   Bool is_part{false};
   UInt template_inst{kInvalidId};
   UInt source_prim_offset{0u};
-  PartitionHitPayload part{
-      .global_part_id = UInt{ooc_part_invalid_id},
-      .o2w_r0 = luisa::compute::make_float4(1.0f, 0.0f, 0.0f, 0.0f),
-      .o2w_r1 = luisa::compute::make_float4(0.0f, 1.0f, 0.0f, 0.0f),
-      .o2w_r2 = luisa::compute::make_float4(0.0f, 0.0f, 1.0f, 0.0f)};
+  PartitionHitPayload part{};
 };
 
 [[nodiscard]] ResolvedBidirInstance resolve_bidir_instance(

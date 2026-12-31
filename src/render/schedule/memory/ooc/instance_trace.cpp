@@ -370,30 +370,50 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
   resolve_winner();
 }
 
-void OocInstancePartitionCache::emit_trace_closest_step(
+void PartitionCandidate::write_hit(
+    luisa::compute::Var<luisa::compute::CommittedHit> &hit,
+    luisa::compute::Expr<luisa::uint> instance) const noexcept {
+  hit->inst = instance;
+  hit->prim = primitive;
+  hit->bary = bary;
+  hit->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Surface);
+  hit->committed_ray_t = distance;
+}
+
+void PartitionCandidate::commit_template(
+    luisa::compute::Var<luisa::compute::CommittedHit> &hit,
+    PartitionHitPayload &winner) const noexcept {
+  $if(found) {
+    write_hit(hit, template_instance);
+    winner = payload;
+  };
+}
+
+void PartitionCandidate::commit_placement(
+    luisa::compute::Var<luisa::compute::CommittedHit> &hit) const noexcept {
+  $if(found) { write_hit(hit, ooc_part_source_object_bit | placement); };
+}
+
+PartitionCandidate OocInstancePartitionCache::trace_closest(
     const luisa::compute::Var<luisa::compute::Ray> &ray,
     luisa::compute::Expr<luisa::uint> visibility_mask,
     luisa::compute::Expr<luisa::uint> source_object,
     luisa::compute::Expr<luisa::uint> source_primitive,
-    luisa::compute::UInt4 &tested_lo,
-    luisa::compute::UInt4 &tested_hi,
-    luisa::compute::Float &best_t,
-    luisa::compute::Bool &hit_is_part,
-    luisa::compute::UInt &part_tpl_obj,
-    luisa::compute::UInt &part_prim,
-    luisa::compute::UInt &part_gid,
-    luisa::compute::Float2 &part_bary,
-    luisa::compute::Float4 &o2w_r0,
-    luisa::compute::Float4 &o2w_r1,
-    luisa::compute::Float4 &o2w_r2,
+    luisa::compute::Expr<float> limit,
     const std::function<void(luisa::compute::Expr<luisa::uint>)>
-        &part_wait_resident,
-    luisa::compute::UInt *out_placement_id) const noexcept {
+        &part_wait_resident) const noexcept {
+  using namespace luisa::compute;
+  UInt4 tested_lo = make_uint4(0u);
+  UInt4 tested_hi = make_uint4(0u);
+  PartitionCandidate candidate{.distance = limit};
+  auto &payload = candidate.payload;
   _impl->emit_trace_closest_step_impl(
-      _triangle_self_map, nullptr, ray, visibility_mask,
-      source_object, source_primitive, tested_lo, tested_hi, best_t,
-      hit_is_part, part_tpl_obj, part_prim, part_gid, part_bary,
-      o2w_r0, o2w_r1, o2w_r2, part_wait_resident, nullptr, out_placement_id);
+      _triangle_self_map, nullptr, ray, visibility_mask, source_object, source_primitive,
+      tested_lo, tested_hi, candidate.distance, candidate.found,
+      candidate.template_instance, candidate.primitive, payload.global_part_id,
+      candidate.bary, payload.o2w_r0, payload.o2w_r1, payload.o2w_r2,
+      part_wait_resident, nullptr, &candidate.placement);
+  return candidate;
 }
 
 void OocInstancePartitionCache::emit_resolve_placement(

@@ -70,14 +70,34 @@ struct OocPartitionShadowStepResult {
 };
 
 struct PartitionHitPayload {
-  luisa::compute::UInt global_part_id;
-  luisa::compute::Float4 o2w_r0;
-  luisa::compute::Float4 o2w_r1;
-  luisa::compute::Float4 o2w_r2;
+  luisa::compute::UInt global_part_id{ooc_part_invalid_id};
+  luisa::compute::Float4 o2w_r0{luisa::compute::make_float4(1.0f, 0.0f, 0.0f, 0.0f)};
+  luisa::compute::Float4 o2w_r1{luisa::compute::make_float4(0.0f, 1.0f, 0.0f, 0.0f)};
+  luisa::compute::Float4 o2w_r2{luisa::compute::make_float4(0.0f, 0.0f, 1.0f, 0.0f)};
 
   [[nodiscard]] luisa::compute::Bool is_partitioned() const noexcept {
     return global_part_id != ooc_part_invalid_id;
   }
+};
+
+// Full traversal keeps the winning transform. Compact bidirectional
+// vertices encode a placement that is resolved when shading the vertex.
+struct PartitionCandidate {
+  luisa::compute::Float distance;
+  luisa::compute::Bool found{false};
+  luisa::compute::UInt template_instance{0u};
+  luisa::compute::UInt placement{0u};
+  luisa::compute::UInt primitive{0u};
+  luisa::compute::Float2 bary{luisa::compute::make_float2(0.0f)};
+  PartitionHitPayload payload{};
+
+  void commit_template(luisa::compute::Var<luisa::compute::CommittedHit> &hit,
+                       PartitionHitPayload &winner) const noexcept;
+  void commit_placement(luisa::compute::Var<luisa::compute::CommittedHit> &hit) const noexcept;
+
+private:
+  void write_hit(luisa::compute::Var<luisa::compute::CommittedHit> &hit,
+                 luisa::compute::Expr<luisa::uint> instance) const noexcept;
 };
 
 struct PartitionInverseTransform {
@@ -189,25 +209,14 @@ public:
   void preload_initial(luisa::compute::Stream &stream);
   void service_demands(luisa::compute::Stream &stream);
 
-  void emit_trace_closest_step(
+  [[nodiscard]] PartitionCandidate trace_closest(
       const luisa::compute::Var<luisa::compute::Ray> &ray,
       luisa::compute::Expr<luisa::uint> visibility_mask,
       luisa::compute::Expr<luisa::uint> source_object,
       luisa::compute::Expr<luisa::uint> source_primitive,
-      luisa::compute::UInt4 &tested_lo,
-      luisa::compute::UInt4 &tested_hi,
-      luisa::compute::Float &best_t,
-      luisa::compute::Bool &hit_is_part,
-      luisa::compute::UInt &part_tpl_obj,
-      luisa::compute::UInt &part_prim,
-      luisa::compute::UInt &part_gid,
-      luisa::compute::Float2 &part_bary,
-      luisa::compute::Float4 &o2w_r0,
-      luisa::compute::Float4 &o2w_r1,
-      luisa::compute::Float4 &o2w_r2,
+      luisa::compute::Expr<float> limit,
       const std::function<void(luisa::compute::Expr<luisa::uint>)>
-          &part_wait_resident,
-      luisa::compute::UInt *out_placement_id = nullptr) const noexcept;
+          &part_wait_resident) const noexcept;
 
   void emit_resolve_placement(
       luisa::compute::Expr<luisa::uint> placement_id,

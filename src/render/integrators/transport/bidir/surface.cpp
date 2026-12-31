@@ -43,11 +43,7 @@ namespace {
 [[nodiscard]] std::optional<PartitionHitPayload> initial_partition_hit(
     const std::shared_ptr<SceneData> &scene) noexcept {
   if (scene && scene->ooc_instance_partition_cache != nullptr) {
-    return PartitionHitPayload{
-        .global_part_id = ooc_part_invalid_id,
-        .o2w_r0 = make_float4(1.0f, 0.0f, 0.0f, 0.0f),
-        .o2w_r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f),
-        .o2w_r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f)};
+    return PartitionHitPayload{};
   }
   return std::nullopt;
 }

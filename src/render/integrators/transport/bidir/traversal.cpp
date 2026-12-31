@@ -494,35 +494,16 @@ Var<CommittedHit> bidir_trace_closest(
 
   if (scene->ooc_instance_partition_cache != nullptr) {
     const auto src = bidir_endpoint_object_prim(scene, skip_inst, skip_prim);
-    Float best_t = select(ray->t_max(), result->committed_ray_t, !result->miss());
-    UInt4 tested_lo = make_uint4(0u);
-    UInt4 tested_hi = make_uint4(0u);
-    Bool hit_is_part = false;
-    UInt part_tpl_inst = 0u;
-    UInt part_prim = 0u;
-    UInt part_gid = ooc_part_invalid_id;
-    UInt part_placement = 0u;
-    Float2 part_bary = make_float2(0.0f);
-    Float4 r0 = make_float4(1.0f, 0.0f, 0.0f, 0.0f);
-    Float4 r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f);
-    Float4 r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f);
+    const Float limit = select(ray->t_max(), result->committed_ray_t, !result->miss());
     std::function<void(Expr<luisa::uint>)> part_wait;
     if (residency.partitions) {
       part_wait = [cache = scene->ooc_instance_partition_cache](Expr<luisa::uint> cell) noexcept {
         scheduler::wait_partition(*cache, cell);
       };
     }
-    scene->ooc_instance_partition_cache->emit_trace_closest_step(
-        ray, visibility, src.x, src.y, tested_lo, tested_hi, best_t,
-        hit_is_part, part_tpl_inst, part_prim, part_gid, part_bary,
-        r0, r1, r2, part_wait, &part_placement);
-    $if(hit_is_part) {
-      result->inst = ooc_part_source_object_bit | part_placement;
-      result->prim = part_prim;
-      result->bary = part_bary;
-      result->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Surface);
-      result->committed_ray_t = best_t;
-    };
+    const auto candidate = scene->ooc_instance_partition_cache->trace_closest(
+        ray, visibility, src.x, src.y, limit, part_wait);
+    candidate.commit_placement(result);
   }
   return result;
 }
