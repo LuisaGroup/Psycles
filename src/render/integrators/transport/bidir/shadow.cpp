@@ -210,12 +210,13 @@ Float3 connection_transmittance(
   return weight;
 }
 
-Float3 resolve_visibility(
+VisibilityQuery make_visibility_query(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
-    const Var<VisibilityRay> &item, Float3 rgb, UInt depth,
-    const BidirSurfaceContextOptions &options, EdgeAddress address) noexcept {
+    const BidirSurfaceContextOptions &options, PathCoroutineCutPolicy cuts) noexcept {
   const bool allow_signed = scene && bidir_scene_may_have_ray_portal(*scene);
-  $if(item.t_max > 0.0f) {
+  return record_visibility_query(params, allow_signed, cuts, [&](
+      const Var<VisibilityRay> &item, Float3 &rgb, const UInt2 &key) {
+    const EdgeAddress address{key.x, key.y};
     const auto ray = make_ray(item.origin, item.dir, 0.0f, item.t_max);
     $if(item.camera) {
       if (options.media || (bidir_scene_may_have_transparent_surface(*scene) &&
@@ -239,8 +240,7 @@ Float3 resolve_visibility(
           scene, params, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1,
           item.skip_prim1, SurfaceHistory{item.history}, options, address);
     };
-  };
-  return Contribution{rgb, depth}.resolve(params, allow_signed);
+  });
 }
 
 } // namespace psycles::render::detail::bidir

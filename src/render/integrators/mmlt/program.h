@@ -127,12 +127,7 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
         Var<MmltChainStateGpu> chain{};
         const ConnectionRecorder<StridedVertices, true> connect{
             scene, surface, lights, params, cam, camera, light, true, {chain.replay_seed, sample_iter}};
-        Callable<luisa::float3(VisibilityRay, luisa::float3, luisa::uint)> visibility =
-            [&](Var<VisibilityRay> ray, Float3 rgb, UInt depth) {
-              maybe_suspend(cuts, path_transition::intersect_shadow);
-              return resolve_visibility(scene, params, ray, rgb, depth, surf_opts,
-                                          connect.address);
-            };
+        const auto visibility = make_visibility_query(scene, params, surf_opts, cuts);
         Float strategy = 0.f;
         $if(write_pss) {
           chain = chains.read(lane);
@@ -163,9 +158,8 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
             MltWalkStream connection{sampler, write_pss, cursor, 3u, kMMLTStreams};
             const auto submit = [&](const ConnectionSegment &edge, const Contribution &c) {
               record_visibility(edge, c, allow_signed, [&](const auto &ray, Float3 rgb, UInt depth) {
-                scheduler::await_task(cuts, "visibility", [&] {
-                  value = visibility(ray, rgb, depth);
-                });
+                value = visibility(
+                    ray, rgb, depth, make_uint2(connect.address.path, connect.address.sample));
               });
             };
             $if((t == 1u) & (s >= 2u)) {

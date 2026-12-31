@@ -2,7 +2,6 @@
 #include "candidates.h"
 #include "bounce.h"
 
-#include "../../schedule/coro/tasks.h"
 #include "../../schedule/coro/subpath_walk.h"
 #include "../transport/bidir/subsurface.h"
 #include "../transport/ris/candidate.h"
@@ -270,16 +269,11 @@ void CandidateKernels::compile(
       const UInt pix = dispatch_x();
       $if(pix >= pixel_count) { $return(); };
       const bool allow_signed = bidir_scene_may_have_ray_portal(*scene);
-      Callable<luisa::float3(RestirShadowRayGpu)> transmittance = [&](Var<RestirShadowRayGpu> ray) {
+      Callable<luisa::float3(RestirShadowRayGpu)> visible = [&](Var<RestirShadowRayGpu> ray) {
         maybe_suspend(cuts, path_transition::intersect_shadow);
         return candidate_transmittance(
             scene, params, ray, surf_opts,
             {sensors::full_raster_pixel(params, pix), pass_id});
-      };
-      const auto visible = [&](const auto &ray) {
-        Float3 tr = make_float3(0.f);
-        scheduler::await_task(cuts, "visibility", [&] { tr = transmittance(ray); });
-        return tr;
       };
       // Smooth, rough and delayed direct samples use the incident history
       // from their actual receiver, including transparent prefixes.

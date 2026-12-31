@@ -5,7 +5,6 @@
 #include "walk.h"
 #include "../transport/mlt/metropolis.h"
 #include "../transport/bidir/residency.h"
-#include "../../schedule/coro/tasks.h"
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/coro/subpath_walk.h"
 
@@ -52,19 +51,13 @@ inline void compile_walk(WalkProgram &program, const PathKernelExecutorConfig &e
             (scene->may_have_transparent_surfaces() || bidir::bidir_scene_may_have_ray_portal(*scene))
                 ? (params.transparent_max_bounces + 8u)
                 : UInt{0u};
-        Callable<luisa::float3(VisibilityRay, luisa::float3, luisa::uint)> visibility =
-            [&](Var<VisibilityRay> ray, Float3 rgb, UInt depth) {
-              maybe_suspend(cuts, path_transition::intersect_shadow);
-              return resolve_visibility(scene, params, ray, rgb, depth, surf_opts,
-                                          {ws.replay_seed, sample_iter});
-            };
+        const auto visibility = make_visibility_query(scene, params, surf_opts, cuts);
         // A proposal can only be accepted after every visible contribution
-        // has been committed. The task never reads the chain or advances its RNG.
+        // has been committed. Visibility never advances the chain RNG.
         const auto direct = [&](const auto &ray, Float3 rgb, UInt depth) {
-          scheduler::await_task(cuts, "visibility", [&] {
-            const Float3 value = visibility(ray, rgb, depth);
-            radiance += sanitize_radiance(value, allow_signed);
-          });
+          const Float3 value = visibility(
+              ray, rgb, depth, make_uint2(ws.replay_seed, sample_iter));
+          radiance += sanitize_radiance(value, allow_signed);
         };
         scheduler::record_subpath_walk(
             cuts, 0u, max_depth + 1u,

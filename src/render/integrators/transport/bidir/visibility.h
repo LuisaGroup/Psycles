@@ -4,11 +4,11 @@
 #include "common.h"
 #include "contribution.h"
 #include "residency.h"
+#include "../../../schedule/coro/coro_transitions.h"
 
 namespace psycles::render::detail::bidir {
 
 struct BidirSurfaceContextOptions;
-struct EdgeAddress;
 
 // No pixel, light strategy or destination lives on the ray. The estimator
 // owns the writeback and supplies radiance and clamp depth independently.
@@ -77,9 +77,28 @@ inline void record_visibility_direction(
   };
 }
 
-[[nodiscard]] Float3 resolve_visibility(
+// A checked segment has no intersection work. Keep the clamp in the same
+// place for preverified and traced segments, after all transmission factors.
+// Only the two scalar address components can cross the cut, never an MLT
+// chain or the path state containing its replay seed.
+using VisibilityQuery = Callable<luisa::float3(
+    VisibilityRay, luisa::float3, luisa::uint, luisa::uint2)>;
+
+template<typename Trace>
+[[nodiscard]] VisibilityQuery record_visibility_query(
+    const Var<RenderKernelParameters> &params, bool allow_signed,
+    PathCoroutineCutPolicy cuts, Trace &&trace) noexcept {
+  return VisibilityQuery{[&](Var<VisibilityRay> item, Float3 rgb, UInt depth, UInt2 key) {
+    $if(item.t_max > 0.0f) {
+      maybe_suspend(cuts, path_transition::intersect_shadow);
+      trace(item, rgb, key);
+    };
+    return Contribution{rgb, depth}.resolve(params, allow_signed);
+  }};
+}
+
+[[nodiscard]] VisibilityQuery make_visibility_query(
     const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
-    const Var<VisibilityRay> &ray, Float3 rgb, UInt depth,
-    const BidirSurfaceContextOptions &options, EdgeAddress address) noexcept;
+    const BidirSurfaceContextOptions &options, PathCoroutineCutPolicy cuts) noexcept;
 
 } // namespace psycles::render::detail::bidir

@@ -113,19 +113,13 @@ inline auto record_paths(const std::shared_ptr<SceneData> &scene, CameraProjecti
       lrng.state = light_stream.x;
       lrng.inc = light_stream.y;
 
-      Callable<luisa::float3(VisibilityRay, luisa::float3, luisa::uint)> visibility =
-          [&](Var<VisibilityRay> ray, Float3 rgb, UInt depth) {
-            maybe_suspend(cuts, path_transition::intersect_shadow);
-            return resolve_visibility(scene, params, ray, rgb, depth, surf_opts,
-                                        connect.address);
-          };
+      const auto visibility = make_visibility_query(scene, params, surf_opts, cuts);
       const auto submit = [&](const ConnectionSegment &edge, const Contribution &value,
                               const UInt &target, bool splat) {
         record_visibility(edge, value, allow_signed, [&](const auto &ray, Float3 rgb, UInt depth) {
-          scheduler::await_task(cuts, "visibility", [&] {
-            const Float3 result = visibility(ray, rgb, depth);
-            atomic_splat_rgb(splat ? splat_rgb : cam_rgb, target, result, allow_signed);
-          });
+          const Float3 result = visibility(
+              ray, rgb, depth, make_uint2(connect.address.path, connect.address.sample));
+          atomic_splat_rgb(splat ? splat_rgb : cam_rgb, target, result, allow_signed);
         });
       };
       const UInt limit = min(max_v, params.max_bounces + 2u);

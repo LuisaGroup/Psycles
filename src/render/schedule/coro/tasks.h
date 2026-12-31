@@ -33,10 +33,4 @@ inline void await_tasks(PathCoroutineCutPolicy cuts, Record &&record) noexcept {
   }
 }
 
-template<typename Body>
-inline void await_task(PathCoroutineCutPolicy cuts, luisa::string_view name,
-                      Body &&body) noexcept {
-  await_tasks(cuts, [&](auto &&job) noexcept { job(name, std::forward<Body>(body)); });
-}
-
 } // namespace psycles::render::detail::scheduler

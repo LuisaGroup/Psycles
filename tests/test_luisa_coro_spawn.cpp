@@ -1,4 +1,5 @@
 #include "coro_replay_checks.h"
+#include "../src/render/integrators/transport/bidir/visibility.h"
 #include "../src/render/schedule/coro/residency_contract.h"
 
 #include <luisa/coro/schedulers/fused.h>
@@ -24,6 +25,62 @@ namespace {
 using luisa::uint;
 using namespace luisa::compute;
 using namespace luisa::compute::coro;
+
+bool check_connection_visibility(Device &device) {
+  namespace detail = psycles::render::detail;
+  constexpr uint count = 37u;
+  auto record = [](detail::PathCoroutineCutPolicy cuts, BufferUInt &results) {
+    const UInt lane = dispatch_id().x;
+    Var<detail::RenderKernelParameters> params{};
+    params.sample_clamp_direct = 1.0f;
+    params.sample_clamp_indirect = 3.0f;
+    const auto query = detail::bidir::record_visibility_query(
+        params, false, cuts, [&](const auto &ray, Float3 &rgb, const UInt2 &key) {
+          // A wait for a material must keep both the segment and its immutable
+          // address. A lane which already checked visibility must never enter.
+          detail::maybe_suspend(cuts, "connection_material");
+          const Bool match = (key.y == key.x + 7u) & (ray.history.x == key.x) &
+                             (ray.t_max == 2.0f);
+          rgb *= select(0.0f, 0.5f, match);
+        });
+    Var<detail::bidir::VisibilityRay> ray{};
+    ray.history = make_uint2(lane, 0u);
+    ray.t_max = select(0.0f, 2.0f, (lane & 1u) != 0u);
+    const auto rgb = query(ray, make_float3(4.0f, 0.0f, 0.0f), (lane >> 1u) & 1u,
+                           make_uint2(lane, lane + 7u));
+    results.write(lane, rgb.x.cast<uint>());
+  };
+  Coroutine<void(Buffer<uint>)> coro = [&](BufferUInt out) {
+    record(detail::PathCoroutineCutPolicy::staged, out);
+  };
+  if (!coro.graph().spawn_edges().empty()) { return false; }
+  Kernel1D serial = [&](BufferUInt out) {
+    record(detail::PathCoroutineCutPolicy::none, out);
+  };
+  auto reference = device.compile(serial);
+  WavefrontCoroScheduler wave{device, coro, WavefrontCoroSchedulerConfig{
+      .thread_count = 16u, .report_stats = true, .execution_block_size = 32u}};
+  auto stream = device.create_stream();
+  auto output = device.create_buffer<uint>(count);
+  std::array<uint, count> actual{}, expected{}, clear{};
+  stream << reference(output).dispatch(count) << output.copy_to(expected.data())
+         << output.copy_from(clear.data()) << synchronize();
+  stream << wave(output).dispatch(count)
+         << output.copy_to(actual.data()) << synchronize();
+  for (uint i = 0u; i < count; ++i) {
+    const uint wanted = (i & 2u) == 0u ? 1u : ((i & 1u) ? 2u : 3u);
+    if (actual[i] != wanted || expected[i] != wanted) { return false; }
+  }
+  auto &stats = wave.last_dispatch_stats();
+  std::uint64_t queries = 0u, material = 0u;
+  for (const auto &node : stats.continuations) {
+    if (node.name == detail::path_transition::intersect_shadow) { queries += node.executed_count; }
+    if (node.name == "connection_material") { material += node.executed_count; }
+  }
+  std::cout << "[visibility] paths=" << stats.generated_count << " rays=" << queries
+            << " material=" << material << '\n';
+  return stats.generated_count == count && queries == count / 2u && material == queries;
+}
 
 bool check_residency_sites() {
   namespace schedule = psycles::render::detail::scheduler;
@@ -422,6 +479,9 @@ bool check_schedulers(Device &device, AsyncCase scenario) {
 } // namespace
 
 void test_coro_spawn_writeback(Device &device) {
+  if (!check_connection_visibility(device)) {
+    throw std::runtime_error{"Checked connections must resolve once without a shadow cut"};
+  }
   if (!check_residency_sites()) {
     throw std::runtime_error{"Each residency suspension needs its own typed request"};
   }

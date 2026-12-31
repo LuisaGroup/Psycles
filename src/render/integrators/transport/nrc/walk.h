@@ -4,7 +4,7 @@
 #include "../bidir/continuation.h"
 #include "sampling.h"
 #include "../bidir/shadow.h"
-#include "../../../schedule/coro/tasks.h"
+#include "../shift/visibility.h"
 #include "../bidir/common.h"
 #include "../bidir/history.h"
 #include "../bidir/medium_segment.h"
@@ -222,20 +222,24 @@ struct RadianceWalk {
     const bool allow_signed = scene && bidir::bidir_scene_may_have_ray_portal(*scene);
     const auto limits =
         bidir::bidir_state_limits(params, surface.options.surface_reflection_limit);
-    // The closure and RNG stay in the parent. Only the endpoint data and
-    // visibility cross this boundary. Publish to the chain or the camera
-    // once, after all residency suspensions have completed.
+    // Surface and subsurface exits use one suspendable visibility query.
+    // Keep MIS, the path weight and the training slot with the caller.
+    Callable<luisa::float3(luisa::compute::Ray, luisa::uint4, luisa::uint2, luisa::uint2)>
+        visibility = [&](Var<luisa::compute::Ray> ray, UInt4 skip, UInt2 history, UInt2 key) {
+          maybe_suspend(cuts, path_transition::intersect_shadow);
+          return bidir::connection_transmittance(
+              scene, params, ray, skip.x, skip.y, skip.z, skip.w,
+              bidir::SurfaceHistory{history}, surface.options, {key.x, key.y});
+        };
     const auto resolve_direct =
         [&](const Float3 &p, const Float3 &ng, const UInt &inst, const UInt &prim,
             const bidir::SurfaceHistory &incident, const Var<BidirLightLiSample> &light,
             const Float3 &f_cos, const Float &pdf, const Float3 &scale,
             const UInt &train_slot) noexcept {
           Float3 tr = make_float3(0.0f);
-          scheduler::await_task(cuts, "visibility", [&] {
-            tr = bidir::connection_transmittance(
-                scene, params, p, ng, inst, prim,
-                light.light_p, light.shadow_inst, light.shadow_prim,
-                light.is_infinite, incident, surface.options, {rng_hash, sample_index});
+          shift::trace_connection(p, ng, light.light_p, light.is_infinite, [&](const auto &ray) {
+            tr = visibility(ray, make_uint4(inst, prim, light.shadow_inst, light.shadow_prim),
+                            incident.bits, make_uint2(rng_hash, sample_index));
           });
           $if(!bidir::is_black(tr)) {
             const Float weight = select(
