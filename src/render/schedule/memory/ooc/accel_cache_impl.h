@@ -522,6 +522,10 @@ struct OocAccelCache::Impl {
     }
   }
 
+  [[nodiscard]] std::size_t build_batch_size() const noexcept {
+    return std::max<std::size_t>(1u, options.build_batch_size);
+  }
+
   void build_paging_proxies(luisa::compute::Stream &stream) {
     if (proxy_aabbs || !stats.total_geometries) { return; }
     luisa::vector<luisa::compute::AABB> bounds;
@@ -534,16 +538,28 @@ struct OocAccelCache::Impl {
     }
 
     proxy_aabbs = device.create_buffer<luisa::compute::AABB>(bounds.size());
-    luisa::compute::CommandList cmds;
-    cmds << proxy_aabbs.copy_from(bounds.data());
+    // This can run during eviction, while the original BLAS are still live.
+    // Retire each batch's build scratch before submitting the next one.
+    const auto limit = build_batch_size();
+    auto next = geometries.begin();
     std::size_t index = 0u;
-    for (auto &entry : geometries) {
-      if (entry.external) { continue; }
-      entry.proxy_primitive = device.create_procedural_primitive(
-          proxy_aabbs.view(index++, 1u), static_scene_accel_option());
-      cmds << entry.proxy_primitive.build();
+    while (index < bounds.size()) {
+      const auto count = std::min(limit, bounds.size() - index);
+      const auto end = index + count;
+      auto cmds = luisa::compute::CommandList::create(count + (index == 0u));
+      if (index == 0u) { cmds << proxy_aabbs.copy_from(bounds.data()); }
+      while (index < end) {
+        auto &entry = *next++;
+        if (entry.external) { continue; }
+        entry.proxy_primitive = device.create_procedural_primitive(
+            proxy_aabbs.view(index++, 1u), static_scene_accel_option());
+        cmds << entry.proxy_primitive.build();
+      }
+      stream << cmds.commit() << luisa::compute::synchronize();
+      ++stats.paging_proxy_build_batches;
+      stats.peak_paging_proxy_batch =
+          std::max<std::uint64_t>(stats.peak_paging_proxy_batch, count);
     }
-    stream << cmds.commit() << luisa::compute::synchronize();
     stats.paging_proxies_built = bounds.size();
     trace_vram(device, "ooc_proxies_built", nullptr);
   }

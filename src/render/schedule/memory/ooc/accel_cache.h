@@ -79,6 +79,8 @@ struct OocAccelCacheStats {
   std::uint64_t required_resident_geometries{0ull};
   std::uint64_t initial_resident_geometries{0ull};
   std::uint64_t paging_proxies_built{0ull};
+  std::uint64_t paging_proxy_build_batches{0ull};
+  std::uint64_t peak_paging_proxy_batch{0ull};
   std::uint64_t archive_cache_hits{0ull};
   std::uint64_t archive_cache_builds{0ull};
   std::uint64_t archive_exports{0ull};

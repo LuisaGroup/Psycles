@@ -244,6 +244,8 @@ std::string OocAccelCacheStats::stats_json() const {
      << ",\"required_resident_geometries\":" << required_resident_geometries
      << ",\"initial_resident_geometries\":" << initial_resident_geometries
      << ",\"paging_proxies_built\":" << paging_proxies_built
+     << ",\"paging_proxy_build_batches\":" << paging_proxy_build_batches
+     << ",\"peak_paging_proxy_batch\":" << peak_paging_proxy_batch
      << ",\"full_residency\":" << (full_residency ? "true" : "false")
      << ",\"host_geometry_full_residency\":"
      << (host_geometry_full_residency ? "true" : "false")
@@ -521,9 +523,6 @@ void OocAccelCache::Impl::prepare_initial_residency(SceneData &target_scene,
   }
 
   const bool was_full_residency = stats.full_residency;
-  if (was_full_residency) {
-    build_paging_proxies(stream);
-  }
 
   std::vector<bool> chosen_victim(geometries.size(), false);
   std::vector<std::uint32_t> victims;
@@ -590,6 +589,7 @@ void OocAccelCache::Impl::prepare_initial_residency(SceneData &target_scene,
     return 0ull;
   }
 
+  if (was_full_residency) { build_paging_proxies(stream); }
   const auto t_ev0 = std::chrono::steady_clock::now();
   if (was_full_residency) {
     stats.full_residency = false;

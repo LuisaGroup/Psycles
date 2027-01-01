@@ -1261,6 +1261,10 @@ int main(int argc, char **argv) {
               "Test 1: expected cold builds + exports == 10");
       require(ooc.stats.blas_imports > 0ull && ooc.stats.evictions > 0ull,
               "Test 1: expected dynamic imports and evictions under tiny budget");
+      require(ooc.stats.paging_proxies_built == 10u &&
+                  ooc.stats.paging_proxy_build_batches == 4u &&
+                  ooc.stats.peak_paging_proxy_batch == opts.build_batch_size,
+              "Test 1: bound paging proxies to three builds per batch, including the tail");
       cold_unpacked = ooc.stats.total_unpacked_blas_bytes;
       cold_charged = ooc.stats.total_charged_blas_bytes;
       require(ooc.stats.blas_allocation_alignment == alignment && cold_unpacked > 0u &&
@@ -1304,13 +1308,19 @@ int main(int argc, char **argv) {
       // The same warm archives must continue paging when only part of the
       // set fits. At the exact charge, admission additionally needs OS room.
       opts.gpu_budget_bytes = cold_charged;
+      const auto batch_size = opts.build_batch_size;
+      opts.build_batch_size = 0u;
       const auto lazy = run_render(
           device, multi_scene, b::PathScheduler::wavefront_staged, opts);
       require(!lazy.stats.full_residency && lazy.stats.initial_resident_geometries == 0ull &&
                   lazy.stats.paging_proxies_built == 10ull &&
                   lazy.stats.demand_service_passes > 0ull,
               "Test 2: an explicit zero must keep paging even when every BLAS fits");
+      require(lazy.stats.paging_proxy_build_batches == lazy.stats.paging_proxies_built &&
+                  lazy.stats.peak_paging_proxy_batch == 1u,
+              "Test 2: zero batch limit must still build one proxy at a time");
       verify_parity("Test 2 Explicit Demand Paging", ref_multi, lazy, is_cpu_embree);
+      opts.build_batch_size = batch_size;
       opts.initial_resident_limit.reset();
       const auto full = run_render(
           device, multi_scene, b::PathScheduler::wavefront_staged, opts);
@@ -1322,6 +1332,8 @@ int main(int argc, char **argv) {
       if (full.stats.full_residency) {
         require(full.stats.initial_resident_geometries == 10ull &&
                     full.stats.paging_proxies_built == 0ull &&
+                    full.stats.paging_proxy_build_batches == 0ull &&
+                    full.stats.peak_paging_proxy_batch == 0ull &&
                     full.stats.resident_blas_bytes == cold_charged &&
                     full.stats.demand_service_passes == 0ull &&
                     full.stats.tlas_rebuilds == 0ull,

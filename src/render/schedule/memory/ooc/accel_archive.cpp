@@ -16,6 +16,8 @@ void OocAccelCache::Impl::build_and_archive_all(SceneData &target_scene,
   geometries.clear();
   proxy_aabbs = {};
   stats.paging_proxies_built = 0ull;
+  stats.paging_proxy_build_batches = 0ull;
+  stats.peak_paging_proxy_batch = 0ull;
   geometries.resize(inits.size());
   proxy_bounds_host.assign(inits.size() * 2u, luisa::make_float4(0.0f));
   resident_flags_host.assign(inits.size(), 0u);
@@ -205,8 +207,7 @@ void OocAccelCache::Impl::build_and_archive_all(SceneData &target_scene,
   static constexpr std::byte kZeroPad[4096]{};
 
   constexpr std::uint64_t kMaxTrisPerBuildBatch = 4'000'000ull;
-  const std::size_t batch_size =
-      std::max<std::size_t>(1u, options.build_batch_size);
+  const auto batch_size = build_batch_size();
   std::size_t batch_idx = 0u;
   for (std::size_t offset = 0u; offset < uncached.size();) {
     std::size_t end = offset;
