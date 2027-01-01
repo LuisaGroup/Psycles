@@ -1113,8 +1113,8 @@ void init_ptex_reuse(VirtualTextureCache::Impl &vt) noexcept {
 // Header followed by strictly increasing global page IDs. No pixels or page
 // descriptions come from disk. Even a stale hint only selects current pages.
 static HintHeader hint_header(const VirtualTextureCache::Impl &vt,
-                       std::uint32_t count) noexcept {
-  return {0x48545650u, 1u, static_cast<std::uint32_t>(vt._pages.size()),
+                              std::uint32_t page_count, std::uint32_t count) noexcept {
+  return {0x48545650u, 1u, page_count,
           vt._physical_tile_size, vt._logical_tile_size, vt._tile_border,
           static_cast<std::uint32_t>(vt._options.mip_mode), count};
 }
@@ -1153,7 +1153,8 @@ bool save_ptex_hints(const VirtualTextureCache::Impl &vt, const char *file) noex
     if (!fp) {
       return false;
     }
-    const auto header = hint_header(vt, static_cast<std::uint32_t>(ids.size()));
+    const auto header = hint_header(vt, static_cast<std::uint32_t>(vt._pages.size()),
+                                    static_cast<std::uint32_t>(ids.size()));
     if (std::fwrite(header.data(), sizeof(header[0]), header.size(), fp.get()) != header.size() ||
         std::fwrite(ids.data(), sizeof(ids[0]), ids.size(), fp.get()) != ids.size() ||
         std::fclose(fp.release()) != 0) {
@@ -1218,12 +1219,19 @@ bool start_ptex_hints(VirtualTextureCache::Impl &vt, const char *file) noexcept 
     }
     auto fp = open_hint_file(file, false);
     HintHeader header{};
-    if (!fp || std::fread(header.data(), sizeof(header[0]), header.size(), fp.get()) != header.size() ||
-        !header.back() || header.back() > VtPtexHintCache::max_pages ||
-        header.back() > vt._pages.size() || header != hint_header(vt, header.back())) {
+    if (!fp || std::fread(header.data(), sizeof(header[0]), header.size(), fp.get()) != header.size()) {
       return false;
     }
-    std::vector<std::uint32_t> ids(header.back());
+    // Other images can grow or shrink without invalidating a Ptex request.
+    // Check both extents and the layout. IDs only schedule speculative CPU
+    // packing. All tile addresses and texels come from the live page table.
+    const auto recorded_pages = header[2];
+    const auto count = header.back();
+    if (!count || count > VtPtexHintCache::max_pages || count > recorded_pages ||
+        count > vt._pages.size() || header != hint_header(vt, recorded_pages, count)) {
+      return false;
+    }
+    std::vector<std::uint32_t> ids(count);
     if (std::fread(ids.data(), sizeof(ids[0]), ids.size(), fp.get()) != ids.size() ||
         std::fgetc(fp.get()) != EOF || std::ferror(fp.get())) {
       return false;
@@ -1237,7 +1245,7 @@ bool start_ptex_hints(VirtualTextureCache::Impl &vt, const char *file) noexcept 
     std::size_t bytes = 0u;
     for (std::size_t i = 0; i < ids.size(); ++i) {
       const auto id = ids[i];
-      if (id >= vt._pages.size() || (i && id <= ids[i - 1u])) {
+      if (id >= recorded_pages || id >= vt._pages.size() || (i && id <= ids[i - 1u])) {
         return false;
       }
       const auto &pm = vt._pages[id];

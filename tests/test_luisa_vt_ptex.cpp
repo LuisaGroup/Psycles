@@ -50,11 +50,14 @@ void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path)
       s.physical_tile_size, s.logical_tile_size, s.tile_border,
       static_cast<std::uint32_t>(opts.mip_mode), 1u, 0u};
   const auto file = path.parent_path() / "one-page.hints";
-  {
+  const auto write_hint = [&](const auto &words) {
     std::ofstream f(file, std::ios::binary);
-    f.write(reinterpret_cast<const char *>(hint.data()), sizeof(hint));
+    f.write(reinterpret_cast<const char *>(words.data()),
+            static_cast<std::streamsize>(words.size() * sizeof(words[0])));
     require(f.good(), "failed to write Ptex hint fixture");
-  }
+  };
+  write_hint(hint);
+  const auto unhinted = s.host_allocated_vt_bytes;
   cold->commit_storage(stream, {});
   require(!cold->storage_pending() && !cold->has_fatal_error(), "cold Ptex commit failed");
   const auto baseline = cold->stats().host_allocated_vt_bytes;
@@ -71,6 +74,40 @@ void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path)
   // Early scene failure can destroy a pending cache before a commit.
   auto cancelled = prepare();
   require(cancelled->storage_pending(), "missing cancellable hint preparation");
+
+  const auto check = [&](const auto &words, bool accept, const char *reason) {
+    write_hint(words);
+    auto batch = prepare();
+    require(batch->storage_pending() && !batch->has_fatal_error() &&
+                batch->stats().host_allocated_vt_bytes == (accept ? reserved : unhinted),
+            reason);
+  };
+  auto changed = hint;
+  ++changed[2];
+  check(changed, true, "unrelated page count change discarded a valid Ptex request");
+  changed.back() = hint[2];
+  check(changed, false, "Ptex hint indexed beyond the live page table");
+  changed = hint;
+  changed[2] = 0u;
+  check(changed, false, "nonempty hint cannot refer to an empty page table");
+  if (hint[2] > 1u) {
+    changed[2] = 1u;
+    check(changed, true, "live page growth discarded a valid Ptex request");
+    changed.back() = 1u;
+    check(changed, false, "Ptex hint indexed beyond the recorded page table");
+  }
+  for (unsigned i : {0u, 1u, 3u, 4u, 5u, 6u}) {
+    changed = hint;
+    ++changed[i];
+    check(changed, false, "incompatible Ptex layout must fall back to demand packing");
+  }
+  std::vector<std::uint32_t> duplicate(hint.begin(), hint.end());
+  duplicate.push_back(0u);
+  check(duplicate, false, "Ptex hint with trailing data must be rejected");
+  duplicate[7] = 2u;
+  check(duplicate, false, "duplicate Ptex requests must be rejected");
+  duplicate.pop_back();
+  check(duplicate, false, "truncated Ptex requests must be rejected");
 }
 
 // A retry can place the same logical page in a different atlas slot. Exercise
