@@ -4,6 +4,8 @@
 #include "../mis/light.h"
 #include "../ris/nee_tiles.h"
 
+#include <psycles/render/integrators/transport/surface/ray.h>
+#include <psycles/render/integrators/transport/volume/stack.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include <functional>
@@ -202,6 +204,24 @@ LUISA_STRUCT(psycles::render::detail::DirectLightTaskCall, ray_origin,
 
 namespace psycles::render::detail {
 
+// Minimal incoming-surface boundary record needed to evaluate surface volume
+// shadow transmittance after suspending into INTERSECT_SHADOW, avoiding any
+// raytracing inside SHADE_SURFACE and avoiding duplicating the full VolumeStack.
+struct SurfaceVolumeShadowSource {
+  VolumeStackEntry entry{VolumeStackEntry::none()};
+  Bool back_facing{false};
+  Bool surface_has_volume{false};
+  Bool crosses_or_into_medium{false};
+  UInt source_hit_inst{surface_ray::invalid_primitive};
+  UInt source_hit_prim{surface_ray::invalid_primitive};
+};
+
+struct DeferredVolumeShadow {
+  SurfaceVolumeShadowSource source{};
+  UInt pre_scatter_path_flags{0u};
+  Bool spectral_terminated_secondary{false};
+};
+
 // A surface vertex produces at most one direct-light task. `valid` is the
 // device control predicate; the zero-initialized task makes the value total
 // even on the no-proposal edge and therefore keeps XIR definite-assignment
@@ -210,6 +230,7 @@ struct DirectLightTransportPreparation {
   Var<DirectLightTaskCall> task;
   Bool valid;
   std::optional<DirectLightSpectrumExtension> spectral{};
+  std::optional<DeferredVolumeShadow> volume_shadow{};
 };
 
 } // namespace psycles::render::detail

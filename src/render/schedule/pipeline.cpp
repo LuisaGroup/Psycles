@@ -254,6 +254,30 @@ void PathKernelPipeline::emit(
     Bool search_events = true;
     Bool path_terminated = false;
     Bool volume_scattered = false;
+    const bool scene_has_only_volume_shaders = [&]() noexcept {
+      if (!pipeline_config.volume_state || !_impl->surface_geometry) {
+        return false;
+      }
+      const auto &sc = pipeline_config.scene;
+      if (!sc || !sc->shader_runtime ||
+          sc->shader_runtime->compilation.kernel_shaders.empty()) {
+        return true;
+      }
+      return std::any_of(
+          sc->shader_runtime->compilation.kernel_shaders.begin(),
+          sc->shader_runtime->compilation.kernel_shaders.end(),
+          [](const compiler::svm::KernelShader &ks) noexcept {
+            return (static_cast<std::uint32_t>(ks.flags) &
+                    static_cast<std::uint32_t>(
+                        compiler::svm::SD_HAS_ONLY_VOLUME)) != 0u;
+          });
+    }();
+    const bool hoist_volume_only_before_surface =
+        is_coro && scene_has_only_volume_shaders &&
+        pipeline_config.scene != nullptr &&
+        pipeline_config.scene->shader_runtime != nullptr &&
+        pipeline_config.scene->shader_runtime->geometry != nullptr &&
+        pipeline_config.scene->shader_runtime->kernel_shader_buffer.has_value();
     const bool can_reuse_closest_shader_id =
         (_impl->volume_segment == nullptr) && !sample.vt_wait_resident &&
         !sample.ooc_wait_resident && !sample.part_wait_resident &&
@@ -367,6 +391,40 @@ void PathKernelPipeline::emit(
                   [&]() noexcept { _impl->background->emit(event); });
             }
             path_terminated = true;
+          }
+          $else {
+            if (hoist_volume_only_before_surface) {
+              // Handle SD_HAS_ONLY_VOLUME boundaries before suspending to
+              // shade_surface so coincident-boundary volume_boundary_accel
+              // traversal stays in the ray-tracing continuation (intersect_closest
+              // / shade_volume) and never leaks OptiX raytracing into surface
+              // shading kernels or shade_light_forward.
+              $if(event.surface) {
+                const auto &sc = pipeline_config.scene;
+                const UInt vol_shader_id =
+                    can_reuse_closest_shader_id
+                        ? cached_surface_shader_id
+                        : surface_shader_key(*sc, bounce.hit, _impl->primitive_plan);
+                const UInt vol_shader_flags =
+                    (*sc->shader_runtime->kernel_shader_buffer)
+                        ->read(vol_shader_id)
+                        .flags.cast<unsigned>();
+                $if((vol_shader_flags &
+                     static_cast<unsigned>(
+                         compiler::svm::SD_HAS_ONLY_VOLUME)) != 0u) {
+                  auto vol_surface = _impl->surface_geometry->emit(bounce);
+                  visit_volume_boundary(
+                      vol_surface,
+                      [&](const auto &vnext, auto &&commit_volume_continue) {
+                        $if(!vnext.valid) { path_terminated = true; }
+                        $else {
+                          commit_volume_continue();
+                          volume_scattered = true;
+                        };
+                      });
+                };
+              };
+            }
           };
         };
         if (_impl->forward_light) {
@@ -540,6 +598,9 @@ void PathKernelPipeline::emit(
               bool may_have_bssrdf, const LoopControl &ctrl) noexcept {
         std::optional<DirectLightTransportPreparation> direct_light_preparation;
         bool defer_direct_light = false;
+        const bool terminal_shadow_query =
+            config.intersect_shadow && config.intersect_shadow->occlusion_only();
+        bool defer_volume_shadow = false;
         if (_impl->direct.transport) {
           if (prof != nullptr) {
             prof->enter(MegakernelStageProfileState::stage_shadow_light_nee);
@@ -547,8 +608,12 @@ void PathKernelPipeline::emit(
           defer_direct_light =
               _impl->direct.transport->defer_until_after_surface_scatter(
                   cut_policy);
+          defer_volume_shadow =
+              is_coro && shared_visibility && defer_direct_light &&
+              sample.volume.enabled() && !terminal_shadow_query;
           direct_light_preparation =
-              _impl->direct.transport->prepare(lighting, transport);
+              _impl->direct.transport->prepare(lighting, transport,
+                                               defer_volume_shadow);
           if (!defer_direct_light) {
             _impl->direct.transport->emit(
                 bounce, std::move(*direct_light_preparation), cut_policy);
@@ -561,11 +626,17 @@ void PathKernelPipeline::emit(
         if (may_have_bssrdf && _impl->subsurface_transport != nullptr) {
           subsurface_preparation.emplace();
         }
+        std::optional<DeferredContinuationMedium> deferred_medium;
+        if (defer_volume_shadow) {
+          deferred_medium.emplace();
+        }
         Bool valid = false;
         Bool subsurface = false;
         const auto advance = [&] {
           const auto scatter = commit_surface_continuation(
-              lighting, prepared_scatter, may_have_bssrdf);
+              lighting, prepared_scatter, may_have_bssrdf,
+              defer_volume_shadow,
+              deferred_medium ? &*deferred_medium : nullptr);
           valid = scatter.valid;
           if (subsurface_preparation) {
             subsurface = scatter.subsurface;
@@ -598,6 +669,11 @@ void PathKernelPipeline::emit(
         } else {
           advance();
         }
+        if (deferred_medium) {
+          $if(valid & !subsurface) {
+            apply_deferred_continuation_medium(config, sample, *deferred_medium);
+          };
+        }
         emit_scatter_and_subsurface_exit(valid, subsurface, subsurface_preparation,
                                          may_have_bssrdf, false, ctrl);
       };
@@ -616,6 +692,8 @@ void PathKernelPipeline::emit(
         $else { body(surface, shading, ctrl); };
       };
 
+      const bool surface_stage_may_volume_skip =
+          scene_has_only_volume_shaders && !hoist_volume_only_before_surface;
       const auto run_surface_stage_with_vt =
           [&](std::size_t b, auto &&emit_suspend, auto &&commit_body,
               const LoopControl &vt_ctrl) noexcept {
@@ -623,10 +701,18 @@ void PathKernelPipeline::emit(
           $loop {
             emit_suspend();
             *vt_ctrl.outer_break = false;
-            *vt_ctrl.outer_continue = false;
+            if (vt_ctrl.outer_continue != nullptr) {
+              *vt_ctrl.outer_continue = false;
+            }
             auto surface = _impl->surface_geometry->emit(bounce);
-            emit_volume_only_skip(surface, vt_ctrl);
-            $if(!*vt_ctrl.outer_break & !*vt_ctrl.outer_continue) {
+            if (surface_stage_may_volume_skip) {
+              emit_volume_only_skip(surface, vt_ctrl);
+            }
+            const auto skip_surface =
+                (surface_stage_may_volume_skip && vt_ctrl.outer_continue != nullptr)
+                    ? (*vt_ctrl.outer_break | *vt_ctrl.outer_continue)
+                    : *vt_ctrl.outer_break;
+            $if(!skip_surface) {
               UInt vt_miss = vt_invalid_page;
               UInt ooc_miss = ooc_invalid_geometry;
               sample.vt_miss_page =
@@ -660,7 +746,9 @@ void PathKernelPipeline::emit(
         } else {
           emit_suspend();
           auto surface = _impl->surface_geometry->emit(bounce);
-          emit_volume_only_skip(surface, LoopControl{});
+          if (surface_stage_may_volume_skip) {
+            emit_volume_only_skip(surface, LoopControl{});
+          }
           auto shading = _impl->bucket_surface_shading[b]->emit(surface);
           commit_surface(surface, shading, LoopControl{}, commit_body);
         }
@@ -754,8 +842,10 @@ void PathKernelPipeline::emit(
         auto merged_scatter = PreparedSurfaceScatter::empty(config);
         Bool vt_outer_break = false;
         Bool vt_outer_continue = false;
-        LoopControl vt_ctrl{.outer_break = &vt_outer_break,
-                            .outer_continue = &vt_outer_continue};
+        LoopControl vt_ctrl{
+            .outer_break = &vt_outer_break,
+            .outer_continue = surface_stage_may_volume_skip ? &vt_outer_continue
+                                                            : nullptr};
 
         const auto commit_phase_a = [&](std::size_t b,
                                         SurfaceGeometryContext &surface,
@@ -813,7 +903,9 @@ void PathKernelPipeline::emit(
         }
         if (sample.vt_wait_resident || sample.ooc_wait_resident) {
           $if(vt_outer_break) { $break; };
-          $if(vt_outer_continue) { $continue; };
+          if (surface_stage_may_volume_skip) {
+            $if(vt_outer_continue) { $continue; };
+          }
         }
 
         // Merging control flow does not require spilling the vertex.
@@ -978,7 +1070,9 @@ void PathKernelPipeline::emit(
                 .sample_done = sample_done ? &(*sample_done) : nullptr,
                 .volume_only_skipped =
                     volume_only_skipped ? &(*volume_only_skipped) : nullptr};
-            emit_volume_only_skip(surface, mk_ctrl);
+            if (scene_has_only_volume_shaders) {
+              emit_volume_only_skip(surface, mk_ctrl);
+            }
             const auto emit_after_volume_skip = [&]() noexcept {
               if (prof != nullptr) {
                 prof->enter(

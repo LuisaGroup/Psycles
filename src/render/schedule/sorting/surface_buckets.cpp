@@ -327,7 +327,17 @@ void finalize_bucket_metadata(const SceneData &scene,
 bool PathSurfaceBucketPlan::share_visibility(const PathKernelConfig &config) const noexcept {
   // Material-specific closures stay in the bucket. A common suffix uses
   // the same geometry and scatter projection as the optional post stage.
-  if (!multi_bucket() || !config.staged_surface_sort_annotation ||
+  // Also isolate shadow visibility into intersect_shadow when
+  // post_closure_substage is active or when a single bucket holds a heavy
+  // material set (matching executor.cpp's heavy single-bucket threshold), so
+  // large surface/post-surface shading continuations stay free of OptiX
+  // ray-tracing requirements and compile as pure compute kernels.
+  const bool heavy_single_bucket =
+      buckets.size() == 1u &&
+      buckets[0].jit_weight >= 2500u &&
+      buckets[0].unique_routine_groups >= 20u;
+  if ((!multi_bucket() && !post_closure_substage && !heavy_single_bucket) ||
+      !config.staged_surface_sort_annotation ||
       !config.parallel_surface_tasks || config.path_trace_enabled ||
       !config.tuning.post_closure_order.value_or(true) ||
       !config.surfaces.population || !config.scene->shader_runtime) {

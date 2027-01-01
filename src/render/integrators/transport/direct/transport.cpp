@@ -237,7 +237,8 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
 
     DirectLightTransportPreparation
     prepare(DirectLightingContext &context,
-            const DirectLightTransportState &transport) const noexcept override {
+            const DirectLightTransportState &transport,
+            bool defer_volume_transmittance = false) const noexcept override {
         auto &bounce = context.bounce;
         auto &sample = bounce.sample;
         auto &invocation = sample.invocation;
@@ -246,6 +247,8 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
         DirectLightTransportPreparation preparation;
         auto &task = preparation.task;
         const bool spectral = sample.is_spectral();
+        const bool defer_volume_shadow =
+            defer_volume_transmittance && sample.volume.enabled();
         if (spectral) {
             const auto &spec_inst = sample.spectrum();
             preparation.spectral.emplace(DirectLightSpectrumExtension{
@@ -254,6 +257,9 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 .light_shader = spec_inst.zero(),
                 .shadow_throughput = spec_inst.zero(),
                 .u_lambda = sample.spectrum_state.u_lambda.value_or(Float{0.0f})});
+        }
+        if (defer_volume_shadow) {
+            preparation.volume_shadow.emplace();
         }
 
         $if(transport.valid) {
@@ -364,7 +370,13 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     task.nee_path_throughput = sample.throughput.vec3();
                     task.light_shader = transport.light_shader;
                 }
-                if (sample.volume.enabled()) {
+                if (defer_volume_shadow) {
+                    preparation.volume_shadow->source =
+                        make_surface_volume_shadow_source(surface, shadow_direction);
+                    preparation.volume_shadow->pre_scatter_path_flags = sample.path_flags;
+                    preparation.volume_shadow->spectral_terminated_secondary =
+                        transport.spectral_terminated_secondary;
+                } else if (sample.volume.enabled()) {
                     // Before scattering or suspension the path still has its
                     // incoming stack. Constant lights already carry a weighted
                     // shadow contribution. For deferred emission, attenuate
@@ -467,7 +479,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
             // unshadowed contribution. Materialize the copy in the consumer
             // so a fork never has to carry two identical spectra.
             task.ray_minimum = 0.0f;
-            if (!sample.volume.enabled()) {
+            if (!sample.volume.enabled() || preparation.volume_shadow.has_value()) {
                 if (spectral_ptr) {
                     spectral_ptr->shadow_throughput = spectral_ptr->unshadowed_contribution;
                     task.shadow_throughput =
@@ -526,42 +538,92 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         bounce, {.light_shader = task.light_shader,
                                  .unshadowed = task.unshadowed_contribution});
                 }
-                if (_evaluator.nee_ris_table.enabled()) {
-                    $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
-                        const auto prop_rgb = _evaluator.contribution(
-                            task, task.shadow_throughput,
-                            invocation.parameters, spectral_ptr);
-                        $if(any(prop_rgb != 0.0f)) {
-                            _evaluator.nee_ris_table.record_shadow_proposed_pixel(
-                                task.pixel, task.path_depth, prop_rgb,
-                                invocation.parameters);
+                const auto record_nee_ris_proposed = [&]() noexcept {
+                    if (_evaluator.nee_ris_table.enabled()) {
+                        $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
+                            const auto prop_rgb = _evaluator.contribution(
+                                task, task.shadow_throughput,
+                                invocation.parameters, spectral_ptr);
+                            $if(any(prop_rgb != 0.0f)) {
+                                _evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                                    task.pixel, task.path_depth, prop_rgb,
+                                    invocation.parameters);
+                            };
+                        };
+                    }
+                };
+
+                if (is_coro && preparation.volume_shadow.has_value()) {
+                    // Strictly dominate deferred volume transmittance and the
+                    // first shadow intersection with a single INTERSECT_SHADOW
+                    // suspend so SHADE_SURFACE / SHADE_LIGHT_NEE stay pure compute.
+                    $if(active) {
+                        $suspend(path_transition::intersect_shadow);
+                        auto tr = deferred_surface_volume_transmittance(
+                            sample, task, spectral_ptr,
+                            preparation.volume_shadow->source,
+                            preparation.volume_shadow->pre_scatter_path_flags,
+                            make_ray(task.ray_origin, task.ray_direction,
+                                     task.ray_minimum, task.ray_maximum));
+                        const bool may_collapse =
+                            spectral_ptr != nullptr &&
+                            invocation.config.scene->has_shadow_links &&
+                            invocation.config.scene->has_dispersive_materials;
+                        if (may_collapse && sample.is_xyz3()) {
+                            $if(preparation.volume_shadow->spectral_terminated_secondary) {
+                                const auto &spec = sample.spectrum();
+                                const auto swl = spec.reconstruct_wavelengths_from_u(
+                                    spectral_ptr->u_lambda,
+                                    preparation.volume_shadow->pre_scatter_path_flags);
+                                tr = spec.constant(spec.to_eval_order(tr, swl).hero());
+                            };
+                        }
+                        if (spectral_ptr != nullptr) {
+                            spectral_ptr->shadow_throughput *= tr;
+                            task.shadow_throughput =
+                                spectral_ptr->shadow_throughput.chunk_at(0u).xyz();
+                            active = any_nonzero(spectral_ptr->shadow_throughput);
+                        } else {
+                            task.shadow_throughput *= tr.vec3();
+                            active = any(task.shadow_throughput != 0.0f);
+                        }
+                        record_nee_ris_proposed();
+                        $if(active) {
+                            const auto follow_cuts = terminal_query
+                                                         ? ShadowQueryCuts::none
+                                                         : ShadowQueryCuts::followups;
+                            _evaluator.trace_shadow_loop(
+                                task, invocation.parameters, active, visible,
+                                follow_cuts, sample.vt_wait_resident, spectral_ptr,
+                                sample.ooc_wait_resident, sample.part_wait_resident);
                         };
                     };
-                }
-
-                if (is_coro) {
-                    const auto cuts = terminal_query ? ShadowQueryCuts::none :
-                                      shared_visibility ? ShadowQueryCuts::all :
-                                                          ShadowQueryCuts::followups;
-                    _evaluator.trace_shadow_loop(
-                        task, invocation.parameters, active, visible, cuts,
-                        sample.vt_wait_resident, spectral_ptr,
-                        sample.ooc_wait_resident, sample.part_wait_resident);
                 } else {
-                    $if(active) {
-                        if (cut_policy == PathCoroutineCutPolicy::none &&
-                            invocation.stage_profile != nullptr) {
-                            invocation.stage_profile->enter(
-                                MegakernelStageProfileState::stage_shadow_trace);
-                        }
-                        // Keeping a traced contribution in order disables
-                        // deferred shading, but a cold shadow proxy still
-                        // needs the same residency wait as a deferred ray.
+                    record_nee_ris_proposed();
+                    if (is_coro) {
+                        const auto cuts = terminal_query ? ShadowQueryCuts::none :
+                                          shared_visibility ? ShadowQueryCuts::all :
+                                                              ShadowQueryCuts::followups;
                         _evaluator.trace_shadow_loop(
-                            task, invocation.parameters, active, visible,
-                            ShadowQueryCuts::none, sample.vt_wait_resident, spectral_ptr,
+                            task, invocation.parameters, active, visible, cuts,
+                            sample.vt_wait_resident, spectral_ptr,
                             sample.ooc_wait_resident, sample.part_wait_resident);
-                    };
+                    } else {
+                        $if(active) {
+                            if (cut_policy == PathCoroutineCutPolicy::none &&
+                                invocation.stage_profile != nullptr) {
+                                invocation.stage_profile->enter(
+                                    MegakernelStageProfileState::stage_shadow_trace);
+                            }
+                            // Keeping a traced contribution in order disables
+                            // deferred shading, but a cold shadow proxy still
+                            // needs the same residency wait as a deferred ray.
+                            _evaluator.trace_shadow_loop(
+                                task, invocation.parameters, active, visible,
+                                ShadowQueryCuts::none, sample.vt_wait_resident, spectral_ptr,
+                                sample.ooc_wait_resident, sample.part_wait_resident);
+                        };
+                    }
                 }
 
                 $if(visible) {

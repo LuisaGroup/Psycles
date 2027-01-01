@@ -69,6 +69,12 @@ void log_coroutine_frame_if_requested(
   if (dump_coroutine_frame) {
     LUISA_INFO("Psycles coroutine frame layout:\n{}",
                coroutine.frame().dump());
+    for (std::size_t i = 0u; i < coroutine.subroutine_count(); ++i) {
+      const auto &node = coroutine.graph().node(i);
+      const auto fn = coroutine[i].function();
+      LUISA_INFO("Psycles coroutine subroutine[{}]: domain={} name='{}' requires_raytracing={}.",
+                 i, node.domain_id, node.name, fn.requires_raytracing());
+    }
   }
 }
 

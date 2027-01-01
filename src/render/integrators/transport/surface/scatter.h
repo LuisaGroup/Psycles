@@ -46,11 +46,28 @@ sample_surface_continuation(
     const SurfaceState &native,
     bool may_have_bssrdf) noexcept;
 
+// Minimal boundary transition saved when updating sample.volume.stack is
+// deferred past the NEE shadow join so shadow volume transmittance reads the
+// unmodified incoming stack without duplicating VolumeStack in the coro frame.
+struct DeferredContinuationMedium {
+  VolumeStackEntry entry{VolumeStackEntry::none()};
+  Bool back_facing{false};
+  Bool surface_has_volume{false};
+  Bool crosses_or_into_medium{false};
+};
+
 [[nodiscard]] SurfaceScatterStage::Result
 commit_surface_continuation(
     DirectLightingContext &context,
     const PreparedSurfaceScatter &prepared,
-    bool may_have_bssrdf) noexcept;
+    bool may_have_bssrdf,
+    bool defer_volume_update = false,
+    DeferredContinuationMedium *deferred_medium = nullptr) noexcept;
+
+void apply_deferred_continuation_medium(
+    const PathKernelConfig &config,
+    PathSampleContext &sample,
+    const DeferredContinuationMedium &deferred) noexcept;
 
 // Direct estimators continue only transparent or portal events.
 // Selecting the lobe is read-only. The parent owns every path update.

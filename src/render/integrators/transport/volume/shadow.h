@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../direct/task.h"
 #include "../../../schedule/builder.h"
 
 #include <memory>
@@ -23,8 +24,23 @@ struct CausticTaskCall;
 
 // Integrate the light segment while the path still owns its incoming volume
 // stack. The surface shader and the shadow queue must never mutate this stack.
+[[nodiscard]] SurfaceVolumeShadowSource make_surface_volume_shadow_source(
+    const SurfaceGeometryContext &surface,
+    Expr<luisa::float3> shadow_direction) noexcept;
+
 [[nodiscard]] SampledSpectrum surface_volume_transmittance(
     const SurfaceGeometryContext &surface,
+    Var<luisa::compute::Ray> shadow_ray) noexcept;
+
+// Evaluate surface shadow volume transmittance inside INTERSECT_SHADOW using
+// the unmodified incoming path volume stack and the pre-scatter DirectLightTaskCall
+// snapshot so SHADE_SURFACE remains free of ray-tracing requirements.
+[[nodiscard]] SampledSpectrum deferred_surface_volume_transmittance(
+    const PathSampleContext &sample,
+    const Var<DirectLightTaskCall> &task,
+    const DirectLightSpectrumExtension *spectral,
+    const SurfaceVolumeShadowSource &source,
+    UInt pre_scatter_path_flags,
     Var<luisa::compute::Ray> shadow_ray) noexcept;
 
 // Host-stage shadow-volume transport. Surface transparency remains the

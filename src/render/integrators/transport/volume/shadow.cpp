@@ -115,7 +115,7 @@ class VolumeShadowComponentImpl final
         Var<luisa::compute::Ray> shadow_ray,
         UInt light_instance,
         UInt light_primitive,
-        const SurfaceGeometryContext *source = nullptr,
+        const SurfaceVolumeShadowSource *source = nullptr,
         VolumeStack *end_stack = nullptr) const noexcept {
         constexpr auto path_edge = std::is_same_v<Input, EdgeInput>;
         const auto visibility = [&] {
@@ -135,14 +135,16 @@ class VolumeShadowComponentImpl final
         const auto ray_origin = shadow_ray->origin();
         const auto ray_direction = shadow_ray->direction();
         if (source && _scene->volume_metadata.outgoing_medium) {
-            assign_outgoing_medium(shadow_stack, *source, ray_direction);
+            shadow_stack.assign_medium(
+                source->entry, source->surface_has_volume,
+                source->crosses_or_into_medium);
         } else if (source) {
             // The geometric normal is oriented towards the incoming ray.
             // Only transmission crosses the boundary at the shading point.
             shadow_stack.cross_boundary(
-                source->volume_stack_entry, source->point.back_facing,
+                source->entry, source->back_facing,
                 source->surface_has_volume,
-                dot(source->geometric_normal, ray_direction) < 0.0f);
+                source->crosses_or_into_medium);
         }
         VolumeShadowIntervalCursor interval{shadow_ray->t_min()};
         UInt shadow_rng_offset = sample.path_rng_offset;
@@ -591,24 +593,96 @@ SampledSpectrum photon_volume_transmittance(
     return transfer;
 }
 
+SurfaceVolumeShadowSource make_surface_volume_shadow_source(
+    const SurfaceGeometryContext &surface,
+    Expr<luisa::float3> shadow_direction) noexcept {
+    const auto &scene = surface.bounce.sample.invocation.config.scene;
+    const auto c = dot(surface.geometric_normal, shadow_direction);
+    const Bool crosses_or_into =
+        (scene && scene->volume_metadata.outgoing_medium)
+            ? select(c <= 0.0f, c >= 0.0f, surface.point.back_facing)
+            : (c < 0.0f);
+    return SurfaceVolumeShadowSource{
+        .entry = surface.volume_stack_entry,
+        .back_facing = surface.point.back_facing,
+        .surface_has_volume = surface.surface_has_volume,
+        .crosses_or_into_medium = crosses_or_into,
+        .source_hit_inst = surface.bounce.hit->inst,
+        .source_hit_prim = surface.bounce.hit->prim};
+}
+
 SampledSpectrum surface_volume_transmittance(
     const SurfaceGeometryContext &surface,
     Var<luisa::compute::Ray> shadow_ray) noexcept {
     const auto &sample = surface.bounce.sample;
     const VolumeShadowComponentImpl traversal{sample.invocation.config};
+    const auto src = make_surface_volume_shadow_source(surface, shadow_ray->direction());
     // Exclude the source triangle in acceleration-structure space. The
     // emitter is the finite endpoint, with no medium interval beyond it.
-    const auto &hit = surface.bounce.hit;
     if (sample.is_spectral()) {
         return sample.spectrum_canon_from_chunk0(
             traversal._emit_impl<true>(sample, *sample.volume.stack,
-                                       std::move(shadow_ray), hit->inst,
-                                       hit->prim, &surface));
+                                       std::move(shadow_ray), src.source_hit_inst,
+                                       src.source_hit_prim, &src));
     }
     return SampledSpectrum::from_vec3(
         traversal._emit_impl<false>(sample, *sample.volume.stack,
-                                    std::move(shadow_ray), hit->inst,
-                                    hit->prim, &surface));
+                                    std::move(shadow_ray), src.source_hit_inst,
+                                    src.source_hit_prim, &src));
+}
+
+SampledSpectrum deferred_surface_volume_transmittance(
+    const PathSampleContext &sample,
+    const Var<DirectLightTaskCall> &task,
+    const DirectLightSpectrumExtension *spectral,
+    const SurfaceVolumeShadowSource &source,
+    UInt pre_scatter_path_flags,
+    Var<luisa::compute::Ray> shadow_ray) noexcept {
+    struct Invocation {
+        const PathKernelConfig &config;
+        const Var<RenderKernelParameters> &parameters;
+    };
+    struct TaskShadowInput {
+        Invocation invocation;
+        UInt path_depth, transparent_depth, diffuse_depth, glossy_depth, transmission_depth, portal_depth;
+        UInt rng_hash, path_rng_offset, sample_index;
+        Float u_lambda;
+        UInt path_flags;
+        const SpectrumInstance &spectrum() const { return *invocation.config.spectrum; }
+        bool is_xyz3() const { return spectrum().is_xyz3(); }
+        Bool spectral_secondary_terminated() const {
+            return (path_flags & path_flag::spectral_collapsed) != 0u;
+        }
+        std::optional<SampledWavelengths> sampled_wavelengths() const {
+            return spectrum().reconstruct_wavelengths_from_u(u_lambda, path_flags);
+        }
+    };
+    const Float u_lambda =
+        spectral != nullptr ? spectral->u_lambda : Float{0.0f};
+    TaskShadowInput input{
+        {sample.invocation.config, sample.invocation.parameters},
+        task.path_depth,
+        task.transparent_depth.cast<std::uint32_t>(),
+        task.diffuse_depth.cast<std::uint32_t>(),
+        task.glossy_depth.cast<std::uint32_t>(),
+        task.transmission_depth,
+        task.portal_depth.cast<std::uint32_t>(),
+        task.rng_hash,
+        task.rng_offset,
+        task.sample_index,
+        u_lambda,
+        pre_scatter_path_flags};
+    const VolumeShadowComponentImpl traversal{sample.invocation.config};
+    if (sample.is_spectral()) {
+        return sample.spectrum_canon_from_chunk0(
+            traversal._emit_impl<true>(input, *sample.volume.stack,
+                                       std::move(shadow_ray), source.source_hit_inst,
+                                       source.source_hit_prim, &source));
+    }
+    return SampledSpectrum::from_vec3(
+        traversal._emit_impl<false>(input, *sample.volume.stack,
+                                    std::move(shadow_ray), source.source_hit_inst,
+                                    source.source_hit_prim, &source));
 }
 
 std::unique_ptr<

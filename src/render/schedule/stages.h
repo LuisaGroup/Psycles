@@ -102,7 +102,8 @@ class DirectLightTransportStage {
     // finish surface scattering before entering a coroutine shadow stage.
     [[nodiscard]] virtual DirectLightTransportPreparation
     prepare(DirectLightingContext &context,
-            const DirectLightTransportState &transport) const noexcept = 0;
+            const DirectLightTransportState &transport,
+            bool defer_volume_transmittance = false) const noexcept = 0;
 
     // Defer staged visibility until the material sample has been consumed.
     // A serial query can run immediately with no extra live path state.

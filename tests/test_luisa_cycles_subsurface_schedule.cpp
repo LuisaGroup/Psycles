@@ -129,6 +129,113 @@ bool run(const char *program, const char *backend) {
       }
     }
   }
+  // Regression test: hoisting volume-only boundary traversal before
+  // `shade_surface` (in the non-analytic-light branch) and suspending before
+  // shadow traversal (`ShadowQueryCuts::all`) keeps `shade_light_forward`,
+  // `shade_surface`, and `shade_surface_post` free of raytracing requirements.
+  {
+    auto accel = device.create_accel();
+    Coroutine<void(Buffer<unsigned>)> rt_coro{
+        [&accel](BufferUInt out) {
+          const auto ray = make_ray(
+              make_float3(0.f, 0.f, -1.f), make_float3(0.f, 0.f, 1.f), 0.f, 10.f);
+          UInt hits = 0u;
+          $for(step, 2u) {
+            Bool search = true;
+            Bool vol_skip = false;
+            $while(search) {
+              emit_closest_intersection_cut(PathCoroutineCutPolicy::staged);
+              const auto h = accel->intersect(ray, {});
+              $if(h->inst == 1u) {
+                $suspend(path_transition::shade_light_forward);
+                hits += 1u;
+                search = false;
+              } $else {
+                search = false;
+                $if(h->inst == 2u) {
+                  // Coincident volume-boundary traversal stays in intersect_closest.
+                  const auto vh = accel->intersect(ray, {});
+                  vol_skip = !vh->miss();
+                };
+              };
+            };
+            $if(vol_skip) { $continue; };
+            $suspend(path_transition::shade_surface);
+            hits += 2u;
+            $suspend(path_transition::shade_surface_post);
+            hits += 3u;
+            $if(hits > 0u) {
+              $suspend(path_transition::intersect_shadow);
+              const auto sh = accel->intersect(ray, {});
+              hits += ite(sh->miss(), 1u, 0u);
+            };
+          };
+          out.write(dispatch_x(), hits);
+        }};
+    const auto check_rt = [&](const char *name, bool expected) {
+      const auto *n = rt_coro.graph().node_by_name(name);
+      if (!n) {
+        std::cerr << "Missing coroutine node " << name << '\n';
+        passed = false;
+        return;
+      }
+      const bool actual = rt_coro[n->index].function().requires_raytracing();
+      if (actual != expected) {
+        std::cerr << "Coroutine node " << name << " requires_raytracing=" << actual
+                  << " expected=" << expected << '\n';
+        passed = false;
+      }
+    };
+    if (rt_coro[0u].function().requires_raytracing()) {
+      std::cerr << "Entry leaked requires_raytracing\n";
+      passed = false;
+    }
+    check_rt(path_transition::intersect_closest, true);
+    check_rt(path_transition::shade_light_forward, false);
+    check_rt(path_transition::shade_surface, false);
+    check_rt(path_transition::shade_surface_post, false);
+    check_rt(path_transition::intersect_shadow, true);
+  }
+  // Regression test: deferring surface volume shadow transmittance into the
+  // single `intersect_shadow` stage (without `shade_surface_post`) keeps
+  // `shade_surface` free of raytracing requirements even when both volume
+  // boundary transmittance and shadow visibility trace rays.
+  {
+    auto accel = device.create_accel();
+    Coroutine<void(Buffer<unsigned>)> rt_coro{
+        [&accel](BufferUInt out) {
+          const auto ray = make_ray(
+              make_float3(0.f, 0.f, -1.f), make_float3(0.f, 0.f, 1.f), 0.f, 10.f);
+          UInt hits = 0u;
+          $for(step, 2u) {
+            emit_closest_intersection_cut(PathCoroutineCutPolicy::staged);
+            const auto h = accel->intersect(ray, {});
+            $if(h->miss()) { $break; };
+            $suspend(path_transition::shade_surface);
+            Bool has_shadow = (h->inst > 0u);
+            Bool has_volume_shadow = (h->inst > 1u);
+            $if(has_shadow) {
+              $suspend(path_transition::intersect_shadow);
+              $if(has_volume_shadow) {
+                const auto vh = accel->intersect(ray, {});
+                hits += ite(vh->miss(), 0u, 1u);
+              };
+              const auto sh = accel->intersect(ray, {});
+              hits += ite(sh->miss(), 1u, 0u);
+            };
+          };
+          out.write(dispatch_x(), hits);
+        }};
+    const auto *shade_node = rt_coro.graph().node_by_name(path_transition::shade_surface);
+    const auto *shadow_node = rt_coro.graph().node_by_name(path_transition::intersect_shadow);
+    if (!shade_node || !shadow_node ||
+        rt_coro[0u].function().requires_raytracing() ||
+        rt_coro[shade_node->index].function().requires_raytracing() ||
+        !rt_coro[shadow_node->index].function().requires_raytracing()) {
+      std::cerr << "Deferred volume shadow leaked raytracing into shade_surface\n";
+      passed = false;
+    }
+  }
   return passed;
 }
 } // namespace

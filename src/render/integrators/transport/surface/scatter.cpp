@@ -563,7 +563,9 @@ PreparedSurfaceScatter sample_surface_continuation(
 SurfaceScatterStage::Result commit_surface_continuation(
     DirectLightingContext &context,
     const PreparedSurfaceScatter &prepared,
-    bool may_have_bssrdf) noexcept {
+    bool may_have_bssrdf,
+    bool defer_volume_update,
+    DeferredContinuationMedium *deferred_medium) noexcept {
   auto &sample = context.bounce.sample;
   const auto &config = sample.invocation.config;
   const auto &parameters = sample.invocation.parameters;
@@ -688,8 +690,27 @@ SurfaceScatterStage::Result commit_surface_continuation(
     } else {
       commit_bsdf();
     }
-    apply_continuation_medium(config, sample, context.surface,
-                              prepared.sd_flag, prepared.label);
+    if (defer_volume_update) {
+      if (deferred_medium != nullptr && config.volume_state) {
+        deferred_medium->entry = context.surface.volume_stack_entry;
+        deferred_medium->surface_has_volume = context.surface.surface_has_volume;
+        if (config.scene->volume_metadata.outgoing_medium) {
+          const auto c =
+              dot(context.surface.geometric_normal, sample.ray->direction());
+          deferred_medium->back_facing = context.surface.point.back_facing;
+          deferred_medium->crosses_or_into_medium =
+              select(c <= 0.0f, c >= 0.0f, context.surface.point.back_facing);
+        } else {
+          deferred_medium->back_facing =
+              (prepared.sd_flag & unsigned(abi::SD_BACKFACING)) != 0u;
+          deferred_medium->crosses_or_into_medium =
+              (prepared.label & shaders::closure::label_transmit) != 0u;
+        }
+      }
+    } else {
+      apply_continuation_medium(config, sample, context.surface,
+                                prepared.sd_flag, prepared.label);
+    }
   };
 
   $if(prepared.valid) {
@@ -710,6 +731,25 @@ SurfaceScatterStage::Result commit_surface_continuation(
   return {.sample = prepared.bssrdf_sample,
           .subsurface = bssrdf_enabled ? prepared.subsurface : Bool{false},
           .valid = prepared.valid};
+}
+
+void apply_deferred_continuation_medium(
+    const PathKernelConfig &config,
+    PathSampleContext &sample,
+    const DeferredContinuationMedium &deferred) noexcept {
+  if (!config.volume_state || !sample.volume.enabled()) {
+    return;
+  }
+  if (config.scene->volume_metadata.outgoing_medium) {
+    sample.volume.stack->assign_medium(
+        deferred.entry, deferred.surface_has_volume,
+        deferred.crosses_or_into_medium);
+  } else {
+    sample.volume.stack->cross_boundary(
+        deferred.entry, deferred.back_facing,
+        deferred.surface_has_volume,
+        deferred.crosses_or_into_medium);
+  }
 }
 
 namespace {
