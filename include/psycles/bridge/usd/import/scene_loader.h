@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace psycles::adapter::usd {
@@ -216,11 +217,12 @@ public:
         return _database.snapshot();
     }
 
-    // Consume-only accessor for one-shot compiles that transfer ownership of
-    // this session. _database and its SceneSnapshot member are non-const.
-    [[nodiscard]] scene::SceneSnapshot &mutable_snapshot() noexcept {
-        _retained_openusd.reset();
-        return const_cast<scene::SceneSnapshot &>(_database.snapshot());
+    // A one-shot compiler owns the arrays. Discard the session's stage,
+    // lookup tables and update history together with the consumed database.
+    [[nodiscard]] scene::SceneSnapshot take_snapshot() && {
+        auto owned = std::move(_database).take_snapshot();
+        *this = UsdSceneSession{};
+        return owned;
     }
 
     [[nodiscard]] const UsdStageSpace &stage_space() const noexcept {

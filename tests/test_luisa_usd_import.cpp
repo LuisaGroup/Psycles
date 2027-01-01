@@ -1,5 +1,7 @@
 #include "usd_import_fixture.h"
 
+#include <utility>
+
 namespace {
 constexpr const char *kTestUsdaScene = R"usda(#usda 1.0
 (
@@ -205,6 +207,33 @@ def Material "Mist" {
 
     const auto frame0 = render_frame(*session, settings);
     expect(mean_lum(frame0) > 0.03, "initial USD render unexpectedly dark");
+
+    {
+        UsdSceneSession once;
+        expect(once.load_usda_string(kTestUsdaScene).ok, "one-shot USDA import");
+        const auto id = once.find_instance("/World/GlassBlock");
+        expect(id.has_value() && !once.snapshot().geometries.empty(), "missing test geometry");
+        const auto mesh_id = once.snapshot().geometries.begin()->first;
+        const auto *positions = once.snapshot().geometries.at(mesh_id).positions.data();
+        const auto *keys = once.snapshot().curve_geometries.begin()->second.keys.data();
+        auto snapshot = std::move(once).take_snapshot();
+        expect(positions && keys && snapshot.geometries.at(mesh_id).positions.data() == positions &&
+                   snapshot.curve_geometries.begin()->second.keys.data() == keys,
+               "consuming the session copied mesh or curve storage");
+        expect(once.snapshot().revision == 0u && once.snapshot().geometries.empty() &&
+                   !once.find_instance("/World/GlassBlock"),
+               "consumed USD session retained stale prim bindings");
+        expect(once.load_usda_string(kTestUsdaScene).ok &&
+                   once.find_instance("/World/GlassBlock") == id, "reload consumed USD session");
+        auto owned = renderer.compile_owned_scene(
+            std::make_shared<SceneSnapshot>(std::move(snapshot)), settings);
+        expect(owned.ok() && owned.scene != nullptr, "one-shot USD compile");
+        auto view = renderer.create_session(*owned.scene, settings);
+        expect(view != nullptr, "one-shot USD session");
+        const auto frame = render_frame(*view, settings);
+        expect(rgb_max_abs_diff(frame0, frame) <= 2.e-6,
+               "one-shot USD transfer changed the rendered image");
+    }
 
     // 1. Prim transform delta -> TLAS update only.
     const auto up1 = usd.update_prim_transform(
