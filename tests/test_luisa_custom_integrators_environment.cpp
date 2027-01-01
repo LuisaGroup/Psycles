@@ -208,7 +208,9 @@ struct EnvSceneMetaSnapshot {
       .virtual_texture_cache = {.enabled = vt_enabled,
                                 .gpu_cache_budget_bytes = vt_budget_bytes,
                                 .physical_tile_size = 64u,
-                                .enable_preflight = false}};
+                                .enable_preflight = false,
+                                .mip_mode = b::TextureMipMode::mip0},
+      .direct_texture_mip_mode = b::TextureMipMode::mip0};
   auto s = make_render_settings(plugin, max_bounces, use_nrc, false, 2u, 1u);
   s.integrator.integrator_config.mlt_bootstrap_samples = (spp <= 4u) ? 512u : 2048u;
   s.integrator.integrator_config.mlt_num_chains = (spp <= 4u) ? 64u : 128u;

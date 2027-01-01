@@ -1118,6 +1118,342 @@ void test_native_exr_render(Device &device) {
   require(tight.final_stats.tiles_evicted && tight.final_stats.tiles_reloaded &&
           replay.invalid_pixels == 0 && replay.rmse < 0.0001, "stale adaptive metadata after eviction");
 }
+
+void test_regular_u16_adaptive_bc(Device &device) {
+  std::cout << "[Mip Test 1b] 16-bit PNG per-tile affine BC7/BC4 + --vt-pack + eviction parity...\n";
+  const bool capable = psycles::platform::execution_policy(device).properties.batch_copy_cmd;
+  if (!capable) return;
+
+  auto encode_u16_png = [](std::uint32_t w, std::uint32_t h, int channels,
+                           const std::vector<std::uint16_t> &px) {
+    std::vector<unsigned char> encoded_u8;
+    OIIO::Filesystem::IOVecOutput mem_io{encoded_u8};
+    OIIO::ImageSpec spec{static_cast<int>(w), static_cast<int>(h), channels,
+                         OIIO::TypeDesc::UINT16};
+    if (auto out = OIIO::ImageOutput::create("u16.png", &mem_io);
+        out && out->supports("ioproxy")) {
+      require(out->open("u16.png", spec) &&
+                  out->write_image(OIIO::TypeDesc::UINT16, px.data()) &&
+                  out->close(),
+              "Failed to write 16-bit PNG in memory");
+      return std::vector<std::uint8_t>(encoded_u8.begin(), encoded_u8.end());
+    }
+    const TempDirGuard tmp{"psycles_u16_png_tmp"};
+    const auto temp_path = tmp.dir / "u16.png";
+    auto out = OIIO::ImageOutput::create(temp_path.string());
+    require(out != nullptr && out->open(temp_path.string(), spec) &&
+                out->write_image(OIIO::TypeDesc::UINT16, px.data()) &&
+                out->close(),
+            "Failed to write 16-bit PNG to temp file");
+    std::ifstream ifs{temp_path, std::ios::binary | std::ios::ate};
+    require(ifs.is_open(), "temp 16-bit PNG reopen failed");
+    const auto sz = static_cast<std::size_t>(ifs.tellg());
+    std::vector<std::uint8_t> bytes(sz);
+    ifs.seekg(0);
+    ifs.read(reinterpret_cast<char *>(bytes.data()),
+             static_cast<std::streamsize>(sz));
+    return bytes;
+  };
+
+  // Narrow-range 16-bit gradient ([0.48, 0.52]) where plain 8-bit BC7 loses precision,
+  // while per-tile affine range normalization preserves ~12-14+ bit local precision.
+  constexpr std::uint32_t W = 512u, H = 512u;
+  std::vector<std::uint16_t> rgba16(static_cast<std::size_t>(W) * H * 4u);
+  std::vector<std::uint16_t> gray16(static_cast<std::size_t>(W) * H);
+  for (std::uint32_t y = 0; y < H; ++y) {
+    for (std::uint32_t x = 0; x < W; ++x) {
+      const float u = static_cast<float>(x) / static_cast<float>(W - 1u);
+      const float v = static_cast<float>(y) / static_cast<float>(H - 1u);
+      const std::size_t idx = static_cast<std::size_t>(y) * W + x;
+      const auto q16 = [](float f) -> std::uint16_t {
+        return static_cast<std::uint16_t>(std::clamp(f, 0.f, 1.f) * 65535.f + 0.5f);
+      };
+      // Each tile covers a distinct sub-range to stress eviction & slot-range updates.
+      const float tile_bias = 0.15f * static_cast<float>((x / 128u) + (y / 128u));
+      rgba16[idx * 4u + 0u] = q16(0.10f + tile_bias * 0.5f + 0.03f * u);
+      rgba16[idx * 4u + 1u] = q16(0.48f + 0.04f * v);
+      rgba16[idx * 4u + 2u] = q16(0.30f + 0.02f * (u + v));
+      rgba16[idx * 4u + 3u] = q16(0.75f + 0.20f * u);
+      gray16[idx] = q16(0.48f + 0.04f * (0.6f * u + 0.4f * v) + tile_bias * 0.25f);
+    }
+  }
+  const auto png_rgba16 = encode_u16_png(W, H, 4, rgba16);
+  const auto png_gray16 = encode_u16_png(W, H, 1, gray16);
+
+  const VirtualTextureCacheOptions ref_vt{
+      .enabled = true,
+      .gpu_cache_budget_bytes = 16ull * 1024ull * 1024ull,
+      .physical_tile_size = 128u,
+      .mip_mode = TextureMipMode::isotropic};
+
+  // Case A: 16-bit RGBA -> per-tile affine BC7 + --vt-pack roundtrip + tight eviction + async
+  {
+    SceneSnapshot scene;
+    scene.images.emplace(ImageId{1u}, ImageDesc{
+        .name = "narrow_rgba16.png", .color_space = ImageColorSpace::linear,
+        .alpha_type = ImageAlphaType::straight, .width = W, .height = H,
+        .encoded_data = png_rgba16});
+    scene.materials.emplace(MaterialId{1u}, MaterialDesc{
+        .name = "MatRgba16",
+        .shader = make_mapped_image_emission_shader(
+            ImageId{1u}, {}, {}, {1.f, 1.f, 1.f}, "Linear", "REPEAT")});
+    scene.geometries.emplace(GeometryId{1u}, make_tilted_foreshortened_quad(MaterialId{1u}));
+    scene.instances.emplace(InstanceId{1u}, InstanceDesc{.name = "Quad", .geometry = GeometryId{1u}});
+    scene.cameras.emplace(CameraId{1u}, CameraDesc{
+        .name = "Test", .projection = CameraProjection::perspective,
+        .transform = translated(0.f, 0.f, 2.5f), .field_of_view = 0.85f});
+    scene.active_camera = CameraId{1u};
+    scene.world_sampling = WorldSampling::none;
+
+    const auto ref = run_scene(device, scene, ref_vt, TextureMipMode::isotropic, 128u, 128u, 2u);
+    TempDirGuard pack_dir{"psycles_u16_adaptive_bc"};
+    const auto pack_path = (pack_dir.dir / "u16.vtpack").string();
+
+    auto bc_opts = ref_vt;
+    bc_opts.compression_mode = VirtualTextureCompressionMode::bc7;
+    bc_opts.native_adaptive_bc = true;
+    bc_opts.pack_regular_images = true;
+    bc_opts.native_page_file = pack_path;
+    const auto cold = run_scene(device, scene, bc_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto err = compare_combined_pass(ref.sink, cold.sink);
+    std::cout << "  [16-bit RGBA -> affine BC7] pool=" << cold.final_stats.pool_summary
+              << " rmse=" << err.rmse
+              << " pack_writes=" << cold.final_stats.regular_pack_writes << '\n';
+    require(cold.final_stats.pool_summary.find("bc7:") != std::string::npos &&
+                cold.final_stats.pool_summary.find("float4:") == std::string::npos &&
+                cold.final_stats.pool_summary.find("short4:") == std::string::npos,
+            "16-bit RGBA did not route to affine BC7 pool");
+    require(err.invalid_pixels == 0 && err.rmse < 0.002,
+            "16-bit RGBA affine BC7 diverged from lossless float4 reference");
+    require(cold.final_stats.regular_pack_writes > 0u,
+            "16-bit RGBA affine BC7 did not write --vt-pack records");
+
+    // Warm read from --vt-pack must match cold bit-for-bit.
+    const auto warm = run_scene(device, scene, bc_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto warm_diff = compare_combined_pass(cold.sink, warm.sink);
+    std::cout << "  [16-bit RGBA --vt-pack warm] pack_reads=" << warm.final_stats.regular_pack_reads
+              << " rmse=" << warm_diff.rmse << '\n';
+    require(warm.final_stats.regular_pack_reads > 0u &&
+                warm_diff.invalid_pixels == 0 && warm_diff.rmse < 0.0001,
+            "16-bit RGBA --vt-pack warm read diverged from cold");
+
+    // Tight eviction + async worker parity (verifies range metadata updates on slot reuse).
+    auto tight_opts = ref_vt;
+    tight_opts.compression_mode = VirtualTextureCompressionMode::bc7;
+    tight_opts.native_adaptive_bc = true;
+    tight_opts.gpu_cache_budget_bytes = 5u * (128u * 128u + vt_range_bytes);
+    tight_opts.enable_async_worker = true;
+    tight_opts.async_batch_slots = 2u;
+    const auto tight = run_scene(device, scene, tight_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto tight_diff = compare_combined_pass(cold.sink, tight.sink);
+    std::cout << "  [16-bit RGBA tight+async] evicted=" << tight.final_stats.tiles_evicted
+              << " reloaded=" << tight.final_stats.tiles_reloaded
+              << " rmse=" << tight_diff.rmse << '\n';
+    require(tight.final_stats.tiles_evicted > 0u && tight.final_stats.tiles_reloaded > 0u &&
+                tight_diff.invalid_pixels == 0 && tight_diff.rmse < 0.0001,
+            "16-bit RGBA affine BC7 stale metadata after tight eviction");
+  }
+
+  // Case B: 16-bit 1-channel data PNG -> per-tile affine BC4 (0.5 B/px)
+  {
+    SceneSnapshot scene;
+    scene.images.emplace(ImageId{1u}, ImageDesc{
+        .name = "narrow_gray16.png", .color_space = ImageColorSpace::data,
+        .alpha_type = ImageAlphaType::ignore, .width = W, .height = H,
+        .encoded_data = png_gray16});
+    scene.materials.emplace(MaterialId{1u}, MaterialDesc{
+        .name = "MatGray16",
+        .shader = make_mapped_image_emission_shader(
+            ImageId{1u}, {}, {}, {1.f, 1.f, 1.f}, "Linear", "REPEAT")});
+    scene.geometries.emplace(GeometryId{1u}, make_tilted_foreshortened_quad(MaterialId{1u}));
+    scene.instances.emplace(InstanceId{1u}, InstanceDesc{.name = "Quad", .geometry = GeometryId{1u}});
+    scene.cameras.emplace(CameraId{1u}, CameraDesc{
+        .name = "Test", .projection = CameraProjection::perspective,
+        .transform = translated(0.f, 0.f, 2.5f), .field_of_view = 0.85f});
+    scene.active_camera = CameraId{1u};
+    scene.world_sampling = WorldSampling::none;
+
+    const auto ref = run_scene(device, scene, ref_vt, TextureMipMode::isotropic, 128u, 128u, 2u);
+    auto bc_opts = ref_vt;
+    bc_opts.compression_mode = VirtualTextureCompressionMode::bc7;
+    bc_opts.native_adaptive_bc = true;
+    const auto got = run_scene(device, scene, bc_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto err = compare_combined_pass(ref.sink, got.sink);
+    std::cout << "  [16-bit 1ch -> affine BC4] pool=" << got.final_stats.pool_summary
+              << " rmse=" << err.rmse << '\n';
+    require(got.final_stats.pool_summary.find("bc4:") != std::string::npos &&
+                got.final_stats.pool_summary.find("short1:") == std::string::npos &&
+                got.final_stats.pool_summary.find("float4:") == std::string::npos,
+            "16-bit 1ch data PNG did not route to affine BC4 pool");
+    require(err.invalid_pixels == 0 && err.rmse < 0.002,
+            "16-bit 1ch affine BC4 diverged from lossless reference");
+  }
+
+  // Case C: Mixed 8-bit RGBA + 16-bit RGBA sharing the SAME bc7 pool
+  // (8-bit uses decode_offset==0, 16-bit uses per-slot affine range decode).
+  {
+    const auto png_rgba8 = make_mipmap_pattern_png(W, H, 15u, 25u, 35u);
+    SceneSnapshot scene;
+    scene.images.emplace(ImageId{1u}, ImageDesc{
+        .name = "mix_rgba16.png", .color_space = ImageColorSpace::linear,
+        .alpha_type = ImageAlphaType::straight, .width = W, .height = H,
+        .encoded_data = png_rgba16});
+    scene.images.emplace(ImageId{2u}, ImageDesc{
+        .name = "mix_rgba8.png", .color_space = ImageColorSpace::linear,
+        .alpha_type = ImageAlphaType::straight, .width = W, .height = H,
+        .encoded_data = png_rgba8});
+    scene.materials.emplace(MaterialId{1u}, MaterialDesc{
+        .name = "MatMix16",
+        .shader = make_mapped_image_emission_shader(
+            ImageId{1u}, {}, {}, {1.f, 1.f, 1.f}, "Linear", "REPEAT")});
+    scene.materials.emplace(MaterialId{2u}, MaterialDesc{
+        .name = "MatMix8",
+        .shader = make_mapped_image_emission_shader(
+            ImageId{2u}, {}, {}, {1.f, 1.f, 1.f}, "Linear", "REPEAT")});
+    scene.geometries.emplace(GeometryId{1u}, make_tilted_foreshortened_quad(MaterialId{1u}));
+    scene.geometries.emplace(GeometryId{2u}, make_tilted_foreshortened_quad(MaterialId{2u}));
+    scene.instances.emplace(InstanceId{1u}, InstanceDesc{
+        .name = "Quad16", .geometry = GeometryId{1u},
+        .transform = translated(-2.3f, 0.f, 0.f)});
+    scene.instances.emplace(InstanceId{2u}, InstanceDesc{
+        .name = "Quad8", .geometry = GeometryId{2u},
+        .transform = translated(2.3f, 0.f, 0.f)});
+    scene.cameras.emplace(CameraId{1u}, CameraDesc{
+        .name = "Test", .projection = CameraProjection::perspective,
+        .transform = translated(0.f, 0.f, 6.0f), .field_of_view = 1.05f});
+    scene.active_camera = CameraId{1u};
+    scene.world_sampling = WorldSampling::none;
+
+    const auto ref = run_scene(device, scene, ref_vt, TextureMipMode::isotropic, 128u, 128u, 2u);
+    TempDirGuard mix_pack_dir{"psycles_mix_u8_u16_bc"};
+    auto bc_opts = ref_vt;
+    bc_opts.compression_mode = VirtualTextureCompressionMode::bc7;
+    bc_opts.native_adaptive_bc = true;
+    bc_opts.pack_regular_images = true;
+    bc_opts.native_page_file = (mix_pack_dir.dir / "mix.vtpack").string();
+    const auto cold = run_scene(device, scene, bc_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto warm = run_scene(device, scene, bc_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto err_ref = compare_combined_pass(ref.sink, cold.sink);
+    const auto err_warm = compare_combined_pass(cold.sink, warm.sink);
+    std::cout << "  [Mixed u8+u16 shared BC7] pool=" << cold.final_stats.pool_summary
+              << " ref_rmse=" << err_ref.rmse
+              << " warm_rmse=" << err_warm.rmse
+              << " pack_reads=" << warm.final_stats.regular_pack_reads << '\n';
+    require(cold.final_stats.pool_summary.find("bc7:") != std::string::npos &&
+                cold.final_stats.pool_summary.find("float4:") == std::string::npos &&
+                cold.final_stats.pool_summary.find("short4:") == std::string::npos,
+            "Mixed u8+u16 did not share single BC7 pool");
+    require(err_ref.invalid_pixels == 0 && err_ref.rmse < 0.015,
+            "Mixed u8+u16 shared BC7 diverged from lossless reference");
+    require(warm.final_stats.regular_pack_reads > 0u &&
+                err_warm.invalid_pixels == 0 && err_warm.rmse < 0.0001,
+            "Mixed u8+u16 --vt-pack warm read diverged from cold");
+
+    auto tight_opts = ref_vt;
+    tight_opts.compression_mode = VirtualTextureCompressionMode::bc7;
+    tight_opts.native_adaptive_bc = true;
+    tight_opts.gpu_cache_budget_bytes = 6u * (128u * 128u + vt_range_bytes);
+    tight_opts.enable_async_worker = true;
+    tight_opts.async_batch_slots = 2u;
+    const auto tight = run_scene(device, scene, tight_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto err_tight = compare_combined_pass(cold.sink, tight.sink);
+    std::cout << "  [Mixed u8+u16 tight+async] evicted=" << tight.final_stats.tiles_evicted
+              << " reloaded=" << tight.final_stats.tiles_reloaded
+              << " rmse=" << err_tight.rmse << '\n';
+    require(tight.final_stats.tiles_evicted > 0u && tight.final_stats.tiles_reloaded > 0u &&
+                err_tight.invalid_pixels == 0 && err_tight.rmse < 0.0001,
+            "Mixed u8+u16 shared BC7 stale metadata after slot reuse");
+
+    // Verify offline parallel --vt-pack-only produces 100% cache hits (decoded=0)
+    // and bit-exact parity for both 8-bit BC7 and 16-bit affine BC7.
+    TempDirGuard offline_pack_dir{"psycles_mix_u8_u16_offline_pack"};
+    auto offline_opts = ref_vt;
+    offline_opts.compression_mode = VirtualTextureCompressionMode::bc7;
+    offline_opts.native_adaptive_bc = true;
+    offline_opts.pack_regular_images = true;
+    offline_opts.native_page_file = (offline_pack_dir.dir / "offline.vtpack").string();
+    {
+      EngineConfig cfg{};
+      cfg.scheduler = PathScheduler::wavefront_staged;
+      cfg.direct_texture_mip_mode = TextureMipMode::isotropic;
+      cfg.virtual_texture_cache = offline_opts;
+      cfg.virtual_texture_cache.mip_mode = TextureMipMode::isotropic;
+      Engine engine{luisa::compute::Device{device.impl_shared()}, cfg};
+      RenderSettings settings{};
+      settings.full_extent = {.width = 128u, .height = 128u};
+      settings.window = {.x = 0u, .y = 0u, .width = 128u, .height = 128u};
+      auto compiled = engine.compile_scene(scene, settings);
+      require(compiled.ok(), "Offline VT pack compile_scene failed");
+      require(compiled_scene_pack_virtual_textures(*compiled.scene),
+              "compiled_scene_pack_virtual_textures failed");
+      // Second call (same session and fresh session) must resume cleanly with zero missing pages.
+      require(compiled_scene_pack_virtual_textures(*compiled.scene),
+              "compiled_scene_pack_virtual_textures same-session resume failed");
+      auto compiled2 = engine.compile_scene(scene, settings);
+      require(compiled2.ok() && compiled_scene_pack_virtual_textures(*compiled2.scene),
+              "compiled_scene_pack_virtual_textures cross-session resume failed");
+    }
+    const auto offline_warm =
+        run_scene(device, scene, offline_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto offline_warm2 =
+        run_scene(device, scene, offline_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto err_offline_ref = compare_combined_pass(ref.sink, offline_warm.sink);
+    const auto err_offline_cold = compare_combined_pass(cold.sink, offline_warm.sink);
+    const auto err_offline_rep = compare_combined_pass(offline_warm.sink, offline_warm2.sink);
+    std::cout << "  [Mixed u8+u16 offline pack] pack_reads="
+              << offline_warm.final_stats.regular_pack_reads
+              << " decoded=" << offline_warm.final_stats.images_decoded
+              << " ref_rmse=" << err_offline_ref.rmse
+              << " cold_rmse=" << err_offline_cold.rmse
+              << " rep_rmse=" << err_offline_rep.rmse << '\n';
+    require(offline_warm.final_stats.regular_pack_reads > 0u &&
+                offline_warm.final_stats.images_decoded == 0u &&
+                err_offline_ref.invalid_pixels == 0 && err_offline_ref.rmse < 0.015 &&
+                err_offline_cold.invalid_pixels == 0 && err_offline_cold.rmse < 0.005 &&
+                err_offline_rep.invalid_pixels == 0 && err_offline_rep.rmse < 0.0001,
+            "Mixed u8+u16 offline pack warm render diverged or decoded from source");
+
+    // Verify camera-preflight-scoped --vt-preflight --vt-pack-only packs demanded
+    // pages cleanly and achieves warm pack hits (decoded=0) on render.
+    TempDirGuard pf_pack_dir{"psycles_mix_u8_u16_pf_pack"};
+    auto pf_opts = ref_vt;
+    pf_opts.compression_mode = VirtualTextureCompressionMode::bc7;
+    pf_opts.native_adaptive_bc = true;
+    pf_opts.pack_regular_images = true;
+    pf_opts.enable_preflight = true;
+    pf_opts.preflight_stride = 1u;
+    pf_opts.preflight_bounces = 1u;
+    pf_opts.native_page_file = (pf_pack_dir.dir / "preflight.vtpack").string();
+    {
+      EngineConfig cfg{};
+      cfg.scheduler = PathScheduler::wavefront_staged;
+      cfg.direct_texture_mip_mode = TextureMipMode::isotropic;
+      cfg.virtual_texture_cache = pf_opts;
+      cfg.virtual_texture_cache.mip_mode = TextureMipMode::isotropic;
+      Engine engine{luisa::compute::Device{device.impl_shared()}, cfg};
+      RenderSettings settings{};
+      settings.full_extent = {.width = 128u, .height = 128u};
+      settings.window = {.x = 0u, .y = 0u, .width = 128u, .height = 128u};
+      auto compiled = engine.compile_scene(scene, settings);
+      require(compiled.ok(), "Preflight offline VT pack compile_scene failed");
+      require(compiled_scene_pack_virtual_textures(*compiled.scene, settings, 2u),
+              "compiled_scene_pack_virtual_textures(preflight) failed");
+    }
+    auto pf_warm_opts = pf_opts;
+    pf_warm_opts.enable_preflight = false;
+    const auto pf_warm =
+        run_scene(device, scene, pf_warm_opts, TextureMipMode::isotropic, 128u, 128u, 2u);
+    const auto err_pf_ref = compare_combined_pass(ref.sink, pf_warm.sink);
+    std::cout << "  [Mixed u8+u16 preflight offline pack] pack_reads="
+              << pf_warm.final_stats.regular_pack_reads
+              << " decoded=" << pf_warm.final_stats.images_decoded
+              << " ref_rmse=" << err_pf_ref.rmse << '\n';
+    require(pf_warm.final_stats.regular_pack_reads > 0u &&
+                pf_warm.final_stats.images_decoded == 0u &&
+                err_pf_ref.invalid_pixels == 0 && err_pf_ref.rmse < 0.015,
+            "Mixed u8+u16 preflight offline pack warm render diverged or decoded from source");
+  }
+}
 #endif
 
 void test_nonsquare_and_npot_with_transforms(Device &device) {
@@ -1641,6 +1977,7 @@ int main(int argc, char **argv) {
     std::cout << "Running Psycles VT Mipmap tests on backend: " << backend << '\n';
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
     test_native_exr_render(device);
+    test_regular_u16_adaptive_bc(device);
 #endif
     test_lod_math_and_invalid_gradient_fallback(device);
     test_nonsquare_and_npot_with_transforms(device);

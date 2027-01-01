@@ -685,7 +685,8 @@ void test_direct_lighting_xyz3_residency_replay(Device &device, bool is_cpu) {
       .virtual_texture_cache = {.enabled = true,
                                 .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
                                 .physical_tile_size = 64u,
-                                .enable_preflight = false},
+                                .enable_preflight = false,
+                                .mip_mode = b::TextureMipMode::mip0},
       .ooc_accel_cache = {.enabled = !is_cpu,
                           .gpu_budget_bytes = 64ull * 1024ull * 1024ull,
                           .storage_mode = b::OocAccelStorageMode::memory,
@@ -693,7 +694,8 @@ void test_direct_lighting_xyz3_residency_replay(Device &device, bool is_cpu) {
                           .initial_resident_limit = std::nullopt,
                           .lru_pin_steps = 0u,
                           .pin_auxiliary_geometries = true},
-      .ooc_instance_partition = {.enabled = !is_cpu, .max_resident_slots = 4u}};
+      .ooc_instance_partition = {.enabled = !is_cpu, .max_resident_slots = 4u},
+      .direct_texture_mip_mode = b::TextureMipMode::mip0};
 
   b::EngineConfig vt_small = large_opts;
   vt_small.virtual_texture_cache.gpu_cache_budget_bytes = 256ull * 1024ull;
@@ -1659,7 +1661,9 @@ void test_multi_texture_sampling_floor_no_livelock(Device &device, bool is_cpu) 
         .virtual_texture_cache = {.enabled = true,
                                   .gpu_cache_budget_bytes = vt_budget_bytes,
                                   .physical_tile_size = 64u,
-                                  .enable_preflight = false}};
+                                  .enable_preflight = false,
+                                  .mip_mode = b::TextureMipMode::mip0},
+        .direct_texture_mip_mode = b::TextureMipMode::mip0};
     auto settings = make_render_settings(plugin, 2u, false, true, 0u, 0u);
     settings.integrator.nee_ris_candidates = 1u;
     b::Engine eng{Device{device.impl_shared()}, opts};

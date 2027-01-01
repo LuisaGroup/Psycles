@@ -481,6 +481,11 @@ public:
   void dump_profile_if_enabled() const noexcept;
   [[nodiscard]] bool has_fatal_error() const noexcept;
   [[nodiscard]] std::string fatal_error_message() const;
+  [[nodiscard]] bool pack_all_regular_pages(
+      std::span<const std::uint32_t> demand_filter = {},
+      bool expand_touched_sources = false);
+  [[nodiscard]] std::uint32_t preflight_stride() const noexcept;
+  [[nodiscard]] std::uint32_t preflight_bounces() const noexcept;
   std::uint32_t evict_pages_below_mip_for_test(
       luisa::compute::Stream &stream,
       std::uint32_t min_keep_mip);
@@ -564,6 +569,10 @@ public:
       luisa::compute::CommandList &cmd) noexcept;
   void enqueue_preflight_demand_readback(
       luisa::compute::CommandList &cmd) noexcept;
+  void read_preflight_demand_histogram(
+      luisa::compute::Stream &stream,
+      std::vector<std::uint32_t> &out_hist,
+      bool readback_already_synced = false) noexcept;
   void service_preflight_misses(
       luisa::compute::Stream &stream,
       bool readback_already_synced = false) noexcept;

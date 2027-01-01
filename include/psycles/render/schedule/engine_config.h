@@ -90,7 +90,7 @@ struct EngineConfig {
   VirtualTextureCacheOptions virtual_texture_cache{};
   OocAccelCacheOptions ooc_accel_cache{};
   OocInstancePartitionOptions ooc_instance_partition{};
-  TextureMipMode direct_texture_mip_mode{TextureMipMode::mip0};
+  TextureMipMode direct_texture_mip_mode{TextureMipMode::isotropic};
   std::optional<TextureLodTelemetryRequest> texture_lod_telemetry{};
   bool build_light_tree{true};
   RenderTuningConfig tuning{};

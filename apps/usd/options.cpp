@@ -43,8 +43,9 @@ void print_usage(const char *argv0) {
         << "  --spectrum <name>    Spectrum plugin (default srgb)\n"
         << "  --no-reflective-caustics --no-refractive-caustics\n"
         << "  --vt-budget-mb <auto|n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
-        << "  --vt-compression <off|bc7|bc>  bc7 compresses bytes, bc also packs native EXR pages on demand. Ptex stays exact.\n"
+        << "  --vt-compression <off|bc7|bc>  bc7 compresses bytes, bc also adaptively compresses 16-bit PNG and native EXR pages with per-tile affine BC7/BC4. Ptex stays exact.\n"
         << "  --vt-pack <file>           Cache regular and native EXR pages in <file> and immutable .part-N files\n"
+        << "  --vt-pack-only             Pack all regular virtual texture pages into --vt-pack and exit after Stage 2\n"
         << "  --vt-exr-ram-mb <n> --vt-exr-pack <file> --vt-exr-pack-mb <n>\n"
         << "  --vt-exr-warm <exact-pack>    Pre-transcode observed pages before sampling\n"
         << "  --vt-exr-bc <range-catalog>   Opt into lossy BC for range-checked native EXRs\n"
@@ -55,7 +56,7 @@ void print_usage(const char *argv0) {
         << "  --reconcile-json <path> --verify-reconcile <path>\n"
         << "  --parallel-surface-tasks <0|1>\n"
         << "  --wavefront-frame-capacity <auto|n>\n"
-        << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n>\n"
+        << "  --mip-mode <mip0|isotropic|anisotropic> (default: isotropic) --ptex-max-aniso <n>\n"
         << "  --texture-footprint <pixel|sample>  Camera differentials for mip filtering (default: pixel)\n"
         << "  --secondary-footprint <cone|projected>  Texture filtering after scattering (default: cone)\n"
         << "  --film-tile auto|off|WIDTHxHEIGHT\n"
@@ -342,6 +343,8 @@ void print_usage(const char *argv0) {
                 args.vt_pack_regular = a == "--vt-pack";
                 args.vt_native_file = *v;
             }
+        } else if (a == "--vt-pack-only") {
+            args.vt_pack_only = true;
         } else if (a == "--film-tile") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -993,6 +996,19 @@ void print_usage(const char *argv0) {
             std::cerr << "ERROR: --frame-range requires a standard static-topology render "
                          "(no --next-camera, frustum culling, adaptive tessellation, displacement, inspect, --load-only, or --checkpoint).\n";
             return false;
+        }
+    }
+    if (args.vt_pack_only) {
+        if (!args.vt_pack_regular || args.vt_native_file.empty()) {
+            std::cerr << "ERROR: --vt-pack-only requires --vt-pack <file>.\n";
+            return false;
+        }
+        if (args.vt_budget_mb == 0u && !args.vt_auto) {
+            args.vt_budget_mb = 64u;
+        }
+        if (args.ooc_budget_mb > 0u) {
+            std::cerr << "NOTE: --vt-pack-only disables --ooc-budget-mb so preflight traces 100% resident geometry.\n";
+            args.ooc_budget_mb = 0u;
         }
     }
     return true;

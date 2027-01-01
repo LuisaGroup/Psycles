@@ -968,6 +968,15 @@ struct VirtualTextureCache::Impl final {
       std::span<const std::uint32_t> first_mips = {}) noexcept;
   void warm_prepack_on_init() noexcept;
   void sync_prepack_stats() noexcept;
+  [[nodiscard]] bool pack_all_regular_pages(
+      std::span<const std::uint32_t> demand_filter = {},
+      bool expand_touched_sources = false);
+  [[nodiscard]] std::uint32_t preflight_stride() const noexcept {
+    return _options.preflight_stride;
+  }
+  [[nodiscard]] std::uint32_t preflight_bounces() const noexcept {
+    return _options.preflight_bounces;
+  }
 
   // Known sampler properties specialize the recorded callable.
   struct ImageFilter {
@@ -1161,6 +1170,10 @@ struct VirtualTextureCache::Impl final {
       luisa::compute::CommandList &cmd) noexcept;
   void enqueue_preflight_demand_readback(
       luisa::compute::CommandList &cmd) noexcept;
+  void read_preflight_demand_histogram(
+      luisa::compute::Stream &stream,
+      std::vector<std::uint32_t> &out_hist,
+      bool readback_already_synced = false) noexcept;
   void service_preflight_misses(
       luisa::compute::Stream &stream,
       bool readback_already_synced = false) noexcept;
@@ -1235,7 +1248,7 @@ void vt_init_pool_geometry(
 
 struct DirectPtexStore::Impl final {
   luisa::compute::Device _device;
-  TextureMipMode _mip_mode{TextureMipMode::mip0};
+  TextureMipMode _mip_mode{TextureMipMode::isotropic};
   std::uint32_t _ptex_max_anisotropy{8u};
   std::uint32_t _physical_tile_size{64u};
   std::uint32_t _tile_border{vt_border_size};

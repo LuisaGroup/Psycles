@@ -61,7 +61,8 @@ void test_small_budget_multi_integrator_replay(
       .virtual_texture_cache = {.enabled = true,
                                 .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
                                 .physical_tile_size = 64u,
-                                .enable_preflight = false},
+                                .enable_preflight = false,
+                                .mip_mode = b::TextureMipMode::mip0},
       .ooc_accel_cache = {.enabled = !is_cpu,
                           .gpu_budget_bytes = 64ull * 1024ull * 1024ull,
                           .storage_mode = b::OocAccelStorageMode::memory,
@@ -69,7 +70,8 @@ void test_small_budget_multi_integrator_replay(
                           .initial_resident_limit = std::nullopt,
                           .lru_pin_steps = 0u,
                           .pin_auxiliary_geometries = true},
-      .ooc_instance_partition = {.enabled = !is_cpu, .max_resident_slots = 4u}};
+      .ooc_instance_partition = {.enabled = !is_cpu, .max_resident_slots = 4u},
+      .direct_texture_mip_mode = b::TextureMipMode::mip0};
 
   b::EngineConfig vt_only_small_opts = large_budget_opts;
   // Validate the lowered frame domains and I/O masks on real, faulting walks.

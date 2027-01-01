@@ -389,6 +389,60 @@ public:
     return it != _index.end() && it->second.bytes == bytes;
   }
 
+  struct DiskBatchItem {
+    VtPrepackedPageKey page;
+    std::span<std::uint8_t> dst;
+  };
+
+  void get_batch_disk(std::span<const DiskBatchItem> items,
+                      std::span<std::uint8_t> hits) {
+    std::fill(hits.begin(), hits.end(), std::uint8_t{0u});
+    if (!reading() || items.empty()) return;
+    struct Job {
+      std::size_t idx;
+      VtNativeKey key;
+      Offset record;
+    };
+    std::vector<Job> immutable_jobs;
+    immutable_jobs.reserve(items.size());
+    for (std::size_t i = 0u; i < items.size(); ++i) {
+      if (items[i].dst.empty()) continue;
+      const auto key = vt_native_key(items[i].page);
+      const auto it = _index.find(key);
+      if (it == _index.end() || it->second.bytes != items[i].dst.size()) continue;
+      const auto &rec = it->second;
+      if (rec.file < _inputs.size()) {
+        immutable_jobs.push_back(Job{i, key, rec});
+      } else {
+        if (_out.read_at(rec.start, items[i].dst, _written) &&
+            hash(key, items[i].dst) == rec.checksum) {
+          hits[i] = 1u;
+        }
+      }
+    }
+    if (immutable_jobs.empty()) return;
+    // Sort by (file, offset) so concurrent pread/overlapped ReadFile calls
+    // issue ascending disk I/O with strong OS readahead and queue depth.
+    std::sort(immutable_jobs.begin(), immutable_jobs.end(),
+              [](const Job &a, const Job &b) noexcept {
+                return std::tie(a.record.file, a.record.start) <
+                       std::tie(b.record.file, b.record.start);
+              });
+    auto run_one = [&](std::size_t j) noexcept {
+      const auto &job = immutable_jobs[j];
+      const auto dst = items[job.idx].dst;
+      if (_inputs[job.record.file]->read_at(job.record.start, dst) &&
+          hash(job.key, dst) == job.record.checksum) {
+        hits[job.idx] = 1u;
+      }
+    };
+    if (immutable_jobs.size() >= 4u) {
+      parallel_for(immutable_jobs.size(), run_one);
+    } else {
+      for (std::size_t j = 0u; j < immutable_jobs.size(); ++j) run_one(j);
+    }
+  }
+
   Hit get(std::uint32_t id, const VtPrepackedPageKey &page, std::span<std::uint8_t> dst,
           bool use_ram = true) {
     const auto slot = use_ram ? _resident.find(id) : _resident.end();

@@ -45,7 +45,7 @@ struct Options {
     bool vt_auto{};
     std::string ooc_dir;
     bool copy_source_blocks{true};
-    TextureMipMode mip{TextureMipMode::anisotropic};
+    TextureMipMode mip{TextureMipMode::isotropic};
     std::string scheduler;
     float exposure{};
     std::optional<float> subdiv_pixel_error;
@@ -91,7 +91,7 @@ Options parse(int argc, char **argv) {
                          "  [--vt-source-blocks auto|decode]  Use compatible authored blocks directly\n"
                          "  [--scheduler NAME] [--ooc-mib N] [--vt-mib auto|N]\n"
                          "  [--film-tile auto|off|WIDTHxHEIGHT]\n"
-                         "  [--ooc-disk-dir DIR] [--queue-size auto|N] [--mip-mode mip0|isotropic|anisotropic]\n"
+                         "  [--ooc-disk-dir DIR] [--queue-size auto|N] [--mip-mode mip0|isotropic|anisotropic] (default: isotropic)\n"
                          "  [--meters-per-unit SCALE] [--hide-object EXACT_PATH] ...\n"
                       << apps::device_help;
             std::exit(0);
@@ -148,10 +148,9 @@ Options parse(int argc, char **argv) {
             else { throw std::runtime_error{"expected --vt-source-blocks auto or decode"}; }
         }
         else if (key == "--mip-mode") {
-            const std::string_view mode{arg()};
-            if (mode == "isotropic") { o.mip = TextureMipMode::isotropic; }
-            else if (mode == "mip0") { o.mip = TextureMipMode::mip0; }
-            else if (mode != "anisotropic") { throw std::runtime_error{"invalid mip mode"}; }
+            const auto mode = parse_texture_mip_mode(arg());
+            if (!mode) { throw std::runtime_error{"invalid mip mode"}; }
+            o.mip = *mode;
         }
         else if (key == "--out-png") { o.png = arg(); }
         else if (key == "--out-exr") { o.exr = arg(); }

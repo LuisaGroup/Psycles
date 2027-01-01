@@ -364,7 +364,8 @@ struct ImageDiffMetrics {
        .enable_fast_math = true,
        .scheduler = scheduler,
        .wavefront_frame_capacity = 4096u,
-       .virtual_texture_cache = vt_options}};
+       .virtual_texture_cache = vt_options,
+       .direct_texture_mip_mode = vt_options.mip_mode}};
   const auto compilation = renderer.compile_scene(scene);
   for (const auto &d : compilation.diagnostics) {
     std::cerr << "compile diagnostic: " << d.message << '\n';

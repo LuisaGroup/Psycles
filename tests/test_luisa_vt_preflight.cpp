@@ -261,6 +261,7 @@ struct RenderOutcome {
        .scheduler = PathScheduler::wavefront_staged,
        .wavefront_frame_capacity = 4096u,
        .virtual_texture_cache = vt_options,
+       .direct_texture_mip_mode = vt_options.mip_mode,
        .tuning = tuning}};
   const auto compilation = renderer.compile_scene(scene);
   require(compilation.ok(), "scene compilation failed");
@@ -424,7 +425,8 @@ void test_preflight_discovery_and_miss_elimination(Device &device) {
       .enabled = true,
       .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
       .physical_tile_size = 64u,
-      .enable_async_worker = true};
+      .enable_async_worker = true,
+      .mip_mode = TextureMipMode::mip0};
 
   const auto off_res =
       run_scene_with_options(device, prim_scene, base_opts, 32u, 32u, 1u);
@@ -501,7 +503,8 @@ void test_preflight_tight_budget_cap_and_zero_eviction(Device &device) {
       .enabled = true,
       .gpu_cache_budget_bytes = 256ull * 1024ull,
       .physical_tile_size = 64u,
-      .enable_async_worker = true};
+      .enable_async_worker = true,
+      .mip_mode = TextureMipMode::mip0};
   const auto off_res =
       run_scene_with_options(device, bounce_scene, base_tight, 16u, 16u, 4u);
 
@@ -552,7 +555,8 @@ void test_preflight_pso_overlap_and_profile_json(Device &device) {
       .enable_preflight = true,
       .preflight_stride = 2u,
       .preflight_bounces = 1u,
-      .preflight_overlap_pso = false};
+      .preflight_overlap_pso = false,
+      .mip_mode = TextureMipMode::mip0};
 
   RenderTuningConfig sync_tuning{};
   sync_tuning.vt_profile_json_path = prof_sync;
@@ -624,7 +628,8 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
       .enabled = true,
       .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
       .physical_tile_size = 64u,
-      .enable_async_worker = true};
+      .enable_async_worker = true,
+      .mip_mode = TextureMipMode::mip0};
 
   // 1. Transparent quad in front of a textured emission quad: b=0 discovers behind-glass tiles.
   {
@@ -810,7 +815,8 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
         .enable_fast_math = true,
         .scheduler = PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 4096u,
-        .virtual_texture_cache = base_opts};
+        .virtual_texture_cache = base_opts,
+        .direct_texture_mip_mode = base_opts.mip_mode};
     pf_opt.virtual_texture_cache.enable_preflight = true;
     pf_opt.virtual_texture_cache.preflight_stride = 1u;
     pf_opt.virtual_texture_cache.preflight_overlap_pso = true;
@@ -980,6 +986,8 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
   tracer_opts.virtual_texture_cache.physical_tile_size = 64u;
   tracer_opts.virtual_texture_cache.enable_async_worker = true;
   tracer_opts.virtual_texture_cache.enable_preflight = false;
+  tracer_opts.virtual_texture_cache.mip_mode = TextureMipMode::mip0;
+  tracer_opts.direct_texture_mip_mode = TextureMipMode::mip0;
   Engine renderer{Device{device.impl_shared()}, std::move(tracer_opts)};
   const auto compilation = renderer.compile_scene(scene);
   const auto *native =

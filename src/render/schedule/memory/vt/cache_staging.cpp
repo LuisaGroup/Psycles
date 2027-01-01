@@ -25,38 +25,57 @@ namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
-bool vt_encode_native_page(std::span<const float> rgba, std::uint32_t side, VtTileFormat fmt,
-                           std::span<std::uint8_t> dst, bool adaptive) {
-  if (side == 0u || side > 128u || side % 4u || rgba.size() != 4u * side * side ||
-      dst.size() != vt_tile_format_bytes(side, fmt) + (adaptive ? vt_range_bytes : 0u)) return false;
-  thread_local std::array<std::uint8_t, 4u * 128u * 128u> quantized;
+namespace {
+
+[[nodiscard]] bool vt_quantize_adaptive_tile(
+    std::span<const float> rgba,
+    std::uint32_t side,
+    VtTileFormat fmt,
+    std::span<std::uint8_t> quantized,
+    std::array<float, vt_range_words> &bounds) noexcept {
+  const std::size_t expected = 4u * static_cast<std::size_t>(side) * side;
+  if (side == 0u || side > 128u || side % 4u ||
+      rgba.size() != expected || quantized.size() < expected ||
+      (fmt != VtTileFormat::bc7 && fmt != VtTileFormat::bc4)) {
+    return false;
+  }
   const auto stride = fmt == VtTileFormat::bc4 ? 4u : 1u;
-  if (adaptive) {
-    if (fmt != VtTileFormat::bc7 && fmt != VtTileFormat::bc4) return false;
-    // Include apron texels in the same transform as the interior, after
-    // the source transfer function, gamut transform and alpha operations.
-    std::array<float, vt_range_words> bounds{};
-    std::copy_n(rgba.data(), 4u, bounds.data());
-    std::copy_n(rgba.data(), 4u, bounds.data() + 4u);
-    for (std::size_t i = 0; i < rgba.size(); i += 4u) {
-      if (stride == 4u && (rgba[i] != rgba[i+1] || rgba[i] != rgba[i+2] || rgba[i+3] != 1.f))
-        return false;
-      for (unsigned c = 0; c != 4; ++c) {
-        const auto v = rgba[i + c];
-        if (!std::isfinite(v)) return false;
-        bounds[c] = std::min(v, bounds[c]);
-        bounds[4u+c] = std::max(v, bounds[4u+c]);
-      }
-    }
-    std::array<float, 4u> scale{};
+  // Include apron texels in the same transform as the interior, after
+  // the source transfer function, gamut transform and alpha operations.
+  std::copy_n(rgba.data(), 4u, bounds.data());
+  std::copy_n(rgba.data(), 4u, bounds.data() + 4u);
+  for (std::size_t i = 0; i < rgba.size(); i += 4u) {
+    if (stride == 4u && (rgba[i] != rgba[i+1] || rgba[i] != rgba[i+2] || rgba[i+3] != 1.f))
+      return false;
     for (unsigned c = 0; c != 4; ++c) {
-      float &span = bounds[4u+c];
-      span -= bounds[c];
-      if (!std::isfinite(span)) return false;
-      // Encode constants exactly. Their BC value cannot affect the result.
-      if (span > 0.f) scale[c] = 255.f / span;
+      const auto v = rgba[i + c];
+      if (!std::isfinite(v)) return false;
+      bounds[c] = std::min(v, bounds[c]);
+      bounds[4u+c] = std::max(v, bounds[4u+c]);
     }
-    for (std::size_t i = 0; i < rgba.size(); i += stride) {
+  }
+  std::array<float, 4u> scale{};
+  for (unsigned c = 0; c != 4; ++c) {
+    float &span = bounds[4u+c];
+    span -= bounds[c];
+    if (!std::isfinite(span)) return false;
+    // Encode constants exactly. Their BC value cannot affect the result.
+    if (span > 0.f) scale[c] = 255.f / span;
+  }
+  if (stride == 4u) {
+    for (std::size_t i = 0; i < rgba.size(); i += 4u) {
+      const auto delta = rgba[i] - bounds[0];
+      const auto q = std::isfinite(scale[0]) ? delta * scale[0] :
+                     (delta / bounds[4]) * 255.f;
+      if (!std::isfinite(q)) return false;
+      const auto u = static_cast<std::uint8_t>(std::clamp(q, 0.f, 255.f) + 0.5f);
+      quantized[i + 0u] = u;
+      quantized[i + 1u] = u;
+      quantized[i + 2u] = u;
+      quantized[i + 3u] = 255u;
+    }
+  } else {
+    for (std::size_t i = 0; i < rgba.size(); ++i) {
       const auto c = i & 3u;
       const auto delta = rgba[i] - bounds[c];
       const auto q = std::isfinite(scale[c]) ? delta * scale[c] :
@@ -64,6 +83,21 @@ bool vt_encode_native_page(std::span<const float> rgba, std::uint32_t side, VtTi
       if (!std::isfinite(q)) return false;
       quantized[i] = static_cast<std::uint8_t>(std::clamp(q, 0.f, 255.f) + 0.5f);
     }
+  }
+  return true;
+}
+
+} // namespace
+
+bool vt_encode_native_page(std::span<const float> rgba, std::uint32_t side, VtTileFormat fmt,
+                           std::span<std::uint8_t> dst, bool adaptive) {
+  if (side == 0u || side > 128u || side % 4u || rgba.size() != 4u * side * side ||
+      dst.size() != vt_tile_format_bytes(side, fmt) + (adaptive ? vt_range_bytes : 0u)) return false;
+  thread_local std::array<std::uint8_t, 4u * 128u * 128u> quantized;
+  const auto stride = fmt == VtTileFormat::bc4 ? 4u : 1u;
+  if (adaptive) {
+    std::array<float, vt_range_words> bounds{};
+    if (!vt_quantize_adaptive_tile(rgba, side, fmt, quantized, bounds)) return false;
     auto data = dst.first(dst.size() - vt_range_bytes);
     if (fmt == VtTileFormat::bc7) vt_encode_bc7_tile(quantized.data(), side, data);
     else vt_encode_bc4_tile(quantized.data(), side, data);
@@ -216,6 +250,18 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     }
   }
   auto *const pack_base_u8 = capture ? capture.get() : upload_dst;
+  const auto page_has_range = [&](std::uint32_t pid) noexcept {
+    return pool.has_native_ranges && vt_native_has_range(_page_prepack_keys[pid]);
+  };
+  const auto regular_record_bytes = [&](std::uint32_t pid) noexcept {
+    return tile_bytes + (page_has_range(pid) ? vt_range_bytes : 0u);
+  };
+  std::vector<std::array<luisa::uint, vt_range_words>> regular_ranges;
+  std::vector<std::uint8_t> regular_range_ready;
+  if (pool.has_native_ranges) {
+    regular_ranges.resize(chunk_count);
+    regular_range_ready.assign(chunk_count, 0u);
+  }
 
   auto &assigned = scratch.assigned;
   assigned.clear();
@@ -528,15 +574,50 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   }
   if (capture && _native_pages->reading()) {
     const auto start = std::chrono::steady_clock::now();
-    for (std::size_t k = 0; k < chunk_count; ++k) {
+    const std::size_t range_stride = tile_bytes + vt_range_bytes;
+    std::vector<std::size_t> batch_ks;
+    std::vector<std::size_t> batch_range_idx;
+    batch_ks.reserve(chunk_count);
+    batch_range_idx.reserve(chunk_count);
+    std::size_t num_range_items = 0u;
+    for (std::size_t k = 0u; k < chunk_count; ++k) {
       if (!regular_page(k)) continue;
       const auto page = plan.misses[chunk_begin + k].page;
-      const std::span<std::uint8_t> dst{pack_base_u8 + k * tile_bytes, tile_bytes};
-      if (_native_pages->get(page, regular_key(page), dst, false) != VtNativePages::Hit::disk)
-        continue;
-      if (native_ready.empty()) native_ready.resize(chunk_count);
-      native_ready[k] = 1u;
-      ++_stats.regular_pack_reads;
+      batch_ks.push_back(k);
+      if (page_has_range(page)) {
+        batch_range_idx.push_back(num_range_items++);
+      } else {
+        batch_range_idx.push_back(std::numeric_limits<std::size_t>::max());
+      }
+    }
+    if (!batch_ks.empty()) {
+      std::vector<std::uint8_t> range_buf(num_range_items * range_stride);
+      std::vector<VtNativePages::DiskBatchItem> batch_items;
+      batch_items.reserve(batch_ks.size());
+      for (std::size_t b = 0u; b < batch_ks.size(); ++b) {
+        const std::size_t k = batch_ks[b];
+        const auto page = plan.misses[chunk_begin + k].page;
+        const std::span<std::uint8_t> dst =
+            (batch_range_idx[b] != std::numeric_limits<std::size_t>::max())
+                ? std::span<std::uint8_t>{range_buf.data() + batch_range_idx[b] * range_stride, range_stride}
+                : std::span<std::uint8_t>{pack_base_u8 + k * tile_bytes, tile_bytes};
+        batch_items.push_back(VtNativePages::DiskBatchItem{regular_key(page), dst});
+      }
+      std::vector<std::uint8_t> batch_hits(batch_ks.size(), 0u);
+      _native_pages->get_batch_disk(batch_items, batch_hits);
+      for (std::size_t b = 0u; b < batch_ks.size(); ++b) {
+        if (!batch_hits[b]) continue;
+        const std::size_t k = batch_ks[b];
+        if (batch_range_idx[b] != std::numeric_limits<std::size_t>::max()) {
+          const std::uint8_t *rec = range_buf.data() + batch_range_idx[b] * range_stride;
+          std::memcpy(pack_base_u8 + k * tile_bytes, rec, tile_bytes);
+          std::memcpy(regular_ranges[k].data(), rec + tile_bytes, vt_range_bytes);
+          regular_range_ready[k] = 1u;
+        }
+        if (native_ready.empty()) native_ready.resize(chunk_count);
+        native_ready[k] = 1u;
+        ++_stats.regular_pack_reads;
+      }
     }
     _stats.native_lookup_ms += elapsed_ms_since(start);
   }
@@ -741,7 +822,10 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     _host_page_table[page_id] = vt_page_resident_bit | victim;
     // Publish the slot transform and the physical mapping together in
     // the existing scatter pass. Replacement never inherits old metadata.
-    if (pool.has_native_ranges && vt_native_has_range(_page_prepack_keys[page_id])) {
+    // Regular range-normalized tiles publish their transforms right after
+    // live packing finishes (still before the page-table scatter pass).
+    if (pool.has_native_ranges && vt_native_has_range(_page_prepack_keys[page_id]) &&
+        native_page_source(_sources[_pages[page_id].source_index])) {
       LUISA_ASSERT(cached && native_ready[k], "Missing native VT transform.");
       const auto base = pool.decode_offset + victim * vt_range_words;
       std::array<luisa::uint, vt_range_words> words;
@@ -784,8 +868,11 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     if (try_gpu_bc && slots.size() >= _gpu_bc->min_batch_tiles()) {
       std::vector<VtGpuBcTileJob> gpu_jobs;
       std::vector<std::size_t> gpu_ks;
+      std::vector<std::size_t> adaptive_ks;
       gpu_jobs.reserve(slots.size());
       gpu_ks.reserve(slots.size());
+      const std::size_t tile_u8_bytes =
+          static_cast<std::size_t>(_physical_tile_size) * _physical_tile_size * 4u;
       for (const auto k : slots) {
         if (!native_ready.empty() && native_ready[k]) continue;
         if (use_prepack) {
@@ -797,27 +884,107 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
             continue;
           }
         }
-        const auto &pm = _pages[plan.misses[chunk_begin + k].page];
-        const auto &src = _sources[pm.source_index];
-        const auto mip_view = source_mip_view(src, pm.mip_level);
+        const auto pid = plan.misses[chunk_begin + k].page;
+        if (page_has_range(pid)) {
+          adaptive_ks.push_back(k);
+        }
+      }
+      std::vector<std::uint8_t> adaptive_u8(adaptive_ks.size() * tile_u8_bytes);
+      if (!adaptive_ks.empty()) {
+        auto prep_adaptive = [&](std::size_t idx) noexcept {
+          const std::size_t k = adaptive_ks[idx];
+          const auto pid = plan.misses[chunk_begin + k].page;
+          const auto &pm = _pages[pid];
+          const auto &src = _sources[pm.source_index];
+          const auto mip_view = source_mip_view(src, pm.mip_level);
+          std::uint8_t *dst_u8 = adaptive_u8.data() + idx * tile_u8_bytes;
+          std::array<float, vt_range_words> bounds{};
+          bool ok = false;
+          if (!src.load_failed && mip_view.float_pixels != nullptr) {
+            thread_local std::array<luisa::float4, 128u * 128u> tmp_f4;
+            const std::size_t f4_count =
+                static_cast<std::size_t>(_physical_tile_size) * _physical_tile_size;
+            vt_pack_float4_tile(
+                mip_view.float_pixels, mip_view.width, mip_view.height,
+                pm.tile_x, pm.tile_y, pm.extension, _physical_tile_size,
+                _logical_tile_size, _tile_border,
+                std::span<luisa::float4>{tmp_f4.data(), f4_count});
+            ok = vt_quantize_adaptive_tile(
+                std::span<const float>{reinterpret_cast<const float *>(tmp_f4.data()), f4_count * 4u},
+                _physical_tile_size, pool.format,
+                std::span<std::uint8_t>{dst_u8, tile_u8_bytes}, bounds);
+          }
+          if (!ok) {
+            record_fatal_error(
+                "Adaptive VT page quantization failed for source '" +
+                (src.source_path.empty() ? src.name : src.source_path) + "'");
+            std::memset(dst_u8, 0, tile_u8_bytes);
+            bounds = {};
+          }
+          std::memcpy(regular_ranges[k].data(), bounds.data(), vt_range_bytes);
+          regular_range_ready[k] = 1u;
+        };
+        if (adaptive_ks.size() >= 4u) {
+          psycles::parallel_for(adaptive_ks.size(), prep_adaptive);
+        } else {
+          for (std::size_t i = 0u; i < adaptive_ks.size(); ++i) {
+            prep_adaptive(i);
+          }
+        }
+      }
+      std::size_t adaptive_cursor = 0u;
+      for (const auto k : slots) {
+        if (!native_ready.empty() && native_ready[k]) continue;
+        if (use_prepack) {
+          if (slot_disk_ok[k] != 0u) {
+            continue;
+          }
+          const auto &s = prepack_slots[k];
+          if (s.duplicate_of >= 0 || (s.is_hit && s.hit_ptr != nullptr)) {
+            continue;
+          }
+        }
+        const auto pid = plan.misses[chunk_begin + k].page;
+        const auto &pm = _pages[pid];
         const bool has_fill =
             use_prepack && (prepack_slots[k].fill_ptr != nullptr);
         std::uint8_t *pack_dst =
             has_fill ? prepack_slots[k].fill_ptr : (pack_base_u8 + k * tile_bytes);
-        gpu_jobs.push_back(VtGpuBcTileJob{
-            .unorm8_pixels = mip_view.unorm8_pixels,
-            .float_pixels = mip_view.float_pixels,
-            .width = mip_view.width,
-            .height = mip_view.height,
-            .tile_x = pm.tile_x,
-            .tile_y = pm.tile_y,
-            .extension = pm.extension,
-            .physical_tile_size = _physical_tile_size,
-            .logical_tile_size = _logical_tile_size,
-            .border = _tile_border,
-            .format = pool.format,
-            .dst = pack_dst,
-            .dst_bytes = tile_bytes});
+        if (page_has_range(pid)) {
+          const std::uint8_t *tile_u8 =
+              adaptive_u8.data() + (adaptive_cursor++) * tile_u8_bytes;
+          gpu_jobs.push_back(VtGpuBcTileJob{
+              .unorm8_pixels = tile_u8,
+              .float_pixels = nullptr,
+              .width = _physical_tile_size,
+              .height = _physical_tile_size,
+              .tile_x = 0u,
+              .tile_y = 0u,
+              .extension = 2u,
+              .physical_tile_size = _physical_tile_size,
+              .logical_tile_size = _physical_tile_size,
+              .border = 0u,
+              .format = pool.format,
+              .dst = pack_dst,
+              .dst_bytes = tile_bytes});
+        } else {
+          const auto &src = _sources[pm.source_index];
+          const auto mip_view = source_mip_view(src, pm.mip_level);
+          gpu_jobs.push_back(VtGpuBcTileJob{
+              .unorm8_pixels = mip_view.unorm8_pixels,
+              .float_pixels = mip_view.float_pixels,
+              .width = mip_view.width,
+              .height = mip_view.height,
+              .tile_x = pm.tile_x,
+              .tile_y = pm.tile_y,
+              .extension = pm.extension,
+              .physical_tile_size = _physical_tile_size,
+              .logical_tile_size = _logical_tile_size,
+              .border = _tile_border,
+              .format = pool.format,
+              .dst = pack_dst,
+              .dst_bytes = tile_bytes});
+        }
         gpu_ks.push_back(k);
       }
       if (gpu_jobs.size() >= _gpu_bc->min_batch_tiles() &&
@@ -874,6 +1041,41 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
             record_fatal_error(ptex_err);
             vt_fill_zero_tile(_physical_tile_size, pool.format, pack_dst);
           }
+        } else if (page_has_range(plan.misses[chunk_begin + k].page)) {
+          const auto &src = _sources[pm.source_index];
+          const auto mip_view = source_mip_view(src, pm.mip_level);
+          std::array<float, vt_range_words> bounds{};
+          bool ok = false;
+          if (!src.load_failed && mip_view.float_pixels != nullptr) {
+            thread_local std::array<luisa::float4, 128u * 128u> tmp_f4;
+            thread_local std::array<std::uint8_t, 4u * 128u * 128u> tmp_u8;
+            const std::size_t f4_count =
+                static_cast<std::size_t>(_physical_tile_size) * _physical_tile_size;
+            vt_pack_float4_tile(
+                mip_view.float_pixels, mip_view.width, mip_view.height,
+                pm.tile_x, pm.tile_y, pm.extension, _physical_tile_size,
+                _logical_tile_size, _tile_border,
+                std::span<luisa::float4>{tmp_f4.data(), f4_count});
+            if (vt_quantize_adaptive_tile(
+                    std::span<const float>{reinterpret_cast<const float *>(tmp_f4.data()), f4_count * 4u},
+                    _physical_tile_size, pool.format, tmp_u8, bounds)) {
+              if (pool.format == VtTileFormat::bc7) {
+                vt_encode_bc7_tile(tmp_u8.data(), _physical_tile_size, pack_dst);
+              } else {
+                vt_encode_bc4_tile(tmp_u8.data(), _physical_tile_size, pack_dst);
+              }
+              ok = true;
+            }
+          }
+          if (!ok) {
+            record_fatal_error(
+                "Adaptive VT page pack failed for source '" +
+                (src.source_path.empty() ? src.name : src.source_path) + "'");
+            vt_fill_zero_tile(_physical_tile_size, pool.format, pack_dst);
+            bounds = {};
+          }
+          std::memcpy(regular_ranges[k].data(), bounds.data(), vt_range_bytes);
+          regular_range_ready[k] = 1u;
         } else {
           const auto &src = _sources[pm.source_index];
           const auto mip_view = source_mip_view(src, pm.mip_level);
@@ -1049,6 +1251,22 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     first = end;
   }
   if (limit && !cold.empty()) trim_host_decoded_cache(std::span<const std::uint32_t>{});
+  if (pool.has_native_ranges) {
+    for (std::size_t k = 0; k < chunk_count; ++k) {
+      const auto page_id = plan.misses[chunk_begin + k].page;
+      if (!vt_native_has_range(_page_prepack_keys[page_id]) ||
+          native_page_source(_sources[_pages[page_id].source_index])) {
+        continue;
+      }
+      LUISA_ASSERT(k < regular_range_ready.size() && regular_range_ready[k],
+                   "Missing regular adaptive VT transform.");
+      const std::uint32_t victim = plan.victim_slots[chunk_begin + k];
+      const auto base = pool.decode_offset + victim * vt_range_words;
+      for (unsigned j = 0; j < vt_range_words; ++j) {
+        push_pt(base + j, regular_ranges[k][j]);
+      }
+    }
+  }
   // Skip indexed pages here. Staging will retry a corrupt record as a
   // live miss after checksum verification, even if lookahead skipped it.
   const auto lookahead_end = std::min(total_load, chunk_end + staging_cap);
@@ -1061,7 +1279,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     if (use_disk_prepack && _prepack_disk->has_valid_file(
             _page_prepack_keys[pid].image, pm.tiles_x, pm.tiles_y)) continue;
     if (!use_prepack && regular_pack_enabled() && _native_pages->reading() &&
-        _native_pages->has_record(regular_key(pid), tile_bytes)) continue;
+        _native_pages->has_record(regular_key(pid), regular_record_bytes(pid))) continue;
     if (limit && estimate(src, pm.mip_level).working >
                      limit - std::min(limit, _host_decoded_bytes)) continue;
     enqueue_bg_decode(pm.source_index, pm.mip_level, !use_prepack);
@@ -1091,11 +1309,19 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     if (_native_pages->writing() && !has_fatal_error()) {
       const auto start = std::chrono::steady_clock::now();
       const auto writes = _native_pages->disk_writes;
+      std::vector<std::uint8_t> range_rec;
+      if (pool.has_native_ranges) range_rec.resize(tile_bytes + vt_range_bytes);
       for (std::size_t k = 0; k < chunk_count; ++k) {
         if (!regular_page(k) || (!native_ready.empty() && native_ready[k])) continue;
         const auto page = plan.misses[chunk_begin + k].page;
-        const std::span<const std::uint8_t> bytes{capture.get() + k * tile_bytes, tile_bytes};
-        _native_pages->put(page, regular_key(page), bytes, false);
+        if (page_has_range(page)) {
+          std::memcpy(range_rec.data(), capture.get() + k * tile_bytes, tile_bytes);
+          std::memcpy(range_rec.data() + tile_bytes, regular_ranges[k].data(), vt_range_bytes);
+          _native_pages->put(page, regular_key(page), range_rec, false);
+        } else {
+          const std::span<const std::uint8_t> bytes{capture.get() + k * tile_bytes, tile_bytes};
+          _native_pages->put(page, regular_key(page), bytes, false);
+        }
       }
       _stats.regular_pack_writes += _native_pages->disk_writes - writes;
       _stats.native_store_ms += elapsed_ms_since(start);

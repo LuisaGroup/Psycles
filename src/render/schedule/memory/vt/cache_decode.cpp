@@ -5,7 +5,10 @@
 #include "../../../world/image_decode.h"
 #include "../../../world/scene_data.h"
 #include "../vram_residency_planner.h"
+#include "cache_bc.h"
 #include "cache_mipmap.h"
+#include <atomic>
+#include <thread>
 #include <luisa/core/logging.h>
 
 #include <psycles/core/parallel.h>
@@ -944,6 +947,406 @@ std::uint64_t VirtualTextureCache::estimated_eager_direct_bytes() const noexcept
 void VirtualTextureCache::ensure_eager_direct_textures_uploaded(SceneData &scene) {
   _impl->ensure_eager_direct_textures_uploaded(scene);
 }
+bool VirtualTextureCache::Impl::pack_all_regular_pages(
+    std::span<const std::uint32_t> demand_filter,
+    bool expand_touched_sources) {
+  if (!_native_pages || !_options.pack_regular_images) {
+    LUISA_WARNING("VT pack-only: demand pack not enabled (pass --vt-pack <file>).");
+    return false;
+  }
+  const auto regular_page = [&](std::uint32_t pid) noexcept {
+    const auto &pm = _pages[pid];
+    const auto &src = _sources[pm.source_index];
+    return !pm.is_ptex && !native_page_source(src) &&
+           !src.can_copy_blocks(pm.extension) && !src.load_failed;
+  };
+  const auto page_has_range = [&](std::uint32_t pid) noexcept {
+    const auto &pool = _pools[_pages[pid].pool_index].config;
+    return pool.has_native_ranges && vt_native_has_range(_page_prepack_keys[pid]);
+  };
+  const auto regular_key = [&](std::uint32_t pid) noexcept {
+    auto key = _page_prepack_keys[pid];
+    key.image.compression |= 0x40u;
+    key.image.source.content_hash_hi ^=
+        static_cast<std::uint64_t>(_options.compression_quality) * 0x9e3779b97f4a7c15ull;
+    return key;
+  };
+  const auto record_bytes_for = [&](std::uint32_t pid) noexcept -> std::size_t {
+    const auto &pool = _pools[_pages[pid].pool_index].config;
+    return static_cast<std::size_t>(pool.tile_bytes) +
+           (page_has_range(pid) ? vt_range_bytes : 0u);
+  };
+
+  std::vector<std::vector<std::uint32_t>> pages_by_source(_sources.size());
+  std::uint64_t total_regular = 0u;
+  std::uint64_t skipped_indexed = 0u;
+  std::uint64_t pending_pages = 0u;
+  const bool use_filter = demand_filter.size() == _pages.size();
+  std::vector<std::uint8_t> selected_pages;
+  if (use_filter) {
+    selected_pages.assign(_pages.size(), 0u);
+    std::vector<std::uint8_t> touched_src(_sources.size(), 0u);
+    std::uint64_t exact_count = 0u;
+    std::uint64_t touched_src_count = 0u;
+    for (std::uint32_t pid = 0u; pid < static_cast<std::uint32_t>(_pages.size()); ++pid) {
+      if (demand_filter[pid] == 0u || !regular_page(pid)) continue;
+      selected_pages[pid] = 1u;
+      ++exact_count;
+      const auto si = _pages[pid].source_index;
+      if (!touched_src[si]) { touched_src[si] = 1u; ++touched_src_count; }
+    }
+    if (expand_touched_sources && touched_src_count > 0u) {
+      std::uint64_t expanded_count = 0u;
+      for (std::uint32_t pid = 0u; pid < static_cast<std::uint32_t>(_pages.size()); ++pid) {
+        if (regular_page(pid) && touched_src[_pages[pid].source_index]) ++expanded_count;
+      }
+      constexpr std::uint64_t max_expand_pages = 5500000ull;
+      if (expanded_count <= max_expand_pages) {
+        for (std::uint32_t pid = 0u; pid < static_cast<std::uint32_t>(_pages.size()); ++pid) {
+          if (regular_page(pid) && touched_src[_pages[pid].source_index]) selected_pages[pid] = 1u;
+        }
+        LUISA_INFO("VT pack-only expanded {} demanded pages across {} touched sources -> {} whole-source pages.",
+                   exact_count, touched_src_count, expanded_count);
+      } else {
+        // Dilate demanded tiles by +-2 tile neighborhood so jittered/anisotropic
+        // rays hit cached neighbors while staying comfortably within disk budget.
+        const bool pack_mips = texture_mip_mode_uses_mipmaps(_options.mip_mode);
+        std::vector<std::uint8_t> dilated = selected_pages;
+        std::uint64_t dilated_count = exact_count;
+        std::uint64_t parent_mip_added = 0u;
+        std::uint64_t coarse_tail_added = 0u;
+        for (std::uint32_t pid = 0u; pid < static_cast<std::uint32_t>(_pages.size()); ++pid) {
+          if (!selected_pages[pid]) continue;
+          const auto &pm = _pages[pid];
+          const std::int32_t tx0 = static_cast<std::int32_t>(pm.tile_x);
+          const std::int32_t ty0 = static_cast<std::int32_t>(pm.tile_y);
+          const std::int32_t nx = static_cast<std::int32_t>(pm.tiles_x);
+          const std::int32_t ny = static_cast<std::int32_t>(pm.tiles_y);
+          const std::uint32_t base = pid - (pm.tile_y * pm.tiles_x + pm.tile_x);
+          for (std::int32_t dy = -2; dy <= 2; ++dy) {
+            const std::int32_t ty = ty0 + dy;
+            if (ty < 0 || ty >= ny) continue;
+            for (std::int32_t dx = -2; dx <= 2; ++dx) {
+              const std::int32_t tx = tx0 + dx;
+              if (tx < 0 || tx >= nx) continue;
+              const std::uint32_t npid = base + static_cast<std::uint32_t>(ty) * pm.tiles_x + static_cast<std::uint32_t>(tx);
+              if (npid < _pages.size() && !dilated[npid] && regular_page(npid)) {
+                dilated[npid] = 1u;
+                ++dilated_count;
+              }
+            }
+          }
+          if (pack_mips) {
+            // Include +-1 neighborhood in the parent mip level (mip + 1) for trilinear filtering.
+            const std::uint32_t next_base = base + pm.tiles_x * pm.tiles_y;
+            if (next_base < _pages.size()) {
+              const auto &nm = _pages[next_base];
+              if (nm.source_index == pm.source_index && nm.extension == pm.extension &&
+                  nm.mip_level == pm.mip_level + 1u) {
+                const std::int32_t pnx = static_cast<std::int32_t>(nm.tiles_x);
+                const std::int32_t pny = static_cast<std::int32_t>(nm.tiles_y);
+                const std::int32_t ptx0 = std::clamp(tx0 / 2, 0, pnx - 1);
+                const std::int32_t pty0 = std::clamp(ty0 / 2, 0, pny - 1);
+                for (std::int32_t dy = -1; dy <= 1; ++dy) {
+                  const std::int32_t ty = pty0 + dy;
+                  if (ty < 0 || ty >= pny) continue;
+                  for (std::int32_t dx = -1; dx <= 1; ++dx) {
+                    const std::int32_t tx = ptx0 + dx;
+                    if (tx < 0 || tx >= pnx) continue;
+                    const std::uint32_t ppid = next_base + static_cast<std::uint32_t>(ty) * nm.tiles_x + static_cast<std::uint32_t>(tx);
+                    if (ppid < _pages.size() && !dilated[ppid] && regular_page(ppid)) {
+                      dilated[ppid] = 1u;
+                      ++dilated_count;
+                      ++parent_mip_added;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (pack_mips) {
+          // Include coarse mip tails (<= 81 tiles per mip, e.g. 512x512 and smaller)
+          // across all regular sources so deep indirect bounces avoid cold full-image decodes.
+          constexpr std::uint32_t kCoarseTailMaxTiles = 81u;
+          constexpr std::uint64_t kCoarseTailGlobalCap = 1500000ull;
+          std::uint64_t all_coarse_candidates = 0u;
+          for (std::uint32_t pid = 0u; pid < static_cast<std::uint32_t>(_pages.size()); ++pid) {
+            if (dilated[pid] || !regular_page(pid)) continue;
+            const auto &pm = _pages[pid];
+            if (static_cast<std::uint64_t>(pm.tiles_x) * pm.tiles_y <= kCoarseTailMaxTiles) {
+              ++all_coarse_candidates;
+            }
+          }
+          const bool include_untouched_tails = all_coarse_candidates <= kCoarseTailGlobalCap;
+          for (std::uint32_t pid = 0u; pid < static_cast<std::uint32_t>(_pages.size()); ++pid) {
+            if (dilated[pid] || !regular_page(pid)) continue;
+            const auto &pm = _pages[pid];
+            if (!include_untouched_tails && !touched_src[pm.source_index]) continue;
+            if (static_cast<std::uint64_t>(pm.tiles_x) * pm.tiles_y <= kCoarseTailMaxTiles) {
+              dilated[pid] = 1u;
+              ++dilated_count;
+              ++coarse_tail_added;
+            }
+          }
+        }
+        selected_pages = std::move(dilated);
+        LUISA_INFO("VT pack-only whole-source expansion ({} pages across {} sources) exceeded cap {}; "
+                   "dilated {} demanded pages with +-2 halo (+{} parent_mip, +{} coarse_tail) -> {} pages.",
+                   expanded_count, touched_src_count, max_expand_pages, exact_count,
+                   parent_mip_added, coarse_tail_added, dilated_count);
+      }
+    }
+  }
+  const bool can_read = _native_pages->indexed() > 0u;
+  for (std::uint32_t pid = 0u; pid < static_cast<std::uint32_t>(_pages.size()); ++pid) {
+    if (use_filter && !selected_pages[pid]) continue;
+    if (!regular_page(pid)) continue;
+    ++total_regular;
+    const auto rec_bytes = record_bytes_for(pid);
+    if (can_read && _native_pages->has_record(regular_key(pid), rec_bytes)) {
+      ++skipped_indexed;
+      continue;
+    }
+    pages_by_source[_pages[pid].source_index].push_back(pid);
+    ++pending_pages;
+  }
+
+  std::vector<std::uint32_t> work_sources;
+  work_sources.reserve(_sources.size());
+  for (std::uint32_t s = 0u; s < static_cast<std::uint32_t>(_sources.size()); ++s) {
+    if (!pages_by_source[s].empty()) work_sources.push_back(s);
+  }
+  if (work_sources.empty()) {
+    LUISA_INFO("VT pack-only: all {} regular pages already indexed (skipped={}).",
+               total_regular, skipped_indexed);
+    return true;
+  }
+  if (!_native_pages->writing()) {
+    record_fatal_error(
+        "VT pack-only: demand pack is not writable (check disk space and --vt-exr-pack-mb).");
+    return false;
+  }
+
+  const auto hw = static_cast<std::size_t>(std::thread::hardware_concurrency());
+  const std::size_t workers = std::clamp<std::size_t>(hw == 0u ? 1u : hw, 1u, 128u);
+  const std::size_t wave_sources_cap = std::clamp<std::size_t>(workers / 4u, 4u, 24u);
+  const bool build_mips = texture_mip_mode_uses_mipmaps(_options.mip_mode);
+  const auto t_start = std::chrono::steady_clock::now();
+
+  LUISA_INFO("VT pack-only: sources={} pending_pages={} skipped_indexed={} total_regular={} "
+             "workers={} wave_sources={}.",
+             work_sources.size(), pending_pages, skipped_indexed, total_regular,
+             workers, wave_sources_cap);
+
+  auto payload_mip_view = [](const DecodedSourcePayload &p, std::uint32_t mip_level) noexcept
+      -> SourceMipView {
+    if (!p.ok) return {};
+    if (mip_level == 0u) {
+      return {.unorm8_pixels = p.unorm8_pixels.empty() ? nullptr : p.unorm8_pixels.data(),
+              .float_pixels = p.float_pixels.empty() ? nullptr : p.float_pixels.data(),
+              .width = p.width,
+              .height = p.height};
+    }
+    const std::size_t idx = static_cast<std::size_t>(mip_level) - 1u;
+    if (!p.unorm8_mips.empty() && idx < p.unorm8_mips.size()) {
+      const auto &m = p.unorm8_mips[idx];
+      return {.unorm8_pixels = m.rgba.data(), .float_pixels = nullptr,
+              .width = m.width, .height = m.height};
+    }
+    if (!p.float4_mips.empty() && idx < p.float4_mips.size()) {
+      const auto &m = p.float4_mips[idx];
+      return {.unorm8_pixels = nullptr, .float_pixels = m.rgba.data(),
+              .width = m.width, .height = m.height};
+    }
+    return {};
+  };
+
+  struct WavePage {
+    std::uint32_t page_id{};
+    std::uint32_t local_src{};
+    std::size_t offset{};
+    std::size_t bytes{};
+    bool has_range{};
+  };
+
+  std::uint64_t written_pages = 0u;
+  std::uint64_t written_bytes = 0u;
+  std::uint64_t failed_sources = 0u;
+  bool disk_full = false;
+
+  for (std::size_t w_begin = 0u; w_begin < work_sources.size() && !disk_full;) {
+    const std::size_t w_end = std::min(work_sources.size(), w_begin + wave_sources_cap);
+    const std::size_t w_count = w_end - w_begin;
+
+    // 1. Decode this wave's sources in parallel (bounded host RAM footprint).
+    std::vector<DecodedSourcePayload> payloads(w_count);
+    {
+      std::atomic<std::size_t> next_src{0u};
+      const std::size_t dec_threads = std::min(w_count, workers);
+      auto decode_worker = [&]() {
+        while (true) {
+          const std::size_t i = next_src.fetch_add(1u, std::memory_order_relaxed);
+          if (i >= w_count) break;
+          payloads[i] = decode_source_payload(_sources[work_sources[w_begin + i]], build_mips, 0u);
+        }
+      };
+      if (dec_threads <= 1u) {
+        decode_worker();
+      } else {
+        std::vector<std::thread> ts;
+        ts.reserve(dec_threads - 1u);
+        for (std::size_t t = 1u; t < dec_threads; ++t) ts.emplace_back(decode_worker);
+        decode_worker();
+        for (auto &th : ts) th.join();
+      }
+    }
+
+    // 2. Flatten all pending pages in this wave into a contiguous record buffer.
+    std::vector<WavePage> wave_pages;
+    std::size_t total_wave_bytes = 0u;
+    for (std::size_t i = 0u; i < w_count; ++i) {
+      if (!payloads[i].ok) {
+        ++failed_sources;
+        const auto &src = _sources[work_sources[w_begin + i]];
+        record_fatal_error("VT pack-only decode failed for '" +
+                           (src.source_path.empty() ? src.name : src.source_path) + "'");
+        continue;
+      }
+      for (const std::uint32_t pid : pages_by_source[work_sources[w_begin + i]]) {
+        const std::size_t rb = record_bytes_for(pid);
+        wave_pages.push_back(WavePage{
+            .page_id = pid,
+            .local_src = static_cast<std::uint32_t>(i),
+            .offset = total_wave_bytes,
+            .bytes = rb,
+            .has_range = page_has_range(pid)});
+        total_wave_bytes += rb;
+      }
+    }
+
+    // 3. Encode all pages in this wave across all available CPU cores.
+    std::vector<std::uint8_t> wave_buf(total_wave_bytes);
+    std::vector<std::uint8_t> wave_ok(wave_pages.size(), 0u);
+    if (!wave_pages.empty()) {
+      std::atomic<std::size_t> next_page{0u};
+      const std::size_t enc_threads = std::min(wave_pages.size(), workers);
+      auto encode_worker = [&]() {
+        thread_local std::array<luisa::float4, 128u * 128u> tmp_f4;
+        const std::size_t f4_count =
+            static_cast<std::size_t>(_physical_tile_size) * _physical_tile_size;
+        while (true) {
+          const std::size_t base = next_page.fetch_add(16u, std::memory_order_relaxed);
+          if (base >= wave_pages.size()) break;
+          const std::size_t stop = std::min(wave_pages.size(), base + 16u);
+          for (std::size_t idx = base; idx < stop; ++idx) {
+            const auto &wp = wave_pages[idx];
+            const auto &pm = _pages[wp.page_id];
+            const auto &pool = _pools[pm.pool_index].config;
+            const auto mv = payload_mip_view(payloads[wp.local_src], pm.mip_level);
+            if (mv.unorm8_pixels == nullptr && mv.float_pixels == nullptr) continue;
+            const std::span<std::uint8_t> dst{wave_buf.data() + wp.offset, wp.bytes};
+            if (wp.has_range) {
+              if (mv.float_pixels == nullptr) continue;
+              vt_pack_float4_tile(
+                  mv.float_pixels, mv.width, mv.height, pm.tile_x, pm.tile_y,
+                  pm.extension, _physical_tile_size, _logical_tile_size, _tile_border,
+                  std::span<luisa::float4>{tmp_f4.data(), f4_count});
+              wave_ok[idx] = vt_encode_native_page(
+                  std::span<const float>{reinterpret_cast<const float *>(tmp_f4.data()), f4_count * 4u},
+                  _physical_tile_size, pool.format, dst, /*adaptive=*/true) ? 1u : 0u;
+            } else {
+              vt_pack_tile_formatted(
+                  mv.unorm8_pixels, mv.float_pixels, mv.width, mv.height,
+                  pm.tile_x, pm.tile_y, pm.extension, _physical_tile_size,
+                  _logical_tile_size, _tile_border, pool.format, dst);
+              wave_ok[idx] = 1u;
+            }
+          }
+        }
+      };
+      if (enc_threads <= 1u) {
+        encode_worker();
+      } else {
+        std::vector<std::thread> ts;
+        ts.reserve(enc_threads - 1u);
+        for (std::size_t t = 1u; t < enc_threads; ++t) ts.emplace_back(encode_worker);
+        encode_worker();
+        for (auto &th : ts) th.join();
+      }
+    }
+
+    // 4. Sequentially append encoded pages to the demand pack.
+    for (std::size_t idx = 0u; idx < wave_pages.size(); ++idx) {
+      const auto &wp = wave_pages[idx];
+      if (!wave_ok[idx]) {
+        const auto &src = _sources[_pages[wp.page_id].source_index];
+        record_fatal_error("VT pack-only encode failed for '" +
+                           (src.source_path.empty() ? src.name : src.source_path) + "'");
+        continue;
+      }
+      const auto key = regular_key(wp.page_id);
+      const std::span<const std::uint8_t> rec{wave_buf.data() + wp.offset, wp.bytes};
+      const auto before = _native_pages->disk_writes;
+      _native_pages->put(wp.page_id, key, rec, /*use_ram=*/false);
+      if (_native_pages->disk_writes > before) {
+        ++written_pages;
+        written_bytes += wp.bytes;
+      } else if (key.image.source.encoded_byte_size != 0u &&
+                 !_native_pages->has_record(key, wp.bytes)) {
+        record_fatal_error(
+            "VT pack-only reached demand pack disk limit (increase --vt-exr-pack-mb or free disk).");
+        disk_full = true;
+        break;
+      }
+    }
+
+    // Drop decoded payloads before the next wave to keep host RSS bounded.
+    payloads.clear();
+    payloads.shrink_to_fit();
+
+    w_begin = w_end;
+    const double elapsed_s = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - t_start).count();
+    const double rate = elapsed_s > 0.0 ? static_cast<double>(written_pages) / elapsed_s : 0.0;
+    LUISA_INFO("VT pack-only progress: sources={}/{} pages={}/{} written_mib={:.1f} "
+               "elapsed={:.1f}s rate={:.0f} tiles/s",
+               w_begin, work_sources.size(), written_pages, pending_pages,
+               static_cast<double>(written_bytes) / (1024.0 * 1024.0),
+               elapsed_s, rate);
+  }
+
+  _stats.regular_pack_writes += written_pages;
+  if (_native_pages->writing() && _native_pages->disk_writes > 0u && !has_fatal_error()) {
+    if (!_native_pages->publish()) {
+      record_fatal_error("VT pack-only: failed to publish demand pack.");
+      return false;
+    }
+  }
+  const double total_s = std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - t_start).count();
+  LUISA_INFO("VT pack-only done: written_pages={} skipped_indexed={} written_mib={:.1f} "
+             "failed_sources={} total_s={:.1f}s.",
+             written_pages, skipped_indexed,
+             static_cast<double>(written_bytes) / (1024.0 * 1024.0),
+             failed_sources, total_s);
+  return !has_fatal_error();
+}
+
+bool VirtualTextureCache::pack_all_regular_pages(
+    std::span<const std::uint32_t> demand_filter,
+    bool expand_touched_sources) {
+  return _impl ? _impl->pack_all_regular_pages(demand_filter, expand_touched_sources) : false;
+}
+
+std::uint32_t VirtualTextureCache::preflight_stride() const noexcept {
+  return _impl ? _impl->preflight_stride() : 2u;
+}
+
+std::uint32_t VirtualTextureCache::preflight_bounces() const noexcept {
+  return _impl ? _impl->preflight_bounces() : 1u;
+}
+
 void VirtualTextureCache::populate_temporary_direct_textures(
     SceneData &scene,
     Stream &stream,

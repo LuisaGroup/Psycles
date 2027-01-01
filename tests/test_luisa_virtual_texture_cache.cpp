@@ -1128,7 +1128,8 @@ void test_tiny_budget_eviction_stress(Device &device) {
   scene.world_sampling = WorldSampling::none;
 
   const auto baseline = render_test_scene(
-      device, scene, PathScheduler::wavefront_staged, {.enabled = false},
+      device, scene, PathScheduler::wavefront_staged,
+      {.enabled = false, .mip_mode = TextureMipMode::mip0},
       32u, 32u, 8u);
 
   for (const auto sched :
@@ -1138,7 +1139,8 @@ void test_tiny_budget_eviction_stress(Device &device) {
         device, scene, sched,
         {.enabled = true,
          .gpu_cache_budget_bytes = 256ull * 1024ull,
-         .physical_tile_size = 64u},
+         .physical_tile_size = 64u,
+         .mip_mode = TextureMipMode::mip0},
         32u, 32u, 8u, &stats);
     const auto diff = compare_combined_pass(vt_sink, baseline);
     std::cout << "  scheduler=" << static_cast<int>(sched)

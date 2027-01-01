@@ -433,6 +433,14 @@ VirtualTextureCache::Impl::Impl(
 
   const bool adaptive_bc = _options.native_adaptive_bc &&
                            _options.native_bc_catalog.empty() && supports_batch_copy;
+  const auto adaptive_regular_u16 = [&](const SourceImageEntry &src) noexcept {
+    return adaptive_bc &&
+           _options.prepack_mode == VirtualTexturePrepackMode::off &&
+           !src.is_ptex && !src.blocks.levels && !native_page_source(src) &&
+           src.storage == io::DecodedImageStorage::float32 &&
+           !src.probed_info.is_floating_point &&
+           src.probed_info.bit_depth <= 16u;
+  };
   if (_options.native_adaptive_bc && !supports_batch_copy)
     LUISA_WARNING("Native BC unavailable without batch texture copies, retaining EXR precision.");
   std::vector<VtTileFormat> native_formats;
@@ -600,12 +608,19 @@ VirtualTextureCache::Impl::Impl(
         fmt = src.blocks.format == VtSourceBlocks::Format::bc7_unorm
                   ? (copy ? VtTileFormat::bc7 : VtTileFormat::rgba8)
                   : (copy ? VtTileFormat::bc6h : VtTileFormat::float4);
-      } else if (adaptive_bc && native_page_source(src)) {
+      } else if (adaptive_bc && (native_page_source(src) || adaptive_regular_u16(src))) {
         // A single plane may be replicated into RGB only for gray-preserving
         // transforms. Clip extension needs the border's transparent alpha.
-        const bool scalar = src.probed_info.channels == 1u &&
-            !src.probed_info.has_alpha && (ext & 3u) != 1u &&
-            src.color_space == scene::ImageColorSpace::data;
+        const bool eff_alpha =
+            (ext & 3u) == 1u ||
+            (src.probed_info.has_alpha &&
+             src.alpha_type != scene::ImageAlphaType::ignore);
+        const bool gray_cs =
+            native_page_source(src)
+                ? (src.color_space == scene::ImageColorSpace::data)
+                : (src.color_space == scene::ImageColorSpace::data ||
+                   src.color_space == scene::ImageColorSpace::linear);
+        const bool scalar = src.probed_info.channels == 1u && !eff_alpha && gray_cs;
         fmt = scalar ? VtTileFormat::bc4 : VtTileFormat::bc7;
       } else if (!native_formats.empty() && native_page_source(src)) {
         fmt = native_formats[src_it->second];
@@ -767,7 +782,8 @@ VirtualTextureCache::Impl::Impl(
         }
         continue;
       }
-      const bool with_range = adaptive_bc && native_page_source(src);
+      const bool with_range =
+          adaptive_bc && (native_page_source(src) || adaptive_regular_u16(src));
       pool.has_native_ranges |= with_range;
       pool.has_source_blocks |= src.can_copy_blocks(pr.extension);
       const auto tag = static_cast<std::uint8_t>(

@@ -22,6 +22,7 @@ struct VtPreflightConfig {
   std::uint32_t width{1u};
   std::uint32_t height{1u};
   luisa::compute::ShaderOption shader_option{};
+  bool trace_only{false};
 };
 
 class PreflightOverlapHandle final {

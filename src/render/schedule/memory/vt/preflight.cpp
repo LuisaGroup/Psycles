@@ -412,7 +412,7 @@ struct VtPreflightCacheKey {
   bool enable_fast_math{false};
   bool assume_no_packed_textures{false};
   bool enable_driver_optimization{false};
-  TextureMipMode mip_mode{TextureMipMode::mip0};
+  TextureMipMode mip_mode{TextureMipMode::isotropic};
   std::uint32_t ptex_max_anisotropy{8u};
 
   [[nodiscard]] bool operator==(const VtPreflightCacheKey &) const noexcept = default;
@@ -625,7 +625,7 @@ struct VtPreflightCacheEntry {
           const auto face_Ng =
               select(-sd.Ng, sd.Ng, dot(sd.Ng, ray->direction()) <= 0.0f);
           const auto h0 = core::device::lookup3::hash(
-              gx ^ 0x9e3779b9u, gy ^ 0x85ebca6bu, total_steps + 1u);
+              (gx ^ parameters.seed) ^ 0x9e3779b9u, gy ^ 0x85ebca6bu, total_steps + 1u);
           const auto h1 = core::device::lookup3::hash(h0 ^ 0xc2b2ae35u);
           const Bool can_bounce = bounce < max_bounces;
           const Bool do_pass_through =
@@ -860,7 +860,8 @@ PreflightOverlapHandle start_vt_preflight(
   st->start_ns = start_ns;
   st->compile_ms = compile_ms;
 
-  auto run_sync_and_service = [st, directory = platform::CostModelScope::capture()]() noexcept {
+  const bool trace_only = config.trace_only;
+  auto run_sync_and_service = [st, trace_only, directory = platform::CostModelScope::capture()]() noexcept {
     [[maybe_unused]] auto worker_zone = platform::host_profiler::zone("psycles.vt.sync_and_service");
     [[maybe_unused]] const platform::CostModelScope cost_output{directory};
     auto &stream = st->scene->vt_preflight_cache->stream;
@@ -871,11 +872,16 @@ PreflightOverlapHandle start_vt_preflight(
     st->trace_ms = static_cast<double>(sync_t1 - sync_t0) / 1.0e6;
     vtc.record_preflight_event(sync_t0, sync_t1, "Preflight GPU Trace + Sync");
 
-    const auto svc_t0 = VtProfileRecorder::steady_ns();
-    vtc.service_preflight_misses(stream, true);
-    const auto svc_t1 = VtProfileRecorder::steady_ns();
-    st->service_ms = static_cast<double>(svc_t1 - svc_t0) / 1.0e6;
-    st->work_end_ns = svc_t1;
+    if (!trace_only) {
+      const auto svc_t0 = VtProfileRecorder::steady_ns();
+      vtc.service_preflight_misses(stream, true);
+      const auto svc_t1 = VtProfileRecorder::steady_ns();
+      st->service_ms = static_cast<double>(svc_t1 - svc_t0) / 1.0e6;
+      st->work_end_ns = svc_t1;
+    } else {
+      st->service_ms = 0.0;
+      st->work_end_ns = sync_t1;
+    }
   };
 
   handle._state = st;
@@ -1436,6 +1442,48 @@ void VirtualTextureCache::set_preflight_timing_stats(
 void VirtualTextureCache::set_pso_compile_ms(double ms) noexcept {
   _impl->set_pso_compile_ms(ms);
 }
+void VirtualTextureCache::Impl::read_preflight_demand_histogram(
+    luisa::compute::Stream &stream,
+    std::vector<std::uint32_t> &out_hist,
+    bool readback_already_synced) noexcept {
+  if (_pages.empty()) {
+    return;
+  }
+  using namespace luisa::compute;
+  const std::uint32_t total_pages = static_cast<std::uint32_t>(_pages.size());
+  const luisa::uint *hist_ptr = nullptr;
+  if (_use_pinned_readback) {
+    if (!readback_already_synced) {
+      stream << _readback_preflight_demand_hist.copy_from(_preflight_demand_hist)
+             << synchronize();
+    }
+    _pinned_ext->flush_range(
+        _readback_preflight_demand_hist.handle(), 0ull,
+        static_cast<std::uint64_t>(total_pages) * sizeof(luisa::uint));
+    hist_ptr = _pinned_preflight_demand_hist_ptr;
+  } else {
+    stream << _preflight_demand_hist.copy_to(_host_preflight_demand_hist.data())
+           << synchronize();
+    hist_ptr = _host_preflight_demand_hist.data();
+  }
+  if (out_hist.size() != total_pages) {
+    out_hist.assign(total_pages, 0u);
+  }
+  for (std::uint32_t pid = 0u; pid < total_pages; ++pid) {
+    out_hist[pid] += hist_ptr[pid];
+  }
+  CommandList clear_cmd;
+  clear_cmd << clear_u32(_preflight_demand_hist, total_pages);
+  stream << clear_cmd.commit() << synchronize();
+}
+
+void VirtualTextureCache::read_preflight_demand_histogram(
+    luisa::compute::Stream &stream,
+    std::vector<std::uint32_t> &out_hist,
+    bool readback_already_synced) noexcept {
+  _impl->read_preflight_demand_histogram(stream, out_hist, readback_already_synced);
+}
+
 void VirtualTextureCache::service_preflight_misses(
     luisa::compute::Stream &stream,
     bool readback_already_synced) noexcept {

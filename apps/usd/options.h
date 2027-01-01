@@ -65,6 +65,7 @@ struct CliArgs {
     VirtualTextureCopyQueueMode vt_copy_queue{VirtualTextureCopyQueueMode::off};
     bool vt_adaptive_bc{false};
     bool vt_pack_regular{false};
+    bool vt_pack_only{false};
     std::uint64_t vt_native_bytes{UINT64_MAX};
     std::uint64_t vt_pack_bytes{8ull << 30u};
     std::string vt_native_file, vt_warm_file, vt_bc_catalog;
@@ -93,7 +94,7 @@ struct CliArgs {
     bool inspect_prims{false};
     bool load_only{false};
     std::filesystem::path inspect_ptex_path;
-    TextureMipMode mip_mode{TextureMipMode::mip0};
+    TextureMipMode mip_mode{TextureMipMode::isotropic};
     bool sample_scaled_differentials{false};
     SecondaryFootprint secondary_footprint{SecondaryFootprint::ray_cone};
     std::uint32_t ptex_max_aniso{8u};

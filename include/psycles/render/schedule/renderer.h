@@ -73,4 +73,13 @@ compiled_scene_fatal_error(const scene::CompiledScene &scene);
 compiled_scene_ooc_partition_stats_json(
     const scene::CompiledScene &scene);
 
+[[nodiscard]] bool
+compiled_scene_pack_virtual_textures(const scene::CompiledScene &scene);
+
+[[nodiscard]] bool
+compiled_scene_pack_virtual_textures(const scene::CompiledScene &scene,
+                                     const scene::RenderSettings &preflight_settings,
+                                     std::uint32_t preflight_passes = 1u,
+                                     bool expand_touched_sources = false);
+
 } // namespace psycles::render

@@ -1,7 +1,15 @@
 #include <psycles/platform/host_profiler.h>
 #include <psycles/platform/cost_model.h>
+#include <psycles/core/device/pack.h>
+#include <psycles/core/fast_div.h>
+#include <psycles/core/transform.h>
 #include <psycles/render/lenses/table.h>
 #include <psycles/render/schedule/renderer.h>
+#include <psycles/render/sensors/filter_sampling.h>
+#include <psycles/render/sensors/projection.h>
+#include "../schedule/kernel_signature.h"
+#include "../schedule/memory/vt/preflight.h"
+#include "../sensors/camera.h"
 #include "geometry_upload.h"
 #include "lights/links.h"
 #include "images_upload.h"
@@ -42,9 +50,12 @@
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <set>
 #include <stdexcept>
+#include <luisa/core/logging.h>
 
 namespace psycles::render {
 using namespace detail;
@@ -977,6 +988,146 @@ std::optional<std::string> compiled_scene_ooc_partition_stats_json(
         return device_scene->data()->ooc_instance_partition_cache->stats_json();
     }
     return std::nullopt;
+}
+
+bool compiled_scene_pack_virtual_textures(const scene::CompiledScene &scene) {
+    const auto *device_scene = dynamic_cast<const DeviceScene *>(&scene);
+    if (device_scene == nullptr || !device_scene->data() ||
+        !device_scene->data()->virtual_texture_cache) {
+        return false;
+    }
+    return device_scene->data()->virtual_texture_cache->pack_all_regular_pages();
+}
+
+bool compiled_scene_pack_virtual_textures(
+    const scene::CompiledScene &scene,
+    const scene::RenderSettings &preflight_settings,
+    std::uint32_t preflight_passes,
+    bool expand_touched_sources) {
+    const auto *device_scene = dynamic_cast<const DeviceScene *>(&scene);
+    if (device_scene == nullptr || !device_scene->data() ||
+        !device_scene->data()->virtual_texture_cache) {
+        return false;
+    }
+    const auto &data = device_scene->data();
+    auto &vt = *data->virtual_texture_cache;
+    if (!vt.has_virtual_images() || vt.eager_fallback_active() ||
+        !data->shader_runtime || !data->shader_runtime->word_buffer) {
+        return vt.pack_all_regular_pages();
+    }
+    const auto &cam = data->camera;
+    const auto full_w = std::max(preflight_settings.full_extent.width, 1u);
+    const auto full_h = std::max(preflight_settings.full_extent.height, 1u);
+    const bool has_win = preflight_settings.window.width > 0u &&
+                         preflight_settings.window.height > 0u;
+    const auto win_x = has_win ? preflight_settings.window.x : 0u;
+    const auto win_y = has_win ? preflight_settings.window.y : 0u;
+    const auto win_w = has_win ? preflight_settings.window.width : full_w;
+    const auto win_h = has_win ? preflight_settings.window.height : full_h;
+
+    const auto generated_filter = sensors::make_pixel_filter_table(
+        preflight_settings.pixel_filter,
+        preflight_settings.filter_width,
+        preflight_settings.filter_sigma);
+    const auto cal_words = lenses::calibration_words(cam.model);
+    luisa::vector<float> filter_host;
+    filter_host.reserve(generated_filter.size() + cal_words);
+    for (const auto v : generated_filter) {
+        filter_host.emplace_back(v);
+    }
+    lenses::append_calibration(cam.model, filter_host);
+
+    auto stream = data->device.create_stream();
+    auto filter_buf = data->device.create_buffer<float>(filter_host.size());
+    stream << filter_buf.copy_from(luisa::span{filter_host})
+           << luisa::compute::synchronize();
+
+    const auto cam_prog = bind_camera(
+        cam,
+        preflight_settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian,
+        full_w, full_h);
+    const auto cam_setup = sensors::make_projection(cam, full_w, full_h);
+    const auto &calibration = cam.model.classic_3de;
+    const auto aperture_ratio = cam.aperture_ratio > 0.0f ? cam.aperture_ratio : 1.0f;
+    const auto win_w_div = core::make_fast_div_u32(win_w);
+
+    SessionKernelSignature signature{};
+    signature.camera = cam_prog;
+    signature.valid = true;
+
+    RenderKernelParameters params{
+        .window_x = win_x,
+        .window_y = win_y,
+        .window_width = win_w,
+        .full_width = full_w,
+        .full_height = full_h,
+        .seed = preflight_settings.seed,
+        .camera_horizontal_tangent = cam_setup.horizontal_tangent,
+        .camera_vertical_tangent = cam_setup.vertical_tangent,
+        .camera_ortho_vertical_span = cam_setup.orthographic_vertical_span,
+        .camera_shift_x = cam_setup.shift_x,
+        .camera_shift_y = cam_setup.shift_y,
+        .camera_near = cam.near_clip,
+        .camera_far = cam.far_clip,
+        .camera_aperture_radius = cam.aperture_radius,
+        .camera_focal_distance = cam.focal_distance,
+        .camera_aperture_ratio = aperture_ratio,
+        .camera_aperture_blades = cam.aperture_blades < 3u ? 0u : cam.aperture_blades,
+        .camera_aperture_rotation = cam.aperture_rotation,
+        .background = data->background,
+        .background_guided_sun_axis = data->background_guided_sun_axis,
+        .camera_transform = core::device::pack(cam.transform),
+        .camera_inverse_transform = core::device::pack(
+            core::transform::inverse_affine(cam.transform)),
+        .camera_raster_to_camera = core::device::pack(cam_setup.raster_to_camera),
+        .camera_world_to_ndc = core::device::pack(cam_setup.world_to_ndc),
+        .camera_dx = core::device::pack(cam_setup.dx),
+        .camera_dy = core::device::pack(cam_setup.dy),
+        .camera_inv_aperture_ratio = 1.0f / aperture_ratio,
+        .camera_distortion = {calibration.distortion, calibration.quartic,
+                              calibration.curvature_x, calibration.curvature_y},
+        .camera_film = cam.model.effective_kind() == scene::CameraModelKind::classic_3de
+                           ? luisa::make_float2(calibration.focal_over_radius,
+                                                1.0f / calibration.anamorphic_squeeze)
+                           : luisa::make_float2(0.0f)};
+    params.window_width_div_mul = win_w_div.mul;
+    params.window_width_div_shift = win_w_div.shift;
+
+    const std::uint32_t stride = std::max(vt.preflight_stride(), 1u);
+    const std::uint32_t bounces = vt.preflight_bounces();
+    const std::uint32_t passes = std::clamp(preflight_passes, 1u, 16u);
+    luisa::compute::ShaderOption pf_opt{};
+    pf_opt.enable_cache = !data->tuning.disable_shader_cache;
+    pf_opt.assume_no_packed_textures = !data->may_have_packed_textures;
+
+    std::vector<std::uint32_t> demand_hist;
+    const auto t_pf0 = std::chrono::steady_clock::now();
+    for (std::uint32_t p = 0u; p < passes; ++p) {
+        params.seed = preflight_settings.seed + p;
+        auto handle = start_vt_preflight(
+            data, signature, filter_buf, params,
+            VtPreflightConfig{
+                .overlap_pso = false,
+                .stride = stride,
+                .bounces = bounces,
+                .width = win_w,
+                .height = win_h,
+                .shader_option = pf_opt,
+                .trace_only = true});
+        handle.join();
+        vt.read_preflight_demand_histogram(stream, demand_hist, /*readback_already_synced=*/true);
+    }
+    const double pf_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - t_pf0).count();
+    std::uint64_t demanded_pages = 0u;
+    for (const auto d : demand_hist) {
+        if (d > 0u) ++demanded_pages;
+    }
+    LUISA_INFO("VT pack-only preflight: {}x{} stride={} bounces={} passes={} "
+               "demanded_pages={}/{} expand_sources={} trace_ms={:.1f}",
+               win_w, win_h, stride, bounces, passes,
+               demanded_pages, demand_hist.size(), expand_touched_sources, pf_ms);
+    return vt.pack_all_regular_pages(demand_hist, expand_touched_sources);
 }
 
 }// namespace psycles::render

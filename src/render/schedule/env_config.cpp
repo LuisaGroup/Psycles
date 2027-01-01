@@ -143,7 +143,7 @@ void apply_vt_and_mip_env(EngineConfig &config) noexcept {
   }
   if (const auto b =
           parse_env_uint<std::uint32_t>("PSYCLES_VT_PREFLIGHT_BOUNCES")) {
-    vt.preflight_bounces = std::clamp(*b, 0u, 2u);
+    vt.preflight_bounces = std::clamp(*b, 0u, 8u);
   }
   if (const auto v = parse_env_bool("PSYCLES_VT_PREFLIGHT_OVERLAP_PSO")) {
     vt.preflight_overlap_pso = *v;

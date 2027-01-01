@@ -680,7 +680,8 @@ void test_dstorage_integration(Device &device) {
       .prepack_mode = VirtualTexturePrepackMode::disk,
       .host_prepacked_cache_budget_bytes = 0ull,
       .prepack_disk_dir = ds_guard.dir.string(),
-      .enable_async_worker = false};
+      .enable_async_worker = false,
+      .mip_mode = TextureMipMode::mip0};
   // Cold pass builds .vtpages cache files.
   VirtualTextureCacheStats cold_stats{};
   const auto cold_sink = render_test_scene(
@@ -924,7 +925,8 @@ void test_path_only_2d_disk_streaming(Device &device) {
     }
     scene.geometries.insert_or_assign(GeometryId{1u}, std::move(quad));
     const auto baseline = render_test_scene(
-        device, scene, PathScheduler::wavefront_staged, {.enabled = false},
+        device, scene, PathScheduler::wavefront_staged,
+        {.enabled = false, .mip_mode = TextureMipMode::mip0},
         32u, 32u, 1u);
 
     auto embedded = scene;
@@ -936,7 +938,8 @@ void test_path_only_2d_disk_streaming(Device &device) {
       VirtualTextureCacheStats stats{};
       VirtualTextureCacheOptions opts{
           .enabled = true,
-          .gpu_cache_budget_bytes = budget_b};
+          .gpu_cache_budget_bytes = budget_b,
+          .mip_mode = TextureMipMode::mip0};
       const auto vt_sink = render_test_scene(
           device, scene, PathScheduler::wavefront_staged, opts,
           32u, 32u, 1u, &stats);

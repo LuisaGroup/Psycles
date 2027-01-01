@@ -952,6 +952,41 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+    if (args.vt_pack_only) {
+        const auto t_pack0 = std::chrono::steady_clock::now();
+        bool ok = false;
+        if (args.vt_preflight) {
+            std::uint32_t passes = 2u;
+            if (const char *env_p = std::getenv("PSYCLES_VT_PACK_PREFLIGHT_PASSES")) {
+                const auto v = std::strtoul(env_p, nullptr, 10);
+                if (v >= 1ul && v <= 16ul) {
+                    passes = static_cast<std::uint32_t>(v);
+                }
+            }
+            bool expand_sources = false;
+            if (const char *env_e = std::getenv("PSYCLES_VT_PACK_EXPAND_SOURCES")) {
+                expand_sources = (std::string_view{env_e} == "1");
+            }
+            ok = compiled_scene_pack_virtual_textures(
+                *compilation.scene, rset, passes, expand_sources);
+        } else {
+            ok = compiled_scene_pack_virtual_textures(*compilation.scene);
+        }
+        const double pack_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t_pack0).count();
+        std::cout << "[Stage 3/5] VT Pack Only: ok=" << (ok ? "true" : "false")
+                  << " preflight=" << (args.vt_preflight ? "true" : "false")
+                  << " vt_pack_ms=" << pack_ms << '\n' << std::flush;
+        if (!ok) {
+            const auto err = compiled_scene_fatal_error(*compilation.scene);
+            if (!err.empty()) {
+                std::cerr << "ERROR: " << err << '\n';
+            }
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
+    }
+
     const auto cpu_sess0 = process_cpu_ms();
     const auto t_sess0 = std::chrono::steady_clock::now();
     std::unique_ptr<RenderSession> session;
