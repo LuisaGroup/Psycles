@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -752,6 +753,30 @@ int main(int argc, char **argv) {
         heterogeneous_scene->data()->volume_majorant_plan->ranges.size() != 2u) {
         std::cerr << "spatial Volume graph lost its native majorant plan\n";
         return EXIT_FAILURE;
+    }
+    {
+        // Use the mutable last-owner overload, as in a one-shot scene import.
+        auto source = std::make_shared<SceneSnapshot>(heterogeneous);
+        const std::weak_ptr<SceneSnapshot> lifetime = source;
+        const auto owned = renderer.compile_owned_scene(std::move(source), {});
+        const auto *uploaded =
+            dynamic_cast<const psycles::render::detail::DeviceScene *>(owned.scene.get());
+        if (!owned.ok() || !lifetime.expired() || !uploaded ||
+            !uploaded->data()->volume_majorant_plan) {
+            std::cerr << "one-shot upload did not preserve the volume plan and release its source\n";
+            return EXIT_FAILURE;
+        }
+        const auto &plan = *uploaded->data()->volume_majorant_plan;
+        const auto &reference = *heterogeneous_scene->data()->volume_majorant_plan;
+        if (plan.roots.size() != 1u || !plan.roots.front().heterogeneous ||
+            plan.world_range != reference.world_range ||
+            plan.ranges.size() != reference.ranges.size() ||
+            plan.ranges.front().count != 1u ||
+            plan.roots.front().shader != reference.roots.front().shader ||
+            plan.roots.front().instance_id != reference.roots.front().instance_id) {
+            std::cerr << "one-shot upload lost the spatial volume majorant root\n";
+            return EXIT_FAILURE;
+        }
     }
     const auto native_shader = heterogeneous_scene->data()->material_bindings
         .at(MaterialId{1u}).source_shader_index;

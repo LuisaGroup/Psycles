@@ -123,6 +123,16 @@ void exercise_volumes_and_lighting(
         auto vsess = renderer.create_session(*vcomp.scene, vrset);
         expect(vsess != nullptr, "Test F create_session failed");
         const auto vfr = render_frame(*vsess, vrset, 16u);
+        {
+            auto owned = renderer.compile_owned_scene(
+                std::make_shared<SceneSnapshot>(vdb.snapshot()), vrset);
+            expect(owned.ok() && owned.scene, "Test F one-shot grid compile failed");
+            auto session = renderer.create_session(*owned.scene, vrset);
+            expect(session != nullptr, "Test F one-shot grid session failed");
+            const auto frame = render_frame(*session, vrset, 16u);
+            expect(rgb_max_abs_diff(vfr, frame) <= 2.e-6,
+                   "Test F one-shot upload changed the dense medium");
+        }
 
         double left_r = 0.0, left_g = 0.0, left_b = 0.0;
         double right_r = 0.0, right_g = 0.0, right_b = 0.0;

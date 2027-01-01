@@ -8,7 +8,6 @@
 #include "environment.h"
 #include "sampling.h"
 #include "../upload.h"
-#include "../volume_majorant.h"
 
 #include <algorithm>
 #include <set>
@@ -178,14 +177,6 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     // and leave an inert, empty-scene device record out of the host domain.
     if (instance_count) { delta.instance_gpu = std::move(state.instances); }
     data->tlas_build_count = 1u;
-
-    const auto majorants = VolumeMajorantSceneComponent{}.plan(data, snapshot);
-    if (!majorants.ok()) {
-        diagnose(state.diagnostics, majorants.diagnostic);
-        return false;
-    }
-    data->volume_majorant_plan =
-        std::make_shared<VolumeMajorantScenePlan>(majorants);
 
     configure_background_sampling(*data, snapshot, include_environment);
 

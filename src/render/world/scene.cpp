@@ -8,6 +8,7 @@
 #include "instances_upload.h"
 #include "lights/upload.h"
 #include "upload_internal.h"
+#include "volume_majorant.h"
 
 #include "../shaders/context/shader_identity.h"
 #include "../schedule/memory/geometry_residency_plan.h"
@@ -687,6 +688,17 @@ CompiledSceneDataResult compile_scene_data(
         result.diagnostics = std::move(state.diagnostics);
         return result;
     }
+
+    // Material bindings are final. Plan before the one-shot geometry upload
+    // consumes mesh positions, material slots and density grids. The plan
+    // owns its bounds and does not extend the lifetime of the source meshes.
+    auto majorants = VolumeMajorantSceneComponent{}.plan(data, snapshot);
+    if (!majorants.ok()) {
+        diagnose(result.diagnostics, majorants.diagnostic);
+        return result;
+    }
+    data->volume_majorant_plan =
+        std::make_shared<VolumeMajorantScenePlan>(std::move(majorants));
 
     const auto attribute_count =
         state.attribute_residency.resident_binding_count;
