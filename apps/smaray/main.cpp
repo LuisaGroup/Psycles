@@ -236,10 +236,10 @@ int main(int argc, char **argv) try {
         if (!o.devices.prepare(argv[0])) { return 1; }
         if (o.devices.list_devices) { return 0; }
     }
-    auto loader = std::make_shared<SmaraySceneSession>();
+    SmaraySceneSession loader;
     const auto result = [&] {
         [[maybe_unused]] auto zone = psycles::platform::host_profiler::zone("psycles.app.load_smaray");
-        return loader->load_sms_file(o.input, o.load);
+        return loader.load_sms_file(o.input, o.load);
     }();
     const auto &s = result.stats;
     for (const auto &d : result.diagnostics) { std::cerr << d << '\n'; }
@@ -263,7 +263,7 @@ int main(int argc, char **argv) try {
                   << " offscreen=" << s.adaptive_offscreen << " max_level=" << s.adaptive_max_level
                   << " extra_triangles=" << s.adaptive_extra_triangles << std::endl;
     }
-    const auto &scene = loader->snapshot();
+    const auto &scene = loader.snapshot();
     std::cout << "Scene meshes=" << scene.geometries.size() << " curves=" << scene.curve_geometries.size()
               << " instances=" << scene.instances.size() << " materials=" << scene.materials.size()
               << " images=" << scene.images.size() << " lights=" << scene.lights.size() << '\n';
@@ -430,7 +430,7 @@ int main(int argc, char **argv) try {
     report_memory("before_scene");
     Engine renderer{luisa::compute::Device{device.impl_shared()}, config};
     auto program = renderer.compile_owned_scene(
-        std::shared_ptr<const SceneSnapshot>{std::move(loader), &scene}, settings);
+        std::make_shared<SceneSnapshot>(std::move(loader).take_snapshot()), settings);
     for (const auto &d : program.diagnostics) { std::cerr << d.message << '\n'; }
     if (!program.ok()) { return 1; }
     report_memory("scene");

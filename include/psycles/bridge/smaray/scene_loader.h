@@ -9,6 +9,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace psycles::adapter::smaray {
@@ -111,6 +112,12 @@ public:
     }
     [[nodiscard]] const scene::SceneSnapshot &snapshot() const noexcept {
         return _database.snapshot();
+    }
+    [[nodiscard]] scene::SceneSnapshot take_snapshot() && {
+        auto owned = std::move(_database).take_snapshot();
+        _cameras.clear();
+        _materials.clear();
+        return owned;
     }
     [[nodiscard]] std::optional<scene::CameraId> find_camera(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<scene::MaterialId> find_material(std::string_view name) const noexcept;

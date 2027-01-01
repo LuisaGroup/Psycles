@@ -7,6 +7,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace {
 using namespace psycles;
@@ -393,6 +394,22 @@ void run(const fs::path &dir) {
     check(!frontend.load_sms_file(file, {.camera = "/missing"}).ok, "missing camera");
     check(frontend.find_camera("/camera").has_value() &&
           frontend.snapshot().geometries.size() == 1, "failed load retained scene");
+    {
+        const auto &mesh = frontend.snapshot().geometries.begin()->second;
+        const auto *positions = mesh.positions.data();
+        const auto *indices = mesh.triangles.data();
+        const auto *uv = mesh.uv.values.data();
+        auto owned = std::move(frontend).take_snapshot();
+        check(owned.geometries.size() == 1u, "one geometry after transfer");
+        const auto &moved = owned.geometries.begin()->second;
+        check(positions && indices && uv && moved.positions.data() == positions &&
+              moved.triangles.data() == indices && moved.uv.values.data() == uv,
+              "snapshot transfer preserves backing arrays");
+        check(owned.active_camera && !owned.materials.empty() &&
+              frontend.snapshot().revision == 0u && frontend.snapshot().geometries.empty() &&
+              !frontend.find_camera("/camera") && !frontend.find_material("red"),
+              "consumed session drops all source indices");
+    }
     Writer{invalid}.fixture(false, true);
     auto loaded = frontend.load_sms_file(invalid, {.strict = true});
     check(loaded.ok && loaded.stats.udim_tiles == 2u, "inline UDIMs");

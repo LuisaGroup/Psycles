@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -1130,6 +1131,13 @@ public:
     explicit SceneDatabase(SceneSnapshot snapshot) noexcept
         : _snapshot{std::move(snapshot)}, _validated{false} {}
     [[nodiscard]] const SceneSnapshot &snapshot() const noexcept { return _snapshot; }
+    // Transfer the backing arrays to a one-shot consumer. Leave the database
+    // in the same validated, empty state as its default constructor.
+    [[nodiscard]] SceneSnapshot take_snapshot() && {
+        auto owned = std::exchange(_snapshot, SceneSnapshot{});
+        _validated = true;
+        return owned;
+    }
     [[nodiscard]] SceneApplyResult apply(const SceneDelta &delta);
     // One-shot imports can transfer their buffers. Validation still commits
     // atomically. Only a stale revision leaves the input untouched on failure.
