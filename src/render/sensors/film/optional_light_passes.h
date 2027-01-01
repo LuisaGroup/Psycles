@@ -50,6 +50,15 @@ void with_light_storage(const Buffer &buffer, Emit emit) noexcept {
   return omit ? 1u : pixels;
 }
 
+// With a sample response, all components of one camera sample land in
+// the same scratch plane before the response is applied. Otherwise keep
+// a persistent complement and a separate, non-destructive resolved image.
+[[nodiscard]] inline std::size_t response_planes(const scene::RenderSettings &settings,
+                                                  bool complementary_walk) noexcept {
+  if (settings.sample_limit) { return settings.sample_limit->scratch_planes(); }
+  return complementary_walk ? 2u : 0u;
+}
+
 // The reservation and the session allocator use one layout. Count only
 // image-dependent buffers here. Driver allocations and queues are separate.
 struct FilmStoragePlan {

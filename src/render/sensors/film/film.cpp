@@ -119,16 +119,10 @@ void atomic_accumulate_light_pass(const BufferFloat4 &light_passes,
   });
 }
 
-void atomic_accumulate_radiance(
-    const BufferFloat4 &combined, const BufferFloat4 &volume_guiding_raw,
-    const UInt &pixel, const UInt &volume_guiding_raw_base, bool volume_guiding,
+static void atomic_accumulate_guiding(
+    const BufferFloat4 &volume_guiding_raw, const UInt &volume_guiding_raw_base,
     const UInt &path_flags, const UInt &path_visibility, const UInt &path_depth,
-    const Float3 &contribution, Bool primary_volume_scatter_override) noexcept {
-  atomic_accumulate_float3(combined, pixel, contribution);
-  if (!volume_guiding) {
-    return;
-  }
-
+    const Float3 &contribution, const Bool &primary_volume_scatter_override) noexcept {
   const auto primary_volume_direct =
       primary_volume_scatter_override & (path_depth == 0u);
   const auto primary_transmit =
@@ -151,6 +145,18 @@ void atomic_accumulate_radiance(
                                  volume::guiding::raw_scatter_slot,
                              contribution);
   };
+}
+
+void atomic_accumulate_radiance(
+    const BufferFloat4 &combined, const BufferFloat4 &volume_guiding_raw,
+    const UInt &pixel, const UInt &volume_guiding_raw_base, bool volume_guiding,
+    const UInt &path_flags, const UInt &path_visibility, const UInt &path_depth,
+    const Float3 &contribution, Bool primary_volume_scatter_override) noexcept {
+  atomic_accumulate_float3(combined, pixel, contribution);
+  if (volume_guiding) {
+    atomic_accumulate_guiding(volume_guiding_raw, volume_guiding_raw_base, path_flags,
+                              path_visibility, path_depth, contribution, primary_volume_scatter_override);
+  }
 }
 
 namespace {
@@ -232,6 +238,7 @@ void emit_path_sample_film_contributions(PathSampleContext &sample,
 
 void PathSampleContext::accumulate_light_pass(LightPassBuffer pass,
     Float3 contribution) noexcept {
+    if (invocation.config.scattered_radiance_only) { return; }
     auto &invocation = this->invocation;
   if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
     atomic_accumulate_light_pass(invocation.light_passes,
@@ -280,6 +287,7 @@ void PathSampleContext::accumulate_light_pass(LightPassBuffer pass,
 }
 
 void PathSampleContext::accumulate_normal_pass(Float3 contribution) noexcept {
+    if (invocation.config.scattered_radiance_only) { return; }
     auto &invocation = this->invocation;
   if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
     with_pixel_pass_storage(invocation.normal, invocation.combined, [&] {
@@ -291,6 +299,7 @@ void PathSampleContext::accumulate_normal_pass(Float3 contribution) noexcept {
 }
 
 void PathSampleContext::accumulate_albedo_pass(Float3 contribution) noexcept {
+    if (invocation.config.scattered_radiance_only) { return; }
     auto &invocation = this->invocation;
   if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
     with_pixel_pass_storage(invocation.albedo, invocation.combined, [&] {
@@ -302,6 +311,7 @@ void PathSampleContext::accumulate_albedo_pass(Float3 contribution) noexcept {
 }
 
 void PathSampleContext::accumulate_position_pass(Float3 position) noexcept {
+    if (invocation.config.scattered_radiance_only) { return; }
     // The caller holds the same accepted-primary-hit predicate as the
     // shading normal. Misses stay zero and W counts the accepted samples.
     auto &invocation = this->invocation;
@@ -317,6 +327,7 @@ void PathSampleContext::accumulate_position_pass(Float3 position) noexcept {
 
 void PathSampleContext::accumulate_diagnostic_aovs(
     Float3 geom_normal, Float4 object_id) noexcept {
+    if (invocation.config.scattered_radiance_only) { return; }
     auto &invocation = this->invocation;
     if (!invocation.config.diagnostics.vectors) {
         return;
@@ -343,6 +354,20 @@ void PathSampleContext::accumulate_radiance_at_state(
     Float3 contribution, UInt event_path_flags, UInt event_path_visibility,
     UInt event_path_depth, Bool primary_volume_scatter_override) noexcept {
     auto &invocation = this->invocation;
+    if (invocation.config.scattered_radiance_only) {
+        // The proposal for the next sample uses both transmitted and
+        // scattered energy, even though only one class belongs in Combined.
+        atomic_accumulate_guiding(invocation.volume_guiding_raw,
+                                  invocation.volume_guiding_raw_base, event_path_flags,
+                                  event_path_visibility, event_path_depth, contribution,
+                                  primary_volume_scatter_override);
+        // Direct phase lighting is evaluated before advancing the walk.
+        // Every other endpoint requires a previously sampled phase.
+        $if((volume_bounce != 0u) | primary_volume_scatter_override) {
+            atomic_accumulate_float3(invocation.combined, invocation.pixel, contribution);
+        };
+        return;
+    }
     const auto atomic_film =
         invocation.film_accumulation == PathFilmAccumulation::atomic;
     if (atomic_film) {
@@ -384,9 +409,10 @@ void PathSampleContext::accumulate_radiance_at_state(
 
 void PathSampleContext::accumulate_transparency(Float transparency) noexcept {
     auto &invocation = this->invocation;
+    const auto complement = invocation.config.scattered_radiance_only;
     const auto atomic_film =
       invocation.film_accumulation == PathFilmAccumulation::atomic;
-    if (atomic_film) {
+    if (atomic_film && !complement) {
         $if(transparency != 0.0f) {
             const auto mode = film_atomic_warp_agg_mode();
             if (mode == 0u) {
@@ -417,7 +443,7 @@ void PathSampleContext::accumulate_transparency(Float transparency) noexcept {
                 };
             }
         };
-    } else {
+    } else if (!complement) {
         sample_transparency += transparency;
     }
     if (!invocation.config.volume_state) {
@@ -425,7 +451,7 @@ void PathSampleContext::accumulate_transparency(Float transparency) noexcept {
     }
     const auto primary_transmit =
       (path_flags & path_flag::volume_primary_transmit) != 0u;
-    if (atomic_film) {
+    if (atomic_film || complement) {
         $if(primary_transmit) {
       atomic_accumulate_float3(invocation.volume_guiding_raw,
                 invocation.volume_guiding_raw_base +
@@ -440,8 +466,8 @@ void PathSampleContext::accumulate_transparency(Float transparency) noexcept {
 
 void accumulate_path_sample(PathSampleContext &sample) noexcept {
     auto &invocation = sample.invocation;
-
-  if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
+    const auto complement = invocation.config.scattered_radiance_only;
+    if (complement || invocation.film_accumulation == PathFilmAccumulation::atomic) {
         // Each transmitted path contributes its final depth and one count.
         if (invocation.config.volume_state) {
             const auto primary_volume_transmit =
@@ -456,6 +482,7 @@ void accumulate_path_sample(PathSampleContext &sample) noexcept {
                 raw.atomic(base + volume::guiding::raw_transmit_slot).w.fetch_add(1.0f);
             };
         }
+        if (complement) { return; }
         const auto mode = film_atomic_warp_agg_mode();
         if (mode == 0u) {
             invocation.sample_count.atomic(invocation.pixel).fetch_add(1u);
@@ -497,6 +524,7 @@ void accumulate_path_sample(PathSampleContext &sample) noexcept {
 }
 
 void PathKernelInvocation::write_film() noexcept {
+    if (config.scattered_radiance_only) { return; }
     // Atomic per-sample film contributions are reduced at the end of the
     // sample itself, after its final suspension. There is no local film to
     // flush in this specialization.

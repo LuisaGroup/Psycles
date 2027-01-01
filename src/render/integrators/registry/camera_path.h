@@ -3,7 +3,6 @@
 
 #include "plugin.h"
 #include "../../schedule/builder.h"
-#include "../../schedule/scheduler_tiling.h"
 
 namespace psycles::render::detail {
 
@@ -15,28 +14,6 @@ public:
 
   [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
     return {};
-  }
-
-  [[nodiscard]] std::vector<SampleDispatchMilestone> plan_sample_batches(
-      std::uint32_t sample_first, std::uint32_t sample_count,
-      std::uint32_t rendered_samples, std::uint32_t total_samples,
-      bool volume_guiding_active) const override {
-    if (volume_guiding_active) {
-      const auto milestones = VspgSampleMilestonePlan::make(
-          sample_first, sample_count, rendered_samples, total_samples);
-      std::vector<SampleDispatchMilestone> result;
-      result.reserve(milestones.size());
-      for (const auto &m : milestones) {
-        result.push_back(SampleDispatchMilestone{
-            .first = m.first,
-            .count = m.count,
-            .filter_volume_guiding = m.filter_volume_guiding});
-      }
-      return result;
-    }
-    return IntegratorInstance::plan_sample_batches(
-        sample_first, sample_count, rendered_samples, total_samples,
-        volume_guiding_active);
   }
 
   void emit_sample(

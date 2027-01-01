@@ -82,6 +82,10 @@ struct SceneData {
       Buffer<luisa::float4> color_nodes_lut;
     std::shared_ptr<SpectrumCache> spectrum_cache;
     bool has_dispersive_materials{false};
+    [[nodiscard]] bool may_scatter_volume() const noexcept {
+        return volume_metadata.stack_size != 0u &&
+               (!shader_runtime || shader_runtime->compilation.table.may_scatter_volume());
+    }
     [[nodiscard]] std::uint32_t kernel_shader_count() const noexcept {
         return shader_runtime
             ? static_cast<std::uint32_t>(shader_runtime->compilation.kernel_shaders.size())

@@ -246,6 +246,34 @@ void collect_block_image_ids(
 
 } // namespace
 
+bool ShaderTableImage::may_scatter_volume() const noexcept {
+  if (!valid || !ir.valid || ir.shaders.size() != shader_count) { return true; }
+  const auto visit = [&](auto &&self, const SvmBlockIr &block) -> bool {
+    for (const auto &op : block) {
+      const auto &inst = op.instruction;
+      switch (inst.opcode) {
+      case NODE_PRINCIPLED_VOLUME:
+      case NODE_VOLUME_COEFFICIENTS:
+      case NODE_OSL_SCRIPT:
+        return true;
+      case NODE_CLOSURE_VOLUME:
+        static_assert(offsetof(SVMNodeClosureVolume, closure_type) == 0u);
+        if (inst.payload_word_count == 0u || inst.payload_offset >= words.size() ||
+            words[inst.payload_offset] != CLOSURE_VOLUME_ABSORPTION_ID) {
+          return true;
+        }
+        break;
+      default: break;
+      }
+      if (self(self, op.children)) { return true; }
+    }
+    return false;
+  };
+  return std::any_of(ir.shaders.begin(), ir.shaders.end(), [&](const auto &shader) {
+    return visit(visit, shader.routine_for(SHADER_TYPE_VOLUME));
+  });
+}
+
 std::set<scene::ImageId> CompiledShaderTable::image_ids(
     std::span<const std::uint32_t> shader_indices,
     ShaderType routine_type) const {

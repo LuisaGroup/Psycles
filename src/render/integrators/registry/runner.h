@@ -1,5 +1,6 @@
 #pragma once
 
+#include "camera_path.h"
 #include "plugin.h"
 #include "../../schedule/coro/subpath_mode.h"
 #include "../../schedule/executor.h"
@@ -21,6 +22,10 @@ public:
   [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
     auto stages = independent_stages();
     stages.requires_projective_sensor = true;
+    stages.create_scattered_path = [](const scene::IntegratorConfig &config)
+        -> std::shared_ptr<IntegratorInstance> {
+      return std::make_shared<CameraPathInstance>("scattered", config);
+    };
     return stages;
   }
 

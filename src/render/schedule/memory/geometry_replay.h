@@ -49,8 +49,8 @@ public:
 [[nodiscard]] inline bool live_execution_replays_geometry(
     const CustomIntegratorRunner *custom_runner,
     const PathKernelExecutor &path_executor) noexcept {
-  return custom_runner ? runner_replays_geometry(custom_runner)
-                       : path_executor.bound_residency().geometry;
+  if (custom_runner && !runner_replays_geometry(custom_runner)) { return false; }
+  return path_executor ? path_executor.bound_residency().geometry : custom_runner != nullptr;
 }
 
 [[nodiscard]] inline bool supports_upcoming_geometry_replay(

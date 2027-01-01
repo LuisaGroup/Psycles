@@ -29,6 +29,10 @@ struct ShaderTableImage {
   SvmTableIr ir;
   std::vector<compiler::osl::ScriptBinding> osl_scripts;
 
+  // Query the volume routines only. Unknown payloads require the
+  // general walk. Absorption and emission alone require no phase event.
+  [[nodiscard]] bool may_scatter_volume() const noexcept;
+
   [[nodiscard]] ShaderEntryUsage usage_for(ShaderType type) const noexcept {
     const auto index = static_cast<std::size_t>(type);
     if (entry_usage && index < entry_usage->size()) {

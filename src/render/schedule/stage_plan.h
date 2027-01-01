@@ -121,6 +121,9 @@ struct PathKernelConfig {
     bool camera_may_be_inside_volume{};
   std::shared_ptr<const SamplerInstance> sampler;
   std::shared_ptr<const PathVolumeStateComponent> volume_state;
+  // Host specialization. The surface estimator owns the sample and
+  // unscattered transfer. This camera walk deposits the complement.
+  bool scattered_radiance_only{};
     LightTransportCallables light_transport;
     LightDistributionSampleCallable light_distribution_sample;
     LightTreeCallables light_tree;

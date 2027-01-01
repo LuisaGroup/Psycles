@@ -53,7 +53,10 @@ private:
     // luminance (hue), or the excess sum and scaled sensor moment (consistent).
     // Consistent mode keeps the bounded sum in _combined and resolves to
     // the first scratch plane after the last complete sample of each call.
+    // For an unrestricted complementary walk, plane 0 is the resolved
+    // sum and plane 1 persists the independent walk across reconstructions.
     Buffer<luisa::float4> _sample_combined;
+    bool _sample_response_layers{};
     using FilmMode = scene::FilmSampleLimit::Mode;
     FilmMode _sample_response_mode{FilmMode::sensor};
     std::optional<luisa::compute::Shader1D<

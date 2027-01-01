@@ -8,7 +8,6 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/var.h>
@@ -36,6 +35,8 @@ public:
                       bool is_first_batch) = 0;
 };
 
+class IntegratorInstance;
+
 struct IntegratorCapabilities {
   bool supports_surface_tasks{true};
   bool supports_surface_sorting{true};
@@ -45,12 +46,10 @@ struct IntegratorCapabilities {
   // This runner generates its own camera paths with the projective sensor.
   // It cannot replace a lens that requires another projection or weighting.
   bool requires_projective_sensor{false};
-};
-
-struct SampleDispatchMilestone {
-  std::uint32_t first{};
-  std::uint32_t count{};
-  bool filter_volume_guiding{false};
+  // Surface estimators integrate unscattered edge transfer, including
+  // source terms. Complement them with paths containing phase events.
+  using CameraPathFactory = std::shared_ptr<IntegratorInstance> (*)(const scene::IntegratorConfig &);
+  CameraPathFactory create_scattered_path{};
 };
 
 class IntegratorInstance {
@@ -65,23 +64,6 @@ public:
   [[nodiscard]] virtual const scene::IntegratorConfig &
   config() const noexcept = 0;
   [[nodiscard]] virtual IntegratorCapabilities capabilities() const noexcept = 0;
-
-  [[nodiscard]] virtual std::vector<SampleDispatchMilestone>
-  plan_sample_batches(std::uint32_t sample_first,
-                      std::uint32_t sample_count,
-                      std::uint32_t rendered_samples,
-                      std::uint32_t total_samples,
-                      bool volume_guiding_active) const {
-    static_cast<void>(rendered_samples);
-    static_cast<void>(total_samples);
-    static_cast<void>(volume_guiding_active);
-    if (sample_count == 0u) {
-      return {};
-    }
-    return {SampleDispatchMilestone{.first = sample_first,
-                                    .count = sample_count,
-                                    .filter_volume_guiding = false}};
-  }
 
   virtual void emit_sample(
       const detail::PathKernelConfig &config,

@@ -21,9 +21,8 @@ void atomic_accumulate_scattered_light_passes(
     Float3 contribution, UInt flags, Float3 diffuse, Float3 glossy,
     Bool direct) noexcept;
 
-// Shared atomic Combined/volume-guiding sink for per-sample main paths and
-// detached shadow work. All classification inputs are explicit, so moving an
-// event between execution queues cannot silently change film semantics.
+// Accumulate Combined and, for volume transport, update the proposal
+// using the flags of the event that produced the contribution.
 void atomic_accumulate_radiance(
     const BufferFloat4 &combined, const BufferFloat4 &volume_guiding_raw,
     const UInt &pixel, const UInt &volume_guiding_raw_base, bool volume_guiding,

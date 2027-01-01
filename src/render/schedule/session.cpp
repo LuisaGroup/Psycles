@@ -471,9 +471,9 @@ bool DeviceSession::write_passes(scene::OutputSink &output) {
   const auto exposure = _settings.integrator.film_exposure;
   // Consistent response resolves to scratch. The persistent film holds
   // B for subsequent calls, so a checkpoint never alters the estimator.
-  const auto &combined = _settings.sample_limit &&
-                         _settings.sample_limit->mode == FilmMode::consistent
-                             ? _sample_combined : _combined;
+  const bool resolved = _sample_combined &&
+      (!_settings.sample_limit || _settings.sample_limit->mode == FilmMode::consistent);
+  const auto &combined = resolved ? _sample_combined : _combined;
   if (_spatial_denoiser) {
     [[maybe_unused]] auto zone = host_profile_zone("psycles.film.oidn3");
     const auto rgba = _spatial_readback->download(
@@ -1009,26 +1009,33 @@ bool DeviceSession::render_samples(const SampleRange &samples,
     }
     _nee_ris_initialized_for_film = true;
   }
-  auto batches = _integrator->plan_sample_batches(
-      static_cast<std::uint32_t>(sample_begin), samples.count,
-      _rendered_samples, samples.total, _volume_guiding_filter != nullptr);
+  // Guiding belongs to the camera walk, including the complementary
+  // walk attached to an estimator with its own global phases.
+  const auto first_sample = static_cast<std::uint32_t>(sample_begin);
+  std::vector<VspgSampleMilestone> batches;
+  if (_volume_guiding_filter) {
+    batches = VspgSampleMilestonePlan::make(
+        first_sample, samples.count, _rendered_samples, samples.total);
+  } else if (samples.count != 0u) {
+    batches.push_back({.first = first_sample, .count = samples.count});
+  }
   if (batches.empty()) {
     return false;
   }
   if (_kernel_signature.nee_ris_enabled && _kernel_signature.nee_ris_adaptive &&
       !_nee_ris_table_frozen && _nee_ris_probe_spp > _rendered_samples) {
-    std::vector<SampleDispatchMilestone> split_batches;
+    std::vector<VspgSampleMilestone> split_batches;
     split_batches.reserve(batches.size() + 1u);
     std::uint32_t cursor = _rendered_samples;
     for (const auto &b : batches) {
       const std::uint32_t after = cursor + b.count;
       if (cursor < _nee_ris_probe_spp && after > _nee_ris_probe_spp) {
         const std::uint32_t head = _nee_ris_probe_spp - cursor;
-        split_batches.push_back(SampleDispatchMilestone{
+        split_batches.push_back(VspgSampleMilestone{
             .first = b.first,
             .count = head,
             .filter_volume_guiding = false});
-        split_batches.push_back(SampleDispatchMilestone{
+        split_batches.push_back(VspgSampleMilestone{
             .first = b.first + head,
             .count = b.count - head,
             .filter_volume_guiding = b.filter_volume_guiding});
@@ -1063,17 +1070,38 @@ bool DeviceSession::render_samples(const SampleRange &samples,
     curve_counts.resize(_scene->curve_profile->size());
   }
   const auto &limit = _settings.sample_limit;
+  // A scene delta can enable the phase walk between sample ranges.
+  // Retain an existing component until reset, even if no further
+  // scattering is possible, so the old samples still contribute.
+  const bool sum_layers = !limit && _custom_integrator_runner &&
+                          (_render_executor || _sample_combined);
   const auto apply_sample_response = [&](bool initialize, bool finish) {
     [[maybe_unused]] auto _hp_response = host_profile_zone("psycles.session.film_response");
-    const auto mode = limit->mode;
-    if (!_sample_response || _sample_response_mode != mode) {
-      Kernel1D kernel = [mode](BufferFloat4 film, BufferFloat4 single,
+    const auto response = limit.value_or(scene::FilmSampleLimit{});
+    const auto mode = response.mode;
+    if (!_sample_response || _sample_response_mode != mode ||
+        _sample_response_layers != sum_layers) {
+      Kernel1D kernel = [mode, sum_layers](BufferFloat4 film, BufferFloat4 single,
                                UInt count, UInt ordinal, UInt resolve,
                                Float ceiling, Float3 red, Float3 green,
                                Float3 blue) noexcept {
         set_block_size(256u);
         UInt i = dispatch_x();
         const UInt stride = luisa::compute::dispatch_size().x;
+        if (sum_layers) {
+          // A reconstruction is free to replace the whole base estimate.
+          // Resolve on demand without feeding the result into either sum.
+          $while(i < count) {
+            $if(ordinal == 0u) {
+              single.write(i + count, make_float4(0.f));
+            } $else {
+              single.write(i, film.read(i) + single.read(i + count));
+            };
+            $if(count - i <= stride) { $break; };
+            i += stride;
+          };
+          return;
+        }
         const Float inv_n = 1.0f / cast<float>(ordinal);
         const auto sensor_peak = [&](Float3 value) {
           return luisa::compute::max(dot(red, value),
@@ -1147,12 +1175,14 @@ bool DeviceSession::render_samples(const SampleRange &samples,
           i += stride;
         };
       };
-      kernel.function()->set_name(mode == FilmMode::consistent ? "film_sensor_consistent" :
+      kernel.function()->set_name(sum_layers ? "film_sum_layers" :
+                                  mode == FilmMode::consistent ? "film_sensor_consistent" :
                                   mode == FilmMode::hue ? "film_sensor_hue" :
                                                         "film_sensor_response");
       _sample_response.emplace(_scene->device.compile(
           kernel, platform::make_cost_model_option(_scene->device, "film_sensor_response")));
       _sample_response_mode = mode;
+      _sample_response_layers = sum_layers;
     }
     const auto sensor_row = [&](Vec3f row) {
       const float e = _settings.integrator.film_exposure;
@@ -1161,9 +1191,9 @@ bool DeviceSession::render_samples(const SampleRange &samples,
     const auto count = static_cast<luisa::uint>(total_pixels);
     _stream << (*_sample_response)(_combined, _sample_combined, count,
                                     initialize ? 0u : _rendered_samples + 1u,
-                                    finish ? 1u : 0u, limit->max_component,
-                                    sensor_row(limit->red), sensor_row(limit->green),
-                                    sensor_row(limit->blue))
+                                    finish ? 1u : 0u, response.max_component,
+                                    sensor_row(response.red), sensor_row(response.green),
+                                    sensor_row(response.blue))
                    .dispatch(std::min(count, 65535u * 256u));
   };
   if (limit) {
@@ -1187,6 +1217,13 @@ bool DeviceSession::render_samples(const SampleRange &samples,
       return false;
     }
     apply_sample_response(true, false);
+  } else if (sum_layers) {
+    if (total_pixels > UINT32_MAX / 2u) { return false; }
+    const bool allocate = !_sample_combined || _sample_combined.size() != total_pixels * 2u;
+    if (allocate) {
+      _sample_combined = _scene->device.create_buffer<luisa::float4>(total_pixels * 2u);
+    }
+    if (allocate || _rendered_samples == 0u) { apply_sample_response(true, false); }
   }
   // A custom traversal can use Coro without registering miss replay. Its
   // eager bindings must remain valid for every batch of the session.
@@ -1286,6 +1323,15 @@ bool DeviceSession::render_samples(const SampleRange &samples,
       _custom_integrator_runner->render(
           _stream, dispatch,
           _rendered_samples == 0u && batch.first == sample_begin);
+      // The surface estimator has resolved its film and sample counts.
+      // A disjoint scattering walk adds RGB before any sample response.
+      if (_render_executor) {
+        auto component = dispatch;
+        if (sum_layers) {
+          component.combined = _sample_combined.view(total_pixels, total_pixels);
+        }
+        _render_executor.dispatch(_stream, component);
+      }
     } else if (_photon_map) {
       [[maybe_unused]] auto render_zone = host_profile_zone("psycles.sppm.render");
       _photon_map->render(_render_executor, _stream, dispatch,
@@ -1296,7 +1342,9 @@ bool DeviceSession::render_samples(const SampleRange &samples,
     }
     // One completed sample per pixel by construction. All surface, volume,
     // shadow and deferred tile work precedes this resolve in the same stream.
-    if (limit) { apply_sample_response(false, pending.empty()); }
+    if (limit || (sum_layers && pending.empty())) {
+      apply_sample_response(false, pending.empty());
+    }
     if (!curve_counts.empty()) {
       _stream << _scene->curve_profile->copy_to(curve_counts.data());
     }

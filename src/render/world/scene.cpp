@@ -435,15 +435,15 @@ CompiledSceneDataResult compile_scene_data(
     bool want_sppm_pass = false;
     bool want_sppm_vol_pass = false;
     FrameResidency frame;
+    const auto response = response_planes(initial_render,
+        integrator_caps.create_scattered_path && data->may_scatter_volume());
     frame.film_bytes = [&](std::uint64_t pixels) {
         const auto film = plan_film_storage(
             std::min<std::uint64_t>(pixels, UINT32_MAX), initial_render.passes,
             options.tuning.recording.optional_light_passes && options.scheduler == PathScheduler::wavefront_staged,
             volume_enabled,
             light_pass_buffer_count);
-        return film.bytes() + denoise_bytes + (initial_render.sample_limit
-            ? film.pixels * sizeof(luisa::float4) * initial_render.sample_limit->scratch_planes()
-            : 0ull);
+        return film.bytes() + denoise_bytes + film.pixels * sizeof(luisa::float4) * response;
     };
     if (initial_render.full_extent.width && initial_render.full_extent.height) {
         const auto window = effective_window(initial_render);

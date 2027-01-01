@@ -46,6 +46,7 @@ void route_light_passes(Float3 contribution, UInt flags, Float3 diffuse,
 } // namespace
 
 void PathSampleContext::accumulate_light_pass(UInt pass, Float3 contribution) noexcept {
+  if (invocation.config.scattered_radiance_only) { return; }
   if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
     with_light_storage(invocation.light_passes, [&] {
       atomic_accumulate_float3(invocation.light_passes, invocation.light_pass_base + pass,

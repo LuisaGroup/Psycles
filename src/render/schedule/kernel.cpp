@@ -284,8 +284,11 @@ void DeviceSession::prepare_film_buffers(
             diagnostic_layout.allocation_slot_count);
         _allocated_path_trace_slots = diagnostic_layout.allocation_slot_count;
     }
-    if (settings.sample_limit) {
-        const auto slots = count * settings.sample_limit->scratch_planes();
+    const bool complementary_walk = _integrator &&
+        _integrator->capabilities().create_scattered_path && _scene->may_scatter_volume();
+    const auto planes = response_planes(settings, complementary_walk);
+    if (planes != 0u) {
+        const auto slots = count * planes;
         if (!_sample_combined || _sample_combined.size() != slots) {
             _sample_combined = _scene->device.create_buffer<luisa::float4>(slots);
         }
@@ -355,7 +358,7 @@ void DeviceSession::prepare_film_buffers(
         clear_film_buffers(count);
     }
     if (_scene->volume_metadata.has_volumes() &&
-        (!_integrator ||
+        (!_integrator || complementary_walk ||
          _integrator->capabilities().supports_volume_guiding)) {
         if (!_volume_guiding_filter) {
             _volume_guiding_filter =
@@ -899,7 +902,18 @@ void DeviceSession::initialize_executor(
         }
         prepare_runner_depth(_custom_integrator_runner.get(), _kernel_parameters.max_bounces);
     }
-    if (!_custom_integrator_runner) {
+    // The estimator and the shared camera walk cover disjoint path
+    // classes. Emitter and boundary transmission stay in the estimator.
+    // The shared walk includes direct phase lighting at depth zero.
+    const auto create_scattered_path = _custom_integrator_runner && _scene->may_scatter_volume()
+                                           ? _integrator->capabilities().create_scattered_path
+                                           : nullptr;
+    if (create_scattered_path) {
+        kernel_config.scattered_radiance_only = true;
+        kernel_config.integrator = create_scattered_path(_integrator->config());
+        executor_config.on_before_register_extensions = {};
+    }
+    if (!_custom_integrator_runner || create_scattered_path) {
         if (signature.photon_provider) {
             _photon_map = signature.photon_provider->create_map(
                 kernel_config, executor_config, signature.sppm_pass, signature.sppm_volume_pass);
@@ -1226,7 +1240,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
         const auto pass_memory = plan_integrator_memory(
             memory_request, will_rebuild ? nullptr : _custom_integrator_runner.get());
         auto upcoming = pass_memory;
-        if (!will_rebuild && !_custom_integrator_runner && _render_executor) {
+        if (!will_rebuild && _render_executor) {
             CoroSchedulerMemoryAccounting acc{upcoming};
             acc.add_live(_render_executor.device_memory_usage());
         }

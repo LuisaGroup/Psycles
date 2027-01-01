@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <span>
 
 namespace {
 using namespace psycles::test_support::shared_closure;
@@ -60,6 +61,14 @@ int main() {
     }
     const auto table = abi::link_shader_table(images);
     require(table.valid, table.diagnostic);
+    const auto attenuation = abi::link_shader_table(
+        std::span<const abi::ShaderImage>{images}.first(3u));
+    require(attenuation.valid && !attenuation.may_scatter_volume(),
+            "pure absorption must not schedule a second transport component");
+    require(table.may_scatter_volume(), "nested phase closure was not scheduled");
+    auto unknown = attenuation;
+    unknown.ir.valid = false;
+    require(unknown.may_scatter_volume(), "unknown instructions must keep phase transport");
     require(table.usage_for(abi::SHADER_TYPE_DISPLACEMENT) == empty_entry(),
             "linker widened empty displacement entry");
     for (const auto type : {abi::SHADER_TYPE_SURFACE, abi::SHADER_TYPE_VOLUME}) {
