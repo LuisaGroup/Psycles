@@ -1,5 +1,5 @@
 #include "cache.h"
-#include "cache_detail.h"
+#include "preparation.h"
 
 #include "../../../shaders/context/texture_sampling.h"
 #include "../../../world/image_decode.h"
@@ -854,6 +854,39 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
   _eager_fallback_uploaded = true;
 }
 
+void WorldTextureUpload::enqueue(ImageView<float> level, const void *pixels) {
+  const auto bytes = level.size_bytes();
+  if (_pending && bytes > _limit - _pending) {
+    _stream << synchronize();
+    _pending = 0u;
+  }
+  if (bytes <= _limit) {
+    _stream << level.copy_from(pixels);
+    _pending += bytes;
+    return;
+  }
+
+  // An ordinary image upload stages the entire mip, including for a paged
+  // environment. The temporary binding is uncompressed RGBA8 or RGBA32F.
+  const auto extent = level.size();
+  const auto row_bytes = bytes / extent.y;
+  LUISA_ASSERT(row_bytes && row_bytes <= _limit && row_bytes % sizeof(luisa::uint) == 0u,
+               "Invalid temporary image upload row size {}.", row_bytes);
+  const auto rows = static_cast<unsigned>(_limit / row_bytes);
+  auto stripe = _device.create_buffer<luisa::uint>(rows * row_bytes / sizeof(luisa::uint));
+  for (auto y = 0u; y < extent.y;) {
+    const auto count = std::min(rows, extent.y - y);
+    const auto words = count * row_bytes / sizeof(luisa::uint);
+    const auto *begin = static_cast<const std::byte *>(pixels) + y * row_bytes;
+    _stream << stripe.view(0u, words).copy_from(begin)
+            << luisa::make_unique<BufferToTextureCopyCommand>(
+                   stripe.handle(), 0u, level.handle(), level.storage(), level.level(),
+                   luisa::uint3{extent.x, count, 1u}, luisa::uint3{0u, y, 0u})
+            << synchronize();
+    y += count;
+  }
+}
+
 void VirtualTextureCache::Impl::populate_temporary_direct_textures(
     SceneData &scene,
     Stream &stream,
@@ -867,6 +900,7 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
   const auto &bindings = scene.shader_runtime->image_bindings;
   bool updated = false;
   std::uint32_t last_src = 0u;
+  WorldTextureUpload upload{scene.device, stream};
 
   for (const auto image_id : image_ids) {
     const auto it = _id_to_source.find(image_id.value);
@@ -903,16 +937,14 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
         scene.device.create_image<float>(
             storage, src.width, src.height, mip_levels));
     if (is_unorm8) {
-      stream << resource.view(0u).copy_from(src.unorm8_pixels.data());
+      upload.enqueue(resource.view(0u), src.unorm8_pixels.data());
       for (std::size_t m = 0u; m < src.unorm8_mips.size(); ++m) {
-        stream << resource.view(static_cast<std::uint32_t>(m + 1u))
-                      .copy_from(src.unorm8_mips[m].rgba.data());
+        upload.enqueue(resource.view(static_cast<std::uint32_t>(m + 1u)), src.unorm8_mips[m].rgba.data());
       }
     } else {
-      stream << resource.view(0u).copy_from(src.float_pixels.data());
+      upload.enqueue(resource.view(0u), src.float_pixels.data());
       for (std::size_t m = 0u; m < src.float4_mips.size(); ++m) {
-        stream << resource.view(static_cast<std::uint32_t>(m + 1u))
-                      .copy_from(src.float4_mips[m].rgba.data());
+        upload.enqueue(resource.view(static_cast<std::uint32_t>(m + 1u)), src.float4_mips[m].rgba.data());
       }
     }
     const auto primary_slot = static_cast<std::uint32_t>(image_id.value);

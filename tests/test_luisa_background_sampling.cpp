@@ -1,4 +1,5 @@
 #include "../src/render/integrators/transport/events/background_portal.h"
+#include "../src/render/schedule/memory/vt/preparation.h"
 
 #include <psycles/render/integrators/transport/lighting/background_sampling.h>
 #include <psycles/render/world/lights/environment_map.h>
@@ -24,6 +25,31 @@ using psycles::render::detail::LightGpu;
 [[nodiscard]] bool
 is_near(float actual, float expected, float tolerance) noexcept {
     return std::abs(actual - expected) <= tolerance;
+}
+
+// Exercise a partial final stripe, nonzero mip levels and multiple small
+// levels sharing one transfer budget. Read back actual image storage.
+bool check_world_upload(Device &device, Stream &stream) {
+    for (auto storage : {PixelStorage::FLOAT4, PixelStorage::BYTE4, PixelStorage::BYTE4_SRGB}) {
+        auto image = device.create_image<float>(storage, 64u, 19u, 4u);
+        psycles::render::detail::WorldTextureUpload upload{device, stream, 2048u};
+        std::array<std::vector<unsigned>, 4> input;
+        for (auto level = 0u; level < input.size(); ++level) {
+            const auto view = image.view(level);
+            auto &data = input[level];
+            data.resize(view.size_bytes() / sizeof(unsigned));
+            for (auto i = 0u; i < data.size(); ++i) {
+                data[i] = 0x3f000000u | ((i * 27479u + level * 2141u) & 0x007fffffu);
+            }
+            upload.enqueue(view, data.data());
+        }
+        for (auto level = 0u; level < input.size(); ++level) {
+            std::vector<unsigned> output(input[level].size());
+            stream << image.view(level).copy_to(output.data()) << synchronize();
+            if (output != input[level]) { return false; }
+        }
+    }
+    return true;
 }
 
 // Asymmetric, sparse CDF with an empty first row and interior gaps. A
@@ -166,6 +192,10 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
+    if (!check_world_upload(device, stream)) {
+        std::cerr << "Temporary environment image transfer changed pixels." << std::endl;
+        return EXIT_FAILURE;
+    }
     if (!check_equal_area(device, stream)) {
         std::cerr << "Equal-area environment regression on " << backend << '\n';
         return EXIT_FAILURE;

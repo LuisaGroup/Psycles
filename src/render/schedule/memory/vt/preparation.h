@@ -18,6 +18,25 @@ struct VirtualTextureCache::Impl::PreparedStorage {
   double probe_ms{}, sources_ms{}, layout_ms{}, prepare_ms{};
 };
 
+// The temporary direct binding used by the world bake can be much larger
+// than the paged atlas. Keep one stripe plus its transfer staging in flight.
+inline constexpr std::size_t vt_world_stripe_bytes = 32u << 20u;
+
+class WorldTextureUpload {
+  luisa::compute::Device &_device;
+  luisa::compute::Stream &_stream;
+  std::size_t _limit;
+  std::size_t _pending{};
+
+public:
+  WorldTextureUpload(luisa::compute::Device &device, luisa::compute::Stream &stream,
+                     std::size_t limit = vt_world_stripe_bytes) noexcept
+      : _device{device}, _stream{stream}, _limit{limit} {}
+
+  // Source memory remains live until the binding update fence.
+  void enqueue(luisa::compute::ImageView<float> level, const void *pixels);
+};
+
 struct PtexLayoutBuildResult {
   std::uint32_t face_offset{};
   std::uint32_t face_count{};
