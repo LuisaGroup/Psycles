@@ -20,6 +20,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -35,7 +36,7 @@ void expect(bool cond, const std::string &msg) {
     }
 }
 
-void compile_to_svm(const psycles::scene::MaterialDesc &mat, bool background = false) {
+auto compile_to_svm(const psycles::scene::MaterialDesc &mat, bool background = false) {
     const psycles::compiler::ShaderCompiler compiler{
         psycles::compiler::make_core_node_registry()};
     const auto compiled = compiler.compile(mat.shader);
@@ -50,10 +51,11 @@ void compile_to_svm(const psycles::scene::MaterialDesc &mat, bool background = f
                  .displacement_method = mat.displacement_method,
                  .enable_texture_derivatives = false},
             .kernel = {.name = mat.name}}};
-    const auto table = psycles::compiler::svm::compile_shader_table(units);
+    auto table = psycles::compiler::svm::compile_shader_table(units);
     expect(table.table.valid,
            "SVM compilation failed for '" + mat.name + "': " +
                table.table.diagnostic);
+    return table;
 }
 
 // One branch of a dual world must preserve the single-world graph, including
@@ -427,7 +429,25 @@ int main() {
            "unexpected extra nodes in the dual world");
     check_world_branch(dual.shader, light.shader, "Env_", 0u, "A");
     check_world_branch(dual.shader, view.shader, "Cam_", light.shader.nodes().size(), "B");
-    compile_to_svm(dual, true);
+    {
+        namespace svm = psycles::compiler::svm;
+        constexpr std::array world{0u};
+        const std::set<ImageId> lighting_only{ImageId{4u}};
+        const std::set<ImageId> both{ImageId{4u}, ImageId{5u}};
+        const auto bake = [&](const auto &table) {
+            return table.image_ids(world, svm::SHADER_TYPE_SURFACE, svm::ImageRayScope::non_camera);
+        };
+        auto table = compile_to_svm(dual, true);
+        expect(table.image_ids(world, svm::SHADER_TYPE_SURFACE) == both,
+               "The camera must retain the backdrop");
+        expect(bake(table) == lighting_only, "The world bake bound a camera-only image");
+        expect(bake(compile_to_svm(dmb.build_dual_background(env, env), true)) == lighting_only,
+               "The world bake dropped an image used by both branches");
+        expect(bake(compile_to_svm(view, true)) == std::set<ImageId>{ImageId{5u}},
+               "A regular world image must remain reachable");
+        table.table.ir.valid = false;
+        expect(bake(table) == both, "Missing IR must retain all possible world images");
+    }
     compile_to_svm(dmb.build_dual_background({}, {}), true);
 
     // 3. CyclesShaderFrontend round-trips a normalized Cycles graph.

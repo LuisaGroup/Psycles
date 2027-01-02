@@ -358,7 +358,8 @@ build_background_sampling_distribution(
     const std::shared_ptr<SceneData> &data,
     Stream &stream, const RenderKernelParameters &parameters) {
     const auto env_image_ids = data->virtual_texture_cache
-        ? world_surface_image_ids(*data) : std::set<scene::ImageId>{};
+        ? world_surface_image_ids(*data, compiler::svm::ImageRayScope::non_camera)
+        : std::set<scene::ImageId>{};
     TemporaryDirectTextureScope vt_temp_direct_textures{data, stream, env_image_ids};
     auto result = std::make_shared<BackgroundSamplingDistribution>();
     const auto ws =

@@ -773,12 +773,15 @@ bool upload_scene_images(SceneUploadBuildState &state,
             luisa::span{direct_mip_desc_upload});
     }
     if (use_vt && state.diagnostics.empty()) {
-        // In the absence of reliable IR, the temporary importance-map bake
-        // may bind all images. Do not infer a hot set from that fallback.
-        if (data->world_surface && data->shader_runtime && data->shader_runtime->compilation.table.ir.valid) {
-            const auto ids = world_surface_image_ids(*data);
+        // Both domes are sampled during rendering. Only non-camera branches
+        // need temporary bindings while building the importance distribution.
+        if (data->world_surface && data->shader_runtime) {
+            using compiler::svm::ImageRayScope;
+            const auto ids = world_surface_image_ids(*data, ImageRayScope::all);
+            const auto bake = world_surface_image_ids(*data, ImageRayScope::non_camera);
             for (auto &entry : vt_entries) {
                 entry.used_by_world = !entry.is_ptex && ids.contains(entry.id);
+                entry.world_camera_only = entry.used_by_world && !bake.contains(entry.id);
             }
         }
         std::vector<std::string> vt_diagnostics;

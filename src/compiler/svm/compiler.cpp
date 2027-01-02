@@ -351,15 +351,18 @@ private:
     return _entry_usage[static_cast<std::size_t>(entry)];
   }
 
-  void begin_ir_jump_block(bool jump_if_one,
-                           SVMStackOffset cond_offset) {
+  void begin_ir_jump_block(bool jump_if_one, SVMStackOffset cond_offset,
+                           const GraphOutput &condition) {
     if (_ir_block_stack.empty()) {
       return;
     }
     auto &parent = *_ir_block_stack.back();
     parent.push_back(SvmOpIr{.is_conditional = true,
                              .jump_if_one = jump_if_one,
-                             .cond_stack_offset = cond_offset});
+                             .cond_stack_offset = cond_offset,
+                             .condition_is_camera_ray =
+                                 condition.parent->type == node_type::light_path &&
+                                 condition.name == "Is Camera Ray"});
     _ir_block_stack.push_back(&parent.back().children);
   }
 
@@ -1423,7 +1426,7 @@ private:
               SVMNodeJumpIfOne{.jump_offset = 0,
                                .stack_offset = cond_offset,
                                ._pad = {0u, 0u, 0u}}));
-          begin_ir_jump_block(true, cond_offset);
+          begin_ir_jump_block(true, cond_offset, *factor->link);
           if (!generate_multi_closure(root_node, closure1->link->parent,
                                       state)) {
             return false;
@@ -1443,7 +1446,7 @@ private:
               SVMNodeJumpIfZero{.jump_offset = 0,
                                 .stack_offset = cond_offset,
                                 ._pad = {0u, 0u, 0u}}));
-          begin_ir_jump_block(false, cond_offset);
+          begin_ir_jump_block(false, cond_offset, *factor->link);
           if (!generate_multi_closure(root_node, closure2->link->parent,
                                       state)) {
             return false;

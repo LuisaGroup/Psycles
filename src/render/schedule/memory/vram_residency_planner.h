@@ -447,6 +447,7 @@ struct StageLifetimeLedger {
   std::uint64_t stage_d_wavefront_steady_bytes{0ull};
   std::uint64_t stage_d_session_misc_bytes{0ull};
   std::uint64_t stage_d_transient_scratch_bytes{0ull};
+  std::uint64_t stage_d_environment_scratch_bytes{0ull};
   std::uint64_t stage_d_pass_bytes{0ull};
 
   [[nodiscard]] constexpr std::uint64_t stage_c_steady_bytes() const noexcept {
@@ -546,6 +547,7 @@ struct StageLifetimeLedger {
       stage_d.measured_film_bytes.value_or(stage_d.film_bytes);
   l.stage_d_sppm_bytes = stage_d.sppm_bytes;
   l.stage_d_pass_bytes = stage_d.pass_memory.retained;
+  l.stage_d_environment_scratch_bytes = stage_d.environment_cdf.temporary;
   l.stage_d_wavefront_steady_bytes = stage_d.wavefront.steady_bytes;
   l.stage_d_session_misc_bytes = saturating_add_u64(
       saturating_add_u64(stage_d.resolved_staging_bytes,

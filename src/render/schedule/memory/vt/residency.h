@@ -19,6 +19,8 @@ struct VtResidencyDemand {
   std::uint64_t minimum{};    // one complete simultaneous sampling set
   std::uint64_t world{};      // known accesses during importance-map construction
   std::uint64_t overhead{};   // tables, epochs and transfer rings, outside atlas
+  std::uint64_t world_images{}; // temporary direct bindings for the world bake
+  std::uint64_t world_upload{}; // bounded transfer scratch for those bindings
 };
 
 [[nodiscard]] inline VtResidencyDemand vt_residency_demand(
@@ -51,6 +53,18 @@ struct VtResidencyPlan {
   std::uint64_t headroom{};
   std::uint64_t remaining_peak{};
   std::uint64_t guard{};
+  // Space for the atlas, metadata and film at the bake peak. At that
+  // point the executor and its queues have not been allocated yet.
+  std::uint64_t bake_window{UINT64_MAX};
+
+  [[nodiscard]] std::uint64_t bake_limit(std::uint64_t film) const noexcept {
+    return saturating_sub_u64(bake_window, film);
+  }
+
+  [[nodiscard]] std::uint64_t storage_limit(std::uint64_t film) const noexcept {
+    return std::min(bake_limit(film), saturating_sub_u64(
+        headroom, saturating_add_u64(remaining_peak, guard)));
+  }
   const char *reason{"fixed"};
   bool automatic{};
   bool fits{true};
@@ -105,12 +119,29 @@ struct VtResidencyPlan {
   // Reserve a tenth of capacity but consume at most a third of scarce room.
   plan.guard = std::min(plan.headroom / 3u,
       std::max(planner_hysteresis_band_bytes, t.device_local_total_bytes.value_or(0u) / 10u));
-  const auto mandatory = saturating_add_u64(plan.remaining_peak, d.overhead);
-  const auto room = saturating_sub_u64(plan.headroom, saturating_add_u64(mandatory, plan.guard));
+  if (d.world_images) {
+    // The short-lived bake may use idle pipeline slack. Bound it separately
+    // by the minimum observed free space, retaining a driver allocation band.
+    // The steady ceiling, guard and queue reserve still apply at render time.
+    auto free = t.runtime_free_bytes.value_or(UINT64_MAX);
+    if (os_live) free = std::min(free, saturating_sub_u64(*t.local_budget_bytes, *t.local_usage_bytes));
+    if (adapter_live) free = std::min(free, saturating_sub_u64(*t.device_local_total_bytes, *t.adapter_usage_bytes));
+    if (cpu_live) free = std::min(free, *t.system_available_bytes);
+    const auto images = saturating_add_u64(d.world_images, d.world_upload);
+    const auto cdf = saturating_add_u64(ledger.stage_d_session_misc_bytes,
+                                        ledger.stage_d_environment_scratch_bytes);
+    const auto peak = saturating_add_u64(images, saturating_add_u64(ledger.stage_d_pass_bytes, cdf));
+    // Raw free memory excludes neither the OS safety margin nor allocator
+    // growth between the atlas decision and the first world image upload.
+    const auto reserve = saturating_add_u64(live.safety_margin_bytes, planner_hysteresis_band_bytes);
+    plan.bake_window = saturating_sub_u64(free, saturating_add_u64(peak, reserve));
+  }
+  const auto room = saturating_sub_u64(plan.storage_limit(ledger.stage_d_film_bytes), d.overhead);
   plan.budget = std::min(d.full, std::max(d.minimum, room));
   // The next admission check may still shrink the adaptive wavefront. Do
   // not turn an estimated peak into a hard failure if today's floor fits.
-  plan.fits = saturating_add_u64(d.overhead, d.minimum) <= plan.headroom;
+  plan.fits = saturating_add_u64(d.overhead, d.minimum) <=
+              std::min(plan.headroom, plan.bake_limit(ledger.stage_d_film_bytes));
   plan.reason = !plan.fits ? "insufficient_headroom" :
                 room >= d.full ? "all_pages" :
                 room < d.minimum ? "sampling_floor" : "available_headroom";
@@ -125,7 +156,8 @@ struct VtResidencyPlan {
     const VtResidencyPlan &p) noexcept {
   if (!p.automatic || !d.full || !t.adapter_luid.value_or(0u) || t.is_cpu ||
       t.stale || !t.device_local_total_bytes.value_or(0u)) return false;
-  return saturating_add_u64(saturating_add_u64(d.full, d.overhead), p.remaining_peak)
+  const auto peak = std::max(p.remaining_peak, saturating_add_u64(d.world_images, d.world_upload));
+  return saturating_add_u64(saturating_add_u64(d.full, d.overhead), peak)
          >= p.headroom / 2u;
 }
 
@@ -182,8 +214,11 @@ inline void plan_frame_residency(
         d.world, base_atlas, std::uint64_t{frames} * (base_atlas / base_frames)}));
     const auto split = vt_plan_pools({pools.begin(), pools.end()}, target, simultaneous_pages);
     const auto overhead = vt_slot_overhead(pools, split.slots, ring_size);
-    const auto available = saturating_sub_u64(room,
+    const auto render = saturating_sub_u64(room,
         saturating_add_u64(std::uint64_t{frames} * frame.frame_bytes, overhead));
+    const auto bake = saturating_sub_u64(live.bake_window,
+                                         saturating_add_u64(d.overhead, overhead));
+    const auto available = std::min(render, bake);
     grid = frame.grid;
     for (;;) {
       const auto film = grid.tiled() && frame.auto_tile
@@ -193,7 +228,8 @@ inline void plan_frame_residency(
       // evidence of thrashing. Prefer a larger window inside this band.
       const auto tolerance = (target - std::min(target, d.minimum)) / 8u;
       const auto enough = free >= target - tolerance;
-      if (enough || (frames == floor && free > saturating_add_u64(best_room, best_room / 8u))) {
+      if (enough || ((frames == floor || bake <= render) &&
+                     free > saturating_add_u64(best_room, best_room / 8u))) {
         best_grid = grid;
         best_film = film;
         best_frames = frames;
@@ -210,7 +246,8 @@ inline void plan_frame_residency(
       else grid.rows *= 2u;
       if (grid.pixels() >= old_pixels) break;
     }
-    if (found || frames == floor) break;
+    // Shrinking a queue that does not exist during baking cannot raise this limit.
+    if (found || frames == floor || bake <= render) break;
   }
   frame.grid = best_grid;
   frame.adaptive_frames = best_frames;
@@ -261,8 +298,7 @@ struct VtStoragePlan {
   // The actual format split can change at row and pool completion boundaries.
   // Negotiate on the host only. Each correction strictly decreases the cap;
   // in the unlikely case of an unstable split, use a conservative upper bound.
-  const auto available = saturating_sub_u64(decision.headroom,
-      saturating_add_u64(decision.remaining_peak, decision.guard));
+  const auto available = decision.storage_limit(ledger.stage_d_film_bytes);
   for (unsigned i = 0; allocation.resident_bytes > d.minimum &&
        saturating_add_u64(allocation.resident_bytes, overhead()) > available; ++i) {
     auto extra = overhead();
@@ -280,7 +316,8 @@ struct VtStoragePlan {
     allocation = vt_plan_pools(pools, decision.budget, simultaneous_pages);
   }
   const auto extra = overhead();
-  decision.fits = saturating_add_u64(allocation.resident_bytes, extra) <= decision.headroom;
+  decision.fits = saturating_add_u64(allocation.resident_bytes, extra) <=
+                  std::min(decision.headroom, decision.bake_limit(ledger.stage_d_film_bytes));
   if (!decision.fits) decision.reason = "insufficient_headroom";
   return {decision, std::move(allocation), extra};
 }

@@ -8,6 +8,7 @@ bool operator==(const SvmOpIr &lhs, const SvmOpIr &rhs) noexcept {
   return lhs.is_conditional == rhs.is_conditional &&
          lhs.jump_if_one == rhs.jump_if_one &&
          lhs.cond_stack_offset == rhs.cond_stack_offset &&
+         lhs.condition_is_camera_ray == rhs.condition_is_camera_ray &&
          lhs.instruction == rhs.instruction &&
          lhs.children == rhs.children;
 }
@@ -39,6 +40,7 @@ void relocate_block(SvmBlockIr &block, std::uint32_t add_offset,
   if (lhs.is_conditional) {
     return lhs.jump_if_one == rhs.jump_if_one &&
            lhs.cond_stack_offset == rhs.cond_stack_offset &&
+           lhs.condition_is_camera_ray == rhs.condition_is_camera_ray &&
            same_linked_svm_block(words, lhs.children, rhs.children);
   }
   const auto &a = lhs.instruction;

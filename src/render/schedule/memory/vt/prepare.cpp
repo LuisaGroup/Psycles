@@ -117,14 +117,15 @@ void vt_init_pool_geometry(
       .inv_tail_height = pool.inv_tail_height};
 }
 
-std::set<scene::ImageId> world_surface_image_ids(const SceneData &scene) {
+std::set<scene::ImageId> world_surface_image_ids(
+    const SceneData &scene, compiler::svm::ImageRayScope rays) {
   if (!scene.world_surface || !scene.shader_runtime ||
       scene.world_surface->source_shader_index == shaders::identity::invalid_index) {
     return {};
   }
   const std::array<std::uint32_t, 1u> shaders{scene.world_surface->source_shader_index};
   return scene.shader_runtime->compilation.image_ids(
-      shaders, compiler::svm::SHADER_TYPE_SURFACE);
+      shaders, compiler::svm::SHADER_TYPE_SURFACE, rays);
 }
 
 TemporaryDirectTextureScope::TemporaryDirectTextureScope(
@@ -841,7 +842,8 @@ VirtualTextureCache::Impl::Impl(
       }
       // Count each distinct VT page range, including its actual mip tail.
       // Repeated shader bindings to the same range cost no extra slots.
-      if (probed_images[pr.source_index].used_by_world) {
+      if (probed_images[pr.source_index].used_by_world &&
+          compilation && compilation->table.ir.valid) {
         world_pages[fi] += page_cursor - allocs[r].base_page_offset;
       }
     }
@@ -1022,6 +1024,21 @@ VirtualTextureCache::Impl::Impl(
                                    pc.virtual_pages, 0u});
   }
   prepared.demand = vt_residency_demand(prepared.pools, prepared.simultaneous_pages, overhead);
+  // The bake binds one expanded image per world resource, even if several
+  // samplers share it, or the paged representation stores compressed blocks.
+  for (std::size_t i = 0u; i < _sources.size(); ++i) {
+    const auto &image = _sources[i];
+    if (!probed_images[i].used_by_world || probed_images[i].world_camera_only ||
+        image.load_failed || image.is_ptex || image.force_direct ||
+        !image.width || !image.height) continue;
+    const auto levels = !use_mips ? 1u : image.blocks.levels ? image.blocks.levels
+                                    : vt_compute_mip_count(image.width, image.height);
+    const auto bytes = vt_decoded_level_bytes(image.width, image.height,
+        image.storage == io::DecodedImageStorage::float32, 0u, levels);
+    prepared.demand.world_images = saturating_add_u64(prepared.demand.world_images, bytes);
+  }
+  prepared.demand.world_upload = std::min<std::uint64_t>(
+      prepared.demand.world_images, 2u * vt_world_stripe_bytes);
   prepared.prepare_ms = init_ms(init_start, InitClock::now());
   if (!defer_automatic_storage || options.gpu_cache_budget_bytes) {
     StageLifetimeLedger empty{};

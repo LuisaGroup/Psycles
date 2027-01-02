@@ -158,6 +158,7 @@ struct VtProbedSceneImage {
   std::string source_path;
   bool is_ptex{false};
   bool used_by_world{};
+  bool world_camera_only{};
 };
 
 struct StageLifetimeLedger;
@@ -282,7 +283,8 @@ struct VirtualTextureCacheStats {
   double native_format_ms{}, native_encode_ms{}, native_lookup_ms{}, native_store_ms{};
 };
 
-[[nodiscard]] std::set<scene::ImageId> world_surface_image_ids(const SceneData &scene);
+[[nodiscard]] std::set<scene::ImageId> world_surface_image_ids(
+    const SceneData &scene, compiler::svm::ImageRayScope rays);
 
 // RAII guard for pre-render standalone passes (displacement bake and
 // background importance bake) that need direct access to a small subset of

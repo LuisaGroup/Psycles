@@ -175,8 +175,12 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
                telemetry.adapter_usage_bytes.value_or(0u),
                telemetry.device_local_total_bytes.value_or(0u), decision.headroom,
                decision.remaining_peak, storage.overhead, decision.guard);
+    if (demand.world_images) {
+      LUISA_INFO("[ResidencyPlanner] VT world bake: direct={} transfer={} atlas_and_tables_limit={}",
+                 demand.world_images, demand.world_upload, decision.bake_limit(ledger.stage_d_film_bytes));
+    }
     if (!decision.fits) {
-      record_fatal_error("Insufficient local memory for VT tables and minimum sampling set.");
+      record_fatal_error("Insufficient local memory for VT tables, minimum sampling set and temporary environment bindings.");
       return;
     }
   }

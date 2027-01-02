@@ -69,6 +69,9 @@ struct SvmOpIr {
   //   false -> NODE_JUMP_IF_ZERO (executes children when stack[offset] > 0.0f)
   bool jump_if_one{};
   std::uint8_t cond_stack_offset{SVM_STACK_INVALID};
+  // Host dependency analysis uses the original condition, before the
+  // register allocator can reuse the same stack offset for another value.
+  bool condition_is_camera_ray{};
   SvmInstructionIr instruction{};
   std::vector<SvmOpIr> children;
 };

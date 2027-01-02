@@ -428,6 +428,48 @@ void test_global_vt_budget() {
   shared.is_cpu = true;
   require(plan_vt_residency(d, 0, shared, ledger).headroom == *t.runtime_free_bytes / 4u &&
               !vt_needs_adapter_survey(d, shared, normal), "CPU buffer cap lost");
+  // Both full-resolution sky bindings coexist, independently of physical
+  // page counts. The accelerator already owns its share of the same heap.
+  auto sky = d;
+  sky.world_images = 8ull * 1024 * MiB;
+  sky.world_upload = 64 * MiB;
+  auto bake = ledger;
+  bake.stage_d_environment_scratch_bytes = 32 * MiB;
+  bake.stage_d_session_misc_bytes = 64 * MiB;
+  bake.stage_d_pass_bytes = 16 * MiB;
+  const auto fixed_bake = sky.world_images + sky.world_upload + 32 * MiB + 64 * MiB +
+                          16 * MiB + bake.stage_d_film_bytes + planner_hysteresis_band_bytes +
+                          compute_steady_local_ceiling(t).safety_margin_bytes;
+  const auto window = *t.runtime_free_bytes - fixed_bake;
+  const auto sky_storage = plan_vt_storage({pools.begin(), pools.end()}, 2, 2, sky, 0, t, bake);
+  require(sky_storage.residency.fits && sky_storage.residency.bake_limit(bake.stage_d_film_bytes) == window &&
+              sky_storage.allocation.resident_bytes < d.full &&
+              sky_storage.allocation.resident_bytes + sky_storage.overhead <= window &&
+              sky_storage.allocation.resident_bytes > window - 64 * MiB,
+          "The bake peak must cover physical slots, tables, film and temporary images");
+  auto later = bake;
+  later.stage_d_wavefront_steady_bytes += 256 * MiB;
+  later.stage_d_sppm_bytes += 512 * MiB;
+  require(plan_vt_residency(sky, 0, t, later).budget == window - d.overhead,
+          "The world bake cannot reserve future executor memory twice");
+  auto pressure_at_bake = t;
+  pressure_at_bake.adapter_luid = 123;
+  pressure_at_bake.adapter_usage_bytes = *t.device_local_total_bytes - *t.runtime_free_bytes + 128 * MiB;
+  require(vt_needs_adapter_survey(sky, pressure_at_bake, plan_vt_residency(sky, 0, t, bake)) &&
+              plan_vt_residency(sky, 0, pressure_at_bake, bake).budget == window - d.overhead - 128 * MiB,
+          "The environment bake missed external allocations");
+  // Even if raw free memory covers the upload and atlas, retain the OS
+  // safety margin in addition to the allocation band for the transfer.
+  auto tight = pressure_at_bake;
+  tight.adapter_usage_bytes = *t.device_local_total_bytes - fixed_bake - d.overhead;
+  require(!plan_vt_residency(sky, 0, tight, bake).fits,
+          "World bake spent the driver safety margin on texture pages");
+  pressure_at_bake.local_budget_bytes = *t.local_usage_bytes + fixed_bake;
+  require(!plan_vt_residency(sky, 0, pressure_at_bake, bake).fits &&
+              plan_vt_residency(sky, 256 * MiB, pressure_at_bake, bake).budget == 256 * MiB,
+          "World bake exceeded OS headroom or overrode a fixed budget");
+  sky.world_images = UINT64_MAX;
+  require(!plan_vt_residency(sky, 0, t, bake).fits, "Environment peak overflowed");
   const auto reserve = vt_admission_reserve(d, 8192 * MiB);
   future.pending_vt_bytes = reserve;
   const auto before = build_stage_lifetime_ledger(0, 0, 0, {}, future);

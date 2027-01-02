@@ -220,10 +220,17 @@ resolve_attribute_request(const AttributeRequest &request,
 
 void collect_block_image_ids(
     const SvmBlockIr &block, std::span<const std::uint32_t> words,
-    std::span<const ImageBinding> images, std::set<scene::ImageId> &out_ids) {
+    std::span<const ImageBinding> images, ImageRayScope rays,
+    std::set<scene::ImageId> &out_ids) {
   for (const auto &op : block) {
     if (op.is_conditional) {
-      collect_block_image_ids(op.children, words, images, out_ids);
+      // An importance ray never enters the positive arm of Is Camera Ray.
+      // Leave shared instructions and unproven predicates in the working set.
+      if (rays == ImageRayScope::non_camera && op.condition_is_camera_ray &&
+          !op.jump_if_one) {
+        continue;
+      }
+      collect_block_image_ids(op.children, words, images, rays, out_ids);
       continue;
     }
     const auto opcode = op.instruction.opcode;
@@ -276,7 +283,7 @@ bool ShaderTableImage::may_scatter_volume() const noexcept {
 
 std::set<scene::ImageId> CompiledShaderTable::image_ids(
     std::span<const std::uint32_t> shader_indices,
-    ShaderType routine_type) const {
+    ShaderType routine_type, ImageRayScope rays) const {
   std::set<scene::ImageId> result;
   if (images.empty()) { return result; }
   if (!table.ir.valid) {
@@ -288,7 +295,7 @@ std::set<scene::ImageId> CompiledShaderTable::image_ids(
   for (const auto index : shader_indices) {
     if (index >= table.ir.shaders.size()) { continue; }
     const auto &block = table.ir.shaders[index].routine_for(routine_type);
-    collect_block_image_ids(block, table.words, images, result);
+    collect_block_image_ids(block, table.words, images, rays, result);
   }
   return result;
 }

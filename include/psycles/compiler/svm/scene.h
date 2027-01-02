@@ -62,6 +62,8 @@ struct ShaderTableCompileUnit {
   ShaderKernelSettings kernel;
 };
 
+enum class ImageRayScope : std::uint8_t { all, non_camera };
+
 // One transaction containing every scene-global identity allocated while
 // compiling the shader table. Named attributes preserve Cycles' assigned SVM
 // ids; image and IES arrays are indexed directly by bytecode payloads.
@@ -107,10 +109,12 @@ struct CompiledShaderTable {
   std::vector<float> ies;
 
   // Distinct scene images reachable from the selected entry routines.
-  // Without structured IR, conservatively include all external images.
+  // Non-camera passes can omit branches guarded by a direct Is Camera Ray
+  // test. Without structured IR, conservatively include all external images.
   [[nodiscard]] std::set<scene::ImageId>
   image_ids(std::span<const std::uint32_t> shader_indices,
-            ShaderType routine_type) const;
+            ShaderType routine_type,
+            ImageRayScope rays = ImageRayScope::all) const;
 };
 
 // Link per-shader local images emitted by compile_shader into the exact global
