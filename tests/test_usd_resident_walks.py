@@ -113,12 +113,15 @@ def run(renderer, backend, root, kinds):
     ooc = ("--ooc-budget-mb", "32", "--ooc-storage", "memory")
 
     tasks = {}
+    light_counts = {}
 
-    def render(kind, label, flags, *, secondary=False, force_split=False):
+    def render(kind, label, flags, *, secondary=False, force_split=False, collect=None):
         dst = root / f"{kind}-{label}"
         dst.mkdir()
         output = dst / "combined.exr"
         scene = root / "secondary" if secondary else bundle
+        if collect is not None:
+            scene = root / "emitter"
         frame = ("--width", "59", "--height", "43", "--crop", "5,7,48,32", "--spectrum", "xyz3") if secondary else (
             "--width", "48", "--height", "32")
         cmd = [renderer, "--usd", scene / "entry.usda", "--camera", "/Camera",
@@ -132,6 +135,9 @@ def run(renderer, backend, root, kinds):
         if secondary:
             run_env = dict(run_env, PSYCLES_OOC_QUEUE_TRACE="1",
                            LUISA_CORO_DISABLE_TASK_FUSION="1" if force_split else "0")
+        if collect is not None:
+            run_env = dict(run_env, PSYCLES_SURFACE_POST_SUBSTAGE="1",
+                           PSYCLES_WAVEFRONT_COLLECT_INTERSECT=str(int(collect)))
         result = subprocess.run(cmd, cwd=dst, env=run_env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=300)
         (dst / "render.log").write_bytes(result.stdout)
@@ -140,7 +146,14 @@ def run(renderer, backend, root, kinds):
         assert "expected=3 pixels=1536 mismatched=0 missing=0 extra=0" in log, log[-1800:]
         if kind == "path":
             check_frame(log, "path_staged")
-            if secondary:
+            if collect is not None:
+                if "--vt-budget-mb" in flags:
+                    visits = re.findall(r"name='shade_light_nee' dispatches=\d+ executed=(\d+)", log)
+                    light_counts[label] = sum(map(int, visits))
+                    assert light_counts[label] > 0, (label, visits)
+                    vt_stats = stats(log, "PSYCLES_VT_CACHE_STATS_JSON")
+                    assert vt_stats["fault_frames_total"] > 0, vt_stats
+            elif secondary:
                 # Eager opaque intersections finish in the visibility region.
                 # In this fixture no ray crosses a full hit batch. The only
                 # traversal continuations should come from residency waits.
@@ -217,6 +230,25 @@ def run(renderer, backend, root, kinds):
             bright = np.abs(actual - reference) > 1.e-6
             if bright.any():
                 np.testing.assert_array_max_ulp(actual[bright], reference[bright], maxulp=5)
+
+        # The emitter above the camera requires a texture lookup during
+        # light sampling. A cold miss can suspend a collected continuation.
+        secondary_fixture(root / "emitter", emissive=True)
+        resident = render("path", "emitter", ordered, secondary=True, collect=False)
+        assert np.isfinite(resident).all() and np.ptp(resident) > 0
+        uncollected = None
+        for collect in (False, True):
+            actual = render("path", f"emitter-{int(collect)}", ordered + paging,
+                            secondary=True, collect=collect)
+            # Residency changes shader specialization. Compare linear color
+            # independently from the same-kernel collection control.
+            np.testing.assert_allclose(actual, resident, rtol=0, atol=1.e-4)
+            if collect:
+                np.testing.assert_allclose(actual, uncollected, rtol=0, atol=1.e-6)
+            else:
+                uncollected = actual
+        assert light_counts["emitter-0"] == light_counts["emitter-1"], light_counts
+        print("accepted textured emitter samples", light_counts, flush=True)
 
 
 if __name__ == "__main__":

@@ -1172,6 +1172,12 @@ build_path_kernel_executor(luisa::compute::Device &device,
       if (collect_intersect) {
         scheduler_config.collect_continuations = {
             path_transition::intersect_closest};
+        // Several independent surface continuations can produce requests
+        // for the same light program. Accumulate that first consumer too.
+        if (coroutine.graph().node_by_name(path_transition::shade_light_nee, 0u)) {
+          scheduler_config.collect_continuations.emplace_back(
+              path_transition::shade_light_nee);
+        }
         // A split traversal benefits from gathering shadows across producers.
         // With a single closest-hit stage, delaying the return of these lanes
         // can fragment the next main batch. An explicit override covers both.

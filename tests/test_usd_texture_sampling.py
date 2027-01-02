@@ -93,12 +93,14 @@ def fixture(root, checker, *, color_space="raw"):
         image.close()
 
 
-def secondary_fixture(root):
+def secondary_fixture(root, *, emissive=False):
     # The camera looks down at a diffuse floor. Only scattered rays can
     # reach the back wall above the camera. A point lamp lights both faces.
     fixture(root, False)
-    body = PLATE.replace("emissiveColor.connect", "diffuseColor.connect")
-    body = body.replace("        color3f inputs:diffuseColor = (0,0,0)\n", "")
+    body = PLATE
+    if not emissive:
+        body = body.replace("emissiveColor.connect", "diffuseColor.connect")
+        body = body.replace("        color3f inputs:diffuseColor = (0,0,0)\n", "")
     body = body.replace("(-2.25,-1.5,0),(2.25,-1.5,0),(2.25,1.5,0),(-2.25,1.5,0)",
                         "(-18,-12,6),(-18,12,6),(18,12,6),(18,-12,6)")
     body = body.replace("[(0,0),(3,0),(3,2),(0,2)]", "[(0,0),(0,2),(3,2),(3,0)]")
