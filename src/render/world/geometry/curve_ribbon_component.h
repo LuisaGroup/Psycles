@@ -41,7 +41,7 @@ struct CurveRibbonProbe {
     enum Domain : std::uint32_t { main, shadow, ao, domain_count };
     enum Field : std::uint32_t {
         excluded, calls, hits, intervals, quads, radius_rejects,
-        proxy_probe, outside_interval, field_count
+        outside_interval, field_count
     };
     static constexpr std::uint32_t shards = 256u;
     static constexpr std::uint32_t field_words = shards + 1u;

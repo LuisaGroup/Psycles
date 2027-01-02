@@ -1517,11 +1517,18 @@ int main(int argc, char **argv) {
       verify_parity("Test 7 Required Partition Template", ref_multi, result, false);
     }
 
-    if (test_partition_traversal) {
+    for (const bool partitioned : {false, true}) {
+      if (partitioned && !test_partition_traversal) continue;
       // A single wave tests a working set larger than the cache. This keeps
       // repeat requests from separate admissions out of the footprint proof.
       constexpr auto scheduler = b::PathScheduler::wavefront_staged;
       auto scene = make_layered_shadow_scene();
+      if (!partitioned) {
+        // The unshifted pixel centers hit the shared diagonal of two triangles
+        // in every sheet. Move the local replay control a quarter pixel in X
+        // so the three/six-hit counts do not depend on edge ownership.
+        scene.cameras.at(c::CameraId{1u}).transform.elements[12] = 0.03125f;
+      }
       auto clear = scene;
       std::erase_if(clear.instances, [](const auto &entry) { return entry.first != c::InstanceId{1u}; });
       const auto lit = run_render(device, clear, scheduler, {}, 32u, 1u, 1u, 0u, 1024u);
@@ -1546,6 +1553,27 @@ int main(int argc, char **argv) {
       };
       check_regions(eager, "eager");
 
+      b::OocAccelCacheOptions opts{};
+      opts.enabled = true;
+      opts.storage_mode = b::OocAccelStorageMode::memory;
+      opts.initial_resident_limit = 0u;
+      opts.pin_auxiliary_geometries = false;
+      opts.gpu_budget_bytes = 24ull * 1024ull;
+      opts.max_imports_per_step = 1u;
+      opts.lru_pin_steps = 0u;
+      if (!partitioned) {
+        // A cold local TLAS tests both an empty prefix and a later miss
+        // after a partial batch. Tentative transparent hits from the same
+        // traversal must never be committed across either boundary.
+        const auto local = run_render(device, scene, scheduler, opts, 32u, 1u, 1u, 0u, 1024u);
+        require(local.stats.initial_resident_geometries == 0u &&
+                    local.stats.demand_service_passes >= 6u && local.stats.evictions > 0u,
+                "Test 8: expected local shadow eviction and replay");
+        check_regions(local, "local");
+        verify_parity("Test 8 local transparent shadow", eager, local, is_cpu_embree);
+        continue;
+      }
+
       // The opaque slab is now reachable only through the partition Sub-TLAS.
       auto &blocker = scene.instances.at(c::InstanceId{8u});
       blocker.hidden_in_primary_tlas = true;
@@ -1556,14 +1584,6 @@ int main(int argc, char **argv) {
                              .record_count = 1u});
       part->records.push_back({.transform_3x4 = {1,0,0,0, 0,1,0,0, 0,0,1,0}});
       scene.partitioned_instances = std::move(part);
-      b::OocAccelCacheOptions opts{};
-      opts.enabled = true;
-      opts.storage_mode = b::OocAccelStorageMode::memory;
-      opts.initial_resident_limit = 0u;
-      opts.pin_auxiliary_geometries = false;
-      opts.gpu_budget_bytes = 24ull * 1024ull;
-      opts.max_imports_per_step = 1u;
-      opts.lru_pin_steps = 0u;
       const auto paged = run_render(device, scene, scheduler, opts, 32u, 1u, 1u, 0u, 1024u);
       std::cout << "  [Test 8 joined shadow paging] " << paged.stats.stats_json() << std::endl;
       require(paged.stats.required_resident_geometries == 1u && paged.stats.initial_resident_geometries == 1u &&

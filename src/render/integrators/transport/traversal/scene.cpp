@@ -468,7 +468,7 @@ private:
           };
         };
     const bool has_ooc_proxies =
-        !interval && _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
+        _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
     const bool has_procedural = _plan.primitives.curves || has_ooc_proxies || scene->indexed_quads;
     std::optional<UInt> ooc_miss_geom;
     if (has_ooc_proxies) {
@@ -485,8 +485,14 @@ private:
           const auto slab =
               emit_ooc_proxy_aabb_test(scene, candidate.object_ray(), geom_idx);
           $if(slab.hit) {
-            *ooc_miss_geom = select(*ooc_miss_geom, geom_idx,
-                                    *ooc_miss_geom == ooc_invalid_geometry);
+            if (interval) {
+              // Query order need not match geometry order. A prefix stops at
+              // the lowest missing index, regardless of which proxy came first.
+              *ooc_miss_geom = min(*ooc_miss_geom, geom_idx);
+            } else {
+              *ooc_miss_geom = select(*ooc_miss_geom, geom_idx,
+                                      *ooc_miss_geom == ooc_invalid_geometry);
+            }
           };
         };
     const auto handle_curve_or_proxy = [&](auto
@@ -1597,81 +1603,43 @@ public:
     return batch;
   }
 
-  luisa::compute::UInt4 append_shadow_prefix(
-      const std::shared_ptr<SceneData> &scene,
-      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
-      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
-      ShadowHitStorage &hits,
-      Expr<std::uint32_t> first_geometry, Expr<std::uint32_t> count,
-      Expr<std::uint32_t> total) const noexcept {
-    luisa::compute::UInt4 result =
-        luisa::compute::make_uint4(count, total, shadow_result_ooc_miss, first_geometry);
-    // A nonzero cursor is an outstanding request. Other lanes in this queue
-    // may have been serviced first, or its geometry evicted before resumption.
-    $if((first_geometry == 0u) | scene->ooc_accel_cache->is_resident(first_geometry)) {
-      UInt first_missing = ooc_invalid_geometry;
-      const auto probe = [&](auto &candidate) {
-        const auto inst = candidate.hit()->inst;
-        const auto visit_proxy = [&] {
-          const auto g = scene->instance_buffer->read(inst).geometry_index;
-          $if((g >= first_geometry) & (g < first_missing)) {
-            const auto slab = emit_ooc_proxy_aabb_test(scene, candidate.object_ray(), g);
-            $if(slab.hit) { first_missing = g; };
-          };
-        };
-        if (_plan.primitives.curves || scene->indexed_quads) {
-          const auto metadata = emit_primitive_metadata(scene, inst);
-          if (scene->curve_profile) {
-            static_cast<void>(curve_probe(*scene, CurveRibbonProbe::shadow, ray, candidate.hit(),
-                metadata.primitive_kind == geometry_kind_curve, CurveRibbonProbe::proxy_probe));
-          }
-          Bool proxy = metadata.primitive_kind != geometry_kind_curve;
-          if (scene->indexed_quads) {
-            proxy &= !indexed::is_primitive(*scene, metadata.instance.source_primitive_offset);
-          }
-          $if(proxy) { visit_proxy(); };
-        } else {
-          visit_proxy();
-        }
-      };
-      // Mesh instances are nonopaque. No candidate is committed in the
-      // probe, so traversal sees every proxy intersecting the full ray.
-      static_cast<void>(
-          scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-              .on_procedural_candidate(probe).trace());
-
-      // Both queries run in the same dispatch with the same TLAS. Every
-      // intersected geometry in this interval is resident, across all its
-      // placements. Its hits can be merged exactly once and then evicted.
-      $if(first_missing != first_geometry) {
-        ShadowGeometryInterval interval{.first = first_geometry, .end = first_missing,
-                                        .retained_count = count, .retained_total = total};
-        const auto summary = reduce_shadow_candidates(
-            scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum, hits, &interval);
-        const auto pending = (summary->blocked == 0u) & (first_missing != ooc_invalid_geometry);
-        result = luisa::compute::make_uint4(summary->count, summary->total,
-                            select(summary->blocked, shadow_result_ooc_miss, pending), first_missing);
-      };
-    };
-    return result;
-  }
-
   UInt collect_local_shadow_prefix(
       const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, Expr<std::uint32_t> first_geometry,
       Var<ShadowIntersectionBatchCall> &batch) const noexcept override {
-    ShadowHitStorage hits{batch, ray->t_max()};
-    const auto progress = append_shadow_prefix(scene, ray, visibility_mask, source, light,
-                                               previous_triangle, transparent_maximum, hits, first_geometry,
-                                               batch->count, batch->total);
-    hits.materialize(batch);
-    batch->count = progress.x;
-    batch->total = progress.y;
-    batch->blocked = progress.z;
-    return progress.w;
+    // An outstanding request may still be missing after a partial service.
+    UInt next = first_geometry;
+    batch->blocked = shadow_result_ooc_miss;
+    $if((first_geometry == 0u) | scene->ooc_accel_cache->is_resident(first_geometry)) {
+      next = ooc_invalid_geometry;
+      $loop {
+        // Work on a private copy. No shading or attenuation is committed on
+        // this side of the wait, including when the first candidate is a proxy.
+        ShadowHitStorage hits{batch, ray->t_max()};
+        ShadowGeometryInterval interval{.first = first_geometry, .end = next,
+                                        .retained_count = batch->count, .retained_total = batch->total};
+        const auto summary = reduce_shadow_candidates(
+            scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum, hits, &interval);
+        $if(summary->blocked == shadow_result_ooc_miss) {
+          // A miss carries its geometry index in total. Discard provisional
+          // hits and collect only the prefix before that index. Its exclusive
+          // upper bound excludes every proxy in this same TLAS, so at most
+          // one replay is needed. An empty interval needs no replay.
+          next = summary->total;
+          $if(next == first_geometry) { $break; };
+          $continue;
+        };
+        hits.materialize(batch);
+        batch->count = summary->count;
+        batch->total = summary->total;
+        const auto pending = (summary->blocked == 0u) & (next != ooc_invalid_geometry);
+        batch->blocked = select(summary->blocked, shadow_result_ooc_miss, pending);
+        $break;
+      };
+    };
+    return next;
   }
 };
 

@@ -168,12 +168,11 @@ void report_curve_profile(const std::vector<luisa::uint> &words,
     const auto calls = sum(C::calls);
     const auto hits = sum(C::hits);
     const auto excluded = sum(C::excluded);
-    const auto proxy = sum(C::proxy_probe);
     const auto outside = sum(C::outside_interval);
     const auto intervals = sum(C::intervals);
     const auto quads = sum(C::quads);
-    out << ",\"" << names[d] << "\":{\"candidates\":" << calls + excluded + proxy + outside
-        << ",\"proxy_probe_only\":" << proxy << ",\"outside_interval\":" << outside
+    out << ",\"" << names[d] << "\":{\"candidates\":" << calls + excluded + outside
+        << ",\"outside_interval\":" << outside
         << ",\"identity_excluded\":" << excluded << ",\"calls\":" << calls
         << ",\"exact_rejects\":" << calls - hits << ",\"ribbon_hits\":" << hits
         << ",\"intervals\":" << intervals << ",\"cylinder_rejects\":" << intervals - quads
